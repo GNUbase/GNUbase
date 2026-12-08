@@ -3808,7 +3808,7 @@ namespace gnubase::ui
 
 	// The drum sound list (pp. 1233-1234): a row per sound in the map's order with its pitch, and with a map its name,
 	// mute button, snap, I-note, O-note, channel and output, which a double click edits, the output as a pop-up of
-	// the MIDI output ports (p. 1238); without a map only the pitches.
+	// the outputs: the instrument tracks and the MIDI output ports (p. 1238); without a map only the pitches.
 	std::string KeyEditor::soundsRml() const
 	{
 		const Json* map = activeMap();
@@ -3869,18 +3869,15 @@ namespace gnubase::ui
 				keys->SetInnerRML(rml);
 				m_soundsRml = std::move(rml);
 			}
-			// Each sound's Output as a pop-up of the MIDI output ports (p. 1238): Default, the ports, and one that
-			// isn't there now last, as unavailable.
+			// Each sound's Output as a pop-up of the outputs (p. 1238): Default, the instrument tracks and the MIDI
+			// output ports, and one that isn't there now last, as unavailable.
 			Rml::ElementList outputs;
 			keys->QuerySelectorAll(outputs, "select[sound-field=output]");
 			for (Rml::Element* select : outputs)
 			{
 				const Json& sound = map->at("sounds").at(static_cast<size_t>(std::stoi(attribute(*select, "pitch"))));
 				const std::string output = sound.at("output").get<std::string>();
-				widgets::Options choices{{"", "Default"}};
-				widgets::Options ports = midiOutputPortChoices(m_ports, output);
-				choices.insert(choices.end(), ports.begin(), ports.end());
-				widgets::fill(*select, choices, output);
+				widgets::fill(*select, soundOutputChoices(m_project, m_ports, output), output);
 			}
 		}
 		setInner(root->QuerySelector("#drum-map"),
@@ -3965,7 +3962,8 @@ namespace gnubase::ui
 		}
 		else if (field == "output")
 		{
-			// The Output chooser's value: "" or "Default" for the track's output, else the port's key (p. 1238).
+			// The Output chooser's value: "" or "Default" for the track's output, else the port's key or the
+			// instrument's channel id (p. 1238).
 			const std::string output = text.empty() || text == "Default" ? std::string() : text;
 			// Filling the chooser after the map changed elsewhere sends a change too, with the value the map has:
 			// not a choice, and sending it back would only announce the same map again.

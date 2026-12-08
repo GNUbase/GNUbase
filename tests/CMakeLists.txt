@@ -118,6 +118,7 @@ add_executable(gnubase-tests
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
 	lockrecord_tests.cpp
+	localization_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
 	mainmenu_tests.cpp

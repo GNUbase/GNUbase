@@ -12,6 +12,7 @@
 #include "ui/inspector.h"
 #include "ui/instrumentrack.h"
 #include "ui/keyeditor.h"
+#include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/poolpanel.h"
 #include "ui/timeformat.h"
@@ -615,8 +616,8 @@ namespace gnubase::app
 	}
 
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
-		std::ostream& output, int msaaSamples)
-		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples),
+		std::ostream& output, int msaaSamples, bool pseudoLocalized)
+		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples), m_strings(resources / "strings/en.json"),
 		  m_lua(engine, scripting::Trust::Trusted, m_luaOutput), m_rmlui(m_windows),
 		  m_themes(fontsAndThemes(resources)), m_shell(m_windows, m_renderer), m_settings(engine, m_shell, m_themes),
 		  m_binding(
@@ -643,9 +644,12 @@ namespace gnubase::app
 			  })),
 		  m_files(m_keys, m_binding, m_shell, resources / "ui")
 	{
+		m_strings.setPseudoLocalized(pseudoLocalized);
+		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui);
 		m_rmlui.loadCursors(resources / "cursors");
 		initLua(m_lua, m_shell);
+		addLocalizationFunctions();
 		m_shell.eachStep(
 			[this]
 			{
@@ -1960,7 +1964,8 @@ namespace gnubase::app
 					Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 			if (!items.empty())
 				items += "<menuseparator/>";
-			scripts->SetInnerRML(items + "<menuitem command=\"window.scriptConsole\">Script Console</menuitem>");
+			scripts->SetInnerRML(items + "<menuitem command=\"window.scriptConsole\">" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("console.title")) + "</menuitem>");
 		}
 		m_menu.reset(); // its items are gone
 		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);

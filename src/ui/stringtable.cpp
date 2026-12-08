@@ -2,6 +2,7 @@
 #include "ui/stringtable.h"
 
 #include "platform/files.h"
+#include "platform/log.h"
 #include "ui/pseudolocale.h"
 
 #include <nlohmann/json.hpp>
@@ -117,26 +118,31 @@ namespace gnubase::ui
 		}
 	}
 
-	const StringTable::Entry& StringTable::entry(std::string_view id, bool counted) const
+	const StringTable::Entry* StringTable::entry(std::string_view id, bool counted) const
 	{
 		const auto found = m_entries.find(id);
 		if (found == m_entries.end())
-			throw messageError(id, "unknown message id");
+		{
+			if (m_missing.emplace(id).second)
+				logging::warning("Unknown UI string id: {}", id);
+			return nullptr;
+		}
 		if (found->second.plural != counted)
 			throw messageError(id, counted ? "use text for a plain message" : "use plural for a counted message");
-		return found->second;
+		return &found->second;
 	}
 
 	std::string StringTable::text(std::string_view id, const Arguments& arguments) const
 	{
-		const Entry& message = entry(id, false);
-		return format(id, message, message.one, arguments);
+		const Entry* message = entry(id, false);
+		return message != nullptr ? format(id, *message, message->one, arguments) : std::string(id);
 	}
 
 	std::string StringTable::plural(std::string_view id, uint64_t count, const Arguments& arguments) const
 	{
-		const Entry& message = entry(id, true);
-		return format(id, message, count == 1 ? message.one : message.other, arguments, count);
+		const Entry* message = entry(id, true);
+		return message != nullptr ? format(id, *message, count == 1 ? message->one : message->other, arguments, count)
+								  : std::string(id);
 	}
 
 	std::string StringTable::format(std::string_view id, const Entry& message, const std::string& value,

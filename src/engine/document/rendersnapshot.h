@@ -110,7 +110,7 @@ namespace gnubase::engine
 		// Which of tuning (1), pressure (2) and brightness (4) the note has a point of at its start (#176): MPE's
 		// initial value of the others comes before it (addInitialExpressions).
 		uint8_t startsWith = 0;
-		uint32_t output = 0; // 0 for the track, otherwise an index into soundPorts plus one
+		uint32_t output = 0; // 0 for the track, otherwise an index into soundOutputs plus one
 	};
 
 	// A point of a note's per-note expression (#176), with the note's played pitch and channel.
@@ -294,9 +294,10 @@ namespace gnubase::engine
 		// of them), then what each sound plays, by the sound's pitch (128 more, for midi.inject drumSounds); empty
 		// without one.
 		std::vector<LiveDrumNote> drumInput;
-		// MIDI channels with a drum map: the MIDI output ports that its sounds play to instead of the channel's output
-		// (DrumSound::output, reference manual p. 1238). Notes keep their output through pitch and channel changes.
-		std::vector<std::string> soundPorts;
+		// MIDI and instrument channels with a drum map: what its sounds play to instead of the channel's output
+		// (DrumSound::output, reference manual p. 1238): a MIDI output port by its key (backend/out/id), or an
+		// instrument track's channel as a decimal id. Notes keep their output through pitch and channel changes.
+		std::vector<std::string> soundOutputs;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or

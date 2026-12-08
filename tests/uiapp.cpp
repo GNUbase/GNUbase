@@ -91,6 +91,11 @@ namespace gnubase::test
 		start(midi::makeBackends(), audio::makeBackends());
 	}
 
+	UiApp::UiApp(ui::Size size, bool pseudoLocalized) : m_size(size), m_pseudoLocalized(pseudoLocalized)
+	{
+		start(midi::makeBackends(), audio::makeBackends());
+	}
+
 	void UiApp::start(std::vector<std::unique_ptr<midi::Backend>> midiBackends,
 		std::vector<std::unique_ptr<audio::Backend>> audioBackends)
 	{
@@ -108,7 +113,7 @@ namespace gnubase::test
 		main.hidden = true; // tests don't flash windows on the desktop
 		try
 		{
-			m_ui = std::make_unique<app::AppUi>(*m_engine, m_resources, main, std::cout, 4);
+			m_ui = std::make_unique<app::AppUi>(*m_engine, m_resources, main, std::cout, 4, m_pseudoLocalized);
 		}
 		catch (const ui::GpuUnavailable& error)
 		{

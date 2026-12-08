@@ -486,9 +486,10 @@ namespace gnubase::engine
 		bool active(bool playing, bool recording) const noexcept;
 	};
 
-	// A MIDI track's notes that its drum sounds play on MIDI output ports of their own (RenderChannel::soundPorts):
-	// in each block the events with an output index, which its ChannelStrip took out of
-	// what the channel plays, for the audio engine to send there after the graph.
+	// A MIDI or instrument track's notes that its drum sounds play on outputs of their own
+	// (RenderChannel::soundOutputs): in each block the events with an output index, which its ChannelStrip or
+	// InstrumentChannel took out of what the channel plays, for the audio engine to send to a MIDI output port or a
+	// SoundTap after the graph.
 	struct SoundPortEvents
 	{
 		graph::EventBuffer events{graph::g_maxEventsPerBlock};

@@ -9,6 +9,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
@@ -178,10 +179,10 @@ namespace gnubase::ui
 			return {};
 		}
 
-		// The Show in File Explorer items of the start screen's menus, with their lists.
+		// The Show in File Explorer items of the start screen's menus, with the list they act on: the templates', the
+		// recent projects' or, empty, any of the user location lists' (the class start-location).
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_revealItems = {
-			{{"reveal-template", "start-templates"}, {"reveal-recent", "start-recent"},
-				{"reveal-location", "start-locations"}}};
+			{{"reveal-template", "start-templates"}, {"reveal-recent", "start-recent"}, {"reveal-location", ""}}};
 #ifdef __APPLE__
 		constexpr const char* g_revealText = "Show in Finder";
 #elif defined(_WIN32)
@@ -190,11 +191,45 @@ namespace gnubase::ui
 		constexpr const char* g_revealText = "Show in File Manager";
 #endif
 
-		// The Hub Settings dialog's lists: the recent projects, the templates and the user locations, each with Move Up
-		// and Move Down (reference manual p. 125).
-		constexpr std::array<const char*, 3> g_hubLists = {"hub-recent", "hub-templates", "hub-locations"};
+		// The keys of the Projects page's two fixed lists (the start screen's columns): the templates and the recent
+		// projects. A user location's key is its path.
+		constexpr const char* g_templatesList = "templates";
+		constexpr const char* g_recentList = "recent";
 
-		// The titles of the rows of a Hub Settings list, in their order: files, template names or user locations.
+		// The Projects page's lists in the order the user setting hub.projectsPageOrder gives, with the lists that
+		// aren't in it after them: the templates and the recent projects first, then the user locations in
+		// hub.userLocations.
+		std::vector<std::string> projectsPageOrder(const Json& hub)
+		{
+			// The user locations, which a path in the setting counts for only while it is one of them: a location
+			// removed from hub.userLocations (through MCP or Lua, say) gets no list, whichever setting names it.
+			std::vector<std::string> locations;
+			for (const Json& location : hub.value("hub.userLocations", Json::array()))
+				if (location.is_string())
+					locations.push_back(location.get<std::string>());
+			std::vector<std::string> order;
+			const auto add = [&order](const std::string& key)
+			{
+				if (std::find(order.begin(), order.end(), key) == order.end())
+					order.push_back(key);
+			};
+			for (const Json& item : hub.value("hub.projectsPageOrder", Json::array()))
+				if (item.is_string())
+				{
+					const std::string key = item.get<std::string>();
+					if (key == g_templatesList || key == g_recentList ||
+						std::find(locations.begin(), locations.end(), key) != locations.end())
+						add(key);
+				}
+			add(g_templatesList);
+			add(g_recentList);
+			for (const std::string& location : locations)
+				add(location);
+			return order;
+		}
+
+		// The titles of the rows of a Hub Settings list, in their order: the Projects page's lists' keys ("recent",
+		// "templates" or a user location's path).
 		std::vector<std::string> hubList(Rml::ElementDocument& dialog, const std::string& list)
 		{
 			Rml::ElementList rows;
@@ -205,68 +240,122 @@ namespace gnubase::ui
 			return titles;
 		}
 
-		// Leaves the Hub Settings' lists other than list without a selected row, so that Move Up and Move Down act on
-		// one list only.
-		void deselectOtherHubLists(Rml::ElementDocument& dialog, std::string_view list)
+		// What a row of the Hub Settings' list of the Projects page's lists shows for its key.
+		std::string hubListText(const std::string& key)
 		{
-			for (const char* other : g_hubLists)
-				if (Rml::Element* view = dialog.GetElementById(other); view != nullptr && other != list)
-					view->SetAttribute("value", std::string());
+			if (key == g_recentList)
+				return "Recent Projects";
+			if (key == g_templatesList)
+				return "Project Templates";
+			return key;
 		}
 
-		// Shows the user locations in the Hub Settings dialog, with the one at row selected.
-		void showUserLocations(Rml::ElementDocument& dialog, const std::vector<std::string>& locations,
-			std::optional<size_t> row = std::nullopt)
+		// Shows the Projects page's lists in the Hub Settings dialog, in the order the rows hold, with the row key
+		// selected when given.
+		void showHubLists(
+			Rml::ElementDocument& dialog, const std::vector<std::string>& rows, const std::string& selected = {})
 		{
-			if (Rml::Element* list = dialog.GetElementById("hub-locations"))
+			if (Rml::Element* list = dialog.GetElementById("hub-lists"))
 			{
-				list->SetInnerRML(listItems(locations, locations));
-				list->SetAttribute("value", row ? std::to_string(*row) : std::string());
+				std::vector<std::string> texts;
+				texts.reserve(rows.size());
+				for (const std::string& row : rows)
+					texts.push_back(hubListText(row));
+				list->SetInnerRML(listItems(texts, rows));
+				size_t row = 0;
+				for (; row < rows.size(); ++row)
+					if (rows[row] == selected)
+						break;
+				list->SetAttribute("value", row < rows.size() ? std::to_string(row) : std::string());
 			}
-			if (row)
-				deselectOtherHubLists(dialog, "hub-locations");
+		}
+
+		// The user locations among the Hub Settings' rows of the Projects page's lists, in their order.
+		std::vector<std::string> hubLocations(const std::vector<std::string>& rows)
+		{
+			std::vector<std::string> locations;
+			for (const std::string& row : rows)
+				if (row != g_recentList && row != g_templatesList)
+					locations.push_back(row);
+			return locations;
 		}
 
 		// Remove User Location for the selected user location, and Move Up and Move Down (the button's id) for the
-		// selected row of the Hub Settings' list that has one. The rows keep their elements and are numbered again.
+		// selected row of the Hub Settings' list of the Projects page's lists, which reorders the lists on the
+		// Projects page (reference manual pp. 124-125). The rows keep their elements and are numbered again.
 		void editHubLists(Rml::ElementDocument& dialog, const std::string& button)
 		{
-			for (const char* list : g_hubLists)
+			Rml::Element* view = dialog.GetElementById("hub-lists");
+			const std::string value = view != nullptr ? view->GetAttribute<Rml::String>("value", "") : std::string();
+			Rml::ElementList rows;
+			dialog.QuerySelectorAll(rows, "#hub-lists listitem");
+			const auto found = std::find_if(rows.begin(), rows.end(), [&value](const Rml::Element* row)
+				{ return !value.empty() && row->GetAttribute<Rml::String>("value", "") == value; });
+			if (view == nullptr || found == rows.end())
+				return;
+			Rml::Element* parent = (*found)->GetParentNode();
+			const auto row = static_cast<size_t>(found - rows.begin());
+			const auto key = (*found)->GetAttribute<Rml::String>("title", "");
+			std::optional<size_t> selected = row;
+			if (button == "hub-remove-location" && key != g_recentList && key != g_templatesList)
 			{
-				Rml::Element* view = dialog.GetElementById(list);
-				const std::string value =
-					view != nullptr ? view->GetAttribute<Rml::String>("value", "") : std::string();
-				Rml::ElementList rows;
-				dialog.QuerySelectorAll(rows, std::string("#") + list + " listitem");
-				const auto found = std::find_if(rows.begin(), rows.end(), [&value](const Rml::Element* row)
-					{ return !value.empty() && row->GetAttribute<Rml::String>("value", "") == value; });
-				if (view == nullptr || found == rows.end())
-					continue;
-				Rml::Element* parent = (*found)->GetParentNode();
-				const auto row = static_cast<size_t>(found - rows.begin());
-				std::optional<size_t> selected = row;
-				if (button == "hub-remove-location" && std::string_view(list) == "hub-locations")
-				{
-					parent->RemoveChild(*found);
-					rows.erase(found);
-					selected.reset();
-				}
-				else if (button == "hub-move-up" && row > 0)
-				{
-					parent->InsertBefore(parent->RemoveChild(rows[row]), rows[row - 1]);
-					std::swap(rows[row], rows[row - 1]);
-					selected = row - 1;
-				}
-				else if (button == "hub-move-down" && row + 1 < rows.size())
-				{
-					parent->InsertBefore(parent->RemoveChild(rows[row + 1]), rows[row]);
-					std::swap(rows[row], rows[row + 1]);
-					selected = row + 1;
-				}
-				for (size_t i = 0; i < rows.size(); ++i)
-					rows[i]->SetAttribute("value", std::to_string(i));
-				view->SetAttribute("value", selected ? std::to_string(*selected) : std::string());
+				parent->RemoveChild(*found);
+				rows.erase(found);
+				selected.reset();
 			}
+			else if (button == "hub-move-up" && row > 0)
+			{
+				parent->InsertBefore(parent->RemoveChild(rows[row]), rows[row - 1]);
+				std::swap(rows[row], rows[row - 1]);
+				selected = row - 1;
+			}
+			else if (button == "hub-move-down" && row + 1 < rows.size())
+			{
+				parent->InsertBefore(parent->RemoveChild(rows[row + 1]), rows[row]);
+				std::swap(rows[row], rows[row + 1]);
+				selected = row + 1;
+			}
+			for (size_t i = 0; i < rows.size(); ++i)
+				rows[i]->SetAttribute("value", std::to_string(i));
+			view->SetAttribute("value", selected ? std::to_string(*selected) : std::string());
+		}
+
+		// The start screen's user location lists, one column per user location, in column order.
+		void locationLists(Rml::ElementDocument& dialog, Rml::ElementList& lists)
+		{
+			dialog.QuerySelectorAll(lists, "listview.start-location");
+		}
+
+		// Leaves the start screen's other user location lists without a selected row, so that Open, a double click
+		// and the menu's items act on the list whose row was selected, not on another list's.
+		void deselectOtherLocationLists(Rml::ElementDocument& dialog, const Rml::String& list)
+		{
+			Rml::ElementList views;
+			locationLists(dialog, views);
+			for (Rml::Element* view : views)
+				if (view->GetId() != list)
+					view->SetAttribute("value", std::string());
+		}
+
+		// The file of the row that one of the start screen's user location lists selects, which is its title; empty
+		// for none. Without list, whichever of them has a selected row.
+		std::string selectedLocationFile(Rml::ElementDocument& dialog, Rml::Element* list = nullptr)
+		{
+			Rml::ElementList views;
+			if (list != nullptr)
+				views.push_back(list);
+			else
+				locationLists(dialog, views);
+			for (Rml::Element* view : views)
+			{
+				const auto value = view->GetAttribute<Rml::String>("value", "");
+				Rml::ElementList rows;
+				view->QuerySelectorAll(rows, "listitem");
+				for (const Rml::Element* row : rows)
+					if (!value.empty() && row->GetAttribute<Rml::String>("value", "") == value)
+						return row->GetAttribute<Rml::String>("title", "");
+			}
+			return {};
 		}
 
 		// The window whose context the document is in, or 0.
@@ -303,7 +392,17 @@ namespace gnubase::ui
 			};
 			menu("start-templates", {"rename-template", "delete-template", "reveal-template"});
 			menu("start-recent", {"forget-recent", "reveal-recent", "rename-recent", "delete-recent"});
-			menu("start-locations", {"reveal-location", "rename-location", "delete-location"});
+			Rml::ElementList views;
+			locationLists(dialog, views);
+			for (const Rml::Element* view : views)
+			{
+				if (!inside(target, view->GetId().c_str()))
+					continue;
+				menu(view->GetId().c_str(), {"reveal-location", "rename-location", "delete-location"});
+				// The menu's items act on the right-clicked row, so no other location list keeps a selected row.
+				if (!value.empty())
+					deselectOtherLocationLists(dialog, view->GetId());
+			}
 		}
 
 		// Whether a modal document other than own is open in the context, such as the fade editor.
@@ -485,6 +584,7 @@ namespace gnubase::ui
 				dialog->AddEventListener(Rml::EventId::Keydown, this);
 				dialog->AddEventListener(Rml::EventId::Mousedown, this);
 				dialog->AddEventListener(Rml::EventId::Click, this);
+				dialog->AddEventListener(Rml::EventId::Change, this);
 				Rml::ElementList reveals;
 				dialog->QuerySelectorAll(reveals, ".reveal");
 				for (Rml::Element* item : reveals)
@@ -514,6 +614,19 @@ namespace gnubase::ui
 													recent.value.at("projects"), inLocations.value.at("projects"));
 											});
 									});
+							});
+					});
+				// The audio settings section: the Audio Driver select from audio.devices, with the current device of
+				// audio.get selected.
+				m_binding.send("audio.devices", Json::object(),
+					[this, shown](const engine::Result& devices)
+					{
+						m_binding.send("audio.get", Json::object(),
+							[this, shown, devices](const engine::Result& current)
+							{
+								if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+									document != nullptr && devices.ok() && current.ok())
+									showAudioDriver(*document, devices.value, current.value);
 							});
 					});
 			},
@@ -547,7 +660,7 @@ namespace gnubase::ui
 				else if (result == "recent" || result == "location")
 				{
 					if (const std::string file =
-							selectedFile(closed, result == "recent" ? "start-recent" : "start-locations");
+							result == "recent" ? selectedFile(closed, "start-recent") : selectedLocationFile(closed);
 						!file.empty())
 						unlessUnsaved(window, [this, file, done = reportFailure(window)]
 							{ m_binding.send("project.load", {{"path", file}}, done); });
@@ -578,7 +691,8 @@ namespace gnubase::ui
 					result == "delete-location")
 				{
 					const bool recent = result == "rename-recent" || result == "delete-recent";
-					const std::string file = selectedFile(closed, recent ? "start-recent" : "start-locations");
+					const std::string file =
+						recent ? selectedFile(closed, "start-recent") : selectedLocationFile(closed);
 					const std::string name = std::filesystem::u8path(file).stem().u8string();
 					if (!file.empty() && result.rfind("rename", 0) == 0)
 						askRename(window, "Rename Project", "Project Name", name, "project.renameFile",
@@ -684,10 +798,45 @@ namespace gnubase::ui
 			});
 	}
 
-	// The templates by name, and the recent projects that are still there by file name.
+	// The start screen's columns in the order of the user setting hub.projectsPageOrder (the Hub Settings' Move Up
+	// and Move Down): the templates, the recent projects and one per user location, headed by its path. The templates
+	// by name, the recent projects that are still there by file name, and each location's projects in its own list.
 	void ProjectFiles::showStartScreen(
 		Rml::ElementDocument& dialog, const Json& templates, const Json& recent, const Json& inLocations)
 	{
+		std::string columns;
+		std::vector<std::pair<std::string, std::string>> locationColumns; // location path, list id
+		for (const std::string& key : projectsPageOrder(m_hub))
+		{
+			if (key == g_templatesList)
+			{
+				columns +=
+					"<div class=\"column\"><h2>Templates</h2><listview id=\"start-templates\" "
+					"contextmenu=\"start-templates-menu\"/><button id=\"create-template\" "
+					"result=\"template\">Create</button><button id=\"create-empty\" result=\"empty\">Create Empty "
+					"Project</button></div>";
+			}
+			else if (key == g_recentList)
+			{
+				columns +=
+					"<div class=\"column\"><h2>Recent</h2><listview id=\"start-recent\" "
+					"contextmenu=\"start-recent-menu\"/><button id=\"open-recent\" "
+					"result=\"recent\">Open</button><button id=\"open-other\" result=\"open\">Open Other...</button>"
+					"</div>";
+			}
+			else
+			{
+				const std::string id = "start-location-" + std::to_string(locationColumns.size());
+				locationColumns.emplace_back(key, id);
+				columns += "<div class=\"column\"><h2>" + Rml::StringUtilities::EncodeRml(key) +
+					"</h2><listview id=\"" + id +
+					"\" class=\"start-location\" "
+					"contextmenu=\"start-locations-menu\"/><button class=\"open-location\" "
+					"result=\"location\">Open</button></div>";
+			}
+		}
+		if (Rml::Element* container = dialog.GetElementById("start-columns"))
+			container->SetInnerRML(columns);
 		std::vector<std::string> files;
 		for (const Json& item : templates)
 		{
@@ -705,18 +854,114 @@ namespace gnubase::ui
 			}
 		if (Rml::Element* list = dialog.GetElementById("start-recent"))
 			list->SetInnerRML(listItems(names, m_recent, m_hub.value("hub.showFilePaths", false)));
-		std::vector<std::string> projects;
-		names.clear();
-		for (const Json& item : inLocations)
+		for (const auto& [location, id] : locationColumns)
 		{
-			projects.push_back(item.at("file").get<std::string>());
-			names.push_back(item.at("name").get<std::string>());
+			std::vector<std::string> projects;
+			names.clear();
+			for (const Json& item : inLocations)
+				if (item.at("location").get<std::string>() == location)
+				{
+					projects.push_back(item.at("file").get<std::string>());
+					names.push_back(item.at("name").get<std::string>());
+				}
+			if (Rml::Element* list = dialog.GetElementById(id))
+				list->SetInnerRML(listItems(names, projects, m_hub.value("hub.showFilePaths", false)));
 		}
-		if (Rml::Element* list = dialog.GetElementById("start-locations"))
-			list->SetInnerRML(listItems(names, projects, m_hub.value("hub.showFilePaths", false)));
 		showHubFields(dialog, m_hub);
 		if (Rml::Element* location = dialog.GetElementById("start-location"))
 			location->SetClass("hidden", !m_hub.value("hub.showProjectLocation", false));
+	}
+
+	void ProjectFiles::showAudioDriver(Rml::ElementDocument& dialog, const Json& devices, const Json& current)
+	{
+		m_audioDevices.clear();
+		int backends = 0;
+		for (const Json& backend : devices.at("backends"))
+			if (backend.contains("devices"))
+				++backends;
+		std::string options;
+		for (const Json& backend : devices.at("backends"))
+		{
+			const std::string backendName = backend.at("name").get<std::string>();
+			for (const Json& device : backend.value("devices", Json::array()))
+			{
+				const std::string name =
+					device.at("name").get<std::string>() + (backends > 1 ? " (" + backendName + ")" : "");
+				m_audioDevices.emplace_back(backendName, device.at("id").get<std::string>());
+				options += "<option value=\"" + std::to_string(m_audioDevices.size() - 1) + "\">" +
+					Rml::StringUtilities::EncodeRml(name) + "</option>";
+			}
+		}
+		if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
+			select->SetInnerRML(options);
+		selectAudioDriver(dialog, current);
+	}
+
+	void ProjectFiles::selectAudioDriver(Rml::ElementDocument& dialog, const Json& current)
+	{
+		// audio.get's device is the device's info, with its id, its backend and whether its driver has a control
+		// panel; null without a device.
+		const Json& device = current.at("device");
+		m_audioDevice = device.is_object()
+			? std::pair{device.value("backend", std::string()), device.value("id", std::string())}
+			: std::pair<std::string, std::string>{};
+		size_t index = m_audioDevices.size();
+		for (size_t i = 0; i < m_audioDevices.size(); ++i)
+			if (m_audioDevices[i] == m_audioDevice)
+			{
+				index = i;
+				break;
+			}
+		if (Rml::Element* select = dialog.GetElementById("hub-audio-driver"))
+		{
+			if (index < m_audioDevices.size())
+			{
+				select->SetAttribute("value", std::to_string(index));
+			}
+			else
+			{
+				// The current device isn't listed, because none is open or the driver doesn't list it now: an
+				// empty option stands for it and is selected, so that the drop-down doesn't choose the first
+				// device on its own update. setAudioDriver ignores an empty value.
+				if (auto* control = dynamic_cast<Rml::ElementFormControlSelect*>(select);
+					control != nullptr && control->GetNumOptions() == static_cast<int>(m_audioDevices.size()))
+					control->Add("", "");
+				select->SetAttribute("value", "");
+			}
+		}
+		if (Rml::Element* panel = dialog.GetElementById("hub-control-panel"))
+		{
+			if (device.is_object() && device.value("controlPanel", false))
+				panel->RemoveAttribute("disabled");
+			else
+				panel->SetAttribute("disabled", "");
+		}
+	}
+
+	void ProjectFiles::setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select)
+	{
+		const auto value = select->GetAttribute<Rml::String>("value", "");
+		if (value.empty())
+			return;
+		const auto index = static_cast<size_t>(std::stoul(value));
+		if (index >= m_audioDevices.size() || m_audioDevices[index] == m_audioDevice)
+			return;
+		const auto& [backend, device] = m_audioDevices[index];
+		const WindowId id = windowOf(m_shell, dialog);
+		m_binding.send("audio.setDevice", {{"backend", backend}, {"device", device}, {"remember", true}},
+			[this, shown = dialog.GetObserverPtr(), id](const engine::Result& result)
+			{
+				if (!result.ok())
+					showError(id, result.error);
+				// The device that runs now, which audio.setDevice may have replaced by a fallback.
+				m_binding.send("audio.get", Json::object(),
+					[this, shown](const engine::Result& current)
+					{
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+							document != nullptr && current.ok())
+							selectAudioDriver(*document, current.value);
+					});
+			});
 	}
 
 	void ProjectFiles::createProject(Window& window, const Json& parameters)
@@ -777,7 +1022,6 @@ namespace gnubase::ui
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Click, this);
-				dialog->AddEventListener(Rml::EventId::Change, this);
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
 				m_binding.send("settings.list", Json::object(),
 					[shown](const engine::Result& settings)
@@ -787,32 +1031,9 @@ namespace gnubase::ui
 						{
 							const Json hub = hubSettings(settings.value);
 							showHubFields(*document, hub);
-							showUserLocations(*document, hub.value("hub.userLocations", std::vector<std::string>()));
+							showHubLists(*document, projectsPageOrder(hub));
 						}
 					});
-				// The recent projects by name, with their files as titles, and the templates by name.
-				const auto show = [shown](const char* list, const char* key, const char* title)
-				{
-					return [shown, list, key, title](const engine::Result& listed)
-					{
-						auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
-						Rml::Element* view = document != nullptr ? document->GetElementById(list) : nullptr;
-						if (view == nullptr || !listed.ok())
-							return;
-						std::vector<std::string> names;
-						std::vector<std::string> titles;
-						for (const Json& item : listed.value.at(key))
-						{
-							if (!item.value("exists", true)) // as on the start screen
-								continue;
-							names.push_back(item.at("name").get<std::string>());
-							titles.push_back(item.at(title).get<std::string>());
-						}
-						view->SetInnerRML(listItems(names, titles));
-					};
-				};
-				m_binding.send("project.recent", Json::object(), show("hub-recent", "projects", "file"));
-				m_binding.send("project.templates", Json::object(), show("hub-templates", "templates", "name"));
 			},
 			[this, id = window.id(), done = reportFailure(window)](
 				Rml::ElementDocument& dialog, const std::string& result)
@@ -821,9 +1042,9 @@ namespace gnubase::ui
 				if (result == "ok")
 				{
 					fields = hubFields(dialog);
-					fields["hub.userLocations"] = hubList(dialog, "hub-locations");
-					fields["hub.templateOrder"] = hubList(dialog, "hub-templates");
-					m_binding.send("project.orderRecent", {{"files", hubList(dialog, "hub-recent")}}, done);
+					const std::vector<std::string> rows = hubList(dialog, "hub-lists");
+					fields["hub.projectsPageOrder"] = Json(rows);
+					fields["hub.userLocations"] = Json(hubLocations(rows));
 				}
 				for (const auto& [key, value] : fields.items())
 					m_binding.send("settings.set", {{"key", key}, {"value", value}}, done);
@@ -862,12 +1083,11 @@ namespace gnubase::ui
 				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 				if (document == nullptr || chosen.files.empty())
 					return;
-				std::vector<std::string> locations = hubList(*document, "hub-locations");
+				std::vector<std::string> rows = hubList(*document, "hub-lists");
 				const std::string location = chosen.files.front().u8string();
-				auto found = std::find(locations.begin(), locations.end(), location);
-				if (found == locations.end())
-					found = locations.insert(locations.end(), location);
-				showUserLocations(*document, locations, static_cast<size_t>(found - locations.begin()));
+				if (std::find(rows.begin(), rows.end(), location) == rows.end())
+					rows.push_back(location);
+				showHubLists(*document, rows, location);
 			});
 	}
 
@@ -1181,24 +1401,38 @@ namespace gnubase::ui
 				browseDefaultLocation(*dialog);
 			else if (inside(target, "hub-add-location"))
 				addUserLocation(*dialog);
+			else if (inside(target, "hub-control-panel"))
+				m_binding.send("audio.controlPanel", Json::object(),
+					[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
+					{
+						if (!result.ok())
+							showError(id, result.error);
+					});
 			for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
 				if (inside(target, button))
 					editHubLists(*dialog, button);
 			// Show in File Explorer shows the row's file in its folder; the start screen stays open.
 			for (const auto& [item, list] : g_revealItems)
-				if (const std::string file = inside(target, item) ? selectedFile(*dialog, list) : std::string();
-					!file.empty() && m_reveal)
-					m_reveal(std::filesystem::u8path(file));
+				if (inside(target, item))
+				{
+					const std::string file =
+						std::string_view(list).empty() ? selectedLocationFile(*dialog) : selectedFile(*dialog, list);
+					if (!file.empty() && m_reveal)
+						m_reveal(std::filesystem::u8path(file));
+				}
 			return;
 		}
-		// A row selected in one of the Hub Settings' lists, with a click or a key, leaves the others without one.
+		// The start screen's Audio Driver select: audio.setDevice for the device it chose. A row selected in one of
+		// the user location lists leaves the others without one.
 		if (event.GetId() == Rml::EventId::Change)
 		{
 			const Rml::Element* target = event.GetTargetElement();
-			const std::string list = target != nullptr ? target->GetId() : std::string();
-			if (std::find(g_hubLists.begin(), g_hubLists.end(), list) != g_hubLists.end() &&
-				!event.GetParameter<Rml::String>("value", "").empty())
-				deselectOtherHubLists(*dialog, list);
+			if (target == nullptr)
+				return;
+			if (target->GetId() == "hub-audio-driver")
+				setAudioDriver(*dialog, target);
+			else if (target->IsClassSet("start-location") && !event.GetParameter<Rml::String>("value", "").empty())
+				deselectOtherLocationLists(*dialog, target->GetId());
 			return;
 		}
 		if (event.GetId() == Rml::EventId::Mousedown)
@@ -1218,11 +1452,21 @@ namespace gnubase::ui
 			const Rml::Element* target = event.GetTargetElement();
 			Rml::Element* button = nullptr;
 			if (inside(target, "start-templates") && !selected(*dialog, "start-templates", m_templates).empty())
+			{
 				button = dialog->GetElementById("create-template");
+			}
 			else if (inside(target, "start-recent") && !selected(*dialog, "start-recent", m_recent).empty())
+			{
 				button = dialog->GetElementById("open-recent");
-			else if (inside(target, "start-locations") && !selectedFile(*dialog, "start-locations").empty())
-				button = dialog->GetElementById("open-location");
+			}
+			else
+			{
+				Rml::ElementList views;
+				locationLists(*dialog, views);
+				for (Rml::Element* view : views)
+					if (inside(target, view->GetId().c_str()) && !selectedLocationFile(*dialog, view).empty())
+						button = dialog->QuerySelector("button.open-location");
+			}
 			if (button != nullptr)
 				button->Click();
 			return;

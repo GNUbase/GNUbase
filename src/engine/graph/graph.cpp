@@ -47,6 +47,8 @@ namespace gnubase::engine::graph
 			return "send";
 		case NodeKind::MidiSend:
 			return "midiSend";
+		case NodeKind::SoundOutput:
+			return "soundOutput";
 		case NodeKind::VcaMeter:
 			return "vcaMeter";
 		}
@@ -227,6 +229,31 @@ namespace gnubase::engine::graph
 				if (output >= 0)
 					graph.events.push_back({node, entry[static_cast<size_t>(output)]});
 			}
+
+		// A drum sound's way to another instrument track (RenderChannel::soundOutputs): one node per channel and
+		// instrument its sounds play on, after the channel's first node and to the instrument's. An output that names
+		// no instrument track of the project gets no node: its events stay taken out and play nothing.
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+		{
+			const RenderChannel& channel = snapshot.channels[i];
+			std::vector<ObjectId> targets;
+			for (const std::string& output : channel.soundOutputs)
+			{
+				const ObjectId target = instrumentSoundOutput(output);
+				if (target == 0 || std::find(targets.begin(), targets.end(), target) != targets.end())
+					continue;
+				const auto found = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
+					[target](const RenderChannel& candidate)
+					{ return candidate.id == target && candidate.type == TrackType::Instrument; });
+				if (found == snapshot.channels.end())
+					continue;
+				targets.push_back(target);
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::SoundOutput, channel.id, ChannelFormat::None, nullptr});
+				graph.events.push_back({entry[i], node});
+				graph.events.push_back({node, entry[static_cast<size_t>(found - snapshot.channels.begin())]});
+			}
+		}
 
 		const auto mainMix = std::find_if(
 			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });
