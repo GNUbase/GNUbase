@@ -49,18 +49,6 @@ namespace gnubase::engine
 			}
 		}
 
-		// What goes between a file's name and its channel's when it is split, by nameFormat (#477).
-		std::string separatorOf(const std::string& nameFormat)
-		{
-			if (nameFormat == "underscore")
-				return "_";
-			if (nameFormat == "dot")
-				return ".";
-			if (nameFormat == "space")
-				return " ";
-			return "-";
-		}
-
 		// Writes the files that path becomes in the media folder: a WAV file at the project's sample rate, or with
 		// split a mono WAV file per channel, named after path and the channel with separator between them. Returns
 		// their paths and adds them to written.
@@ -151,7 +139,7 @@ namespace gnubase::engine
 		const bool copy = parameters.value("copy", false);
 		const bool convert = parameters.value("convert", false);
 		const bool split = parameters.value("splitChannels", false);
-		const std::string separator = separatorOf(parameters.value("nameFormat", std::string("dash")));
+		const std::string separator = splitSeparator(parameters.value("nameFormat", std::string("dash")));
 		const bool oneTrack = parameters.value("oneTrack", false);
 		const bool clipsOnly = parameters.value("clipsOnly", false);
 		ObjectId target = parameters.value("track", ObjectId{0});

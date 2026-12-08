@@ -5,7 +5,6 @@
      the scripts' errors into #script-output. -->
 <rml>
 <head>
-	<title>Script Console</title>
 	<style>
 		body
 		{
@@ -109,16 +108,20 @@
 			local scripts = gnubase.ui.scripts()
 			console.folder = scripts.folder
 			console.scripts = scripts.scripts
+			local run = escape(gnubase.ui.translate{id="common.run"})
+			local edit = escape(gnubase.ui.translate{id="common.edit"})
+			local editTip = escape(gnubase.ui.translate{id="console.editTip"})
 			local rows = {}
 			for index, script in ipairs(scripts.scripts) do
-				rows[#rows + 1] = '<div class="script-row" id="script-' .. index .. '"><span class="name">' ..
-					escape(script.name) .. '</span><button class="run" title="Run" onclick="ScriptConsole.run(' ..
-					index .. ')">Run</button><button class="edit" title="Open in Editor" onclick="ScriptConsole.edit(' ..
-					index .. ')">Edit</button></div>'
+				rows[#rows + 1] = '<div class="script-row" id="script-' .. index .. '"><span class="name" data-i18n-user="">' ..
+					escape(script.name) .. '</span><button class="run" title="' .. run .. '" onclick="ScriptConsole.run(' ..
+					index .. ')">' .. run .. '</button><button class="edit" title="' .. editTip .. '" onclick="ScriptConsole.edit(' ..
+					index .. ')">' .. edit .. '</button></div>'
 			end
 			if #rows == 0 then
 				rows[1] = '<div class="script-row">' ..
-					(scripts.folder == "" and "No script folder" or "No scripts") .. "</div>"
+					escape(scripts.folder == "" and gnubase.ui.translate{id="console.noFolder"} or
+						gnubase.ui.translate{id="console.noScripts"}) .. "</div>"
 			end
 			document:GetElementById("script-list").inner_rml = table.concat(rows)
 		end
@@ -153,15 +156,20 @@
 		end
 	</script>
 </head>
-<body onload="ScriptConsole.load(document)" onunload="ScriptConsole.document = nil">
+<body id="script-console" data-i18n-document-title="console.title"
+	onload="ScriptConsole.load(document)" onunload="ScriptConsole.document = nil">
 	<div id="toolbar" class="toolbar">
-		<button id="script-reload" title="Find the scripts in the folder again" onclick="ScriptConsole.refresh()">Reload</button>
-		<button id="script-folder" title="Open the script folder" onclick="ScriptConsole.openFolder()">Open Folder</button>
-		<button id="script-reference" title="Open the Lua API reference" onclick="ScriptConsole.reference()">Lua API Reference</button>
-		<button id="script-clear" title="Clear the output" onclick="gnubase.ui.clearScriptOutput()">Clear</button>
+		<button id="script-reload" data-i18n="console.reload" data-i18n-title="console.reloadTip"
+			onclick="ScriptConsole.refresh()"></button>
+		<button id="script-folder" data-i18n="console.openFolder" data-i18n-title="console.folderTip"
+			onclick="ScriptConsole.openFolder()"></button>
+		<button id="script-reference" data-i18n="console.reference" data-i18n-title="console.referenceTip"
+			onclick="ScriptConsole.reference()"></button>
+		<button id="script-clear" data-i18n="common.clear" data-i18n-title="console.clearTip"
+			onclick="gnubase.ui.clearScriptOutput()"></button>
 	</div>
 	<div id="script-list"/>
-	<div id="script-output"/>
+	<div id="script-output" data-i18n-user=""/>
 	<div id="script-prompt-row">
 		<input type="text" id="script-prompt" onchange="ScriptConsole.prompt(element, event)"/>
 	</div>

@@ -31,6 +31,7 @@ namespace gnubase::engine::metronome
 namespace gnubase::engine
 {
 	struct MidiSequence;
+	struct SoundPortEvents;
 
 	// The events of one kind, in time order, for chasing: a run of an index's events, or of an order vector.
 	struct ChaseLane
@@ -666,6 +667,27 @@ namespace gnubase::engine
 		std::array<bool, MidiSequencer::g_notes> m_held{};
 	};
 
+	// A drum sound's way to another instrument track (graph::NodeKind::SoundOutput): it outputs what the source
+	// channel took out of its own output for the sound's output index (SoundPortEvents), after that channel's first
+	// node, with the output index cleared, and remembers the notes it holds there, so that the instrument ends them
+	// when the sound goes (InstrumentChannel::releaseNotesOf).
+	class SoundTap : public graph::Processor
+	{
+	public:
+		SoundTap(std::shared_ptr<const SoundPortEvents> source, uint32_t output);
+
+		void process(const graph::ProcessContext& context) noexcept override;
+
+		// Audio thread: whether a note-on for the note, channel * 128 + pitch, went through and no note-off since.
+		bool holds(uint16_t index) const noexcept { return m_held[index]; }
+		void forget() noexcept { m_held.fill(false); }
+
+	private:
+		std::shared_ptr<const SoundPortEvents> m_source;
+		uint32_t m_output = 0;
+		std::array<bool, MidiSequencer::g_notes> m_held{};
+	};
+
 	// An instrument track's channel: its own parts' events and those of the MIDI tracks routed to it, played by its
 	// instrument (none: silence). When the transport stops, it ends every note the instrument still holds.
 	class InstrumentChannel : public graph::Processor
@@ -681,6 +703,11 @@ namespace gnubase::engine
 		// Audio thread: the next block ends held notes and resets controllers before playing new events.
 		void reset() noexcept override { m_resetMidi = true; }
 
+		// Command thread, before the graph compiles: the events of the channel's drum sounds that play on an
+		// output of their own (SoundTap or MIDI output port) leave for those outputs here, before its own instrument
+		// gets them (SoundPortEvents).
+		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
+
 		// The notes a staying MIDI track's strip let through to the instrument and that haven't ended, by
 		// channel * 128 + pitch (ChannelState::midiHeld): its mute drops notes that its sequencer holds.
 		using PassedNotes = std::shared_ptr<const std::array<bool, MidiSequencer::g_notes>>;
@@ -691,18 +718,24 @@ namespace gnubase::engine
 		// tracks' also holds. A staying track counts only if it played here in the graph that ran last: one that
 		// arrives in this graph holds notes from somewhere else; and, with its passed notes (passed, in the order of
 		// staying), only if its strip let the note through: a note its mute dropped doesn't sound here. Nor those
-		// the other tracks' MIDI sends that stay here (stayingSends) hold. The departed sequencer forgets them.
+		// the other tracks' MIDI sends that stay here (stayingSends) or drum sounds (stayingSounds) hold. The
+		// departed sequencer forgets them.
 		void releaseNotesOf(MidiSequencer& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-			const std::vector<PassedNotes>& passed = {}) noexcept;
+			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
 		// The same for another track's MIDI send that played here and goes: the notes it holds here end.
 		void releaseNotesOf(MidiSendTap& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-			const std::vector<PassedNotes>& passed = {}) noexcept;
+			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
+		// And for a drum sound of another track that played here and goes: the notes its tap holds here end, except
+		// those the staying tracks, sends and sounds hold.
+		void releaseNotesOf(SoundTap& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
 		// And for the metronome's MIDI click, gone elsewhere or off (#747).
 		void releaseNotesOf(metronome::Metronome& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-			const std::vector<PassedNotes>& passed = {}) noexcept;
+			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
 
 		// Audio thread, after the block's process: the events its instrument got (midi.capture).
 		const graph::EventBuffer& played() const noexcept { return m_events; }
@@ -715,12 +748,14 @@ namespace gnubase::engine
 		template <typename Departed> void release(const Departed& departed,
 			const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds,
 			const std::vector<PassedNotes>& passed) noexcept;
 
 		std::shared_ptr<MidiSequencer> m_sequencer;
 		std::shared_ptr<graph::Processor> m_instrument;
 		uint64_t m_serial = 0;
 		graph::EventBuffer m_events;
+		std::shared_ptr<SoundPortEvents> m_soundPorts;       // see playsSoundPorts
 		std::array<bool, MidiSequencer::g_notes> m_held{};   // notes the instrument got a note-on for and no note-off
 		std::array<bool, MidiSequencer::g_notes> m_ending{}; // held notes to end as soon as the buffer has room
 		size_t m_endingCount = 0;                            // how many m_ending are set

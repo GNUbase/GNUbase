@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/sequencer.h"
 
+#include "engine/audio/automation.h"
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
@@ -2077,7 +2078,8 @@ namespace gnubase::engine
 
 	template <typename Departed> void InstrumentChannel::release(const Departed& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed) noexcept
 	{
 		// Whether a staying track holds the note here.
 		const auto stays = [this, &staying, &passed](uint16_t index) noexcept
@@ -2093,7 +2095,9 @@ namespace gnubase::engine
 			if (!m_held[index] || m_ending[index] || !departed.holds(index) || m_sequencer->holds(index) ||
 				stays(index) ||
 				std::any_of(stayingSends.begin(), stayingSends.end(),
-					[index](const std::shared_ptr<MidiSendTap>& send) { return send->holds(index); }))
+					[index](const std::shared_ptr<MidiSendTap>& send) { return send->holds(index); }) ||
+				std::any_of(stayingSounds.begin(), stayingSounds.end(),
+					[index](const std::shared_ptr<SoundTap>& sound) { return sound->holds(index); }))
 				continue;
 			m_ending[index] = true;
 			++m_endingCount;
@@ -2150,29 +2154,41 @@ namespace gnubase::engine
 
 	void InstrumentChannel::releaseNotesOf(MidiSequencer& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
 	{
-		release(departed, staying, stayingSends, passed);
+		release(departed, staying, stayingSends, stayingSounds, passed);
 		departed.forget();
 	}
 
 	void InstrumentChannel::releaseNotesOf(MidiSendTap& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
 	{
-		release(departed, staying, stayingSends, passed);
+		release(departed, staying, stayingSends, stayingSounds, passed);
+		departed.forget();
+	}
+
+	void InstrumentChannel::releaseNotesOf(SoundTap& departed,
+		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
+	{
+		release(departed, staying, stayingSends, stayingSounds, passed);
 		departed.forget();
 	}
 
 	void InstrumentChannel::releaseNotesOf(metronome::Metronome& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
-		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
 	{
 		// Forgotten only where it played: rerouted elsewhere and back within one block, the program's release is for
 		// an instrument that never got the note, and the note-off must still reach the one that holds it.
 		const uint16_t index = departed.noteIndex();
 		const bool here = index < m_held.size() && m_held[index] && departed.holds(index);
-		release(departed, staying, stayingSends, passed);
+		release(departed, staying, stayingSends, stayingSounds, passed);
 		if (here)
 			departed.forget();
 	}
@@ -2192,6 +2208,29 @@ namespace gnubase::engine
 			if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::NoteOff)
 				m_held[((event.channel % 16) * 128) + (event.key % 128)] =
 					event.type == graph::ProcessEvent::Type::NoteOn;
+		}
+	}
+
+	SoundTap::SoundTap(std::shared_ptr<const SoundPortEvents> source, uint32_t output)
+		: m_source(std::move(source)), m_output(output)
+	{
+	}
+
+	void SoundTap::process(const graph::ProcessContext& context) noexcept
+	{
+		for (const graph::ProcessEvent& event : m_source->events)
+		{
+			if (event.output != m_output)
+				continue;
+			// The routing is done: the event plays here, on the instrument this tap leads to.
+			graph::ProcessEvent routed = event;
+			routed.output = 0;
+			if (routed.type != graph::ProcessEvent::Type::NoteOff ? !context.eventsOut.add(routed)
+																  : !context.eventsOut.addEnd(routed))
+				continue;
+			if (routed.type == graph::ProcessEvent::Type::NoteOn || routed.type == graph::ProcessEvent::Type::NoteOff)
+				m_held[((routed.channel % 16) * 128) + (routed.key % 128)] =
+					routed.type == graph::ProcessEvent::Type::NoteOn;
 		}
 	}
 
@@ -2221,6 +2260,19 @@ namespace gnubase::engine
 		}
 		m_sequencer->process(
 			{context.audio, context.channels, context.frames, context.eventsIn, m_events, context.transport});
+
+		// The channel's drum sounds that play on an output of their own leave for it here, before its instrument
+		// gets them: a MIDI output port through the strip, another instrument through a SoundTap.
+		if (m_soundPorts)
+		{
+			SoundPortEvents& sounds = *m_soundPorts;
+			sounds.events.clear();
+			const auto elsewhere = [](const graph::ProcessEvent& event) noexcept { return event.output != 0; };
+			for (const graph::ProcessEvent& event : m_events)
+				if (elsewhere(event))
+					sounds.events.add(event); // as large as m_events
+			m_events.removeIf(elsewhere);
+		}
 
 		// At a stop every note ends, also those whose source can't end them any more.
 		if (m_playing && !context.transport.playing)

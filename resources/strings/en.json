@@ -1,8 +1,22 @@
 {
 	"common.cancel": "Cancel",
+	"common.clear": "Clear",
 	"common.close": "Close",
+	"common.edit": "Edit",
 	"common.ok": "OK",
+	"common.run": "Run",
 	"common.save": "Save",
+	"console.clearTip": "Clear the output",
+	"console.editTip": "Open in Editor",
+	"console.folderTip": "Open the script folder",
+	"console.noFolder": "No script folder",
+	"console.noScripts": "No scripts",
+	"console.openFolder": "Open Folder",
+	"console.reference": "Lua API Reference",
+	"console.referenceTip": "Open the Lua API reference",
+	"console.reload": "Reload",
+	"console.reloadTip": "Find the scripts in the folder again",
+	"console.title": "Script Console",
 	"selection.tracks": {
 		"one": "{count} track selected",
 		"other": "{count} tracks selected"

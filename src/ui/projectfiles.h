@@ -67,6 +67,12 @@ namespace gnubase::ui
 		// asks about unsaved changes first. For a document's Lua, gnubase.ui.openProject{path = file}, such as the
 		// arranger editor's Open New Projects after arranger.flatten wrote the new projects.
 		void openFile(Window& window, const std::string& file);
+		// Sends command with parameters once the user agreed to discard the project's unsaved changes, asking in
+		// the window as File > New Project does (unlessUnsaved): for a command that replaces the open project, such
+		// as the Convert Tracks dialogs' Create New Project, so that unsaved edits aren't lost without a question.
+		// Cancel sends nothing; a failure of the command shows as the window's error (reportFailure). For a
+		// document's Lua, gnubase.ui.commandUnlessUnsaved{command = ..., parameters = {...}}.
+		void commandUnlessUnsaved(Window& window, const std::string& command, engine::Json parameters);
 		// Logs the error and shows it in a dialog in the window (project-error.rml): also for the File menu's other
 		// commands that read or write files, such as importing and exporting tracks.
 		void showError(WindowId window, const std::string& error);
@@ -193,6 +199,13 @@ namespace gnubase::ui
 		bool cancelBackupOf(Rml::Element* progress);
 		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent,
 			const engine::Json& inLocations);
+		// The start screen's audio settings section (reference manual p. 121): showAudioDriver fills the Audio Driver
+		// select from audio.devices, and selectAudioDriver selects the current device of audio.get in it and sets the
+		// Control Panel button for whether its driver has one. setAudioDriver sends audio.setDevice for the device the
+		// select chose, remembering it as the settings audio.backend and audio.device.
+		void showAudioDriver(Rml::ElementDocument& dialog, const engine::Json& devices, const engine::Json& current);
+		void selectAudioDriver(Rml::ElementDocument& dialog, const engine::Json& current);
+		void setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select);
 		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
 		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
 		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
@@ -200,7 +213,8 @@ namespace gnubase::ui
 		void createProject(Window& window, const engine::Json& parameters);
 		void openHubSettings(Window& window);
 		void browseDefaultLocation(Rml::ElementDocument& dialog);
-		// The Hub Settings dialog's Add User Location: asks for a folder and adds it to the dialog's list.
+		// The Hub Settings dialog's Add User Location: asks for a folder and adds it to the dialog's list of the
+		// Projects page's lists, and selects it.
 		void addUserLocation(Rml::ElementDocument& dialog);
 		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
 		// askRename asks for the new name of a template or a project file (save-template.rml under the title, its field
@@ -242,8 +256,12 @@ namespace gnubase::ui
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in
 		std::vector<std::string> m_templates;          // the start screen's templates, by name
 		std::vector<std::string> m_recent;             // and its recent projects, by file
-		engine::Json m_hub = engine::Json::object();   // the hub.* settings, by key, as the start screen last read them
-		std::filesystem::path m_newProjectFolder;      // the folder createProject made the project in, until a reset
+		// The start screen's Audio Driver select's options, by backend and device id, in their order; and the current
+		// device (audio.get), which setAudioDriver doesn't send again.
+		std::vector<std::pair<std::string, std::string>> m_audioDevices;
+		std::pair<std::string, std::string> m_audioDevice;
+		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them
+		std::filesystem::path m_newProjectFolder;    // the folder createProject made the project in, until a reset
 		std::function<void(const std::filesystem::path&)> m_reveal; // revealWith
 
 		// A failed auto save's error that modal dialogs keep away, and those dialogs, which ProcessEvent hears close.

@@ -58,25 +58,27 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
   `project.recent` lists them with their names, which the start screen shows, and whether each file is still there;
-  `project.forgetRecent` removes one, or all, and `project.orderRecent` puts them in another order (the Hub Settings'
-  Move Up and Move Down); a file saved or opened is the first again. A name is the one versions take
+  `project.forgetRecent` removes one, or all; a file saved or opened is the first again. A name is the one versions take
   (`projectFileStem`): `Mix v2.1` for a file `Mix v2.1`, `Song` for `Song.dawproject.` (#798).
 - **Templates.** `project.saveTemplate` saves the project as `Project Templates/<name>.dawproject` in the settings
-  folder; `project.templates` lists them, those named in the user setting `hub.templateOrder` first in its order (the
-  Hub Settings' Move Up and Move Down) and the others by name, and `project.new` with `template` starts from one.
+  folder; `project.templates` lists them by name, and `project.new` with `template` starts from one.
   Templates refer to their media where they are instead of copying them (the reference asks to remove the clips from the
   pool first). The project itself, its file and whether it is saved don't change. A template name must be a file name on
   every platform, as a backup's name must ([backup.md](backup.md)): not ending in a dot or a space and not a name that
   Windows keeps for a device (`NUL`, `com1.mix`). Opening a template doesn't refuse such a name, so that one saved
   before they were refused still opens. `project.renameTemplate` renames a template to another file name that no other
   template has (one that differs only in case is the same template where the file system folds case), and
-  `project.deleteTemplate` deletes its file; both find templates as `project.new` does, and `hub.templateOrder` follows
-  them.
+  `project.deleteTemplate` deletes its file; both find templates as `project.new` does.
 - **User locations.** The user setting `hub.userLocations` lists the folders where the user keeps projects (reference
   manual pp. 123-124). `project.inLocations` lists their projects: the `.dawproject` files in each location and in the
   folders directly in it, since each project has a folder of its own, by location in the setting's order and then by
   file, each with the name `project.recent` gives it and its location. Deeper folders aren't searched, and a location
-  that isn't there has none.
+  that isn't there has none. On the Projects page, each user location is a list of its own, headed by its path.
+- **The Projects page's lists.** The user setting `hub.projectsPageOrder` gives the order the Projects page (the start
+  screen) shows its lists in: `templates` (the templates), `recent` (the recent projects) and each user location of
+  `hub.userLocations` by its path (reference manual pp. 124-125: the Hub Settings' Move Up and Move Down reorder the
+  lists themselves, not the projects in a list, whose order is what each list's Sorting Options set). Lists that aren't
+  in the setting show after those that are, the two fixed ones first, then the user locations in `hub.userLocations`.
 - **Renaming and deleting project files.** `project.renameFile` renames a `.dawproject` file in its folder to another
   file name that no file there has (one that differs only in case is the same file where the file system folds case),
   and `project.deleteFile` deletes one; the recent projects that name it follow, to the new file or out of the list.
@@ -178,11 +180,16 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   selected in its folder and leaves the start screen open: Explorer's `/select`, `open -R` on macOS and the
   freedesktop.org file manager interface (`org.freedesktop.FileManager1.ShowItems` through `dbus-send`) on Linux. Where
   that can't start, the folder opens as the script console's folders do (`AppUi::openExternallyWith`); a Linux desktop
-  with `dbus-send` but no file manager of that interface shows nothing. Tests catch it with `AppUi::revealWith`. The
-  third list, User Locations, has the projects of `project.inLocations`, which Open, a double click or Enter open as the
-  recent projects do. Rename... and Delete... in the menus of the recent projects and of the user locations ask as the
-  templates' do, under the titles Rename Project and Delete Project, and rename or delete the project's file
-  (`project.renameFile`, `project.deleteFile`).
+  with `dbus-send` but no file manager of that interface shows nothing. Tests catch it with `AppUi::revealWith`. Each
+  user location has a list of its own, headed by its path, with its projects of `project.inLocations`, which Open, a
+  double click or Enter open as the recent projects do. Rename... and Delete... in the menus of the recent projects and
+  of the user locations ask as the templates' do, under the titles Rename Project and Delete Project, and rename or
+  delete the project's file (`project.renameFile`, `project.deleteFile`). The start screen builds its columns from
+  `hub.projectsPageOrder`: one per list, in that order. Its audio settings section (reference manual p. 121) has the
+  Audio Driver select, filled from `audio.devices` with the current device of `audio.get` selected, which sends
+  `audio.setDevice` for the chosen one with `remember`, so that it becomes the settings `audio.backend` and
+  `audio.device` the app opens at its start, and the Control Panel button, which sends `audio.controlPanel` and is
+  disabled while the current driver has no control panel.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -197,13 +204,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Folder Name, Display File Paths (`hub.showFilePaths`: the recent projects show their file under their name) and Show
   Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
   fields too, and what they hold becomes the settings as it closes, before it creates the project), and under Projects
-  and User Locations three lists side by side: the recent projects whose files are there, as on the start screen, the
-  templates and `hub.userLocations`. Add User Location... asks for a folder in a folder dialog and adds it at the end,
-  unless it is in the list already, and selects it, Remove User Location takes the selected location away, and Move Up
-  and Move Down move the selected row of the list that has one, as a row selected in one list, with a click, a key or
-  Add User Location..., leaves the others without one (pp. 124-125). OK sets them, the orders too
-  (`project.orderRecent`, `hub.templateOrder`), Cancel keeps them; either opens the start screen again. Show Web Content
-  has nothing to show, and Open Hub When Closing Projects waits for Close.
+  and User Locations the lists of the Projects page in one list: Recent Projects, Project Templates and each user
+  location of `hub.userLocations`, in the order `hub.projectsPageOrder` gives. Add User Location... asks for a folder in
+  a folder dialog and adds it at the end, unless it is in the list already, and selects it, Remove User Location takes
+  the selected user location away, and Move Up and Move Down move the selected row, which reorders the lists on the
+  Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder` and `hub.userLocations` in the rows' order, Cancel
+  keeps them; either opens the start screen again, whose columns then come in that order. Show Web Content has nothing
+  to show, and Open Hub When Closing Projects waits for Close.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -256,8 +263,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 ## Not yet
 
-The reference's hub beyond the start screen, its project location, user locations and the lists' orders (audio settings,
-sorting, project previews, web content); templates' descriptions and categories; Recent Projects in the File menu;
+The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
+its audio driver and control panel (the audio settings' stereo output, test signal with its output meter, sorting,
+project previews, web content); templates' descriptions and categories; Recent Projects in the File menu;
 asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
@@ -294,8 +302,10 @@ Save proposing it there, an error for a project folder that can't be made, the H
 screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub
 Settings' user locations added, moved and removed and their projects opened, renamed and deleted from the start screen
 (with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the
-recent projects and the templates and the start screen listing them so (with `project.orderRecent` and
-`hub.templateOrder` on their own), Show in File Explorer in the three lists' menus showing the row's file, its context
+lists of the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own),
+the start screen's Audio Driver select choosing the device of `audio.setDevice` and remembering it and its Control
+Panel button being disabled for a driver without one, Show in File Explorer in the lists' menus showing the row's
+file, its context
 menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
 `project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
 they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
