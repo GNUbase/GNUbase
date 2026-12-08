@@ -43,6 +43,10 @@ namespace gnubase::ui
 		// panel window's menu can outlive them when the project window loads again.
 		ColorMenu(std::function<EventDisplay*()> display, std::function<TrackList*()> tracks, EngineBinding& binding,
 			Rml::Element& document);
+		// An editor's palette: its own button and menu, its current project and editable event selection. The
+		// callbacks and elements must outlive the menu. An empty selection changes nothing, without a track fallback.
+		ColorMenu(EngineBinding& binding, Rml::Element& button, Rml::Element& menu,
+			std::function<const engine::Json&()> project, std::function<std::vector<uint64_t>()> events);
 		~ColorMenu() override;
 		ColorMenu(const ColorMenu&) = delete;
 		ColorMenu& operator=(const ColorMenu&) = delete;
@@ -65,12 +69,13 @@ namespace gnubase::ui
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
+		void watchSettings();
 
 		// The track whose Choose Track Color pane an Alt-click on that element opens, or 0.
 		uint64_t trackAt(Rml::Event& event) const;
 
-		std::function<EventDisplay*()> m_display;
-		std::function<TrackList*()> m_tracks;
+		std::function<EventDisplay*()> m_display = []() -> EventDisplay* { return nullptr; };
+		std::function<TrackList*()> m_tracks = []() -> TrackList* { return nullptr; };
 		EngineBinding& m_binding;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_button;
@@ -79,6 +84,8 @@ namespace gnubase::ui
 		uint64_t m_track = 0;                  // the one track the menu is open for, or 0 for the selection
 		bool m_byName = false;                 // ui.selectColorsByName
 		bool m_byNameKnown = false;            // a settings.changed came, which wins over the first answer
+		std::function<const engine::Json&()> m_projectProvider;
+		std::function<std::vector<uint64_t>()> m_eventSelection;
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};

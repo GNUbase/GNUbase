@@ -78,13 +78,13 @@ TEST_CASE("note.set changes notes of a MIDI part as one undo step", "[unit]")
 		{{"part", part},
 			{"notes",
 				{{{"id", c}, {"position", 960}, {"pitch", 72}, {"velocity", 0.0}, {"releaseVelocity", 1.0},
-					 {"channel", 9}},
+					 {"channel", 9}, {"voice", 2}},
 					{{"id", e}, {"length", 240}}}}})
 							 .at("notes");
 	REQUIRE(changed.size() == 2);
 	CHECK(changed[0] ==
 		Json{{"id", c}, {"position", 960}, {"length", 480}, {"pitch", 72}, {"velocity", 0.0}, {"releaseVelocity", 1.0},
-			{"channel", 9}});
+			{"channel", 9}, {"voice", 2}});
 	CHECK(changed[1].at("length") == 240);
 	CHECK(changed[1].at("position") == 480);
 	CHECK(changed[1].at("pitch") == 64);
@@ -122,6 +122,8 @@ TEST_CASE("note.set checks every change before it changes anything", "[unit]")
 	CHECK_THAT(fails({{"id", 999}}), ContainsSubstring("notes[1]: the part has no note 999"));
 	CHECK_THAT(fails({{"id", c}, {"pitch", 128}}), ContainsSubstring("notes[1].pitch must be 0 to 127"));
 	CHECK_THAT(fails({{"id", c}, {"channel", 16}}), ContainsSubstring("notes[1].channel must be 0 to 15"));
+	CHECK_THAT(fails({{"id", c}, {"voice", 4}}), ContainsSubstring("notes[1].voice must be -1 to 3"));
+	CHECK_THAT(fails({{"id", c}, {"voice", -2}}), ContainsSubstring("notes[1].voice must be -1 to 3"));
 	CHECK_THAT(fails({{"id", c}, {"length", 0}}), ContainsSubstring("notes[1].length must be positive"));
 	CHECK_THAT(fails({{"id", c}, {"position", -1}}), ContainsSubstring("notes[1].position must not be negative"));
 	CHECK_THAT(fails({{"id", c}, {"velocity", 1.5}}), ContainsSubstring("notes[1].velocity must be 0 to 1"));

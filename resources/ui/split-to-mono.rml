@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The split multi-channel to mono dialog (reference manual pp. 209-211, docs/features/multichannel-tracks.md):
      app::AppUi opens it (the UI command project.convertSplitToMono, Project > Convert Tracks > Multi-Channel to
-     Mono). Its Lua sends track.splitToMono, with the selected tracks when Selected Tracks is on, and shows the
-     engine's refusal in the dialog. -->
+     Mono). Its Lua sends track.splitToMono, with the selected tracks when Selected Tracks is on and the Split File
+     Name Format as nameFormat; Create New Project (source newProject) goes through ui.commandUnlessUnsaved, which
+     asks about unsaved changes first as File > New Project does, and shows the engine's refusal in the dialog. -->
 <rml>
 <head>
 	<title>Split Multi-Channel to Mono</title>
@@ -31,6 +32,12 @@
 
 		.row label
 		{
+			margin-left: 6dp;
+		}
+
+		.row select
+		{
+			width: 160dp;
 			margin-left: 6dp;
 		}
 
@@ -81,7 +88,17 @@
 				end
 			end
 			parameters.source = checked(document, "source-mute") and "mute"
-				or checked(document, "source-delete") and "delete" or "keep"
+				or checked(document, "source-delete") and "delete"
+				or checked(document, "source-newproject") and "newProject" or "keep"
+			-- The Split File Name Format (reference manual p. 211), the same choices as the import's Name Format.
+			parameters.nameFormat = tostring(document:GetElementById("split-name-format"):GetAttribute("value") or "dash")
+			if parameters.source == "newProject" then
+				-- Create New Project replaces the open project: ask about unsaved changes first, as File > New
+				-- Project does, and send the command only once they are discarded.
+				document:Close()
+				gnubase.ui.commandUnlessUnsaved{command = "track.splitToMono", parameters = parameters}
+				return
+			end
 			local ok, result = pcall(gnubase.track.splitToMono, parameters)
 			if not ok then
 				document:GetElementById("split-message").inner_rml = escape(result)
@@ -118,6 +135,21 @@
 			<div class="row">
 				<input type="radio" id="source-delete" name="source"/>
 				<label for="source-delete">Delete Source Tracks</label>
+			</div>
+			<div class="row">
+				<input type="radio" id="source-newproject" name="source"/>
+				<label for="source-newproject">Create New Project</label>
+			</div>
+		</div>
+		<div class="section">
+			<div class="title">Split File Name Format</div>
+			<div class="row">
+				<select id="split-name-format" title="Split File Name Format">
+					<option value="dash" selected>Name-L</option>
+					<option value="underscore">Name_L</option>
+					<option value="dot">Name.L</option>
+					<option value="space">Name L</option>
+				</select>
 			</div>
 		</div>
 		<div class="row" id="split-message"/>

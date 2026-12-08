@@ -3943,6 +3943,24 @@ namespace gnubase::app
 			"project.convertSplitToMono", [convertible](ui::Window&, Rml::Element*) { return convertible(false); });
 		m_keys.enableWhen("project.convertMergeToMultiChannel",
 			[convertible](ui::Window&, Rml::Element*) { return convertible(true); });
+		// Runs an engine command once the user agreed to discard the project's unsaved changes, as File > New Project
+		// asks first: gnubase.ui.commandUnlessUnsaved{command = "track.splitToMono", parameters = {...}}. The Convert
+		// Tracks dialogs call it for Create New Project, whose command replaces the open project, so that unsaved
+		// edits aren't lost without a question; Cancel runs nothing. It runs in the calling document's window.
+		m_lua.addFunction("ui.commandUnlessUnsaved",
+			[this](const engine::Json& parameters)
+			{
+				if (!parameters.is_object() || !parameters.contains("command") || !parameters.at("command").is_string())
+					throw std::invalid_argument(
+						"ui.commandUnlessUnsaved needs a table with a command, the name of an engine command");
+				for (const auto& item : parameters.items())
+					if (item.key() != "command" && item.key() != "parameters")
+						throw std::invalid_argument(
+							"ui.commandUnlessUnsaved takes a command and its parameters, not " + item.key());
+				m_files.commandUnlessUnsaved(callingWindow(), parameters.at("command").get<std::string>(),
+					parameters.value("parameters", engine::Json::object()));
+				return engine::Json::object();
+			});
 	}
 
 	void AppUi::addAudioFunctions()

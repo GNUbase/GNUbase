@@ -26,6 +26,8 @@ namespace Rml
 // The audio part editor (#146, reference manual pp. 692-702): docs/features/audio-part-editor.md describes it.
 namespace gnubase::ui
 {
+	class ColorMenu;
+
 	// The audio part editor's tools (pp. 694-695), in the toolbar's order.
 	enum class AudioPartTool : uint8_t
 	{
@@ -81,6 +83,7 @@ namespace gnubase::ui
 			int64_t length = 0;
 			double rate = 0.0; // the clip's samples per second
 			bool locked = false;
+			std::string color; // own color, or the track color when there is no override
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -141,6 +144,8 @@ namespace gnubase::ui
 		void render();
 		void renderEvents(Rml::Element& events);
 		void renderInfo();
+		void makeColorMenu();
+		void renderColors();
 		void renderRuler();
 		TimeFormat rulerFormat() const;
 		void makeNudgeMenu();
@@ -234,8 +239,10 @@ namespace gnubase::ui
 		uint64_t m_resizeVersion = 0;
 		bool m_resizePending = false;
 		bool m_resizeCommitted = false;
-		std::pair<double, double> m_rectangleStart; // seconds and dp down the lanes, before scrolling
-		std::vector<uint64_t> m_rectangleBase;      // the selection a rectangle with Shift or Ctrl adds to
+		std::pair<double, double> m_rectangleStart;    // seconds and dp down the lanes, before scrolling
+		std::vector<uint64_t> m_rectangleBase;         // the selection a rectangle with Shift or Ctrl adds to
+		Rml::ObserverPtr<Rml::Element> m_colorPalette; // belongs to the document, outside the editor's clipped zone
+		std::unique_ptr<ColorMenu> m_colorMenu;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

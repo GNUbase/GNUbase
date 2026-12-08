@@ -82,6 +82,17 @@ namespace gnubase::engine
 		return speakerName(speakers(defaultFormat(channels)).at(static_cast<size_t>(channel)));
 	}
 
+	std::string splitSeparator(const std::string& nameFormat)
+	{
+		if (nameFormat == "underscore")
+			return "_";
+		if (nameFormat == "dot")
+			return ".";
+		if (nameFormat == "space")
+			return " ";
+		return "-";
+	}
+
 	std::optional<ChannelFormat> formatFromName(const std::string& name)
 	{
 		for (const FormatInfo& entry : formats())
