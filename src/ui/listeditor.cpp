@@ -2042,12 +2042,18 @@ namespace gnubase::ui
 		if (Rml::Element* line = m_trimLine.get())
 			line->SetClass("shown", false);
 		const bool alt = event.GetParameter("alt_key", 0) != 0;
+		logging::warning("DEBUG trim dragged={} alt={} ctrl={} press=({},{})", m_dragged, alt,
+			event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0, m_pressX, m_pressY);
+		logging::warning(
+			"DEBUG trim release=({},{})", event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
 		std::map<std::pair<uint64_t, std::string>, Json> changes;
 		const auto cut = [&](const Row& row, double at)
 		{
 			if (!row.editable || !row.isNote())
 				return;
 			const int64_t where = std::llround(at);
+			logging::warning(
+				"DEBUG cut row id={} type={} start={} length={} at={}", row.id, row.type, row.start, row.length, where);
 			if (where <= row.start || where >= row.start + row.length)
 				return;
 			Json change = {{"id", row.id}};
@@ -2089,6 +2095,9 @@ namespace gnubase::ui
 					const float endX = vertical ? m_pressX : event.GetParameter("mouse_x", 0.0F);
 					const int first = std::clamp(static_cast<int>(std::floor(std::min(from, to))), 0, count - 1);
 					const int last = std::clamp(static_cast<int>(std::floor(std::max(from, to))), 0, count - 1);
+					logging::warning(
+						"DEBUG trim rows origin=({},{}) high={} count={}", origin.x, origin.y, high, count);
+					logging::warning("DEBUG trim from={} to={} first={} last={}", from, to, first, last);
 					for (int i = first; i <= last; ++i)
 					{
 						Rml::Element* element = rows->GetChild(rowIndices[static_cast<size_t>(i)]);
