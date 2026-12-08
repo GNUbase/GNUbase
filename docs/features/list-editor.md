@@ -29,7 +29,7 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
 `history.transaction`.
 
 ```
-.list-editor[tool=objectSelection|draw|erase|mute|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
+.list-editor[tool=objectSelection|draw|erase|trim|mute|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
@@ -56,7 +56,8 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
                                     end|length|subtype|value|secondary|channel|attributes] (disabled where the type
                                     has no such value), .list-event-lane with the .list-event (.list-event[color]
                                     in the event colors' color), .list-value-lane with the .list-value bar; and
-                                    .tool-rectangle (.shown while it is dragged), the selection rectangle
+                                    .tool-rectangle (.shown while it is dragged), the selection rectangle, and
+                                    .list-editor-trim-line (.shown while it is dragged), the trim tool's line
     .list-row.list-filler           the empty rest of the event display, where drawing can start
 ```
 
@@ -128,10 +129,16 @@ doesn't have (#1580).
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
   aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message. Erase: a click deletes the event, also
   on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
-  empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as
-  the object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes
-  (`note.set`'s `mute`) and directions (`controller.set`'s `muted`) have a mute, other events don't, so it leaves
-  them. A muted event's row is `.muted`, and its event is dimmed, without its event color.
+  empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as the
+  object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes
+  (`note.set`'s `mute`) and directions (`controller.set`'s `muted`) have a mute, other events don't, so it leaves them.
+  A muted event's row is `.muted`, and its event is dimmed, without its event color. Trim (pp. 1245, 1215, as the key
+  editor's trim tool): a click on a note's bar cuts off its end from the mouse on, with Alt (Opt) its start up to it,
+  which moves the note in the list when another event begins earlier (p. 1255); a drag shows a line from the press to
+  the mouse (`.list-editor-trim-line`, `.shown` while it goes on), with Ctrl (Cmd) a vertical one at the press, and at
+  the release cuts each note whose row the line spans where the line passes the row's middle, within one row at the
+  release, the notes of several parts in one undo step. A click on an event without a length, or without a drag off the
+  events, changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
   takes them before the key commands. While a value is typed they edit its text.
@@ -205,42 +212,45 @@ of their own for the key and list editors, which share the editor window.
 - `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: Open List Editor (its key and menu item) lists a
   note and a controller event of each type in playback order, with their columns, the events at their time and the
   velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable events listed
-  with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type menu and
-  their subtype and value typed; typing values for two selected notes keeps
-  their distance, with Ctrl sets the same value, a pitch typed as a name, a start that sorts the list again and a pitch
-  bend; the filters hiding a type, Ctrl showing one type and all again, and the Focus menu's subtype and channel; the
-  draw tool drawing a controller event and a note, the erase tool, moving a note in the event display and a drag in the
-  value display; a move, a draw and a value display drag released outside the list editor and past the window's edge,
-  each with its effect, also a move with a Focus filter on, and ones whose mouseup never comes, ended by the next press
-  without it, and a value display drag whose release was lost ended as the mouse leaves the window; a touch pan over the
-  type column scrolling the list; a draw dragged in the event display being a multiple of the length quantize's length;
-  a typed end, length, channel and release velocity, a value with spaces around it, a pitch name in lower case and a
-  velocity of 0 that stays 1; the Insert Velocity and Length Quantize controls and the note the draw tool then draws; a
-  typed value for notes of two parts in one undo step; a value display drag across two rows in one undo step that builds
-  no time context while it goes on; a Shift-click's selection staying while the view of the click before it comes in,
-  and a press whose selection the engine refuses showing the view's selection again; a move of two selected events that
-  would take one before its part's start moving nothing, and one that moves both; the erase tool erasing in the event
-  display; Focus on Event Channels with a SysEx event selected; the selection rectangle in the event display selecting
-  the events it encloses, a second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it,
-  one released past the window's edge selecting there too, and a click without one deselecting in the empty rest of the
-  display and selecting on a row's empty lane; the mute tool's pointer, a click muting and unmuting a note and muting a
-  direction in one undo step each, a click on a controller event changing nothing, its rectangle toggling the notes and
-  the direction it encloses in one undo step without selecting, a click on a row's empty lane unmuting its note and one
-  in the empty rest of the display changing nothing; Delete deleting a selected note and controller event in one undo step,
-  and Backspace a SysEx message, but not while a value is typed; the MIDI SysEx Editor showing a message's bytes and the
-  selected byte in its four fields, a value typed into each, a space into the ASCII field, one it refuses, the F7's
-  eight bits, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, an Import of a file without a
-  message keeping the bytes, OK setting the message in one undo step and Cancel changing nothing, the list's Attributes
-  cell of a SysEx event taking no typing, and a new project closing the editor opened in the lower zone; Alt and a drag
-  copying a selected note and controller event in one undo step; a drag at a note's end resizing both selected notes in
-  one undo step; typed values, a value display drag, a move, a copy and Delete keeping their undo names over notes,
-  controller events and both, of one part and of two, and a resize over notes; a program change's bank typed where it
-  has none, for two selected ones keeping their distance, held at 16383, and typed empty taking both away in one undo
-  step; a click without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx message off
-  it, changing nothing; the auditioning column's arrow at the event at or before the cursor, a click there locating to
-  an event, a double click starting and stopping playback, and the arrow following the playback position; the ruler over
-  the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no further than the
-  parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a
-  drag in the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at
-  the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and
-  the whole range following a part that grows, and the draw tool drawing in the stretch shown.
+  with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type menu and their
+  subtype and value typed; typing values for two selected notes keeps their distance, with Ctrl sets the same value, a
+  pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type, Ctrl showing one
+  type and all again, and the Focus menu's subtype and channel; the draw tool drawing a controller event and a note, the
+  erase tool, moving a note in the event display and a drag in the value display; a move, a draw and a value display
+  drag released outside the list editor and past the window's edge, each with its effect, also a move with a Focus
+  filter on, and ones whose mouseup never comes, ended by the next press without it, and a value display drag whose
+  release was lost ended as the mouse leaves the window; a touch pan over the type column scrolling the list; a draw
+  dragged in the event display being a multiple of the length quantize's length; a typed end, length, channel and
+  release velocity, a value with spaces around it, a pitch name in lower case and a velocity of 0 that stays 1; the
+  Insert Velocity and Length Quantize controls and the note the draw tool then draws; a typed value for notes of two
+  parts in one undo step; a value display drag across two rows in one undo step that builds no time context while it
+  goes on; a Shift-click's selection staying while the view of the click before it comes in, and a press whose selection
+  the engine refuses showing the view's selection again; a move of two selected events that would take one before its
+  part's start moving nothing, and one that moves both; the erase tool erasing in the event display; Focus on Event
+  Channels with a SysEx event selected; the selection rectangle in the event display selecting the events it encloses, a
+  second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it, one released past the
+  window's edge selecting there too, and a click without one deselecting in the empty rest of the display and selecting
+  on a row's empty lane; the mute tool's pointer, a click muting and unmuting a note and muting a direction in one undo
+  step each, a click on a controller event changing nothing, its rectangle toggling the notes and the direction it
+  encloses in one undo step without selecting, a click on a row's empty lane unmuting its note and one in the empty rest
+  of the display changing nothing; the trim tool's pointer, a click cutting off a note's end and with Alt (Opt) its
+  start, a drag across rows cutting each note where its line passes the row and with Ctrl (Cmd) a vertical one, the
+  notes in one undo step, and clicks on a controller event and off the events changing nothing; Delete deleting a
+  selected note and controller event in one undo step, and Backspace a SysEx message, but not while a value is typed;
+  the MIDI SysEx Editor showing a message's bytes and the selected byte in its four fields, a value typed into each, a
+  space into the ASCII field, one it refuses, the F7's eight bits, Insert, Delete, the F0 and the F7 kept, Export and
+  Import of a .syx file, an Import of a file without a message keeping the bytes, OK setting the message in one undo
+  step and Cancel changing nothing, the list's Attributes cell of a SysEx event taking no typing, and a new project
+  closing the editor opened in the lower zone; Alt and a drag copying a selected note and controller event in one undo
+  step; a drag at a note's end resizing both selected notes in one undo step; typed values, a value display drag, a
+  move, a copy and Delete keeping their undo names over notes, controller events and both, of one part and of two, and a
+  resize over notes; a program change's bank typed where it has none, for two selected ones keeping their distance, held
+  at 16383, and typed empty taking both away in one undo step; a click without a drag at the end of a note off the grid,
+  and an Alt-click and a click on the SysEx message off it, changing nothing; the auditioning column's arrow at the
+  event at or before the cursor, a click there locating to an event, a double click starting and stopping playback, and
+  the arrow following the playback position; the ruler over the event display showing its stretch, the zoom tool zooming
+  in around a click and with Alt out, no further than the parts' range, Ctrl and the wheel zooming around the mouse,
+  Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower half zooming in and out around
+  where it started and one in its upper half not, zooming in at the least stretch keeping it in place, the stretch
+  keeping its length inside the parts' range as a part shortens and the whole range following a part that grows, and the
+  draw tool drawing in the stretch shown.

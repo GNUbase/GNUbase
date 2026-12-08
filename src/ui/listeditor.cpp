@@ -72,10 +72,11 @@ namespace gnubase::ui
 			{"articulation", "Articulation"}, // directions (#1112, p. 1291), which have no channel
 		}};
 
-		constexpr std::array<std::pair<const char*, const char*>, 5> g_tools = {{
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_tools = {{
 			{"objectSelection", "Object Selection"},
 			{"draw", "Draw"},
 			{"erase", "Erase"},
+			{"trim", "Trim"},
 			{"mute", "Mute"},
 			{"zoom", "Zoom"},
 		}};
@@ -1017,8 +1018,12 @@ namespace gnubase::ui
 
 	double ListEditor::ticksAt(const Rml::Event& event, float left, float width) const
 	{
-		const float x = (event.GetParameter("mouse_x", 0.0F) - left) / width;
-		return static_cast<double>(m_from) + (x * static_cast<double>(m_to - m_from));
+		return ticksAt(event.GetParameter("mouse_x", 0.0F), left, width);
+	}
+
+	double ListEditor::ticksAt(double x, float left, float width) const
+	{
+		return static_cast<double>(m_from) + ((x - left) / width * static_cast<double>(m_to - m_from));
 	}
 
 	void ListEditor::fitView()
@@ -1748,6 +1753,8 @@ namespace gnubase::ui
 		m_gesture = Gesture::None;
 		if (Rml::Element* rect = m_rectangle.get())
 			rect->SetClass("shown", false);
+		if (Rml::Element* line = m_trimLine.get())
+			line->SetClass("shown", false);
 		const bool shown = !m_values.empty();
 		m_values.clear();
 		return shown;
@@ -1853,6 +1860,19 @@ namespace gnubase::ui
 			m_pressFiller = closest(target, "list-filler", root) != nullptr;
 			return;
 		}
+		if (m_tool == "trim" && lane != nullptr)
+		{
+			// The trim tool works in the event display (pp. 1215, 1245): a press on a note's bar or off the events
+			// starts its line. A click without a drag trims the pressed note at the press, a drag the notes whose
+			// rows the line spans.
+			m_gesture = Gesture::Trim;
+			m_laneLeft = lane->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			m_laneWidth = std::max(lane->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
+			m_pressX = event.GetParameter("mouse_x", 0.0F);
+			m_pressY = event.GetParameter("mouse_y", 0.0F);
+			return;
+		}
 		if (row == nullptr)
 		{
 			if (closest(target, "list-filler", root) != nullptr && !modified)
@@ -1928,6 +1948,11 @@ namespace gnubase::ui
 			dragSelect(event);
 			return;
 		}
+		if (m_gesture == Gesture::Trim)
+		{
+			dragTrim(event);
+			return;
+		}
 		if (m_gesture != Gesture::Values)
 			return;
 		Rml::Element* target = event.GetTargetElement();
@@ -1976,6 +2001,120 @@ namespace gnubase::ui
 		rect->SetProperty(Rml::PropertyId::Top, dp(std::min(y0, y1)));
 		rect->SetProperty(Rml::PropertyId::Width, dp(std::abs(x1 - x0)));
 		rect->SetProperty(Rml::PropertyId::Height, dp(std::abs(y1 - y0)));
+	}
+
+	// The trim tool's line from the press to the mouse while it is dragged (p. 1215), with Ctrl (Cmd) vertical at the
+	// press: .list-editor-trim-line in the rows, as long as the drag, turned towards the mouse.
+	void ListEditor::dragTrim(Rml::Event& event)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		if (rows == nullptr)
+			return;
+		if (const Rml::Element* line = m_trimLine.get(); line == nullptr || line->GetParentNode() == nullptr)
+		{
+			// render() rebuilds the rows' elements when the events change: the line went with them, and comes back
+			// here.
+			Rml::ElementPtr made = rows->GetOwnerDocument()->CreateElement("div");
+			made->SetClassNames("list-editor-trim-line");
+			m_trimLine = rows->AppendChild(std::move(made))->GetObserverPtr();
+		}
+		Rml::Element* line = m_trimLine.get();
+		const float ratio =
+			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+		const Rml::Vector2f offset = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const bool vertical = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const float dx = vertical ? 0.0F : (event.GetParameter("mouse_x", 0.0F) - m_pressX) / ratio;
+		const float dy = (event.GetParameter("mouse_y", 0.0F) - m_pressY) / ratio;
+		line->SetClass("shown", true);
+		line->SetProperty(Rml::PropertyId::Left, dp((m_pressX - offset.x) / ratio));
+		line->SetProperty(Rml::PropertyId::Top, dp((m_pressY - offset.y) / ratio));
+		line->SetProperty(Rml::PropertyId::Width, dp(std::hypot(dx, dy)));
+		line->SetProperty("transform", "rotate(" + std::to_string(std::atan2(dy, dx)) + "rad)");
+	}
+
+	// The trim tool's release (p. 1215): a click without a drag cuts off the pressed note's end at the press, with
+	// Alt (Opt) its start up to it; a drag cuts each note whose row the line from the press to the release spans
+	// where the line passes the row's middle, within one row at the release, with Ctrl (Cmd) the vertical line at
+	// the press. The notes of several parts go in one undo step.
+	void ListEditor::trim(const Rml::Event& event)
+	{
+		if (Rml::Element* line = m_trimLine.get())
+			line->SetClass("shown", false);
+		const bool alt = event.GetParameter("alt_key", 0) != 0;
+		std::map<std::pair<uint64_t, std::string>, Json> changes;
+		const auto cut = [&](const Row& row, double at)
+		{
+			if (!row.editable || !row.isNote())
+				return;
+			const int64_t where = std::llround(at);
+			if (where <= row.start || where >= row.start + row.length)
+				return;
+			Json change = {{"id", row.id}};
+			if (alt)
+			{
+				change["position"] = std::max<int64_t>(where - row.partStart, 0);
+				change["length"] = row.start + row.length - where;
+			}
+			else
+			{
+				change["length"] = where - row.start;
+			}
+			changes[{row.part, "note.set"}].push_back(std::move(change));
+		};
+		if (!m_dragged)
+		{
+			if (m_pressed)
+			{
+				// The rows may have changed since the press (an undo, for example): cut the row as it is now.
+				const Row* row = &*m_pressed;
+				for (const Row& current : m_rows)
+					if (current.part == m_pressed->part && current.id == m_pressed->id &&
+						current.isNote() == m_pressed->isNote())
+					{
+						row = &current;
+						break;
+					}
+				cut(*row, m_pressedAt);
+			}
+		}
+		else if (Rml::Element* root = m_root.get(); root != nullptr)
+		{
+			if (Rml::Element* rows = root->QuerySelector(".list-editor-rows"); rows != nullptr)
+			{
+				// The rows among the children: the trim line itself is one of them while it is dragged.
+				std::vector<int> rowIndices;
+				for (int i = 0; i < rows->GetNumChildren(); ++i)
+					if (rows->GetChild(i)->IsClassSet("list-row"))
+						rowIndices.push_back(i);
+				const int count = static_cast<int>(rowIndices.size());
+				if (count > 0)
+				{
+					const Rml::Vector2f origin = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
+					const float high = std::max(rows->GetBox().GetSize(Rml::BoxArea::Border).y, 1.0F);
+					const auto shown = static_cast<float>(count);
+					const float from = (m_pressY - origin.y) / high * shown;
+					const float to = (event.GetParameter("mouse_y", 0.0F) - origin.y) / high * shown;
+					const bool vertical =
+						event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+					const float endX = vertical ? m_pressX : event.GetParameter("mouse_x", 0.0F);
+					const int first = std::clamp(static_cast<int>(std::floor(std::min(from, to))), 0, count - 1);
+					const int last = std::clamp(static_cast<int>(std::floor(std::max(from, to))), 0, count - 1);
+					for (int i = first; i <= last; ++i)
+					{
+						Rml::Element* element = rows->GetChild(rowIndices[static_cast<size_t>(i)]);
+						const Row* row = rowOf(element);
+						if (row == nullptr)
+							continue;
+						const float along = first == last
+							? 1.0F
+							: std::clamp((static_cast<float>(i) + 0.5F - from) / (to - from), 0.0F, 1.0F);
+						cut(*row, ticksAt(m_pressX + (along * (endX - m_pressX)), m_laneLeft, m_laneWidth));
+					}
+				}
+			}
+		}
+		edit(std::move(changes));
 	}
 
 	// The selection rectangle's release (p. 1255): a drag selects the events it encloses, a click without one what a
@@ -2091,6 +2230,10 @@ namespace gnubase::ui
 		else if (gesture == Gesture::Select)
 		{
 			releaseSelect(event);
+		}
+		else if (gesture == Gesture::Trim)
+		{
+			trim(event);
 		}
 		else if (gesture == Gesture::Values)
 		{

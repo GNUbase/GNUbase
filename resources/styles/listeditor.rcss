@@ -74,7 +74,8 @@
 }
 
 /* The tools' pointers (docs/features/pointers.md): the draw tool's over the event display, where it draws, the
-   erase tool's over the rows it deletes, the mute tool's over the event display, where it mutes. */
+   erase tool's over the rows it deletes, the mute tool's over the event display, where it mutes, the trim tool's a
+   knife there, where it trims (p. 1215). */
 .list-editor[tool=draw] .list-editor-body .list-event-lane
 {
 	cursor: tool-draw;
@@ -88,6 +89,11 @@
 .list-editor[tool=mute] .list-editor-body .list-event-lane
 {
 	cursor: tool-mute;
+}
+
+.list-editor[tool=trim] .list-editor-body .list-event-lane
+{
+	cursor: tool-split;
 }
 
 .list-editor[tool=zoom] .list-editor-body .list-event-lane
@@ -126,6 +132,22 @@
 }
 
 .list-editor-rows .tool-rectangle.shown
+{
+	display: block;
+}
+
+/* The trim tool's line from the press to the mouse while it is dragged (p. 1215): code sets where it is, and .shown
+   while it is dragged; the themes color it. */
+.list-editor-rows .list-editor-trim-line
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	pointer-events: none;
+	transform-origin: 0 0;
+}
+
+.list-editor-rows .list-editor-trim-line.shown
 {
 	display: block;
 }
