@@ -265,7 +265,6 @@ namespace gnubase::engine::midi
 				"stretch, scaleAbsolute and scaleRelative");
 			const int64_t from = parameters.at("from").get<int64_t>();
 			const int64_t to = parameters.at("to").get<int64_t>();
-			require(from >= 0, "from must not be negative");
 			require(to >= from, "to must not be before from");
 			const double delta = parameters.at("delta").get<double>();
 			const bool moves = mode == "compressLeft" || mode == "compressRight" || mode == "stretch";
@@ -281,8 +280,6 @@ namespace gnubase::engine::midi
 				}
 			}
 			const time::Ticks length = lengthInTicks(project, part);
-			// Playback leaves out events from the part's end on.
-			require(to < length, "to must lie before the part's end, " + std::to_string(length) + " ticks");
 			const auto rangeFrom = static_cast<double>(from);
 			const auto rangeTo = static_cast<double>(to);
 			const auto width = static_cast<double>(to - from);
@@ -295,10 +292,20 @@ namespace gnubase::engine::midi
 				Controller& event = part.controllers.at(id);
 				require(event.type != ControllerType::SysEx && event.type != ControllerType::Articulation,
 					"a SysEx or articulation event can't be transformed");
+				require(event.position >= from && event.position <= to,
+					"every named event must lie in the range from " + std::to_string(from) + " to " +
+						std::to_string(to) + ", not at " + std::to_string(event.position));
 				events.push_back(&event);
 				const double value = normalizedValue(event);
 				lowest = std::min(lowest, value);
 				highest = std::max(highest, value);
+			}
+			// Scale Around Relative Center scales around the center given, or around the named events' own one.
+			double center = (lowest + highest) / 2.0;
+			if (parameters.contains("center"))
+			{
+				center = parameters.at("center").get<double>();
+				require(center >= 0.0 && center <= 1.0, "center must be 0 to 1");
 			}
 			Json changed = Json::array();
 			for (Controller* event : events)
@@ -339,9 +346,8 @@ namespace gnubase::engine::midi
 							return value * (1.0 + delta);
 						if (mode == "scaleAbsolute") // around the absolute center, 0.5
 							return 0.5 + ((value - 0.5) * (1.0 + delta));
-						if (mode == "scaleRelative") // around the events' own center
+						if (mode == "scaleRelative") // around the center, the one given or the events' own
 						{
-							const double center = (lowest + highest) / 2.0;
 							return center + ((value - center) * (1.0 + delta));
 						}
 						if (mode == "tiltLeft") // the left part tilts most
@@ -751,22 +757,23 @@ namespace gnubase::engine::midi
 			{"controller.transform", 1,
 				"Applies one of the controller event editor's smart controls (reference manual p. 1187) to the "
 				"controller events named, all of the part's, in a range of it: controllers names them by id; from and "
-				"to are the range's start and end in ticks from the part's start, to before the part's end; delta is "
+				"to are the range's start and end in ticks from the part's start, which may lie outside the part, as "
+				"the range only says where each event lies in it; every named event must lie between them. delta is "
 				"the drag, in value units (0-1) for the modes that change values and as a share of the range's width "
 				"for those that move events. mode tiltLeft adds delta * (1 - x) to each event's value, x its position "
 				"in the range from 0 to 1, so the left part tilts most; tiltRight adds delta * x; moveVertical adds "
 				"delta to every value; scaleVertical multiplies every value by 1 + delta; scaleAbsolute scales around "
-				"0.5; scaleRelative around the named events' own center, their lowest and highest values' middle. "
-				"compressLeft moves the left part of the curve toward the range's end as the drag goes right, "
-				"compressRight moves the right part away from the range's start as the drag goes right, and stretch "
-				"scales the whole range around its middle, each by delta in position; an "
-				"event that would leave the part refuses the command. Values clamp to 0-1; a program change's 0-1 "
-				"is program 0-127. One undo step. Returns the events changed.",
+				"0.5; scaleRelative around center, the center given (0-1) or, without it, the named events' own "
+				"center, their lowest and highest values' middle. compressLeft moves the left part of the curve "
+				"toward the range's end as the drag goes right, compressRight moves the right part away from the "
+				"range's start as the drag goes right, and stretch scales the whole range around its middle, each by "
+				"delta in position; an event that would leave the part refuses the command. Values clamp to 0-1; a "
+				"program change's 0-1 is program 0-127. One undo step. Returns the events changed.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"required", {"part", "controllers", "mode", "from", "to", "delta"}},
 					{"properties",
 						{{"part", integer}, {"controllers", ids}, {"mode", transformModes}, {"from", integer},
-							{"to", integer}, {"delta", {{"type", "number"}}}}}},
+							{"to", integer}, {"delta", {{"type", "number"}}}, {"center", {{"type", "number"}}}}}},
 				{{"type", "object"}, {"required", {"controllers"}},
 					{"properties", {{"controllers", {{"type", "array"}}}}}},
 				false},

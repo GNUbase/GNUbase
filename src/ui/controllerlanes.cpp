@@ -1434,15 +1434,12 @@ namespace gnubase::ui
 				if (!notes && !shift)
 				{
 					// A drag from beside the events draws the selection rectangle, which opens the controller event
-					// editor on release (p. 1187); a click beside the events deselects them.
+					// editor on release (p. 1187); a click beside the events deselects them, in finishRange. Shift
+					// and a click beside them keeps the selection.
 					const int64_t atTicks = std::llround(m_pressedAt.first);
 					m_range = {{m_lane, {atTicks, atTicks, m_pressedAt.second, m_pressedAt.second}}};
 					m_gesture = Gesture::Range;
 					placeItems(); // shows the rectangle
-				}
-				else if (!notes && !m_snapOff)
-				{
-					setView({{"controllerSelection", Json::array()}});
 				}
 				return;
 			}
@@ -1791,34 +1788,31 @@ namespace gnubase::ui
 
 	bool ControllerLanes::editorValid() const
 	{
-		if (!m_editor || m_editor->first >= m_lanes.size())
-			return false;
-		const Lane& lane = m_lanes[m_editor->first];
-		if (isNoteLane(lane.type) || lane.type == "articulations")
-			return false;
-		const Rectangle& rect = m_editor->second;
-		const std::vector<Item> laneItems = items(lane);
-		return std::any_of(laneItems.begin(), laneItems.end(),
-			[this, &rect](const Item& item)
-			{
-				return item.editable && item.start >= rect.from && item.start <= rect.to &&
-					m_controllerSelection.count({item.part, item.id}) != 0;
-			});
+		// Only the lane matters here, not the selection: the view's selection may be on its way while the editor
+		// opens, and a stale change must not close it.
+		return m_editor && m_editor->first < m_lanes.size() && !isNoteLane(m_lanes[m_editor->first].type) &&
+			m_lanes[m_editor->first].type != "articulations";
 	}
 
 	// A drag of one of the controller event editor's smart controls (p. 1187) sends controller.transform for the
-	// selected events of the editor's range, one command per part in one undo step. The drag's delta is in value units
-	// for the controls that change values, and as a share of the range's width for those that move events.
+	// selected events of the editor's range, one command per part in one undo step. Every part gets the editor's
+	// whole range, in its own ticks, so that the curve goes on over the parts' border, and one center for
+	// scaleRelative; from and to may then lie outside a part. The drag's delta is in value units for the controls
+	// that change values, and as a share of the range's width for those that move events, which also move the
+	// editor's range with them.
 	void ControllerLanes::finishSmart(size_t lane, const std::pair<double, double>& end)
 	{
 		if (!m_editor || m_editor->first != lane || lane >= m_lanes.size())
 			return;
-		const Rectangle& rect = m_editor->second;
+		Rectangle& rect = m_editor->second;
 		const Lane& shown = m_lanes[lane];
 		const bool moves = m_smart == "compressLeft" || m_smart == "compressRight" || m_smart == "stretch";
-		const double width = std::max<double>(static_cast<double>(rect.to - rect.from), 1.0);
-		const double delta = moves ? (end.first - m_smartAt.first) / width : end.second - m_smartAt.second;
+		const auto width = static_cast<double>(rect.to - rect.from);
+		const double delta =
+			moves ? (end.first - m_smartAt.first) / std::max(width, 1.0) : end.second - m_smartAt.second;
 		std::map<uint64_t, Json> perPart;
+		double lowest = 1.0;
+		double highest = 0.0;
 		for (const Item& item : items(shown))
 		{
 			if (!item.editable || item.start < rect.from || item.start > rect.to ||
@@ -1827,20 +1821,45 @@ namespace gnubase::ui
 			if (m_partIndex.find(item.part) == m_partIndex.end())
 				continue;
 			perPart[item.part].push_back(item.id);
+			lowest = std::min(lowest, item.value);
+			highest = std::max(highest, item.value);
 		}
+		if (perPart.empty())
+			return;
+		const double center = (lowest + highest) / 2.0; // one center over all the parts' selected events
 		Json commands = Json::array();
 		for (auto& [part, ids] : perPart)
 		{
 			const Part& shownPart = m_parts[m_partIndex.at(part)];
-			// The range in the part's own ticks, kept inside it.
-			const int64_t from = std::max(rect.from, shownPart.start) - shownPart.start;
-			const int64_t to = std::min(rect.to, shownPart.end - 1) - shownPart.start;
+			// The editor's whole range in the part's own ticks, not clipped to the part.
+			const int64_t from = rect.from - shownPart.start;
+			const int64_t to = rect.to - shownPart.start;
 			commands.push_back({{"command", "controller.transform"},
 				{"parameters",
 					{{"part", part}, {"controllers", ids}, {"mode", m_smart}, {"from", from}, {"to", to},
-						{"delta", delta}}}});
+						{"delta", delta}, {"center", center}}}});
 		}
 		edit("Edit controller events", std::move(commands));
+		if (moves)
+		{
+			// The range moves with the drag as its edges would: Compress Left its start, Compress Right its end,
+			// Stretch both around the middle.
+			if (m_smart == "compressLeft")
+			{
+				rect.from = std::llround(rect.from + delta * width);
+			}
+			else if (m_smart == "compressRight")
+			{
+				rect.to = std::llround(rect.to + delta * width);
+			}
+			else
+			{
+				const double middle = (rect.from + rect.to) / 2.0;
+				rect.from = std::llround(middle + ((rect.from - middle) * (1.0 + delta)));
+				rect.to = std::llround(middle + ((rect.to - middle) * (1.0 + delta)));
+			}
+			placeItems(); // moves the editor's frame with the range
+		}
 	}
 
 	std::string ControllerLanes::smartMode(const std::string& handle, bool alt)

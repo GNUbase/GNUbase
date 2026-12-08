@@ -45,15 +45,17 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 
 - **`controller.transform`** (p. 1187) applies one of the controller event editor's smart controls to controller
   events of a range of a part, as the handle the user dragged in the editor does: `controllers` names the events by
-  id, `from` and `to` are the range's start and end in ticks from the part's start (`to` before the part's end), and
-  `delta` is the drag, in value units for the modes that change values and as a share of the range's width for those
-  that move events. `mode` is `tiltLeft` (adds delta * (1 - x) to each event's value, x its position in the range from
-  0 to 1, so the left part tilts most), `tiltRight` (delta * x), `moveVertical`, `scaleVertical` (every value times
-  1 + delta), `scaleAbsolute` (around 0.5), `scaleRelative` (around the named events' own center, their lowest and
-  highest values' middle), or a position mode: `compressLeft` (the left part of the curve toward the range's end as
-  the drag goes right), `compressRight` (the right part away from the range's start) and `stretch` (around the
-  middle). Values clamp to 0-1, a program change's 0-1 is program 0-127. One undo step "Edit controller events". A
-  SysEx or articulation event, and an event a position mode would move outside the part, refuse the command.
+  id, and every one of them must lie between `from` and `to`, the range's start and end in ticks from the part's start,
+  which may themselves lie outside the part, as the range only says where each event lies in it. `delta` is the drag,
+  in value units for the modes that change values and as a share of the range's width for those that move events.
+  `mode` is `tiltLeft` (adds delta * (1 - x) to each event's value, x its position in the range from 0 to 1, so the
+  left part tilts most), `tiltRight` (delta * x), `moveVertical`, `scaleVertical` (every value times 1 + delta),
+  `scaleAbsolute` (around 0.5), `scaleRelative` (around `center`, 0-1, given, or without it the named events' own
+  center, their lowest and highest values' middle), or a position mode: `compressLeft` (the left part of the curve
+  toward the range's end as the drag goes right), `compressRight` (the right part away from the range's start) and
+  `stretch` (around the middle). Values clamp to 0-1, a program change's 0-1 is program 0-127. One undo step "Edit
+  controller events". A SysEx or articulation event, a named event outside the range, and an event a position mode
+  would move outside the part refuse the command.
 
 **Editor views** (`src/engine/document/editors.cpp`) have the lanes, view state like the rest of a view:
 
@@ -147,7 +149,10 @@ part, or else channel 0.
   vertically, the rest of the upper border moving it vertically, the lower border stretching it horizontally, and the
   middle of the right border scaling it around the center, relatively with Alt (Opt). A drag of a handle sends
   `controller.transform` for the selected events of the editor's range, one command per part in one undo step
-  "Edit controller events". The editor closes when its selection goes or a press lands outside it.
+  "Edit controller events", every part with the editor's whole range in its own ticks and one center, so that the
+  curve goes on over the parts' border; the position modes also move the editor's range with the drag, Compress Left
+  its start, Compress Right its end and Stretch both, so that the events they move stay inside it. The editor closes
+  when a press lands outside it or the tool changes.
 - **A right click below a lane's name** (p. 1261) opens `#controller-lane-context-menu` at the mouse: the lane types,
   named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
   Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
@@ -203,8 +208,9 @@ editor's lanes.
   project cursor; one `controller.cut` over two parts, and pasting at origin after the source part moved or was removed;
   `note.copy` and pasting the notes as modulation, also what `range.copy` copied; `controller.line` refusing positions
   at or past the part's end, also on a linear track, and lines of more than 65536 events; `controller.transform`'s nine
-  smart controls over a range's events, on a program change lane, one undo step, and their refusals; `note.apply` in a
-  shared copy;
+  smart controls over a range's events, on a program change lane, one undo step, and their refusals;
+  `controller.transform` over two adjacent parts with the whole range per part, one center given, and a named event
+  outside the range refused; `note.apply` in a shared copy;
   the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
   `collapsedGroups`.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
@@ -221,8 +227,9 @@ editor's lanes.
   the window, and never released (#864); a right release and press during a value drag ending nothing; the line tool
   released left of the part and over the toolbar; a value drag over the selected notes of two parts as one undo step; a
   selection rectangle on a lane selecting the events inside it and opening the controller event editor, its smart
-  controls' handle drags (also with Alt) editing the events as one undo step each, and a click beside the events
-  deselecting them without an editor;
+  controls' handle drags (also with Alt) editing the events as one undo step each, a control after a stretch still
+  reaching the event the stretch moved, Shift and a click beside the events keeping the selection, and a click beside
+  them deselecting them without an editor;
   the same undo names over one part and two for value drags and painting on all four note lanes, controller value drags,
   adding attributes and deleting attributes, directions or both on the Articulations lane, and controller painting and
   lines with and without events to replace; a poly pressure lane with two selected notes; with Acoustic Feedback, a

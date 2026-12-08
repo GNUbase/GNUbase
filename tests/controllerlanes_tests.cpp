@@ -514,38 +514,41 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 				return event.at("position").get<int64_t>();
 		return int64_t{-1};
 	};
-	const auto transform = [&](const std::string& mode, int64_t from, int64_t to, double delta, const Json& named)
+	const auto transform = [&](const std::string& mode, int64_t from, int64_t to, double delta, const Json& named,
+							   const Json& extra = Json::object())
 	{
-		return f.call("controller.transform",
-			{{"part", f.part}, {"controllers", named}, {"mode", mode}, {"from", from}, {"to", to}, {"delta", delta}});
+		Json parameters = {
+			{"part", f.part}, {"controllers", named}, {"mode", mode}, {"from", from}, {"to", to}, {"delta", delta}};
+		parameters.update(extra);
+		return f.call("controller.transform", parameters);
 	};
-	const Json all = Json(ids);
+	const Json all = Json(ids);                                 // the events at 0 to 3 quarters
+	const Json inRange = Json::array({ids[0], ids[1], ids[2]}); // those in a range of 0 to 2 quarters
 
-	// Move Vertically adds the drag to every value in the range; the CC1 and SysEx events stay.
-	CHECK(transform("moveVertical", 0, 2 * g_quarter, 0.1, all).at("controllers").size() == 4);
+	// Move Vertically adds the drag to every named value; the event at 3 quarters, outside the range, is not named
+	// and keeps its value.
+	CHECK(transform("moveVertical", 0, 2 * g_quarter, 0.1, inRange).at("controllers").size() == 3);
 	CHECK(valueAt(0) == Approx(0.3));
 	CHECK(valueAt(g_quarter) == Approx(0.5));
 	CHECK(valueAt(2 * g_quarter) == Approx(0.7));
-	CHECK(valueAt(3 * g_quarter) == Approx(0.9)); // outside the range keeps its value
+	CHECK(valueAt(3 * g_quarter) == Approx(0.8));
 	for (const Json& event : f.controllers())
 		if (event.value("number", -1) == 1)
 			CHECK(event.at("value").get<double>() == Approx(0.9));
 
-	// Tilt Left moves the left part most, Tilt Right the right part most; an event past the range takes the edge's x.
-	transform("tiltLeft", 0, 2 * g_quarter, 0.2, all);
+	// Tilt Left moves the left part most, Tilt Right the right part most.
+	transform("tiltLeft", 0, 2 * g_quarter, 0.2, inRange);
 	CHECK(valueAt(0) == Approx(0.5));
 	CHECK(valueAt(g_quarter) == Approx(0.6));
 	CHECK(valueAt(2 * g_quarter) == Approx(0.7));
-	CHECK(valueAt(3 * g_quarter) == Approx(0.9));
-	transform("tiltRight", 0, 2 * g_quarter, 0.2, all);
+	transform("tiltRight", 0, 2 * g_quarter, 0.2, inRange);
 	CHECK(valueAt(0) == Approx(0.5));
 	CHECK(valueAt(g_quarter) == Approx(0.7));
 	CHECK(valueAt(2 * g_quarter) == Approx(0.9));
-	CHECK(valueAt(3 * g_quarter) == Approx(1.0)); // 0.9 + 0.2 * 1, clamped
 
 	// Scale Vertically multiplies every value, Scale Around Absolute Center scales around 0.5, Scale Around Relative
-	// Center around the events' own center.
-	const auto was = [](int i) { return (i == 3 ? 1.0 : (0.5 + (0.2 * i))) * 0.5; }; // after the tilts, halved
+	// Center around the events' own center, or around the center given.
+	const auto was = [](int i) { return (i == 3 ? 0.8 : 0.5 + (0.2 * i)) * 0.5; }; // after the tilts, halved
 	transform("scaleVertical", 0, 3 * g_quarter, -0.5, all);
 	for (int i = 0; i < 4; ++i)
 		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) == Approx(was(i)).margin(1e-9));
@@ -553,22 +556,25 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 	for (int i = 0; i < 4; ++i)
 		CHECK(valueAt(static_cast<int64_t>(i) * g_quarter) ==
 			Approx(std::clamp(0.5 + ((was(i) - 0.5) * 2.0), 0.0, 1.0)).margin(1e-9));
-	transform("scaleRelative", 0, 3 * g_quarter, -1.0, all); // every value to their center, (0 + 0.5) / 2
+	transform("scaleRelative", 0, 3 * g_quarter, -1.0, all); // every value to their center, (0 + 0.4) / 2
 	for (const Json& event : f.controllers())
 		if (event.value("number", -1) == 7)
-			CHECK(event.at("value").get<double>() == Approx(0.25).margin(1e-9));
+			CHECK(event.at("value").get<double>() == Approx(0.2).margin(1e-9));
+	transform("scaleRelative", 0, 3 * g_quarter, -1.0, all, {{"center", 0.5}}); // one center given
+	for (const Json& event : f.controllers())
+		if (event.value("number", -1) == 7)
+			CHECK(event.at("value").get<double>() == Approx(0.5).margin(1e-9));
 
-	// Stretch scales the positions around the range's middle, Compress Left around its end, Compress Right around
-	// its start.
-	transform("stretch", 0, 2 * g_quarter, -0.2, all); // middle g_quarter, distances * 0.8 around it
+	// Stretch scales the positions around the range's middle, Compress Left toward its end, Compress Right away
+	// from its start.
+	transform("stretch", 0, 2 * g_quarter, -0.2, inRange); // middle g_quarter, distances * 0.8 around it
 	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 0.2));
 	CHECK(positionOf(ids[1]) == g_quarter);
 	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 1.8));
-	CHECK(positionOf(ids[3]) == std::llround(g_quarter * 2.6));
-	transform("compressLeft", 0, 2 * g_quarter, 0.5, all); // toward 2 * g_quarter, distances * 0.5
+	transform("compressLeft", 0, 2 * g_quarter, 0.5, inRange); // toward 2 * g_quarter, distances * 0.5
 	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 1.1));
 	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 1.9));
-	transform("compressRight", 0, 2 * g_quarter, 0.5, Json::array({ids[0], ids[1], ids[2]})); // around 0, * 1.5
+	transform("compressRight", 0, 2 * g_quarter, 0.5, inRange); // away from 0, distances * 1.5
 	CHECK(positionOf(ids[0]) == std::llround(g_quarter * 1.65));
 	CHECK(positionOf(ids[1]) == std::llround(g_quarter * 2.25));
 	CHECK(positionOf(ids[2]) == std::llround(g_quarter * 2.85));
@@ -588,23 +594,20 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 		if (event.at("id") == program)
 			CHECK(event.at("number") == 10);
 
-	// The refusals.
+	// The refusals: a named event outside the range, a bad mode, to before from, a delta out of range, a SysEx
+	// event, an unknown id, an empty list.
 	CHECK_THAT(
 		f.fails("controller.transform",
 			{{"part", f.part}, {"controllers", all}, {"mode", "nope"}, {"from", 0}, {"to", g_quarter}, {"delta", 0.1}}),
 		ContainsSubstring("mode must be one of"));
 	CHECK_THAT(f.fails("controller.transform",
-				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", -1}, {"to", g_quarter},
-					   {"delta", 0.1}}),
-		ContainsSubstring("from must not be negative"));
-	CHECK_THAT(f.fails("controller.transform",
 				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", g_quarter}, {"to", 0},
 					   {"delta", 0.1}}),
 		ContainsSubstring("to must not be before from"));
 	CHECK_THAT(f.fails("controller.transform",
-				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", 0}, {"to", g_bar},
-					   {"delta", 0.1}}),
-		ContainsSubstring("part's end"));
+				   {{"part", f.part}, {"controllers", all}, {"mode", "moveVertical"}, {"from", 0},
+					   {"to", 2 * g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("must lie in the range"));
 	CHECK_THAT(f.fails("controller.transform",
 				   {{"part", f.part}, {"controllers", all}, {"mode", "stretch"}, {"from", 0}, {"to", g_quarter},
 					   {"delta", -1.0}}),
@@ -614,7 +617,7 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 					   {"delta", 1.0}}),
 		ContainsSubstring("less than 1"));
 	CHECK_THAT(f.fails("controller.transform",
-				   {{"part", f.part}, {"controllers", all}, {"mode", "stretch"}, {"from", 0}, {"to", g_quarter},
+				   {{"part", f.part}, {"controllers", inRange}, {"mode", "stretch"}, {"from", 0}, {"to", 3 * g_quarter},
 					   {"delta", 1.0}}),
 		ContainsSubstring("outside the part"));
 	CHECK_THAT(f.fails("controller.transform",
@@ -629,6 +632,59 @@ TEST_CASE("controller.transform applies the controller event editor's smart cont
 				   {{"part", f.part}, {"controllers", Json::array()}, {"mode", "moveVertical"}, {"from", 0},
 					   {"to", g_quarter}, {"delta", 0.1}}),
 		ContainsSubstring("must not be empty"));
+}
+
+TEST_CASE("controller.transform over two parts uses the whole range and one center", "[unit]")
+{
+	Fixture f;
+	// Two adjacent one-bar parts on the track, a CC7 event in each: 0.4 at 3 quarters of the first, 0.6 at a quarter
+	// of the second (5 quarters in the project).
+	const uint64_t second = f.call("midiPart.add", {{"track", f.track}, {"position", g_bar}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const Json first = f.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 3 * g_quarter}, {"number", 7}, {"value", 0.4}}}}});
+	const Json other = f.call("controller.add",
+		{{"part", second}, {"controllers", {{{"position", g_quarter}, {"number", 7}, {"value", 0.6}}}}});
+	const uint64_t firstId = first.at("controllers").at(0).at("id").get<uint64_t>();
+	const uint64_t secondId = other.at("controllers").at(0).at("id").get<uint64_t>();
+	const auto valueOf = [&](uint64_t part, uint64_t id)
+	{
+		const Json project = f.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				for (const Json& event : each.at("controllers"))
+					if (event.at("id") == id)
+						return event.at("value").get<double>();
+		return -1.0;
+	};
+	// The editor's range in project ticks, 2 to 6 quarters, the middle of each part. Per part it is relative to the
+	// part's start: 2 to 6 quarters for the first, past its end, and -2 to 2 quarters for the second. Tilt Left by
+	// 0.2: the first part's event lies at x 0.25 of the range and gets +0.15, the second's at x 0.75 and gets +0.05,
+	// one curve over both parts, not each part's own range.
+	f.call("controller.transform",
+		{{"part", f.part}, {"controllers", Json::array({firstId})}, {"mode", "tiltLeft"}, {"from", 2 * g_quarter},
+			{"to", 6 * g_quarter}, {"delta", 0.2}});
+	CHECK(valueOf(f.part, firstId) == Approx(0.55));
+	f.call("controller.transform",
+		{{"part", second}, {"controllers", Json::array({secondId})}, {"mode", "tiltLeft"}, {"from", -2 * g_quarter},
+			{"to", 2 * g_quarter}, {"delta", 0.2}});
+	CHECK(valueOf(second, secondId) == Approx(0.65));
+	// One center given, both parts scale around it: delta -1 brings both values to 0.5.
+	f.call("controller.transform",
+		{{"part", f.part}, {"controllers", Json::array({firstId})}, {"mode", "scaleRelative"}, {"from", 2 * g_quarter},
+			{"to", 6 * g_quarter}, {"delta", -1.0}, {"center", 0.5}});
+	CHECK(valueOf(f.part, firstId) == Approx(0.5));
+	f.call("controller.transform",
+		{{"part", second}, {"controllers", Json::array({secondId})}, {"mode", "scaleRelative"},
+			{"from", -2 * g_quarter}, {"to", 2 * g_quarter}, {"delta", -1.0}, {"center", 0.5}});
+	CHECK(valueOf(second, secondId) == Approx(0.5));
+	// A named event outside the range is refused, also with a range that reaches past the part.
+	CHECK_THAT(f.fails("controller.transform",
+				   {{"part", second}, {"controllers", Json::array({secondId})}, {"mode", "moveVertical"},
+					   {"from", 2 * g_quarter}, {"to", 6 * g_quarter}, {"delta", 0.1}}),
+		ContainsSubstring("must lie in the range"));
 }
 
 TEST_CASE("controller.line on a note lane changes the notes in its range", "[unit]")

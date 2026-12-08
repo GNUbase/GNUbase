@@ -1799,10 +1799,13 @@ TEST_CASE(
 					{{"position", 11 * g_sixteenth}, {"number", 7}, {"value", 0.9}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 4; }));
 
-	// A click on an event selects it, a click beside the events deselects them, without an editor (p. 1187).
+	// A click on an event selects it, Shift and a click beside the events keeps the selection, a click beside them
+	// deselects them, without an editor (p. 1187).
 	f.tool("objectSelection");
 	f.click(f.at(0, 5.5, 0.2));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	f.click(f.at(0, 14, 0.95), {"shift"});
+	CHECK(f.view().at("controllerSelection").size() == 1);
 	f.click(f.at(0, 14, 0.95));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").empty(); }));
 	CHECK(!f.visible(".controller-event-editor"));
@@ -1835,39 +1838,53 @@ TEST_CASE(
 	f.expectStep(scaling, "Edit controller events");
 	CHECK(f.visible(".controller-event-editor")); // the editor stays open over the selection
 
-	// The lower border stretches the curve horizontally: a drag right by two sixteenths scales the positions around
-	// the range's middle, 6.5 sixteenths, by 1 + 2/11. The values stay.
-	const size_t stretching = f.steps();
-	const Json bottom = f.box(".controller-event-editor .smart-handle.edge-bottom");
-	const ui::Target fromBottom{"", 0,
-		ui::Point{static_cast<int>(std::lround(bottom.at("x").get<double>() + (bottom.at("width").get<double>() / 2))),
-			static_cast<int>(std::lround(bottom.at("y").get<double>() + (bottom.at("height").get<double>() / 2)))}};
-	f.drag(fromBottom, f.at(0, 8.5, 0.0));
-	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() < 2 * g_sixteenth; }));
-	const auto stretched = [](int sixteenths)
-	{ return std::llround(g_sixteenth * (6.5 + (((sixteenths - 6.5) * 13.0) / 11.0))); };
-	const std::vector<int64_t> positions = {f.controllers()[0].at("position").get<int64_t>(),
-		f.controllers()[1].at("position").get<int64_t>(), f.controllers()[2].at("position").get<int64_t>(),
-		f.controllers()[3].at("position").get<int64_t>()};
-	const std::vector<int64_t> expected = {stretched(2), stretched(5), stretched(8), stretched(11)};
-	for (size_t i = 0; i < 4; ++i)
-	{
-		INFO("event " << i << " at " << positions[i] << " expected " << expected[i]);
-		CHECK(std::abs(positions[i] - expected[i]) <= g_sixteenth / 20); // a pixel is thousands of ticks
-	}
-	CHECK(f.controllers()[0].at("value").get<double>() == Approx(0.22).margin(0.05));
-	f.expectStep(stretching, "Edit controller events");
-
 	// Alt (Opt) on the upper left corner compresses the left part of the curve toward the range's end: a drag right
-	// by two sixteenths moves the leftmost event right.
+	// by two sixteenths moves every event right, and the editor's range starts where the corner went.
 	const size_t compressing = f.steps();
-	const int64_t leftmost = f.controllers()[0].at("position").get<int64_t>();
 	const Json corner = f.box(".controller-event-editor .smart-handle.corner-left");
 	const ui::Target fromCorner{"", 0,
 		ui::Point{static_cast<int>(std::lround(corner.at("x").get<double>() + (corner.at("width").get<double>() / 2))),
 			static_cast<int>(std::lround(corner.at("y").get<double>() + (corner.at("height").get<double>() / 2)))}};
 	f.app.ui().drag(f.window, fromCorner, f.at(0, 3, 1.0), {"alt"});
 	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() > leftmost; }));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() > 3 * g_sixteenth; }));
 	f.expectStep(compressing, "Edit controller events");
+	// Wait for the lanes to show the compressed positions before stretching again.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json area = f.box(Fixture::area(0));
+			const Json step = f.box(Fixture::area(0) + " .controller-step");
+			return step.at("x").get<double>() >
+				area.at("x").get<double>() + (3.0 / 16.0) * area.at("width").get<double>();
+		}));
+
+	// The lower border stretches the curve horizontally around the range's middle, and the editor's range stretches
+	// with it: the event that the stretch moves out of the old range is still in the editor's.
+	const size_t stretching = f.steps();
+	const Json bottom = f.box(".controller-event-editor .smart-handle.edge-bottom");
+	const ui::Target fromBottom{"", 0,
+		ui::Point{static_cast<int>(std::lround(bottom.at("x").get<double>() + (bottom.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(bottom.at("y").get<double>() + (bottom.at("height").get<double>() / 2)))}};
+	f.drag(fromBottom, f.at(0, 11.5, 0.0));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("position").get<int64_t>() < 3 * g_sixteenth; }));
+	f.expectStep(stretching, "Edit controller events");
+
+	// The upper border moves the whole curve vertically, the event the stretch moved included: all four selected
+	// events change, one undo step.
+	const size_t moving = f.steps();
+	const std::vector<double> before = {f.controllers()[0].at("value").get<double>(),
+		f.controllers()[1].at("value").get<double>(), f.controllers()[2].at("value").get<double>(),
+		f.controllers()[3].at("value").get<double>()};
+	const Json top = f.box(".controller-event-editor .smart-handle.edge-top");
+	CHECK(top.at("width").get<double>() > 20); // the whole upper border, not the middle handle on it
+	f.drag(f.at(0, 4, 0.98), f.at(0, 4, 0.6)); // off the middle, where the scale-vertical handle is
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("value").get<double>() < before[0] - 0.2; }));
+	for (size_t i = 0; i < 4; ++i)
+	{
+		INFO("event " << i);
+		CHECK(f.controllers()[i].at("value").get<double>() < before[i]);
+	}
+	CHECK(f.controllers()[0].at("value").get<double>() < 0.05); // 0.22 moved down by the drag, clamped at 0
+	f.expectStep(moving, "Edit controller events");
 }
