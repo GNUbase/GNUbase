@@ -283,8 +283,8 @@ namespace gnubase::engine::midi
 			const time::Ticks length = lengthInTicks(project, part);
 			// Playback leaves out events from the part's end on.
 			require(to < length, "to must lie before the part's end, " + std::to_string(length) + " ticks");
-			const double rangeFrom = static_cast<double>(from);
-			const double rangeTo = static_cast<double>(to);
+			const auto rangeFrom = static_cast<double>(from);
+			const auto rangeTo = static_cast<double>(to);
 			const auto width = static_cast<double>(to - from);
 			std::vector<Controller*> events;
 			events.reserve(ids.size());
@@ -303,7 +303,7 @@ namespace gnubase::engine::midi
 			Json changed = Json::array();
 			for (Controller* event : events)
 			{
-				const double at = static_cast<double>(event->position);
+				const auto at = static_cast<double>(event->position);
 				// Where the event lies in the range, 0 at its start to 1 at its end; one outside takes the edge's.
 				const double x = width > 0.0 ? std::clamp((at - rangeFrom) / width, 0.0, 1.0) : 0.0;
 				if (moves)
