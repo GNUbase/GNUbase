@@ -3907,7 +3907,7 @@ namespace gnubase::engine
 		return {{"step", state.step}, {"repeat", state.repeat}, {"event", event}};
 	}
 
-	void AudioEngine::arrange(const ArrangerState& state)
+	bool AudioEngine::arrange(const ArrangerState& state)
 	{
 		// The plan travels with the request on this thread, so the state arrives with the events its indices mean
 		// and the generation it walks: a later plan change finds the state again, and the cue thread knows which plan
@@ -3918,27 +3918,29 @@ namespace gnubase::engine
 		if (m_transport.playing() && plan->jump != ArrangerJump::None)
 		{
 			sent(m_transport.arrange(state, true, plan.get()));
-			return;
+			return false; // queued for the next jump point: the audio thread counts the jump when it comes
 		}
 		locate({{"position", plan->sections.at(static_cast<size_t>(section)).start}});
 		sent(m_transport.arrange(state, false, plan.get()));
+		return true; // applied at once
 	}
 
 	void AudioEngine::registerArrangerCommands(Engine& engine)
 	{
 		const auto command = [this, &engine](const char* name, const char* description, const char* parameters,
-								 std::function<void(const Json&)> handle)
+								 std::function<bool(const Json&)> handle)
 		{
 			engine.registerCommand({name, 1, description, Json::parse(parameters), transportSchema(), false},
 				[this, command = std::string(name), handle = std::move(handle)](CommandContext& context)
 				{
 					const Json before = m_transportHook ? transportStatus() : Json();
-					handle(context.parameters());
+					const bool atOnce = handle(context.parameters());
 					m_announcedArranger = m_transport.arranger();
 					Json result = transportStatus();
 					context.emit("transport.changed", result);
-					// An arranger jump while playing punches running write passes out, as a locate does (p. 894).
-					if (m_transportHook)
+					// An arranger jump that applied at once while playing punches running write passes out, as a
+					// locate does (p. 894); one queued for a jump point is counted when the audio thread turns.
+					if (m_transportHook && atOnce)
 						m_transportHook(context, command, before, result);
 					return result;
 				});
@@ -3964,7 +3966,7 @@ namespace gnubase::engine
 				const ArrangerPlanStep& step = plan.steps.at(static_cast<size_t>(state.step));
 				require(state.repeat >= 0 && (step.mode == ArrangerRepeat::Forever || state.repeat < step.repeats),
 					"step " + std::to_string(state.step) + " has " + std::to_string(step.repeats) + " repeats");
-				arrange(state);
+				return arrange(state);
 			});
 		command("arranger.trigger",
 			"Arranger mode, Jump Mode: plays an arranger event (event, its id, or number, 1 for the first in timeline "
@@ -4005,7 +4007,7 @@ namespace gnubase::engine
 					require(found != plan.sections.end(), "no arranger event " + std::to_string(id));
 					state.section = static_cast<int32_t>(found - plan.sections.begin());
 				}
-				arrange(state);
+				return arrange(state);
 			});
 	}
 

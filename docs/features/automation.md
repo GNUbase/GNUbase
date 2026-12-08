@@ -75,11 +75,14 @@ instrument.
   with return to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator:
   the audio thread counts the cycle's jumps (`transport.get`'s `laps`), a pass keeps the count of its last write, and
   its next write, punch out or transport command that finds the count changed ends it at the right locator, in
-  whatever lap the cursor is by then. A jump of the arranger chain while playing (`arranger.goToStep`,
-  `arranger.trigger`, and the chain's own turns, which the audio thread applies like the cycle's laps and
-  `transport.get`'s `arrangerJumps` counts, with `arrangerJumpFrom` where each turn jumped from) is a transport jump
-  the same way (p. 894 names the arranger functions next to cycle mode): the running passes punch out where playback
-  was, and the next write that finds the count changed ends them there. After such a punch out the lane writes nothing
+  whatever lap the cursor is by then. A jump of the arranger chain while playing is a transport jump the same way
+  (p. 894 names the arranger functions next to cycle mode): `arranger.goToStep` and `arranger.trigger` with the jump
+  mode none apply at once and punch the running passes out where playback was, and the chain's own turns that move
+  playback are counted by the audio thread like the cycle's laps (`transport.get`'s `arrangerJumps`, with
+  `arrangerJumpFrom` where each turn jumped from), so the next write that finds the count changed ends them there;
+  a turn to where playback already is (the next event directly follows, or the chain's end) counts none, and a step
+  chosen with another jump mode waits for its jump point, where the turn punches the passes out, not at the click.
+  After such a punch out the lane writes nothing
   until the control is released (`channel.set`'s or `parameter.set`'s `released`, or `automation.punchOut`) or playback
   stops, as the Settings page's Continue Writing on Transport Jump describes (p. 894) — but only while the control is
   held across the jump: a pass records whether its control is held (every write holds it; a release in latch or
@@ -160,7 +163,10 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   the jump — in one cycle lap, or before a ruler click — lets the next touch write, in latch and in cross-over mode;
   an arranger jump while playing (`arranger.goToStep` and the chain's own turn) is a transport jump like a locate:
   with `continueOnTransportJump` off the pass punches out where playback was and a held control is blocked until its
-  release, with it on the pass ends keeping the last value and writing goes on at the new position; with
+  release, with it on the pass ends keeping the last value and writing goes on at the new position; a chain turn that
+  doesn't move playback (the next event directly follows, or the chain's end) is no jump and the pass keeps writing
+  across it, and a step chosen with a jump mode other than none punches the pass out at the jump point, not at the
+  click; with
   `continueOnTransportJump` writing on at the new position after a locate, rewind punching out per the write
   mode, the right locator in cycle mode punching out there with and without it, touch returning over the return time,
   and punching out leaving out a repeated point; `parameter.set` writing a channel strip parameter and the volume;

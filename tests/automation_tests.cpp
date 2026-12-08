@@ -5308,6 +5308,113 @@ TEST_CASE("an arranger jump while playing is a transport jump for a write pass (
 	run(client, "transport.stop");
 }
 
+TEST_CASE("a chain turn that doesn't move playback is no transport jump for a write pass (p. 894)", "[integration]")
+{
+	const bool continues = GENERATE(false, true);
+	CAPTURE(continues);
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
+	const ObjectId channel = channelOf(client, track);
+	run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"write", true}}),
+			"lane");
+	// Two directly adjacent arranger events: A 0..48000, B 48000..96000 samples (the arranger track is musical:
+	// positions in ticks). The chain turns at 48000 and ends at 96000, both without moving playback.
+	const ObjectId a = idOf(run(client, "arranger.add", {{"position", 0}, {"end", ticks(48000)}}), "event");
+	const ObjectId b = idOf(run(client, "arranger.add", {{"position", ticks(48000)}, {"end", ticks(96000)}}), "event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
+	run(client, "arranger.setMode", {{"mode", true}, {"jumpMode", "none"}});
+	run(client, "automation.set", {{"continueOnTransportJump", continues}});
+	run(client, "audio.start");
+	run(client, "transport.play"); // arranger mode: plays the chain from its first step
+
+	REQUIRE(waitIn(client, 4800, 40000)); // playing the first event
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}});
+	CHECK(writing(client, lane));
+	REQUIRE(waitIn(client, 50000, 90000)); // across the border at 48000, into the second event
+	run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+	CHECK(writing(client, lane));            // the same pass keeps writing: the border is no jump
+	REQUIRE(waitIn(client, 100000, 140000)); // past the chain's end at 96000: playback goes on
+	run(client, "channel.set", {{"channel", channel}, {"volume", -9.0}});
+	CHECK(writing(client, lane)); // the chain's end is no jump either
+	const std::vector<Written> points = writtenPoints(client, track, lane);
+	REQUIRE(points.size() == 3);
+	CHECK(points[0].position >= 4800);
+	CHECK(points[0].position < 48000);
+	CHECK(points[0].value == -3.0);
+	CHECK(points[1].position >= 48000); // in the second event, where playback went on without a jump
+	CHECK(points[1].value == -12.0);
+	CHECK(points[2].position >= 96000); // past the chain's end
+	CHECK(points[2].value == -9.0);
+
+	run(client, "transport.stop");
+}
+
+TEST_CASE(
+	"a queued arranger jump punches a write pass out at the jump point, not at the click (p. 894)", "[integration]")
+{
+	const bool continues = GENERATE(false, true);
+	CAPTURE(continues);
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
+	const ObjectId channel = channelOf(client, track);
+	run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}});
+	const ObjectId lane =
+		idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"write", true}}),
+			"lane");
+	// Two arranger events of two bars each, with a gap between them: A 0..192000, B 384000..576000 samples (the
+	// arranger track is musical: positions in ticks). With the jump mode 1bar a step chosen while playing waits for
+	// the next bar line: the first event's bar line at 96000.
+	const ObjectId a = idOf(run(client, "arranger.add", {{"position", 0}, {"end", ticks(192000)}}), "event");
+	const ObjectId b =
+		idOf(run(client, "arranger.add", {{"position", ticks(384000)}, {"end", ticks(576000)}}), "event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
+	run(client, "arranger.setMode", {{"mode", true}, {"jumpMode", "1bar"}});
+	run(client, "automation.set", {{"continueOnTransportJump", continues}});
+	run(client, "audio.start");
+	run(client, "transport.play"); // arranger mode: plays the chain from its first step
+
+	REQUIRE(waitIn(client, 4800, 40000)); // playing the first event, first bar
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}});
+	CHECK(writing(client, lane));
+	run(client, "arranger.goToStep", {{"step", 1}}); // queued: at the next bar line, not at the click
+	REQUIRE(waitIn(client, 50000, 90000));           // still in the first event, before the jump point
+	run(client, "channel.set", {{"channel", channel}, {"volume", -6.0}});
+	CHECK(writing(client, lane)); // the pass keeps writing until the jump point
+	CHECK(pointWith(writtenPoints(client, track, lane), -6.0) != nullptr);
+	REQUIRE(waitIn(client, 400000, 560000)); // the jump point passed: playback went to the second event
+	run(client, "channel.set", {{"channel", channel}, {"volume", -12.0}}); // the next touch finds the turn
+	const std::vector<Written> points = writtenPoints(client, track, lane);
+	if (!continues)
+	{
+		CHECK(!writing(client, lane)); // punched out at the jump point, blocked: the control is held
+		REQUIRE(points.size() == 3);
+		CHECK(points[0].value == -3.0);
+		CHECK(points[1].value == -6.0);
+		CHECK(points[1].position < 96000);  // written before the jump point
+		CHECK(points[2].position == 96000); // the jump point the chain turned at
+		CHECK(points[2].value == -6.0);
+	}
+	else
+	{
+		CHECK(writing(client, lane)); // a new pass where playback went
+		REQUIRE(points.size() == 4);
+		CHECK(points[0].value == -3.0);
+		CHECK(points[1].value == -6.0);
+		CHECK(points[2].position == 96000);
+		CHECK(points[2].value == -6.0); // kept: the control is held
+		CHECK(points[3].position >= 384000);
+		CHECK(points[3].value == -12.0);
+	}
+
+	run(client, "transport.stop");
+}
+
 TEST_CASE("punching out applies spike detection in milliseconds (p. 894)", "[integration][realtime]")
 {
 	// A wall-clock deadline: the first -20 is only a spike if the writes around it land within 200 ms.

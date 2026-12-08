@@ -486,10 +486,15 @@ namespace gnubase::engine
 				if (turn.at == m_position) // a turn here: no frames before it
 				{
 					m_arranger = turn.next;
-					// The chain turned: count it, and where it jumped from, before the cursor goes (p. 894).
-					m_arrangerJumpFrom.store(m_position, std::memory_order_release);
-					m_arrangerJumps.store(
-						m_arrangerJumps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+					// A turn that moves playback is a jump: count it, and where it jumped from, before the cursor
+					// goes (p. 894). A turn to where playback already is (the next event directly follows, or the
+					// chain's end) is no jump.
+					if (turn.to != m_position)
+					{
+						m_arrangerJumpFrom.store(m_position, std::memory_order_release);
+						m_arrangerJumps.store(
+							m_arrangerJumps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+					}
 					m_position = turn.to;
 					m_inPreRoll = false; // the chain has taken over
 					if (turn.stops)
@@ -550,9 +555,15 @@ namespace gnubase::engine
 			if (jumps && arranged)
 			{
 				m_arranger = turn.next;
-				// The chain turned: count it, and where it jumped from, before the cursor goes (p. 894).
-				m_arrangerJumpFrom.store(m_position, std::memory_order_release);
-				m_arrangerJumps.store(m_arrangerJumps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+				// A turn that moves playback is a jump: count it, and where it jumped from, before the cursor goes
+				// (p. 894). A turn to where playback already is (the next event directly follows, or the chain's
+				// end) is no jump.
+				if (turn.to != m_position)
+				{
+					m_arrangerJumpFrom.store(m_position, std::memory_order_release);
+					m_arrangerJumps.store(
+						m_arrangerJumps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+				}
 				m_position = turn.to;
 				m_inPreRoll = false; // the chain has taken over
 				if (turn.stops)      // Pause After Repeats: the rest of the block is silent
