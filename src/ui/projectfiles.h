@@ -67,6 +67,12 @@ namespace gnubase::ui
 		// asks about unsaved changes first. For a document's Lua, gnubase.ui.openProject{path = file}, such as the
 		// arranger editor's Open New Projects after arranger.flatten wrote the new projects.
 		void openFile(Window& window, const std::string& file);
+		// Sends command with parameters once the user agreed to discard the project's unsaved changes, asking in
+		// the window as File > New Project does (unlessUnsaved): for a command that replaces the open project, such
+		// as the Convert Tracks dialogs' Create New Project, so that unsaved edits aren't lost without a question.
+		// Cancel sends nothing; a failure of the command shows as the window's error (reportFailure). For a
+		// document's Lua, gnubase.ui.commandUnlessUnsaved{command = ..., parameters = {...}}.
+		void commandUnlessUnsaved(Window& window, const std::string& command, engine::Json parameters);
 		// Logs the error and shows it in a dialog in the window (project-error.rml): also for the File menu's other
 		// commands that read or write files, such as importing and exporting tracks.
 		void showError(WindowId window, const std::string& error);
