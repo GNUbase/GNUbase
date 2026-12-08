@@ -6,12 +6,14 @@
      (gnubase.ui.saveDrumMap) and Load runs drumMap.load. The map's name and its sounds' settings, in the map's order,
      go to drumMap.set as they change, text fields with Enter or when they lose the focus: the name, the snap as a note
      value, mute, the I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any and the output as a
-     pop-up of the MIDI output ports (Default for the track's). A change the engine refuses shows its message and the
+     pop-up of the outputs: the instrument tracks and the MIDI output ports (Default for the track's). A change the
+     engine refuses shows its message and the
      field as it was. A click on a sound's pitch auditions it (drumMap.audition), on the sound's own output or, for a
      Default sound, on the Output pop-up in the lower left corner (p. 1236); the note that sounds ends as it started,
      with the port, channel and note the note-on sent. It follows drumMap.added, changed and
-     removed, midi.changed and project.reset, so that it shows the maps and the ports as they are after a load, an undo
-     or a change through MCP or Lua; it selects a map that comes. -->
+     removed, midi.changed, track.added, track.removed, track.changed and project.reset, so that it shows the maps,
+     the ports and the instrument tracks as they are after a load, an undo or a change through MCP or Lua; it selects
+     a map that comes. -->
 <rml>
 <head>
 	<title>Drum Map Setup</title>
@@ -136,6 +138,7 @@
 		local maps = {}
 		local selected = 1
 		local outputPorts = {} -- the MIDI output ports of midi.ports: {key, name}, as a chooser lists them
+		local instruments = {} -- the project's instrument tracks: {channel id, name}, for the sounds' Output pop-ups
 		local auditionOutput = "" -- the Output pop-up's port, for a Default sound auditioned here (p. 1236)
 		local sounding = nil -- the note-on's result {port, channel, note} of the auditioned note that is on, or nil
 
@@ -192,11 +195,16 @@
 				' onblur="DrumMaps.change(document, event)"/>'
 		end
 
-		-- The sound's Output as a pop-up of the MIDI output ports (p. 1238): Default for the track's, the ports, and
-		-- one that isn't there now last, as unavailable.
+		-- The sound's Output as a pop-up of the outputs (p. 1238): Default for the track's, the instrument tracks and
+		-- the MIDI output ports, and one that isn't there now last, as unavailable.
 		local function outputSelect(pitch, value)
 			local options = {'<option value=""' .. (value == "" and " selected" or "") .. ">Default</option>"}
 			local found = value == ""
+			for _, instrument in ipairs(instruments) do
+				options[#options + 1] = '<option value="' .. escape(instrument[1]) .. '"' ..
+					(instrument[1] == value and " selected" or "") .. ">" .. escape(instrument[2]) .. "</option>"
+				found = found or instrument[1] == value
+			end
 			for _, port in ipairs(outputPorts) do
 				options[#options + 1] = '<option value="' .. escape(port[1]) .. '"' ..
 					(port[1] == value and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
@@ -295,6 +303,12 @@
 			busy = false
 			project = ok and project or {}
 			maps = project.drumMaps or {}
+			instruments = {}
+			for _, track in ipairs(project.tracks or {}) do
+				if track.type == "instrument" or track.type == "rackInstrument" then
+					instruments[#instruments + 1] = {tostring(track.channel), track.name}
+				end
+			end
 			for index, map in ipairs(maps) do
 				if map.id == id then
 					selected = index
@@ -362,7 +376,7 @@
 			if not dialog.subscribed then
 				dialog.subscribed = true
 				for _, name in ipairs({"drumMap.added", "drumMap.changed", "drumMap.removed", "midi.changed",
-					"project.reset"}) do
+					"track.added", "track.removed", "track.changed", "project.reset"}) do
 					gnubase.on(name, follow)
 				end
 			end

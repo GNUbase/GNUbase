@@ -61,6 +61,8 @@ namespace gnubase::test
 		// The same with the fonts, themes and documents of another resources folder than GNUbase's, such as a copy
 		// with a document changed.
 		UiApp(ui::Size size, std::filesystem::path resources);
+		// The same app startup pseudo-language option as --pseudo-localize.
+		UiApp(ui::Size size, bool pseudoLocalized);
 
 		engine::Engine& engine() { return *m_engine; }
 		app::AppUi& appUi() { return *m_ui; }
@@ -110,6 +112,7 @@ namespace gnubase::test
 
 		TempDir m_settings;
 		ui::Size m_size;
+		bool m_pseudoLocalized = false;
 		std::filesystem::path m_resources{GNUBASE_RESOURCES_DIR};
 		std::unique_ptr<engine::Engine> m_engine;
 		std::unique_ptr<app::AppUi> m_ui;

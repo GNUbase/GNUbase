@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -562,6 +563,27 @@ namespace
 	Json toDrums(int pitch)
 	{
 		return Json::array({{{"pitch", pitch}, {"output", "dummy/out/Drums"}}});
+	}
+
+	// An instrument track with the note probe, which records what it plays for midi.capture; its channel.
+	ObjectId instrumentTrack(Setup& setup)
+	{
+		const Json added = run(setup.client, "track.add", {{"type", "instrument"}});
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(setup.client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+		return channel;
+	}
+
+	// What the instruments played, by channel: each captured message's first two bytes, oldest first. Reads the
+	// capture once, as each midi.capture call empties it.
+	std::map<ObjectId, std::vector<std::vector<int>>> playedByChannel(Client& client)
+	{
+		std::map<ObjectId, std::vector<std::vector<int>>> result;
+		const Json captured = run(client, "midi.capture");
+		for (const Json& event : captured.at("captured"))
+			result[event.at("channel").get<ObjectId>()].push_back(
+				{event.at("bytes").at(0).get<int>(), event.at("bytes").at(1).get<int>()});
+		return result;
 	}
 
 	std::vector<std::vector<int>> bytesOf(const std::vector<Arrived>& arrived)
@@ -1255,6 +1277,184 @@ TEST_CASE("a drum sound leaving a shared port ends there while the other sound s
 	setup.render();
 	CHECK(bytesOf(setup.waitForDrums(4)) == Messages{{0x90, 38}, {0x80, 38}, {0x90, 42}, {0x80, 42}});
 	CHECK(bytesOf(setup.wait(2)) == Messages{{0x90, 38}, {0x80, 38}});
+}
+
+TEST_CASE("a drum sound with an instrument output plays on that instrument, not on the track's", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, g_quarter / 16, 36}, {0, g_quarter / 16, 38}}, Json::object());
+	const ObjectId own = instrumentTrack(setup);
+	const ObjectId other = instrumentTrack(setup);
+	run(setup.client, "channel.set", {{"channel", channel}, {"output", own}});
+	// The sound's output names the other instrument by its channel, and one that names the track's own instrument
+	// plays there once, as Default would.
+	const Json sounds = {
+		{{"pitch", 38}, {"output", std::to_string(other)}}, {{"pitch", 36}, {"output", std::to_string(own)}}};
+	drumMap(setup, channel, sounds);
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	CHECK(played.at(own) == Messages{{0x90, 36}, {0x80, 36}});
+	CHECK(played.at(other) == Messages{{0x90, 38}, {0x80, 38}});
+	CHECK(setup.wait(0).empty());
+	CHECK(setup.waitForDrums(0).empty());
+}
+
+TEST_CASE("a drum sound leaving an instrument ends its note there while another sound stays", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({{0, 2 * g_quarter, 38}, {0, 2 * g_quarter, 42}}, Json::object());
+	const ObjectId own = instrumentTrack(setup);
+	const ObjectId other = instrumentTrack(setup);
+	run(setup.client, "channel.set", {{"channel", channel}, {"output", own}});
+	Json sounds;
+	for (const int pitch : {38, 42})
+		sounds.push_back({{"pitch", pitch}, {"output", std::to_string(other)}});
+	const ObjectId map = drumMap(setup, channel, sounds);
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	// The sound leaves the other instrument: its note ends there at the next block, the other sound's stays.
+	run(setup.client, "drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 38}, {"output", ""}}}}});
+	setup.render();
+	setup.render();
+	// At the stop the staying sound's note ends there too.
+	run(setup.client, "transport.stop");
+	setup.render();
+	const auto played = playedByChannel(setup.client);
+	CHECK(played.at(other) == Messages{{0x90, 38}, {0x90, 42}, {0x80, 38}, {0x80, 42}});
+	CHECK(played.count(own) == 0);
+}
+
+TEST_CASE("an instrument track's drum sound plays on a MIDI output port of its own", "[integration]")
+{
+	Setup setup;
+	const Json added = run(setup.client, "track.add", {{"type", "instrument"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(setup.client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	const ObjectId part =
+		run(setup.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	run(setup.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 36}, {"velocity", 0.5}},
+					{{"position", g_quarter / 32}, {"length", g_quarter / 32}, {"pitch", 38}, {"velocity", 0.5}}}}});
+	drumMap(setup, channel, toDrums(38));
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	CHECK(bytesOf(setup.waitForDrums(2)) == Messages{{0x90, 38}, {0x80, 38}});
+	const auto played = playedByChannel(setup.client);
+	CHECK(played.at(channel) == Messages{{0x90, 36}, {0x80, 36}});
+}
+
+TEST_CASE("an instrument track's drum sound plays on another instrument", "[integration]")
+{
+	Setup setup;
+	const Json added = run(setup.client, "track.add", {{"type", "instrument"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(setup.client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	const ObjectId other = instrumentTrack(setup);
+	const ObjectId part =
+		run(setup.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	run(setup.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter / 16}, {"pitch", 36}, {"velocity", 0.5}},
+					{{"position", g_quarter / 32}, {"length", g_quarter / 32}, {"pitch", 38}, {"velocity", 0.5}}}}});
+	drumMap(setup, channel, {{{"pitch", 38}, {"output", std::to_string(other)}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	CHECK(played.at(channel) == Messages{{0x90, 36}, {0x80, 36}});
+	CHECK(played.at(other) == Messages{{0x90, 38}, {0x80, 38}});
+	CHECK(setup.wait(0).empty());
+	CHECK(setup.waitForDrums(0).empty());
+}
+
+namespace
+{
+	// Two instrument tracks, each with a part of one note, both with the note probe.
+	std::pair<ObjectId, ObjectId> twoInstrumentTracks(Setup& setup, int pitchA, int pitchB)
+	{
+		const Json addedA = run(setup.client, "track.add", {{"type", "instrument"}});
+		const ObjectId trackA = addedA.at("track").at("id").get<ObjectId>();
+		const ObjectId a = addedA.at("channel").at("id").get<ObjectId>();
+		run(setup.client, "channel.set", {{"channel", a}, {"instrument", "noteProbe"}});
+		const Json addedB = run(setup.client, "track.add", {{"type", "instrument"}});
+		const ObjectId trackB = addedB.at("track").at("id").get<ObjectId>();
+		const ObjectId b = addedB.at("channel").at("id").get<ObjectId>();
+		run(setup.client, "channel.set", {{"channel", b}, {"instrument", "noteProbe"}});
+		for (const auto& [track, pitch] : std::vector<std::pair<ObjectId, int>>{{trackA, pitchA}, {trackB, pitchB}})
+		{
+			const ObjectId part =
+				run(setup.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+					.at("part")
+					.at("id")
+					.get<ObjectId>();
+			run(setup.client, "note.add",
+				{{"part", part},
+					{"notes", {{{"position", 0}, {"length", g_quarter / 16}, {"pitch", pitch}, {"velocity", 0.5}}}}});
+		}
+		return {a, b};
+	}
+}
+
+TEST_CASE(
+	"two instrument tracks whose drum sounds play on each other still get a graph and play one way", "[integration]")
+{
+	Setup setup;
+	const auto [a, b] = twoInstrumentTracks(setup, 36, 38);
+	// Each track's map sends one sound to the other instrument: an event loop, of which the snapshot leaves out
+	// one way, so that the graph still builds.
+	drumMap(setup, a, {{{"pitch", 36}, {"output", std::to_string(b)}}});
+	drumMap(setup, b, {{{"pitch", 38}, {"output", std::to_string(a)}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	// The first track's output is the one left out: its note stays on its own instrument, the second's plays on
+	// the first.
+	CHECK(played.at(a) == Messages{{0x90, 38}, {0x90, 36}, {0x80, 38}, {0x80, 36}});
+	CHECK(played.count(b) == 0);
+}
+
+TEST_CASE("a MIDI send back through a drum sound's instrument output makes no cycle", "[integration]")
+{
+	Setup setup;
+	const auto [a, b] = twoInstrumentTracks(setup, 36, 38);
+	// B's MIDI send to A, before any drum output: allowed.
+	const Json send = {{"effect", "transformer"}, {"output", a}};
+	run(setup.client, "channel.set", {{"channel", b}, {"midiSends", {{"slots", {send}}}}});
+	// A's drum sound now plays on B: the send would come back through that output, so the snapshot leaves the
+	// send out, and setting it now is refused.
+	drumMap(setup, a, {{{"pitch", 36}, {"output", std::to_string(b)}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the new graph: no cycle
+	CHECK_THAT(reject(setup.client, "channel.set", {{"channel", b}, {"midiSends", {{"slots", {send}}}}}),
+		ContainsSubstring("loop"));
+	run(setup.client, "midi.capture", {{"start", true}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	const auto played = playedByChannel(setup.client);
+	// Both the send and the drum output are left out: A's note stays on A, and B's note plays on B once as its
+	// own and once more as the left-out send's effect on its own output, but reaches neither instrument twice.
+	CHECK(played.at(a) == Messages{{0x90, 36}, {0x80, 36}});
+	CHECK(played.at(b) == Messages{{0x90, 38}, {0x90, 38}, {0x80, 38}, {0x80, 38}});
 }
 
 TEST_CASE("a live drum sound keeps its transposed output and ends there after a map edit", "[integration]")

@@ -21,7 +21,8 @@ saved before #129 get it when they load.
 | `iNote` | The note played in that becomes this pitch | p. 1239 |
 | `oNote` | The note that plays | pp. 1239-1240 |
 | `channel` | 0-15, the MIDI channel it plays on, or `null` (or -1, as Lua sends it) for Any: the note's own | p. 1238 |
-| `output` | The MIDI output port it plays on, by its key (`backend/out/id`, [midi-output.md](midi-output.md)), empty for the track's (Default) | p. 1238 |
+| `output` | What it plays on instead of the track's output: a MIDI output port by its key (`backend/out/id`), or an
+  instrument track's channel as its decimal id ([midi-output.md](midi-output.md)); empty for the track's (Default) | p. 1238 |
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -200,9 +201,7 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
 
 ## Not yet
 
-Outputs per sound on instruments (a sound's output plays on a MIDI output port of its own,
-[midi-output.md](midi-output.md), not on an instrument); name lists other than GM Default and the pads' names, such as
-a MIDI device's; Show Drum Sounds in Use by Instrument for plugin instruments, which needs a wrapper extension for
+Name lists other than GM Default and the pads' names, such as a MIDI device's; Show Drum Sounds in Use by Instrument for plugin instruments, which needs a wrapper extension for
 the pads they play; Create Drum Map from Instrument (p. 1238); reordering the list by dragging; the score settings
 (Display Note, Noteheads, Voice, Instrument Type, Technique); importing the reference's own drum map files.
 
@@ -242,7 +241,8 @@ the pads they play; Create Drum Map from Instrument (p. 1238); reordering the li
   their sounds' rows, the mute button and typing an O-note, a channel and a name; the drumstick inserting a note with
   Drum-Map Link, deleting it and inserting a row of notes with a drag, and deleting a sound's notes with a drag; the Map
   menu adding a map that becomes the track's, removing it and choosing another; the sound list's Output pop-up listing
-  Default and the MIDI output ports, choosing a port and Default, and a port that isn't there as unavailable; Pitch
+  Default, the instrument tracks and the MIDI output ports, choosing an instrument, a port and Default, and a port that
+  isn't there as unavailable; Pitch
   Visibility's reverse order; auditioning a sound through the map, also one whose I-note an earlier sound has; Show
   Note Length's boxes, which the object selection tool and the drumstick resize, the drumstick each selected note
   also with Sizing Applies Time Stretch; the drumstick's click deleting only the note clicked,
@@ -256,8 +256,9 @@ the pads they play; Create Drum Map from Instrument (p. 1238); reordering the li
   snap, a note moved to another sound to that one's, and the step input cursor to the quantize grid; the object
   selection tool's double click and drag inserting and deleting several notes; the Drum Map Setup renaming a map,
   changing each setting of a sound with its Output pop-up, refusing a wrong snap, adding and removing maps, following a
-  map added elsewhere, and Save... and Load... through the file dialogs; the setup's Output pop-up in the lower left
-  listing the ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
+  map added elsewhere, and Save... and Load... through the file dialogs; the setup's per-sound Output pop-ups listing
+  Default, the instrument tracks and the MIDI output ports; the setup's Output pop-up in the lower left listing the
+  ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
   Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel
   and note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup
   and O-Note Conversion; Show Drum Sounds with Events listing and gridding only the notes' sounds, the notes on their

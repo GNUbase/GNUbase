@@ -803,7 +803,7 @@ TEST_CASE("an older ui.eventColors without the gridMatch palette migrates with t
 	CHECK(colors.at("channel") == defaults.at("channel"));
 	CHECK(colors.at("gridMatch") == defaults.at("gridMatch")); // the default palette added
 	CHECK(colors.at("gridMatch").size() == 17);
-	CHECK(readJson(file).at("version") == 3); // saved at the current version
+	CHECK(readJson(file).at("version") == settings::userFormat().version); // saved at the current version
 	CHECK(readJson(file).at("values").at("ui.eventColors").at("gridMatch") == defaults.at("gridMatch"));
 	CHECK(fs::exists(dir.path() / "settings.v1.json")); // the old file kept, for going back to an older GNUbase
 }
@@ -832,7 +832,7 @@ TEST_CASE(
 	CHECK(colors.at("voice").size() == 4);
 	CHECK(colors.at("scaleChords") == defaults.at("scaleChords"));
 	CHECK(colors.at("scaleChords").size() == 4);
-	CHECK(readJson(file).at("version") == 3); // saved at the current version
+	CHECK(readJson(file).at("version") == settings::userFormat().version); // saved at the current version
 	CHECK(readJson(file).at("values").at("ui.eventColors").at("voice") == defaults.at("voice"));
 	CHECK(fs::exists(dir.path() / "settings.v2.json")); // the old file kept, for going back to an older GNUbase
 }
@@ -893,7 +893,9 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		const Event changed = nextEvent(client);
 		CHECK(changed.name == "settings.changed");
 		CHECK(changed.data == Json::parse(R"({"values": {"ui.scale": 1.5}})"));
-		CHECK(readJson(file) == Json::parse(R"({"version": 3, "values": {"ui.scale": 1.5}})"));
+		const Json written = readJson(file);
+		CHECK(written.at("version") == settings::userFormat().version);
+		CHECK(written.at("values") == Json::parse(R"({"ui.scale": 1.5})"));
 
 		const gnubase::engine::Result invalid = client.call("settings.set", {{"key", "ui.scale"}, {"value", 40}});
 		CHECK(invalid.error == "ui.scale must be at most 4");
@@ -907,7 +909,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 
 		const Json list = client.call("settings.list").value;
 		CHECK(list.at("file") == file.u8string());
-		CHECK(list.at("version") == 3);
+		CHECK(list.at("version") == settings::userFormat().version);
 		CHECK(list.at("load").at("status") == "missing");
 		CHECK(list.at("load").at("readOnly") == false);
 		const Json& entries = list.at("settings");

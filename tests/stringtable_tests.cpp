@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "platform/log.h"
 #include "testutils/testutils.h"
 #include "ui/pseudolocale.h"
 #include "ui/stringtable.h"
@@ -85,19 +86,40 @@ TEST_CASE("pseudo string tables transform templates before inserting user data",
 	CHECK(strings.text("save") == "Save");
 }
 
-TEST_CASE("string tables report missing keys, wrong lookup kinds and argument mistakes", "[unit]")
+TEST_CASE("string tables report wrong lookup kinds and argument mistakes", "[unit]")
 {
 	const Catalog catalog(R"({"save":"Save", "open":"Open {name}?",
 		"tracks":{"one":"{count} track","other":"{count} tracks"}})");
 	const ui::StringTable strings(catalog.file);
-	CHECK_THROWS_AS(strings.text("missing"), std::invalid_argument);
-	CHECK_THROWS_WITH(strings.text("missing"), ContainsSubstring("missing"));
-	CHECK_THROWS_WITH(strings.plural("missing", 2), ContainsSubstring("missing"));
 	CHECK_THROWS_WITH(strings.text("tracks"), ContainsSubstring("tracks"));
 	CHECK_THROWS_WITH(strings.plural("save", 1), ContainsSubstring("save"));
 	CHECK_THROWS_WITH(strings.text("open"), ContainsSubstring("name"));
 	CHECK_THROWS_WITH(strings.text("open", {{"name", "Mix"}, {"typo", "x"}}), ContainsSubstring("typo"));
 	CHECK_THROWS_WITH(strings.plural("tracks", 2, {{"count", "1"}}), ContainsSubstring("count"));
+}
+
+TEST_CASE("unknown string ids stay visible and warn once per id across plain and plural lookup", "[unit]")
+{
+	const Catalog catalog(R"({"save":"Save"})");
+	const auto log = catalog.folder.path() / "lookup.log";
+	const logging::Session session(log);
+	ui::StringTable strings(catalog.file);
+	for (int repeat = 0; repeat < 3; ++repeat)
+	{
+		CHECK(strings.text("missing.message") == "missing.message");
+		CHECK(strings.plural("missing.message", 2, {{"unused", "value"}}) == "missing.message");
+	}
+	strings.setPseudoLocalized(true);
+	CHECK(strings.text("missing.message") == "missing.message");
+	CHECK(strings.plural("missing.other", 0) == "missing.other");
+	logging::flush();
+	const std::string written = test::readText(log);
+	for (const std::string id : {"missing.message", "missing.other"})
+	{
+		const size_t first = written.find(id);
+		REQUIRE(first != std::string::npos);
+		CHECK(written.find(id, first + id.size()) == std::string::npos);
+	}
 }
 
 TEST_CASE("string tables reject invalid catalogs with the file and entry in the diagnostic", "[unit]")

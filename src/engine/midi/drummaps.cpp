@@ -380,9 +380,10 @@ namespace gnubase::engine::midi
 			"it has: name; snap, the note value (such as 1/16, 1/8T or 1/4.) that the drum editor snaps to and that "
 			"is the length of the sound's new notes with lengthQuantize drumMap; mute, it doesn't play; iNote, the "
 			"note played in (editor.input, recording) that becomes the pitch; oNote, the note that plays; channel, "
-			"0-15, the MIDI channel it plays on, or null (or -1) for Any, the note's own; output, the MIDI output port "
-			"that a MIDI track plays it on, by its key as channel.set midiPort takes it (backend/out/id), instead of "
-			"the track's output, or empty for the track's (Default). The map is {id, name, sounds: [{pitch, name, "
+			"0-15, the MIDI channel it plays on, or null (or -1) for Any, the note's own; output, what the sound plays "
+			"on instead of the track's output, or empty for the track's (Default): a MIDI output port by its key as "
+			"channel.set midiPort takes it (backend/out/id), or an instrument track's channel as its decimal id, as "
+			"channel.set output takes it. The map is {id, name, sounds: [{pitch, name, "
 			"snap, mute, iNote, oNote, channel, output}], order}, as project.get lists the project's drumMaps; "
 			"tracks use one with track.set drumMap. drumMap.audition plays one of its sounds on its output, or on a "
 			"given port when it is Default.";
@@ -445,7 +446,9 @@ namespace gnubase::engine::midi
 				"(reference manual p. 1236): sends a note-on (on, default true) or note-off of the sound's O-note on "
 				"its channel to the MIDI output port of the sound's output or, for a sound set to Default, to "
 				"output, a MIDI output port by its key (backend/out/id), as channel.set midiPort takes it, which "
-				"the setup's Output pop-up menu chooses. velocity (1-127, default 100) is the note-on's. A muted "
+				"the setup's Output pop-up menu chooses; a sound whose output names an instrument is refused, as "
+				"auditioning plays on MIDI output ports only. velocity (1-127, default 100) is the note-on's. A "
+				"muted "
 				"sound plays nothing. With on false, port, channel and note may be given instead of map and pitch "
 				"to end exactly what an earlier call returned, without reading the map, so the note ends as it "
 				"started even when the sound or the map has changed meanwhile. Changes nothing and records no undo "
@@ -491,6 +494,8 @@ namespace gnubase::engine::midi
 					const DrumSound& sound = found->second.sounds.at(static_cast<size_t>(pitch));
 					port = !sound.output.empty() ? sound.output : parameters.value("output", std::string());
 					require(!port.empty(), "the sound's output is Default: give the output port");
+					require(isPortSoundOutput(port),
+						"drumMap.audition plays on a MIDI output port, not on the instrument " + port);
 					require(sound.output.empty() || !parameters.contains("output"),
 						"the sound plays on its own output " + sound.output);
 					channel = static_cast<uint8_t>(sound.channel >= 0 ? sound.channel : 0);

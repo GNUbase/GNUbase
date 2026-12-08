@@ -412,25 +412,35 @@ TEST_CASE(
 {
 	Fixture f("instrument");
 	f.scroll(36);
-	// The Output chooser (p. 1238): Default first, then the ports, with the sound's own choice selected.
+	// The Output chooser (p. 1238): Default first, then the instrument tracks and the ports, with the sound's own
+	// choice selected. The fixture's instrument track is the only one.
+	const Json project = f.app.call("project.get");
+	const Json instrument = project.at("tracks").at(0);
+	const std::string instrumentChannel = std::to_string(instrument.at("channel").get<uint64_t>());
 	const std::string output = sound(36) + " select[sound-field=output]";
-	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 2; })); // Default, Synth
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 3; })); // Default, the instrument track, Synth
 	CHECK(f.options(output).at(0).at("value") == "");
 	CHECK(f.options(output).at(0).at("text") == "Default");
 	CHECK(f.options(output).at(0).at("selected") == true);
-	CHECK(f.options(output).at(1).at("value") == "dummy/out/Synth");
-	CHECK(f.options(output).at(1).at("text") == "Synth");
+	CHECK(f.options(output).at(1).at("value") == instrumentChannel);
+	CHECK(f.options(output).at(1).at("text") == instrument.at("name").get<std::string>());
+	CHECK(f.options(output).at(2).at("value") == "dummy/out/Synth");
+	CHECK(f.options(output).at(2).at("text") == "Synth");
+	// An instrument as the sound's output.
+	f.choose(output, instrumentChannel);
+	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output") == instrumentChannel; }));
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(1).at("selected") == true; }));
 	f.choose(output, "dummy/out/Synth");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output") == "dummy/out/Synth"; }));
-	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(1).at("selected") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(2).at("selected") == true; }));
 	f.choose(output, "");
 	REQUIRE(f.app.waitUntil([&] { return f.drumMap().at("sounds").at(36).at("output").get<std::string>().empty(); }));
 	REQUIRE(f.app.waitUntil([&] { return f.options(output).at(0).at("selected") == true; }));
 	// A port that isn't there now stays in the list, as unavailable, and stays the sound's output.
 	f.app.call("drumMap.set", {{"map", f.map}, {"sounds", {{{"pitch", 36}, {"output", "dummy/out/Gone"}}}}});
-	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 3; }, std::chrono::seconds(30)));
-	CHECK(f.options(output).at(2).at("value") == "dummy/out/Gone");
-	CHECK(f.options(output).at(2).at("selected") == true);
+	REQUIRE(f.app.waitUntil([&] { return f.options(output).size() == 4; }, std::chrono::seconds(30)));
+	CHECK(f.options(output).at(3).at("value") == "dummy/out/Gone");
+	CHECK(f.options(output).at(3).at("selected") == true);
 
 	// Pitch Visibility's Reverse Drum Sound List (pp. 1223-1224, 1234): the list from the bottom.
 	CHECK(f.elements(".drum-sound").at(0).at("attributes").at("pitch") == "0");
@@ -442,11 +452,13 @@ TEST_CASE(
 	f.click(of(".key-input[setting=pitchVisibility]"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".drum-sound").at(0).at("attributes").at("pitch") == "127"; }));
 
-	// A click on a sound's pitch plays it as its I-note comes in: the O-note on the sound's channel (p. 1236).
+	// A click on a sound's pitch plays it as its I-note comes in: the O-note on the sound's channel (p. 1236). The
+	// sound's output goes back to Default, so the note plays on the track's own instrument, not on the gone port.
 	f.app.call("drumMap.set",
 		{{"map", f.map},
 			{"sounds",
-				{{{"pitch", 36}, {"iNote", 45}, {"oNote", 35}, {"channel", 3}}, {{"pitch", 45}, {"iNote", 100}}}}});
+				{{{"pitch", 36}, {"iNote", 45}, {"oNote", 35}, {"channel", 3}, {"output", ""}},
+					{{"pitch", 45}, {"iNote", 100}}}}});
 	test::NoteProbe heard(f.app, f.track);
 	f.scroll(36);
 	f.click(of(sound(36) + " .drum-sound-pitch"));
@@ -545,6 +557,8 @@ TEST_CASE("the Drum Map Setup lists the maps, renames them and changes their sou
 TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the setup", "[ui]")
 {
 	Fixture f;
+	// An instrument track, which the sounds' Output choosers list beside the MIDI output ports (p. 1238).
+	const Json instrument = f.app.call("track.add", {{"type", "instrument"}}).at("track");
 	// A sound with its own output, its O-note on its channel, and a Default one.
 	f.app.call("drumMap.set",
 		{{"map", f.map},
@@ -559,12 +573,15 @@ TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the set
 	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).size() == 1; }));
 	CHECK(f.options(popUp).at(0).at("value") == "dummy/out/Synth");
 	CHECK(f.options(popUp).at(0).at("selected") == true);
-	// Each sound's Output chooser: Default first, the port, the sound's own choice selected.
+	// Each sound's Output chooser: Default first, the instrument track, the port, the sound's own choice selected.
 	const std::string kick = ".sound-row[pitch=\"2\"] ";
 	const std::string snare = ".sound-row[pitch=\"3\"] ";
-	REQUIRE(f.app.waitUntil([&] { return f.options(kick + "select[key=output]").size() == 2; }));
+	const std::string instrumentChannel = std::to_string(instrument.at("channel").get<uint64_t>());
+	REQUIRE(f.app.waitUntil([&] { return f.options(kick + "select[key=output]").size() == 3; }));
 	CHECK(f.options(kick + "select[key=output]").at(0).at("text") == "Default");
-	CHECK(f.options(kick + "select[key=output]").at(1).at("selected") == true);  // its own output
+	CHECK(f.options(kick + "select[key=output]").at(1).at("value") == instrumentChannel);
+	CHECK(f.options(kick + "select[key=output]").at(2).at("value") == "dummy/out/Synth");
+	CHECK(f.options(kick + "select[key=output]").at(2).at("selected") == true);  // its own output
 	CHECK(f.options(snare + "select[key=output]").at(0).at("selected") == true); // Default
 
 	// What arrives at the loopback's input when the port is played.
