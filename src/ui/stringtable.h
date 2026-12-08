@@ -23,9 +23,10 @@ namespace gnubase::ui
 		// Validates the whole catalog. Throws std::runtime_error naming the file if it can't be read or is invalid.
 		explicit StringTable(const std::filesystem::path& file);
 
-		// A plain message, with named arguments substituted once. Missing ids, wrong lookup kinds and missing or
-		// unused arguments throw std::invalid_argument rather than hiding a mistake behind fallback text.
+		// A plain message, with named arguments substituted once. Unknown ids return the id unchanged and warn once
+		// per id, including in pseudo mode. Wrong lookup kinds and missing or unused arguments throw invalid_argument.
 		std::string text(std::string_view id, const Arguments& arguments = {}) const;
+		bool contains(std::string_view id) const { return m_entries.find(id) != m_entries.end(); }
 
 		// A whole plural message: English "one" for 1, "other" for every other count. Supplies {count} automatically;
 		// arguments must not supply it. Both forms have the same named arguments, which may omit {count}.
@@ -44,11 +45,12 @@ namespace gnubase::ui
 			bool plural = false;
 		};
 
-		const Entry& entry(std::string_view id, bool counted) const;
+		const Entry* entry(std::string_view id, bool counted) const;
 		std::string format(std::string_view id, const Entry& message, const std::string& value,
 			const Arguments& arguments, std::optional<uint64_t> count = std::nullopt) const;
 
 		std::map<std::string, Entry, std::less<>> m_entries;
+		mutable std::set<std::string, std::less<>> m_missing;
 		bool m_pseudoLocalized = false;
 	};
 }

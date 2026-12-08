@@ -30,6 +30,13 @@ using gnubase::engine::Json;
 using namespace gnubase::app;
 using Catch::Matchers::ContainsSubstring;
 
+TEST_CASE("the UI accepts startup pseudo-localization mode", "[unit]")
+{
+	CHECK(!parseOptions({}).pseudoLocalized);
+	CHECK(parseOptions({"--pseudo-localize"}).pseudoLocalized);
+	CHECK_THAT(usage(), ContainsSubstring("--pseudo-localize"));
+}
+
 namespace
 {
 	std::string message(int id, const std::string& method, const Json& params = Json::object())

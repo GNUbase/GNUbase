@@ -30,6 +30,7 @@
 #include "ui/shell.h"
 #include "ui/signaturetrack.h"
 #include "ui/statusline.h"
+#include "ui/stringtable.h"
 #include "ui/tempotrack.h"
 #include "ui/themes.h"
 #include "ui/tracklist.h"
@@ -104,7 +105,7 @@ namespace gnubase::app
 	{
 	public:
 		AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
-			std::ostream& output, int msaaSamples = ui::g_defaultMsaaSamples);
+			std::ostream& output, int msaaSamples = ui::g_defaultMsaaSamples, bool pseudoLocalized = false);
 		AppUi(const AppUi&) = delete;
 		AppUi& operator=(const AppUi&) = delete;
 		AppUi(AppUi&&) = delete;
@@ -471,6 +472,7 @@ namespace gnubase::app
 		std::ostream m_luaOutput{&m_scriptOutput}; // so too
 		ui::SdlWindowSystem m_windows;
 		ui::GpuRenderer m_renderer;
+		ui::StringTable m_strings; // outlives Lua callbacks and RmlUi's localization plugin
 		scripting::Runtime m_lua;
 		ui::RmlUi m_rmlui;
 		ui::Themes m_themes;
@@ -634,6 +636,7 @@ namespace gnubase::app
 		// Runs run, which runs Lua, as one undo step named action (history.join); prints its error.
 		void runAsOneStep(const std::string& action, const std::function<std::optional<std::string>()>& run);
 		void toggleScriptConsole();
+		void addLocalizationFunctions();
 		std::map<std::string, std::filesystem::path> m_scripts; // by name
 		ui::WindowId m_scriptConsoleWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_scriptConsole; // its document
