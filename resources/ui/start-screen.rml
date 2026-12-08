@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The start screen (docs/features/project-files.md, reference manual pp. 120-124): ui::ProjectFiles opens it when
-     GNUbase starts without a project and with File > New Project, fills #start-templates and #start-recent with the
-     templates (project.templates) and the recent projects that are still there (project.recent), and acts on the
-     result it closes with: empty creates an empty project, template a project from the selected template, recent
-     opens the selected recent project, location the selected project of #start-locations, the projects in the user
-     locations (project.inLocations), and open asks for a project file. A double click on a row, or Enter on a list,
-     does what its button does. A right click selects the row under the mouse and opens the list's context menu, whose
-     items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
+     GNUbase starts without a project and with File > New Project, and fills #start-columns with one column per list
+     of the Projects page, in the order the user setting hub.projectsPageOrder gives (the Hub Settings' Move Up and
+     Move Down): the templates (#start-templates, project.templates), the recent projects that are still there
+     (#start-recent, project.recent) and one per user location (the listviews of the class start-location, headed by
+     the location, with its projects of project.inLocations). It acts on the result it closes with: empty creates an
+     empty project, template a project from the selected template, recent opens the selected recent project, location
+     the selected project of a user location list, and open asks for a project file. A double click on a row, or Enter
+     on a list, does what its button does. A right click selects the row under the mouse and opens the list's context
+     menu, whose items close the start screen with their result; ProjectFiles opens it again once it acted on the row:
      forget-recent and clear-recent remove the selected or every recent project from the list, rename-template asks
      for the selected template's new name (save-template.rml) and delete-template whether to delete it
      (delete-template.rml); rename-recent and rename-location ask for the selected project file's new name, and
@@ -15,7 +17,10 @@
      start screen open. hub-settings opens the Hub Settings dialog (hub-settings.rml). #start-location has the hub's
      Project Location fields, under the ids the Hub Settings dialog has them, and shows while the user setting
      hub.showProjectLocation is on: what they hold is set when the start screen closes, before it acts. Creating a
-     project asks for its folder unless they say where it goes. -->
+     project asks for its folder unless they say where it goes. The audio settings section (reference manual p. 121)
+     has the Audio Driver select, filled from audio.devices with the current device of audio.get selected, which sends
+     audio.setDevice for the chosen one, remembering it, and the Control Panel button, which sends audio.controlPanel
+     and is disabled while the current driver has no control panel. -->
 <rml>
 <head>
 	<title>Projects</title>
@@ -71,6 +76,18 @@
 			margin-left: 6dp;
 		}
 
+		.audio-settings
+		{
+			justify-content: flex-start;
+			align-items: center;
+		}
+
+		.audio-settings select
+		{
+			flex: 1;
+			margin-left: 6dp;
+		}
+
 		#start-location .row
 		{
 			justify-content: flex-start;
@@ -96,24 +113,11 @@
 <body>
 	<dialog id="start-screen">
 		<div class="dialog-titlebar">Projects</div>
-		<div class="columns">
-			<div class="column">
-				<h2>Templates</h2>
-				<listview id="start-templates" contextmenu="start-templates-menu"/>
-				<button id="create-template" result="template">Create</button>
-				<button id="create-empty" result="empty">Create Empty Project</button>
-			</div>
-			<div class="column">
-				<h2>Recent</h2>
-				<listview id="start-recent" contextmenu="start-recent-menu"/>
-				<button id="open-recent" result="recent">Open</button>
-				<button id="open-other" result="open">Open Other...</button>
-			</div>
-			<div class="column">
-				<h2>User Locations</h2>
-				<listview id="start-locations" contextmenu="start-locations-menu"/>
-				<button id="open-location" result="location">Open</button>
-			</div>
+		<div class="columns" id="start-columns"><!-- the lists of the Projects page, in hub.projectsPageOrder's order --></div>
+		<div class="row audio-settings">
+			<label for="hub-audio-driver">Audio Driver</label>
+			<select id="hub-audio-driver"></select>
+			<button id="hub-control-panel">Control Panel...</button>
 		</div>
 		<div id="start-location" class="hidden">
 			<div class="row">

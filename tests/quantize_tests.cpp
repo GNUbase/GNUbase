@@ -1393,7 +1393,9 @@ TEST_CASE("quantize presets that can't be read are skipped and stay in the file"
 	}
 	SECTION("a file of a newer GNUbase is left as it is, and quantize.presets says so")
 	{
-		const std::string newer = R"({"version": 2, "values": {"quantize.presets": []}})";
+		const Json newerJson = {
+			{"version", quantizePresetsFormat().version + 1}, {"values", Json{{"quantize.presets", Json::array()}}}};
+		const std::string newer = newerJson.dump();
 		std::ofstream(file, std::ios::binary) << newer;
 		Fixture f(dir.path());
 		run(f.client, "quantize.savePreset", {{"name", "Tight"}}); // until GNUbase quits
