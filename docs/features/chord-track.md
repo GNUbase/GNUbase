@@ -87,7 +87,9 @@ and auditioning chord events.
 - **Map to Chord Track** (`chord.map`, p. 1341): moves the notes of parts to the chord track's chords for good, by a
   follow mode: each part's own chords (C where none are found) map to the chord events playing at each note.
 - **Assign Voices to Notes** (`chord.assignVoices`, p. 1342): moves each note to the nearest pitch of the voicing of
-  the chord event playing at its start.
+  the chord event playing at its start and assigns it that voicing's voice, 0 soprano (the highest) to 3 bass (the
+  lowest), as `note.voice` (`note.set` takes it too); the Voice event colors of the MIDI editors show it
+  ([colors.md](colors.md)).
 - **Auditioning** (`chord.audition`, pp. 1329-1330): plays a chord event's voicing, a scale event's notes or a chord on
   the audition track as if from its MIDI input (`midi.inject`), until `on` false; a frozen audition track takes no MIDI,
   so it is refused there. The held chord's note-offs are only skipped once its channel is no longer an unfrozen MIDI or
@@ -151,7 +153,7 @@ track, timeline order, voicings and scales, the settings, undo, the track's remo
 a bar long off the bar line, Follow Chord Track over reference progressions, on drum-mapped tracks, with Mute Chord
 Track, Shift Chords, voicing libraries, This Track's Voicings and Single Voice with a master, follow settings that go
 with their track and come with its copy, Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal, Map to
-Chord Track and Assign Voices to Notes, chord events from a synthesized audio file and after its removal, recorded chord
+Chord Track and Assign Voices to Notes, each note moved to its chord's voicing and given that voicing's voice, chord events from a synthesized audio file and after its removal, recorded chord
 events, also a cycle recording's laps and from a track that only monitors (whose input stays in its retrospective
 buffer, which a later recording's catch range and an insert of the buffer don't make chord events from again), Live
 Input (also two keys on one note) and auditioning on the dummy device with the note probe, note-offs that don't fit, a
@@ -171,7 +173,8 @@ and scale events with Acoustic Feedback, and the Inspector's chord settings.
   chords `chord.get` already lists; the info line of chord and scale events with its per-event Voicing; the Musical
   Scale Setup dialog; Resolve Display Conflicts.
 - The Follow Chord Track dialog in the Inspector (the engine's `sync` has its choices) and Start Voicing.
-- Note voices on the info line after Assign Voices to Notes.
+- Note voices on the info line after Assign Voices to Notes (the voices are assigned and stored on the notes, shown
+  in the Voice event colors, but not on the info line yet).
 - Dragging chord events onto MIDI effects or instrument pads, and dropping parts or audio events onto the chord track.
 - Detect Arpeggios finds arpeggios a bar at a time: two arpeggiated chords in a bar make one or none. Chord detection
   from audio works on quarter notes of the beat grid.

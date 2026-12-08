@@ -803,9 +803,38 @@ TEST_CASE("an older ui.eventColors without the gridMatch palette migrates with t
 	CHECK(colors.at("channel") == defaults.at("channel"));
 	CHECK(colors.at("gridMatch") == defaults.at("gridMatch")); // the default palette added
 	CHECK(colors.at("gridMatch").size() == 17);
-	CHECK(readJson(file).at("version") == 2); // saved at the current version
+	CHECK(readJson(file).at("version") == 3); // saved at the current version
 	CHECK(readJson(file).at("values").at("ui.eventColors").at("gridMatch") == defaults.at("gridMatch"));
 	CHECK(fs::exists(dir.path() / "settings.v1.json")); // the old file kept, for going back to an older GNUbase
+}
+
+TEST_CASE(
+	"an older ui.eventColors without the voice and scaleChords palettes migrates with the user's colors kept", "[unit]")
+{
+	// A settings file of version 2 holds ui.eventColors without the voice and scaleChords palettes; the migration to
+	// version 3 adds the default ones to it and keeps the colors the user chose (#553).
+	const TempDir dir;
+	const fs::path file = dir.path() / "settings.json";
+	const Json defaults = settings::Store(settings::userFormat()).value("ui.eventColors");
+	Json old = defaults;
+	old.erase("voice");
+	old.erase("scaleChords");
+	old.at("channel").at(2) = "#222222";
+	writeText(file, Json{{"version", 2}, {"values", {{"ui.eventColors", old}}}}.dump());
+	const settings::Store store(settings::userFormat(), dir.path());
+	CHECK(store.loadReport().status == settings::LoadStatus::Migrated);
+	CHECK(store.loadReport().fileVersion == 2);
+	CHECK(store.loadReport().problems.empty());
+	const Json& colors = store.value("ui.eventColors");
+	CHECK(colors.at("channel").at(2) == "#222222"); // the user's color kept
+	CHECK(colors.at("gridMatch") == defaults.at("gridMatch"));
+	CHECK(colors.at("voice") == defaults.at("voice")); // the default palettes added
+	CHECK(colors.at("voice").size() == 4);
+	CHECK(colors.at("scaleChords") == defaults.at("scaleChords"));
+	CHECK(colors.at("scaleChords").size() == 4);
+	CHECK(readJson(file).at("version") == 3); // saved at the current version
+	CHECK(readJson(file).at("values").at("ui.eventColors").at("voice") == defaults.at("voice"));
+	CHECK(fs::exists(dir.path() / "settings.v2.json")); // the old file kept, for going back to an older GNUbase
 }
 
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
@@ -864,7 +893,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		const Event changed = nextEvent(client);
 		CHECK(changed.name == "settings.changed");
 		CHECK(changed.data == Json::parse(R"({"values": {"ui.scale": 1.5}})"));
-		CHECK(readJson(file) == Json::parse(R"({"version": 2, "values": {"ui.scale": 1.5}})"));
+		CHECK(readJson(file) == Json::parse(R"({"version": 3, "values": {"ui.scale": 1.5}})"));
 
 		const gnubase::engine::Result invalid = client.call("settings.set", {{"key", "ui.scale"}, {"value", 40}});
 		CHECK(invalid.error == "ui.scale must be at most 4");
@@ -878,7 +907,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 
 		const Json list = client.call("settings.list").value;
 		CHECK(list.at("file") == file.u8string());
-		CHECK(list.at("version") == 2);
+		CHECK(list.at("version") == 3);
 		CHECK(list.at("load").at("status") == "missing");
 		CHECK(list.at("load").at("readOnly") == false);
 		const Json& entries = list.at("settings");

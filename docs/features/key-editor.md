@@ -223,9 +223,9 @@ keys, so Delete deletes the notes, not the project window's selected events.
   opens nothing yet, as the key editor has no context menu: the grid's `contextmenu` or `modifiercontextmenu` is
   empty. A right click doesn't change the selection.
 - **Event Colors** (pp. 1133-1134, [colors.md](colors.md)): the toolbar's `#key-event-colors` opens
-  `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part, Grid Match
-  or Sound Slot, and Setup for the schemes with colors of their own but Part and Sound Slot. The drum editor and the
-  in-place editor have it too.
+  `#key-event-colors-menu`, which sets the view's `eventColors`: Velocity (at first), Pitch, Channel, Part, Grid Match,
+  Sound Slot, Voice or Scale/Chords, and Setup for the schemes with colors of their own but Part and Sound Slot. The
+  drum editor and the in-place editor have it too.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): the toolbar's sections are Tool Buttons, Transpose Palette,
   Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Length Quantize,
   Insert Velocity, Event Colors, then Note Expression and Indicate Transpositions in the key editor, and Drum Map,
@@ -311,7 +311,9 @@ the toolbar (#132) and the Length section's functions (#133); the key editor's c
   window's lane keeping its 64 dp and the note display its 40%, and the in-place editor's lanes keeping their height
   with its toolbar shown; the Event Colors menu's Part, notes in their part's own color or else their track's, a
   selected note without it, and Velocity, Pitch, Channel and Grid Match, notes in their velocity range's, pitch
-  class's, channel's or grid position's color, off the grid in the palette's last color; the menu in the drum editor and in the in-place editor, where with Active
+  class's, channel's or grid position's color, off the grid in the palette's last color, Voice notes in their assigned
+  voice's color, a note without a voice uncolored, and Scale/Chords notes in whether they match the chord event playing
+  at their start, its scale, both or neither; the menu in the drum editor and in the in-place editor, where with Active
   Part the other parts' notes keep the style sheets' look; Indicate Transpositions from the toolbar showing a note after a
   transpose event on the row it plays at, a note drawn there getting the pitch that plays at that row, a move changing
   the pitch by the rows dragged, and every note on its own row again once it is off; a note dragged across a transpose
