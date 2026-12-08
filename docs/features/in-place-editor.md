@@ -70,7 +70,9 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
   controller lanes' bars (`KeyEditor::placeItems`, `ControllerLanes::setRange`), so scrolling, zooming and following
   the project cursor read and build nothing again.
 - **Editing** is the key editor's: its tools, the toolbox on a right click, the transpose palette, step and MIDI input,
-  the info line and the controller lanes, sent as `note.*` and `editor.set` for the view `inPlace:<track>`. Presses,
+  the info line and the controller lanes, sent as `note.*` and `editor.set` for the view `inPlace:<track>` — without
+  the Zoom tool, which the key editor has: the in-place editor is the project window's timeline (p. 1259) and zooms
+  only vertically, from its keyboard (p. 1261), so its time axis is always the given range itself. Presses,
   clicks and double clicks in an in-place editor stay there: the event display doesn't select, move or add parts under
   it. A press on a key of the keyboard in the track's row plays its pitch, and a drag on its left part zooms and
   scrolls the pitches (p. 1261). The controller lane headers sit in the row too, under the keyboard
@@ -141,7 +143,8 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   multiple part controls setting their editor's editing mode and active part, and closing one leaving the other's menus;
   the track's lanes keeping their height, a folded folder hiding the editor; a time-linear track's notes on the
   timeline; a key of the keyboard in the track's row held while the editor closes ending its pitch, and the keyboard
-  leaving the row with the editor (key-editor.md); Q in the editor quantizing its selected note and not the selected
+  leaving the row with the editor (key-editor.md); no Zoom tool in its toolbar or toolbox, and its notes on the
+  timeline as the project window zooms and scrolls; Q in the editor quantizing its selected note and not the selected
   part; a drag on the keyboard's left part in the track's row zooming the pitches and scrolling them, in the row's
   keyboard as in the editor's rows; the lane headers in the row under the keyboard, each at its lane's height, the
   lane menu opened from the row choosing the lane's controller, and the Articulations lane's controls clicked in

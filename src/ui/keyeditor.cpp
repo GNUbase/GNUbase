@@ -374,12 +374,16 @@ namespace gnubase::ui
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
 		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum)
 	{
-		// The tools' buttons and the toolbox's items.
-		const auto toolsRml = [drum](const char* tag, const char* attributes)
+		// The tools' buttons and the toolbox's items. The in-place editor is the project window's timeline in its
+		// track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom tool there.
+		const bool inPlace = m_name.rfind("inPlace:", 0) == 0;
+		const auto toolsRml = [drum, inPlace](const char* tag, const char* attributes)
 		{
 			std::string rml;
 			for (size_t i = 0; i < g_tools.size(); ++i)
 			{
+				if (inPlace && g_tools[i].first == KeyTool::Zoom)
+					continue;
 				if (drum && !drumTool(g_tools[i].first))
 					continue;
 				const char* label = drum && g_tools[i].first == KeyTool::Draw ? "Drumstick" : g_toolLabels[i];
@@ -975,6 +979,14 @@ namespace gnubase::ui
 	// and keeps it as the parts change. fitView computes the time axis m_from to m_to from them.
 	void KeyEditor::fitView()
 	{
+		if (m_range)
+		{
+			// The in-place editor's given range is the project window's horizontal view (p. 1259): it zooms only
+			// vertically, from its keyboard (p. 1261), so the zoom stays off while a range is given.
+			m_from = m_baseFrom;
+			m_to = m_baseTo;
+			return;
+		}
 		const int64_t whole = m_baseTo - m_baseFrom;
 		const int64_t length = m_viewLength <= 0 ? whole : std::clamp(m_viewLength, std::min(g_minView, whole), whole);
 		m_from = std::clamp(m_viewStart, m_baseFrom, m_baseTo - length);

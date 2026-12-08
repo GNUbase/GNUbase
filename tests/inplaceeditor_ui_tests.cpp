@@ -545,6 +545,26 @@ TEST_CASE("dragging the keyboard's left part zooms the pitches of an in-place ed
 	CHECK(std::abs(f.box(f.keys() + " .key-editor-key[pitch=\"127\"]").at("y").get<double>() - (top - 80)) <= 1);
 }
 
+TEST_CASE("an in-place editor has no Zoom tool and keeps its notes on the timeline as the project window zooms", "[ui]")
+{
+	// The in-place editor is the project window's timeline in its track's row (reference manual p. 1259): it zooms
+	// only vertically, from its keyboard (p. 1261), so its toolbar and its toolbox have no Zoom tool, and its notes
+	// stay at the ruler's positions as the project window zooms and scrolls.
+	Fixture f;
+	f.app.keys().run("editor.openInPlace", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	const std::string suffix = "-inPlace-" + std::to_string(f.track);
+	CHECK(f.elements(f.editor() + " .key-tool[key-tool=zoom]").empty());
+	CHECK(f.elements("#key-editor-toolbox" + suffix + " > menuitem[key-tool=zoom]").empty());
+	f.settle(2);
+	f.display.zoomIn();
+	f.settle(2);
+	f.display.scrollTo(1.0);
+	f.settle(2);
+	f.display.zoomOut();
+	f.settle(2);
+}
+
 TEST_CASE("the in-place editor's lane menu opens from the track's row and chooses a controller", "[ui]")
 {
 	// Reference manual pp. 1160-1161: the lane's name button, in the lane header in the track's row under the
