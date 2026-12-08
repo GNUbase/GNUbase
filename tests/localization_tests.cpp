@@ -40,10 +40,8 @@ namespace
 			return true;
 		if (!translated(attributes.value("title", std::string())) || !translated(node.value("text", std::string())))
 			return false;
-		for (const Json& child : node.value("children", Json::array()))
-			if (!translatedTree(child))
-				return false;
-		return true;
+		const Json children = node.value("children", Json::array());
+		return std::all_of(children.begin(), children.end(), translatedTree);
 	}
 }
 
