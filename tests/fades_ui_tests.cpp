@@ -875,6 +875,22 @@ TEST_CASE(
 	choose(app, "#crossfade-out-shape", 1); // S-Curve
 	CHECK(element(app, "#crossfade-in-shape").at("value") == "sCurve");
 
+	// A shape without a mirror, Equal Power's, leaves both curves linear, whichever field it is chosen in: the
+	// dialog shows what OK gives.
+	choose(app, "#crossfade-out-shape", 1); // Equal Power
+	for (const char* control : {"#crossfade-in-shape", "#crossfade-out-shape"})
+	{
+		INFO(control);
+		CHECK(attributes(app, control).at("value") == "linear");
+	}
+	for (const char* shownDisplay : {"#crossfade-in-display", "#crossfade-out-display"})
+	{
+		INFO(shownDisplay);
+		CHECK(attributes(app, shownDisplay).at("shape") == "linear");
+	}
+	choose(app, "#crossfade-in-shape", 3); // S-Curve again
+	CHECK(element(app, "#crossfade-out-shape").at("value") == "sCurve");
+
 	// A point drawn in the fade in's display is in the fade out's too, at 1 - position and 1 - gain.
 	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
 	REQUIRE(shownPoints(app, "#crossfade-out-display").size() == 1);
