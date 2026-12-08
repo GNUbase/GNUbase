@@ -159,6 +159,28 @@ TEST_CASE("the key editor's selected notes are view state of the editable parts"
 	CHECK(f.view().at("selection").empty());
 }
 
+TEST_CASE("the key editor's selection range is view state", "[unit]")
+{
+	// The Range Selection tool's range (reference manual pp. 285-289): {start, end} in project ticks, or null.
+	Fixture f;
+	f.notes({{0, 60}, {g_quarter, 62}});
+	CHECK(f.view().at("range").is_null());
+	const int64_t revision = f.call("project.revision").at("revision").get<int64_t>();
+	f.call("editor.set", {{"editor", "window"}, {"range", {{"start", g_sixteenth}, {"end", 2 * g_quarter}}}});
+	CHECK(f.view().at("range") == Json({{"start", g_sixteenth}, {"end", 2 * g_quarter}}));
+	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
+	// Null clears it, a start after its end or before the project start is refused, and closing clears it.
+	f.call("editor.set", {{"editor", "window"}, {"range", nullptr}});
+	CHECK(f.view().at("range").is_null());
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"range", {{"start", g_quarter}, {"end", 0}}}}),
+		ContainsSubstring("start before its end"));
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"range", {{"start", -1}, {"end", 0}}}}),
+		ContainsSubstring("start before its end"));
+	f.call("editor.set", {{"editor", "window"}, {"range", {{"start", 0}, {"end", g_quarter}}}});
+	f.call("editor.close", {{"editor", "window"}});
+	CHECK(f.view().at("range").is_null());
+}
+
 TEST_CASE("the selection keeps only notes of the parts the editing mode makes editable", "[unit]")
 {
 	Fixture f;

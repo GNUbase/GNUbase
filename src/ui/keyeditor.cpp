@@ -58,9 +58,12 @@ namespace gnubase::ui
 		constexpr float g_zoomSnap = 0.05F; // within 5 dp of a drag of zoom 1, in doublings, the zoom is 1 (#1627)
 		// dp: the drum editor's Adapt to Zoom (p. 1227) snaps to the finest note value at least this wide
 		constexpr double g_minGridWidth = 12.0;
+		// The horizontal zoom (#679, reference manual p. 101): the note display shows at least a sixteenth note.
+		constexpr int64_t g_minView = time::g_ticksPerQuarter / 4;
 
-		constexpr std::array<std::pair<KeyTool, const char*>, 8> g_tools = {{
+		constexpr std::array<std::pair<KeyTool, const char*>, 11> g_tools = {{
 			{KeyTool::ObjectSelection, "objectSelection"},
+			{KeyTool::RangeSelection, "rangeSelection"},
 			{KeyTool::Draw, "draw"},
 			{KeyTool::Line, "line"},
 			{KeyTool::Erase, "erase"},
@@ -68,11 +71,15 @@ namespace gnubase::ui
 			{KeyTool::Split, "split"},
 			{KeyTool::Glue, "glue"},
 			{KeyTool::Mute, "mute"},
+			{KeyTool::Zoom, "zoom"},
+			{KeyTool::TimeWarp, "timeWarp"},
 		}};
-		constexpr std::array<const char*, 8> g_toolTitles = {
-			"Object Selection", "Draw", "Line", "Erase", "Trim", "Split", "Glue", "Mute"};
-		constexpr std::array<const char*, 8> g_toolLabels = {
-			"Select", "Draw", "Line", "Erase", "Trim", "Split", "Glue", "Mute"};
+		constexpr std::array<const char*, 11> g_toolTitles = {"Object Selection", "Range Selection", "Draw", "Line",
+			"Erase", "Trim", "Split", "Glue", "Mute", "Zoom", "Time Warp"};
+		// The tools' icons (resources/icons), as the project window's toolbar shows them. The drum editor's draw
+		// button keeps its Drumstick label instead: there is no icon for it.
+		constexpr std::array<const char*, 11> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-line",
+			"tool-erase", "tool-trim", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-timewarp"};
 		// The line tool's modes (p. 1186), its menu's.
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_lineModes = {{
 			{"line", "Line"},
@@ -369,22 +376,36 @@ namespace gnubase::ui
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
 		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum)
 	{
-		// The tools' buttons and the toolbox's items.
-		const auto toolsRml = [drum](const char* tag, const char* attributes)
+		// The tools' buttons and the toolbox's items: icons with their titles, as the project window's toolbar and
+		// toolbox show them, so that the toolbar fits its rows at a small window (#2169). The drum editor's draw
+		// button keeps its Drumstick label: there is no icon for it. The in-place editor is the project window's
+		// timeline in its track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom
+		// tool there.
+		const bool inPlace = m_name.rfind("inPlace:", 0) == 0;
+		const auto toolsRml = [drum, inPlace](bool button)
 		{
+			const char* tag = button ? "button" : "menuitem";
 			std::string rml;
 			for (size_t i = 0; i < g_tools.size(); ++i)
 			{
+				if (inPlace && g_tools[i].first == KeyTool::Zoom)
+					continue;
 				if (drum && !drumTool(g_tools[i].first))
 					continue;
-				const char* label = drum && g_tools[i].first == KeyTool::Draw ? "Drumstick" : g_toolLabels[i];
-				const char* title = drum && g_tools[i].first == KeyTool::Draw ? "Drumstick" : g_toolTitles[i];
-				rml += std::string("<") + tag + attributes + R"( key-tool=")" + g_tools[i].second + R"(" title=")" +
-					title + R"(">)" + label + "</" + tag + ">";
+				const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
+				const char* title = drumstick ? "Drumstick" : g_toolTitles[i];
+				const std::string classes = button ? "key-tool" : "";
+				if (drumstick)
+					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second +
+						R"(" title=")" + title + R"(">Drumstick</)" + tag + ">";
+				else
+					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "") +
+						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)" +
+						R"(<svg class="icon" src="../icons/)" + g_toolIcons[i] + R"(.svg"/></)" + tag + ">";
 			}
 			return rml;
 		};
-		const std::string tools = toolsRml("button", R"( class="key-tool")");
+		const std::string tools = toolsRml(true);
 		std::string transpose;
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
@@ -501,7 +522,7 @@ namespace gnubase::ui
 			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
 			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows +
 			R"(</div><div class="key-editor-notes"/><div class="key-editor-step-cursor off"/>)"
-			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-trim-line"/>)" +
+			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
 						m_menuSuffix + R"(" title="Parameter Selection"/><div class="key-expression-area"/></div>)") +
@@ -525,7 +546,7 @@ namespace gnubase::ui
 		for (const auto& [mode, label] : g_lineModes)
 			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
-		const std::string toolbox = toolsRml("menuitem", "");
+		const std::string toolbox = toolsRml(false);
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
@@ -838,24 +859,27 @@ namespace gnubase::ui
 		// those (#1817). The view after the answer has the selection sent, or a newer one.
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
-		m_from = 0;
-		m_to = 1;
+		if (m_rangesOut == 0)
+			m_selectionRange = viewRange();
+		m_baseFrom = 0;
+		m_baseTo = 1;
 		if (!m_parts.empty())
 		{
-			m_from = m_parts.front().start;
-			m_to = m_parts.front().end;
+			m_baseFrom = m_parts.front().start;
+			m_baseTo = m_parts.front().end;
 			for (const Part& part : m_parts)
 			{
-				m_from = std::min(m_from, part.start);
-				m_to = std::max(m_to, part.end);
+				m_baseFrom = std::min(m_baseFrom, part.start);
+				m_baseTo = std::max(m_baseTo, part.end);
 			}
-			m_to = std::max(m_to, m_from + 1);
+			m_baseTo = std::max(m_baseTo, m_baseFrom + 1);
 		}
 		if (m_range)
 		{
-			m_from = m_range->first;
-			m_to = std::max(m_range->second, m_from + 1);
+			m_baseFrom = m_range->first;
+			m_baseTo = std::max(m_range->second, m_baseFrom + 1);
 		}
+		fitView(); // the horizontal zoom on top of the base range
 		updateOrder();
 		render();
 		showLanes();
@@ -867,6 +891,40 @@ namespace gnubase::ui
 		for (const Json& selected : m_view.value("selection", Json::array()))
 			selection.emplace_back(selected.at("part").get<uint64_t>(), selected.at("note").get<uint64_t>());
 		return selection;
+	}
+
+	std::optional<std::pair<int64_t, int64_t>> KeyEditor::viewRange() const
+	{
+		const Json& range = m_view.value("range", Json());
+		if (range.is_null())
+			return std::nullopt;
+		return std::make_pair(range.at("start").get<int64_t>(), range.at("end").get<int64_t>());
+	}
+
+	void KeyEditor::setRange(std::optional<std::pair<int64_t, int64_t>> range)
+	{
+		m_selectionRange = range;
+		placeRange();
+		++m_rangesOut;
+		Json parameters = {{"editor", m_name}};
+		if (range)
+			parameters["range"] = {{"start", range->first}, {"end", range->second}};
+		else
+			parameters["range"] = nullptr;
+		m_binding.send("editor.set", std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!result.ok())
+					logging::warning("The key editor cannot set its range: {}", result.error);
+				if (alive.expired() || --m_rangesOut != 0)
+					return;
+				// As select()'s answer: the view has the range the editor shows, unless the last one was refused.
+				if (std::optional<std::pair<int64_t, int64_t>> shown = viewRange(); shown != m_selectionRange)
+				{
+					m_selectionRange = std::move(shown);
+					placeRange();
+				}
+			});
 	}
 
 	Json KeyEditor::selectionJson() const
@@ -919,12 +977,56 @@ namespace gnubase::ui
 		}
 		// The in-place editor's range changes while the project window scrolls or zooms: the notes move, nothing is
 		// read or built again.
-		m_from = m_range->first;
-		m_to = std::max(m_range->second, m_from + 1);
+		m_baseFrom = m_range->first;
+		m_baseTo = std::max(m_range->second, m_baseFrom + 1);
+		fitView(); // the horizontal zoom on top of the range
 		placeItems();
 		m_lanes->setRange(m_from, m_to, m_tempo);
 		if (const Rml::Element* root = m_root.get(); root != nullptr && root->GetContext() != nullptr)
 			root->GetContext()->RequestNextUpdate(0);
+	}
+
+	// The horizontal zoom (#679, reference manual p. 101), as the list editor's: the note display shows a stretch
+	// m_viewLength long from m_viewStart within the base range m_baseFrom to m_baseTo, at least a sixteenth note,
+	// and keeps it as the parts change. fitView computes the time axis m_from to m_to from them.
+	void KeyEditor::fitView()
+	{
+		if (m_range)
+		{
+			// The in-place editor's given range is the project window's horizontal view (p. 1259): it zooms only
+			// vertically, from its keyboard (p. 1261), so the zoom stays off while a range is given.
+			m_from = m_baseFrom;
+			m_to = m_baseTo;
+			return;
+		}
+		const int64_t whole = m_baseTo - m_baseFrom;
+		const int64_t length = m_viewLength <= 0 ? whole : std::clamp(m_viewLength, std::min(g_minView, whole), whole);
+		m_from = std::clamp(m_viewStart, m_baseFrom, m_baseTo - length);
+		m_to = m_from + length;
+	}
+
+	void KeyEditor::showRange(double ticks, double fraction, double length)
+	{
+		const int64_t whole = m_baseTo - m_baseFrom;
+		m_viewLength = std::llround(
+			std::clamp(length, static_cast<double>(std::min(g_minView, whole)), static_cast<double>(whole)));
+		m_viewStart = std::llround(ticks - (fraction * static_cast<double>(m_viewLength)));
+		if (m_viewLength >= whole)
+			m_viewLength = 0; // the whole base range, also once the parts grow
+		const std::pair<int64_t, int64_t> before{m_from, m_to};
+		fitView();
+		if (before == std::pair<int64_t, int64_t>{m_from, m_to})
+			return;
+		// Only the items' places and the lanes change: the notes' elements stay as they are.
+		placeItems();
+		m_lanes->setRange(m_from, m_to, m_tempo);
+		if (Rml::Context* context = m_root ? m_root->GetContext() : nullptr)
+			context->RequestNextUpdate(0);
+	}
+
+	void KeyEditor::zoomAround(double factor, double ticks, double fraction)
+	{
+		showRange(ticks, fraction, static_cast<double>(m_to - m_from) * factor);
 	}
 
 	bool KeyEditor::scrollToPitch(int pitch)
@@ -1552,6 +1654,7 @@ namespace gnubase::ui
 		placeDragged(); // a move or resize going on keeps its notes where the mouse took them
 		placeLine();
 		placeExpression();
+		placeRange();
 	}
 
 	bool KeyEditor::fitLines(const Rml::Context& updated)
@@ -2290,10 +2393,12 @@ namespace gnubase::ui
 
 	void KeyEditor::toolbar(Rml::Element& target)
 	{
-		if (target.HasAttribute("key-tool"))
+		// A click on a tool's icon lands on the svg inside the button or the toolbox's menuitem: the element with the
+		// attribute is the one above it.
+		if (const Rml::Element* tool = withAttribute(&target, "key-tool", m_root.get()); tool != nullptr)
 		{
-			if (const std::optional<KeyTool> tool = keyToolFromName(attribute(target, "key-tool")))
-				setTool(*tool);
+			if (const std::optional<KeyTool> chosen = keyToolFromName(attribute(*tool, "key-tool")))
+				setTool(*chosen);
 		}
 		else if (target.HasAttribute("semitones"))
 		{
@@ -2407,7 +2512,8 @@ namespace gnubase::ui
 			// while the button is held but nothing is hovered; in the editor the root's mousemove computes the same
 			// absolute state, so both are harmless.
 			if (m_gesture == Gesture::ZoomScroll || m_gesture == Gesture::Draw || m_gesture == Gesture::Expression ||
-				m_gesture == Gesture::Select || m_gesture == Gesture::Trim || m_gesture == Gesture::Line)
+				m_gesture == Gesture::Select || m_gesture == Gesture::Trim || m_gesture == Gesture::Line ||
+				m_gesture == Gesture::Range)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -2648,6 +2754,23 @@ namespace gnubase::ui
 				toggleMute({pressed});
 			else
 				m_gesture = Gesture::Select;
+			return;
+		case KeyTool::RangeSelection:
+			// A drag in the grid makes the selection range, a time range across the note display (pp. 285-289); a
+			// click defines its start, of length zero.
+			m_gesture = Gesture::Range;
+			return;
+		case KeyTool::Zoom:
+		{
+			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (pp. 101, 1193), horizontally only.
+			const double at = ticks;
+			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, at, axisFraction(at, m_from, m_to, m_tempo));
+			return;
+		}
+		case KeyTool::TimeWarp:
+			// The drag warps: the musical position pressed plays where the mouse is released (pp. 1193, 1465-1466).
+			m_gesture = Gesture::TimeWarp;
+			m_warpFrom = snap(ticks, m_snapOff);
 			return;
 		case KeyTool::Glue:
 		{
@@ -2929,6 +3052,11 @@ namespace gnubase::ui
 			dragRectangle(event);
 			return;
 		}
+		if (m_gesture == Gesture::Range)
+		{
+			dragRange(event);
+			return;
+		}
 		if (m_gesture == Gesture::Trim)
 		{
 			placeTrimLine(event);
@@ -3098,6 +3226,72 @@ namespace gnubase::ui
 			toggleMute(touched);
 		else
 			select(std::move(selection));
+	}
+
+	// The range selection tool's band from the snapped press to the snapped mouse, across the whole note display
+	// (pp. 285-289), while the drag goes on.
+	void KeyEditor::dragRange(const Rml::Event& event)
+	{
+		Rml::Element* band =
+			m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-editor-grid .key-editor-range") : nullptr;
+		if (band == nullptr)
+			return;
+		const auto [ticks, pitch] = at(event);
+		const int64_t from = snap(m_pressedAt.first, m_snapOff);
+		const int64_t to = snap(ticks, m_snapOff);
+		placeRange(*band, std::min(from, to), std::max(from, to));
+	}
+
+	void KeyEditor::endRange(const Rml::Event& event)
+	{
+		const auto [ticks, pitch] = at(event);
+		const int64_t from = snap(m_pressedAt.first, m_snapOff);
+		const int64_t to = snap(ticks, m_snapOff);
+		const int64_t start = std::min(from, to);
+		const int64_t end = std::max(from, to);
+		// The range goes to the view, and every note intersecting it becomes the selection (p. 1137): a click defines
+		// the range's start, of length zero, and selects the notes at it.
+		setRange(std::make_pair(start, end));
+		std::vector<std::pair<uint64_t, uint64_t>> notes;
+		for (const Note& note : m_notes)
+			if (note.editable && note.start < end && note.start + note.length > start)
+				notes.emplace_back(note.part, note.id);
+		select(std::move(notes));
+	}
+
+	void KeyEditor::placeRange(Rml::Element& band, int64_t start, int64_t end)
+	{
+		band.SetClass("shown", true);
+		const double left = fraction(start);
+		band.SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		band.SetProperty(Rml::PropertyId::Width, percent((fraction(end) - left) * 100.0));
+	}
+
+	void KeyEditor::placeRange()
+	{
+		Rml::Element* band =
+			m_root.get() != nullptr ? m_root.get()->QuerySelector(".key-editor-grid .key-editor-range") : nullptr;
+		if (band == nullptr)
+			return;
+		if (m_selectionRange)
+			placeRange(*band, m_selectionRange->first, m_selectionRange->second);
+		else
+			band->SetClass("shown", false);
+	}
+
+	// The time warp tool's release (pp. 1193, 1465-1466): the musical position the press snapped to plays at the time
+	// under the mouse, as tempo.warp makes it, in one undo step.
+	void KeyEditor::endTimeWarp(const Rml::Event& event)
+	{
+		if (!dragged(event))
+			return; // a click warps nothing
+		const auto [ticks, pitch] = at(event);
+		const TimeContext time = projectTime(m_project);
+		edit("Time Warp",
+			Json::array({{{"command", "tempo.warp"},
+				{"parameters",
+					{{"position", m_warpFrom}, {"to", time.tempo.toSamples(std::llround(ticks), time.sampleRate)},
+						{"follow", false}}}}}));
 	}
 
 	void KeyEditor::setNotesMute(const std::vector<const Note*>& notes, const std::function<bool(const Note&)>& muteFor)
@@ -3340,6 +3534,16 @@ namespace gnubase::ui
 			selectRectangle(event);
 			return;
 		}
+		if (gesture == Gesture::Range)
+		{
+			endRange(event);
+			return;
+		}
+		if (gesture == Gesture::TimeWarp)
+		{
+			endTimeWarp(event);
+			return;
+		}
 		if (gesture == Gesture::Trim)
 		{
 			trim(event);
@@ -3500,7 +3704,8 @@ namespace gnubase::ui
 		removeDrawn();
 		if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 			velocity->SetClass("off", true);
-		for (const char* shown : {".key-editor-grid .tool-rectangle", ".key-editor-trim-line"})
+		for (const char* shown :
+			{".key-editor-grid .tool-rectangle", ".key-editor-grid .key-editor-range", ".key-editor-trim-line"})
 			if (Rml::Element* element = m_root.get()->QuerySelector(shown))
 				element->SetClass("shown", false);
 		m_pressed.reset();

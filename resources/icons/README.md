@@ -28,6 +28,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `tool-mute.svg` — Mute the selected event.
 - `tool-draw.svg` — Draw events with a pencil.
 - `tool-line.svg` — Draw lines and automation curves.
+- `tool-trim.svg` — Trim events with a knife.
 - `tool-audition.svg` — Audition the item under the pointer.
 - `tool-color.svg` — Colorize events with a paint bucket.
 - `track-mute.svg` — Mute the track.

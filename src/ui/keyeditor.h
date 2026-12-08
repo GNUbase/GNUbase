@@ -47,13 +47,16 @@ namespace gnubase::ui
 	enum class KeyTool : uint8_t
 	{
 		ObjectSelection,
+		RangeSelection, // selects the notes in a time range (pp. 285-289, 1137)
 		Draw,
 		Erase,
 		Trim,
 		Split,
 		Glue,
-		Line, // in the note display and on the controller lanes, in its mode (#128, #679)
-		Mute, // notes in the note display (#679), attributes on the Articulations lane (#1684)
+		Line,     // in the note display and on the controller lanes, in its mode (#128, #679)
+		Mute,     // notes in the note display (#679), attributes on the Articulations lane (#1684)
+		Zoom,     // horizontal zoom: a click zooms in, with Alt (Opt) out (pp. 101, 1193)
+		TimeWarp, // adjusts musical positions of events to time positions (pp. 1193, 1465-1466)
 	};
 
 	// Fills an element of a MidiEditor with the key editor: its toolbar (tools, the transpose palette, step and MIDI
@@ -191,6 +194,8 @@ namespace gnubase::ui
 			Select,     // the object selection tool's rectangle, from a press off the notes
 			Trim,       // the trim tool's click on a note or drag across several (p. 1215)
 			Line,       // the line tool's drag (p. 1213)
+			Range,      // the range selection tool's drag, a time range across the note display (pp. 285-289)
+			TimeWarp,   // the time warp tool's drag (pp. 1193, 1465-1466)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -269,6 +274,30 @@ namespace gnubase::ui
 		// rectangle toggles their mute instead.
 		void dragRectangle(const Rml::Event& event);
 		void selectRectangle(const Rml::Event& event);
+		// The range selection tool (pp. 285-289): the band from the snapped press to the mouse while it is dragged,
+		// across the whole note display, and its release: the range {start, end} goes to the view (setRange) and every
+		// note intersecting it becomes the selection. A click defines the range's start, of length zero.
+		void dragRange(const Rml::Event& event);
+		void endRange(const Rml::Event& event);
+		// Places the range band (.key-editor-range) where the given range lies across the note display, full height,
+		// shown; the no-arg one where m_selectionRange is, hidden without one. In placeItems.
+		void placeRange(Rml::Element& band, int64_t start, int64_t end);
+		void placeRange();
+		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
+		// select() does the selection.
+		void setRange(std::optional<std::pair<int64_t, int64_t>> range);
+		// The view's selection range, or none.
+		std::optional<std::pair<int64_t, int64_t>> viewRange() const;
+		// The zoom tool (p. 1193, as p. 101) and the horizontal zoom it makes: the note display shows a stretch
+		// m_viewLength long from m_viewStart within the base range m_baseFrom to m_baseTo, at least a sixteenth
+		// note, and keeps it as the parts change. fitView computes m_from and m_to from them.
+		void fitView();
+		void showRange(double ticks, double fraction, double length);
+		void zoomAround(
+			double factor, double ticks, double fraction); // above 1 zooms out, so the ticks stay at the fraction
+		// The time warp tool's release (pp. 1193, 1465-1466): the musical position pressed, snapped, plays at the time
+		// under the mouse (tempo.warp), when the drag went past the threshold.
+		void endTimeWarp(const Rml::Event& event);
 		// A resize with Sizing Applies Time Stretch (pp. 266, 1214): the selected notes' span gets its end (or its
 		// start) dt ticks later, and midi.stretch scales the notes, their expression and the selected controller events
 		// in it with it, bent by the Stretch Curve setting (#1856). timeStretch gives the span for the selection, the
@@ -446,10 +475,18 @@ namespace gnubase::ui
 		std::vector<Note> m_notes;
 		std::vector<std::pair<uint64_t, uint64_t>> m_selection;
 		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
-		int64_t m_from = 0;      // the notes' time axis, project ticks
+		int64_t m_from = 0;      // the notes' time axis, project ticks: what the note display shows
 		int64_t m_to = 1;
-		std::optional<std::pair<int64_t, int64_t>> m_range; // setTimeRange's
-		const time::TempoMap* m_tempo = nullptr;            // and its tempo map
+		int64_t m_baseFrom =
+			0; // the range the note display fits before the zoom: the parts', or the in-place editor's given one
+		int64_t m_baseTo = 1;
+		int64_t m_viewStart = 0; // the horizontal zoom: from where, and how long, 0 for the whole base range
+		int64_t m_viewLength = 0;
+		std::optional<std::pair<int64_t, int64_t>> m_range;          // setTimeRange's
+		std::optional<std::pair<int64_t, int64_t>> m_selectionRange; // the view's range, as the range tool made it
+		int m_rangesOut = 0;    // setRange's editor.set commands not answered yet: show() keeps m_selectionRange then
+		int64_t m_warpFrom = 0; // the time warp tool's press, snapped, project ticks
+		const time::TempoMap* m_tempo = nullptr; // and its tempo map
 		bool m_scrolled = false;
 		std::string m_notesRml; // the notes' elements as last set
 		// The notes' colors that the Event Colors menu chooses (pp. 1133-1134), by part and note: none for the style

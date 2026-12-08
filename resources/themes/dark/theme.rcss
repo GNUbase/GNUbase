@@ -1101,6 +1101,12 @@
 		border-color: #5ea7b3;
 		background-color: #5ea7b31a;
 	}
+	.key-editor-grid .key-editor-range
+	{
+		border-width: 1dp;
+		border-color: #5ea7b3;
+		background-color: #5ea7b31a;
+	}
 	.key-editor-trim-line
 	{
 		height: 1dp;
