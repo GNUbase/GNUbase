@@ -238,7 +238,7 @@ namespace gnubase::app
 				if (!parameters.is_object() || code == parameters.end() || !code->is_string())
 					throw std::invalid_argument("ui.runLua needs a table with code");
 				m_luaOutput << "> " << code->get<std::string>() << '\n';
-				runAsOneStep("Script Console",
+				runAsOneStep(m_strings.text("console.title"),
 					[this, &code] { return m_lua.run(code->get<std::string>(), "console", m_scriptEnvironment); });
 				return engine::Json::object();
 			});
@@ -449,7 +449,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Script Console";
+		spec.title = m_strings.text("console.title");
 		spec.size = {720, 400};
 		spec.bounds = m_docking.bounds("scriptConsole");
 		spec.hidden = m_hidden;

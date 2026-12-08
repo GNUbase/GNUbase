@@ -78,6 +78,8 @@ add_library(gnubase-ui STATIC
 	listeditor.h
 	livereload.cpp
 	livereload.h
+	localization.cpp
+	localization.h
 	mainmenu.cpp
 	mainmenu.h
 	markers.cpp

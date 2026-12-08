@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#script-console
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+#script-console #toolbar
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	height: 32dp;
+	box-sizing: border-box;
+	padding: 4dp;
+	display: flex;
+}
+
+#script-console #toolbar button
+{
+	margin-right: 4dp;
+}
+
+#script-console #script-list
+{
+	position: absolute;
+	left: 0;
+	top: 32dp;
+	bottom: 0;
+	width: 220dp;
+	overflow-y: auto;
+	padding: 4dp;
+	box-sizing: border-box;
+}
+
+#script-console .script-row
+{
+	display: flex;
+	align-items: center;
+	height: 24dp;
+}
+
+#script-console .script-row .name
+{
+	flex: 1;
+	margin-right: 4dp;
+}
+
+#script-console .script-row button
+{
+	margin-left: 4dp;
+}
+
+#script-console #script-output
+{
+	position: absolute;
+	left: 220dp;
+	top: 32dp;
+	right: 0;
+	bottom: 32dp;
+	overflow-y: auto;
+	padding: 4dp;
+	box-sizing: border-box;
+	white-space: pre-wrap;
+}
+
+#script-console #script-prompt-row
+{
+	position: absolute;
+	left: 220dp;
+	right: 0;
+	bottom: 0;
+	height: 32dp;
+	box-sizing: border-box;
+	padding: 4dp;
+	display: flex;
+}
+
+#script-console #script-prompt
+{
+	flex: 1;
+	margin-right: 4dp;
+}

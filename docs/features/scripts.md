@@ -53,6 +53,11 @@ The UI command `window.scriptConsole` (Edit > Scripts > Script Console) opens th
 closes it. The window is a workspace window, `scriptConsole` in `ui.layout` ([workspaces.md](workspaces.md)): it opens
 where it was, and workspaces open, close and place it.
 
+The console's labels, tooltips and window title come from the English string table, including its Lua-created buttons
+and empty-list messages ([localization.md](localization.md), #52). `--pseudo-localize` accents and expands those
+messages for layout checks; script names, code and output keep their original text. `tests/localization_tests.cpp`
+audits the console's visible text and tooltips in that mode, including after Reload and with no scripts.
+
 - **Scripts.** The list of user scripts, each with Run, which runs its key command, and Edit, which opens the file in
   an editor (`gnubase.ui.openExternally{path, edit = true}`), not with the application for `.lua` files, which may be
   a Lua interpreter that runs it: on Windows the file's edit action, else Notepad; on macOS the default text editor

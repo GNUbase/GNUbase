@@ -30,6 +30,7 @@ namespace gnubase::app
 		bool help = false;
 		bool version = false;
 		bool headless = false;
+		bool pseudoLocalized = false; // expand and accent string-table messages in the UI for localization checks
 		Transport transport = Transport::Stdio;
 		int port = 0;        // HTTP: 0 picks a free port
 		std::string project; // a DAWproject file to load (UTF-8), or none
