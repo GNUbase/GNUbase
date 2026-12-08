@@ -1706,6 +1706,18 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 		return static_cast<int64_t>(
 			std::llround((x - shown.at("x").get<double>()) / shown.at("width").get<double>() * g_bar));
 	};
+	// Whether the event display shows a note's bar at a position with a length: the lanes span the whole bar, so
+	// the bar's box follows from the lane's one. The trim gestures cut using the rows' data, so a gesture after a
+	// change waits for the bars to show it, not just for the engine to have it.
+	const auto barShown = [&](const std::string& rowSel, const std::string& lane, int64_t position, int64_t length)
+	{
+		const Json laneBox = f.box(lane);
+		const Json bar = f.box(rowSel + " .list-event");
+		const double x =
+			laneBox.at("x").get<double>() + (laneBox.at("width").get<double>() * static_cast<double>(position) / g_bar);
+		const double width = laneBox.at("width").get<double>() * static_cast<double>(length) / g_bar;
+		return std::abs(bar.at("x").get<double>() - x) <= 1.5 && std::abs(bar.at("width").get<double>() - width) <= 1.5;
+	};
 	f.tool("trim");
 	f.app.ui().move(f.window, f.at(lowLane, 0.7));
 	f.app.shell().step(std::chrono::milliseconds(0));
@@ -1717,6 +1729,7 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 	f.click(Fixture::point(cutX, f.middle(lowLane)));
 	const int64_t cutAt = ticksAt(lowLane, cutX);
 	REQUIRE(f.app.waitUntil([&] { return near(note(f.low).at("length").get<int64_t>(), cutAt); }));
+	REQUIRE(f.app.waitUntil([&] { return barShown(low, lowLane, 0, cutAt); }));
 	CHECK(f.steps() == before + 1);
 	CHECK(f.view().at("selection").empty());
 
@@ -1726,6 +1739,7 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 	const int64_t startAt = ticksAt(highLane, startX);
 	REQUIRE(f.app.waitUntil([&] { return near(note(f.high).at("position").get<int64_t>(), startAt); }));
 	CHECK(near(note(f.high).at("length").get<int64_t>(), (2 * g_quarter) - startAt));
+	REQUIRE(f.app.waitUntil([&] { return barShown(high, highLane, startAt, (2 * g_quarter) - startAt); }));
 	CHECK(f.steps() == before + 2);
 
 	// A click on a controller event, which has no length to trim, and one without a drag off the events in the empty
@@ -1758,6 +1772,12 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 			return near(note(f.low).at("length").get<int64_t>(), ticksAt(lowLane, releaseX)) &&
 				near(note(f.high).at("length").get<int64_t>(), ticksAt(highLane, pressX) - highStart);
 		}));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return barShown(low, lowLane, 0, ticksAt(lowLane, releaseX)) &&
+				barShown(high, highLane, highStart, ticksAt(highLane, pressX) - highStart);
+		}));
 	CHECK(f.steps() == before + 3);
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil(
@@ -1766,17 +1786,17 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 			return near(note(f.low).at("length").get<int64_t>(), cutAt) &&
 				near(note(f.high).at("length").get<int64_t>(), (2 * g_quarter) - highStart);
 		}));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return barShown(low, lowLane, 0, cutAt) && barShown(high, highLane, highStart, (2 * g_quarter) - highStart);
+		}));
 
 	// With Ctrl (Cmd) held at the press, the moves and the release, the line is vertical at the press, cutting every
 	// note it crosses at the same time: the high note there; the low one's bar doesn't reach that far.
 	const int ctrlPressX = f.xAt(highLane, 0.45);
 	const ui::Target ctrlPressed = Fixture::point(ctrlPressX, f.middle(highLane));
 	const ui::Target ctrlReleased = Fixture::point(f.xAt(lowLane, 0.45), f.middle(lowLane));
-	WARN("DEBUG ctrl rows=" << f.box(".list-editor-rows").dump() << " highLane=" << f.box(highLane).dump()
-							<< " lowLane=" << f.box(lowLane).dump()
-							<< " rowsCount=" << f.elements(".list-editor-rows .list-row").size()
-							<< " ctrlPress=" << ctrlPressX << "," << f.middle(highLane)
-							<< " ctrlRelease=" << f.xAt(lowLane, 0.45) << "," << f.middle(lowLane));
 	f.app.ui().press(f.window, ctrlPressed, ui::MouseButton::Left, {"ctrl"});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.ui().move(f.window, ctrlReleased, {"ctrl"});
@@ -1784,8 +1804,6 @@ TEST_CASE("the trim tool trims the notes' bars in the event display, one or alon
 	CHECK(f.has(".list-editor-rows .list-editor-trim-line", "shown"));
 	f.app.ui().release(f.window, ctrlReleased, ui::MouseButton::Left, {"ctrl"});
 	f.app.shell().step(std::chrono::milliseconds(0));
-	WARN("DEBUG after ctrl low=" << note(f.low).dump() << " high=" << note(f.high).dump() << " highStart=" << highStart
-								 << " expected=" << (ticksAt(highLane, ctrlPressX) - highStart));
 	REQUIRE(f.app.waitUntil(
 		[&] { return near(note(f.high).at("length").get<int64_t>(), ticksAt(highLane, ctrlPressX) - highStart); }));
 	CHECK(near(note(f.low).at("length").get<int64_t>(), cutAt));
