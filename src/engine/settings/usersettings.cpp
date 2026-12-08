@@ -1631,7 +1631,8 @@ namespace gnubase::engine::settings
 							colors != values.end() && colors->is_object() && !colors->contains("gridMatch"))
 							(*colors)["gridMatch"] = gridMatchColors;
 					}},
-				{2, [voiceColors, scaleChordsColors](Json& values)
+				{2,
+					[voiceColors, scaleChordsColors](Json& values)
 					{
 						if (const auto colors = values.find("ui.eventColors");
 							colors != values.end() && colors->is_object())
