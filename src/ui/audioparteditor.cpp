@@ -3,6 +3,7 @@
 
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
+#include "ui/colormenu.h"
 #include "ui/timeformat.h"
 #include "ui/widgetutils.h"
 
@@ -147,6 +148,7 @@ namespace gnubase::ui
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
 				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
 		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar">)" + tools +
+			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
 			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
@@ -196,6 +198,7 @@ namespace gnubase::ui
 			}));
 		makeNudgeMenu();
 		makeSizingMenu();
+		makeColorMenu();
 		for (const bool nudge : {false, true})
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
@@ -209,6 +212,10 @@ namespace gnubase::ui
 	AudioPartEditor::~AudioPartEditor()
 	{
 		listen(false);
+		m_colorMenu.reset();
+		if (Rml::Element* palette = m_colorPalette.get())
+			if (Rml::Element* parent = palette->GetParentNode())
+				parent->RemoveChild(palette);
 		if (Rml::Element* root = m_root.get())
 		{
 			for (const Rml::EventId event : g_events)
@@ -285,7 +292,10 @@ namespace gnubase::ui
 		// and the framework may hand the cached project on again before it reads that choice.
 		if (!m_primaryFormat)
 			m_primaryFormat = timeFormatFromName(project.value("timeFormat", std::string("barsBeats")));
+		const bool paletteChanged = project.value("colors", Json::array()) != m_project.value("colors", Json::array());
 		m_project = project;
+		if (paletteChanged && m_colorMenu)
+			m_colorMenu->fill();
 		if (!m_nudge)
 			m_nudge = engine::nudgeSettingsFrom(project.value("nudge", Json::object()), {});
 		if (!m_nudgeSnap)
@@ -303,8 +313,14 @@ namespace gnubase::ui
 			return;
 		const TimeContext time = projectTime(m_project);
 		std::map<uint64_t, bool> linear;
+		std::map<uint64_t, std::string> colors;
 		for (const Json& track : m_project.at("tracks"))
-			linear[track.at("id").get<uint64_t>()] = track.value("timeBase", std::string("musical")) == "linear";
+		{
+			const uint64_t id = track.at("id").get<uint64_t>();
+			linear[id] = track.value("timeBase", std::string("musical")) == "linear";
+			const Json color = track.value("color", Json());
+			colors[id] = color.is_string() ? color.get<std::string>() : std::string{};
+		}
 		const auto seconds = [&](int64_t position, uint64_t track)
 		{ return linear[track] ? static_cast<double>(position) / time.sampleRate : time.tempo.toSeconds(position); };
 		std::map<uint64_t, const Json*> media;
@@ -357,10 +373,12 @@ namespace gnubase::ui
 				m_from = std::min(m_from, from);
 				m_to = std::max(m_to, to);
 			}
+			const Json color = audio.value("color", Json());
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, audio.at("clip").get<uint64_t>(), audio.at("offset").get<int64_t>(),
-				audio.at("length").get<int64_t>(), rate, audio.value("lock", false)};
+				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
+				color.is_string() ? color.get<std::string>() : colors[track]};
 			m_events.push_back(event);
 			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, rate,
 				file->second->at("channels").get<int>(),
@@ -566,6 +584,18 @@ namespace gnubase::ui
 					setClass(events->GetChild(i), "locked", found->locked);
 					setClass(events->GetChild(i), "clipped-start", found->shownStart > found->start);
 					setClass(events->GetChild(i), "clipped-end", found->shownEnd < found->end);
+					Rml::Element* element = events->GetChild(i);
+					if (found->color.empty())
+						element->RemoveAttribute("color");
+					else
+						element->SetAttribute("color", found->color);
+					// Event colors are user data. Selection and dimmed states keep the theme's look, as in the
+					// other editors; the attribute still reports the effective color in those states.
+					if (!found->color.empty() && !selected(*found) && !found->mute && found->editable &&
+						!found->outside)
+						element->SetProperty("background-color", found->color);
+					else
+						element->RemoveProperty("background-color");
 				}
 		}
 		m_aheadEvents.clear();
@@ -586,6 +616,7 @@ namespace gnubase::ui
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
 		renderNudge();
+		renderColors();
 		resizeAgain();
 		renderResize();
 		renderRectangle();
@@ -642,6 +673,44 @@ namespace gnubase::ui
 			else
 				events.InsertBefore(std::move(element), kept);
 		}
+	}
+
+	void AudioPartEditor::makeColorMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root->GetOwnerDocument();
+		Rml::Element* button = root->QuerySelector(".ape-colors");
+		if (document == nullptr || button == nullptr)
+			return;
+		Rml::Element* palette = document->AppendChild(document->CreateElement("menu"));
+		palette->SetId("ape-color-menu-" + m_name);
+		m_colorPalette = palette->GetObserverPtr();
+		button->SetId("ape-select-color-" + m_name);
+		button->SetAttribute("menu", palette->GetId());
+		m_colorMenu = std::make_unique<ColorMenu>(
+			m_binding, *button, *palette, [this]() -> const Json& { return m_project; },
+			[this]
+			{
+				std::vector<uint64_t> ids;
+				for (const Event* each : selectedEvents())
+					if (each->editable)
+						ids.push_back(each->id);
+				return ids;
+			});
+	}
+
+	void AudioPartEditor::renderColors()
+	{
+		if (!m_root)
+			return;
+		Rml::Element* button = m_root->QuerySelector(".ape-colors");
+		if (button == nullptr)
+			return;
+		const std::vector<const Event*> events = selectedEvents();
+		if (std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; }))
+			button->RemoveAttribute("disabled");
+		else
+			button->SetAttribute("disabled", "");
 	}
 
 	// The info line (p. 698): the first selected event's start, end and length in the ruler's format and volume in dB;

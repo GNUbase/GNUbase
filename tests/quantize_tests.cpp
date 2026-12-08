@@ -8,7 +8,6 @@
 #include "engine/midi/quantize.h"
 #include "engine/midi/quantizecommands.h"
 #include "engine/settings/store.h"
-#include "engine/settings/usersettings.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1395,7 +1394,7 @@ TEST_CASE("quantize presets that can't be read are skipped and stay in the file"
 	SECTION("a file of a newer GNUbase is left as it is, and quantize.presets says so")
 	{
 		const std::string newer =
-			Json{{"version", settings::userFormat().version + 1}, {"values", Json{{"quantize.presets", Json::array()}}}}
+			Json{{"version", quantizePresetsFormat().version + 1}, {"values", Json{{"quantize.presets", Json::array()}}}}
 				.dump();
 		std::ofstream(file, std::ios::binary) << newer;
 		Fixture f(dir.path());

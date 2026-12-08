@@ -499,14 +499,14 @@ TEST_CASE("the expression editor selects every MIDI expression kind as view stat
 
 TEST_CASE("the MIDI editors' event colors are view state", "[unit]")
 {
-	// The Event Colors menu (reference manual pp. 1133-1134): Velocity at first, Pitch, Channel, Part, Grid Match or
-	// Sound Slot.
+	// The Event Colors menu (reference manual pp. 1133-1134): Velocity at first, Pitch, Channel, Part, Grid Match,
+	// Sound Slot, Voice or Scale/Chords.
 	Fixture f;
 	CHECK(f.view().at("eventColors") == "velocity");
 	const int64_t revision = f.call("project.revision").at("revision").get<int64_t>();
-	for (const char* colors : {"pitch", "channel", "part", "gridMatch", "soundSlot"})
+	for (const char* colors : {"pitch", "channel", "part", "gridMatch", "soundSlot", "voice", "scaleChords"})
 		CHECK(f.call("editor.set", {{"editor", "window"}, {"eventColors", colors}}).at("eventColors") == colors);
-	CHECK(f.view().at("eventColors") == "soundSlot");
+	CHECK(f.view().at("eventColors") == "scaleChords");
 	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"eventColors", "rainbow"}}).empty());
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"eventColors", "default"}}).empty());
@@ -515,17 +515,22 @@ TEST_CASE("the MIDI editors' event colors are view state", "[unit]")
 TEST_CASE("the event colors schemes' colors are a user setting", "[unit]")
 {
 	// The event colors setup dialogs (reference manual pp. 1134-1136): 8 velocity ranges, the 12 pitch classes from C,
-	// the 16 MIDI channels and, for grid match, the 16 grid positions in a bar plus one for notes off the grid, each a
-	// color.
+	// the 16 MIDI channels, for grid match the 16 grid positions in a bar plus one for notes off the grid, the 4 note
+	// voices soprano to bass, and for scale/chords a note in the current chord and scale, in the chord only, in the
+	// scale only and in neither; each a color.
 	Fixture f;
 	const Json colors = f.call("settings.get", {{"key", "ui.eventColors"}}).at("value");
 	CHECK(colors.at("velocity").size() == 8);
 	CHECK(colors.at("pitch").size() == 12);
 	CHECK(colors.at("channel").size() == 16);
 	CHECK(colors.at("gridMatch").size() == 17);
+	CHECK(colors.at("voice").size() == 4);
+	CHECK(colors.at("scaleChords").size() == 4);
 	Json changed = colors;
 	changed["pitch"][0] = "#123456";
 	changed["gridMatch"][5] = "#abcdef";
+	changed["voice"][2] = "#0f0f0f";
+	changed["scaleChords"][3] = "#101010";
 	f.call("settings.set", {{"key", "ui.eventColors"}, {"value", changed}});
 	CHECK(f.call("settings.get", {{"key", "ui.eventColors"}}).at("value") == changed);
 	Json shorter = colors;
@@ -534,12 +539,21 @@ TEST_CASE("the event colors schemes' colors are a user setting", "[unit]")
 	Json shorterGrid = colors;
 	shorterGrid["gridMatch"].erase(0);
 	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", shorterGrid}}).empty());
+	Json shorterVoice = colors;
+	shorterVoice["voice"].erase(0);
+	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", shorterVoice}}).empty());
 	Json bad = colors;
 	bad["channel"][3] = "red";
 	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", bad}}).empty());
+	Json badScale = colors;
+	badScale["scaleChords"][0] = "red";
+	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", badScale}}).empty());
 	Json missing = colors;
 	missing.erase("gridMatch");
 	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", missing}}).empty());
+	Json missingVoice = colors;
+	missingVoice.erase("voice");
+	CHECK(!f.fails("settings.set", {{"key", "ui.eventColors"}, {"value", missingVoice}}).empty());
 }
 
 TEST_CASE("notes played on the MIDI inputs go into step input as chords once all their keys are up", "[unit]")
