@@ -41,9 +41,9 @@ namespace
 	// <event-lanes> draws (docs/features/canvas.md), not a style property.
 	std::set<std::string> dataColors(const std::filesystem::path& file)
 	{
-		static const std::set<std::string> files = {"colorwidgets.cpp", "colormenu.cpp", "controllerlanes.cpp",
-			"drummachinepanel.cpp", "event-colors.rml", "infoline.cpp", "inspector.cpp", "keyeditor.cpp",
-			"listeditor.cpp", "metercolors.cpp", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
+		static const std::set<std::string> files = {"audioparteditor.cpp", "colorwidgets.cpp", "colormenu.cpp",
+			"controllerlanes.cpp", "drummachinepanel.cpp", "event-colors.rml", "infoline.cpp", "inspector.cpp",
+			"keyeditor.cpp", "listeditor.cpp", "metercolors.cpp", "mixer.cpp", "project-colors.rml", "tracklist.cpp"};
 		if (files.count(file.filename().string()) != 0)
 			return {"background-color"};
 		return {};

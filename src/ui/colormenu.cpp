@@ -50,6 +50,25 @@ namespace gnubase::ui
 			m_tool = tool->GetObserverPtr();
 			tool->AddEventListener(Rml::EventId::Mousescroll, this);
 		}
+		watchSettings();
+		fill();
+		showToolColor();
+	}
+
+	ColorMenu::ColorMenu(EngineBinding& binding, Rml::Element& button, Rml::Element& menu,
+		std::function<const Json&()> project, std::function<std::vector<uint64_t>()> events)
+		: m_binding(binding), m_button(button.GetObserverPtr()), m_menu(menu.GetObserverPtr()),
+		  m_projectProvider(std::move(project)), m_eventSelection(std::move(events))
+	{
+		button.AddEventListener(Rml::EventId::Mousedown, this);
+		button.AddEventListener(Rml::EventId::Click, this);
+		menu.AddEventListener(Rml::EventId::Click, this);
+		watchSettings();
+		fill();
+	}
+
+	void ColorMenu::watchSettings()
+	{
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -69,8 +88,6 @@ namespace gnubase::ui
 				m_byName = result.value.at("value").get<bool>();
 				fill();
 			});
-		fill();
-		showToolColor();
 	}
 
 	ColorMenu::~ColorMenu()
@@ -113,15 +130,17 @@ namespace gnubase::ui
 	void ColorMenu::fill()
 	{
 		const EventDisplay* display = m_display();
-		if (!m_menu || display == nullptr)
+		const Json* project = display != nullptr ? &display->project() : nullptr;
+		if (m_projectProvider)
+			project = &m_projectProvider();
+		if (!m_menu || project == nullptr)
 			return;
-		const bool events = m_track == 0 && !display->selection().empty();
+		const bool events = m_eventSelection || (m_track == 0 && display != nullptr && !display->selection().empty());
 		std::string rml = std::string(R"(<menuitem color="">)") +
 			(events ? "Set Event Color to Track" : "Set Track Color to Default") + "</menuitem><menuseparator/>";
-		const Json& project = display->project();
 		std::vector<std::string> colors;
-		if (project.is_object())
-			for (const Json& color : project.value("colors", Json::array()))
+		if (project->is_object())
+			for (const Json& color : project->value("colors", Json::array()))
 			{
 				colors.push_back(color.at("color").get<std::string>());
 				const std::string name = Rml::StringUtilities::EncodeRml(color.at("name").get<std::string>());
@@ -143,6 +162,14 @@ namespace gnubase::ui
 
 	void ColorMenu::apply(const std::string& color)
 	{
+		if (m_eventSelection)
+		{
+			const std::vector<uint64_t> events = m_eventSelection();
+			if (!events.empty())
+				m_binding.send(
+					"event.set", {{"events", events}, {"color", color.empty() ? Json(nullptr) : Json(color)}});
+			return;
+		}
 		const EventDisplay* display = m_display();
 		const TrackList* tracks = m_tracks();
 		if (display == nullptr || tracks == nullptr)
