@@ -1326,7 +1326,8 @@ namespace gnubase::ui
 			section->SetAttribute("section-height", m_sectionHeight);
 		}
 		Rml::ElementList items;
-		strips->GetParentNode()->QuerySelectorAll(items, "[zoom]"); // the toolbar's
+		if (Rml::Element* root = m_root.get())
+			root->QuerySelectorAll(items, ".mixer-toolbar [zoom]"); // the toolbar's
 		Rml::ElementList menuItems;
 		if (Rml::Element* functions = menu("mixer-functions-menu"))
 			functions->QuerySelectorAll(menuItems, "[zoom]");
