@@ -4,6 +4,7 @@
 // tool's modes, the lane menus' functions, Auto Select Controllers, lane presets, and playback of what was drawn.
 // tests/controllerlanes_tests.cpp checks the engine's side.
 #include "engine/midi/chords.h"
+#include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/shell.h"
@@ -1911,7 +1912,8 @@ TEST_CASE("the line tool's modifier keys shape the curve on a lane", "[ui]")
 	};
 	const auto mode = [&](const std::string& name)
 	{ f.choose(".key-tool[key-tool=line]", "#key-line-menu menuitem[line-mode=" + name + "]"); };
-	// A press, moves each holding its own modifiers, and a release: the line goes from the press to the release.
+	// A press, moves each holding its own modifiers, and a release holding the last move's keys: the line goes from
+	// the press to the last plain move.
 	const auto gesture = [&](const std::vector<std::pair<ui::Target, std::vector<std::string>>>& path)
 	{
 		f.app.ui().press(f.window, path.front().first, ui::MouseButton::Left);
@@ -1921,7 +1923,7 @@ TEST_CASE("the line tool's modifier keys shape the curve on a lane", "[ui]")
 			f.app.ui().move(f.window, path[i].first, path[i].second);
 			f.app.shell().step(std::chrono::milliseconds(0));
 		}
-		f.app.ui().release(f.window, path.back().first, ui::MouseButton::Left);
+		f.app.ui().release(f.window, path.back().first, ui::MouseButton::Left, path.back().second);
 		f.app.shell().step(std::chrono::milliseconds(0));
 	};
 
@@ -1943,7 +1945,7 @@ TEST_CASE("the line tool's modifier keys shape the curve on a lane", "[ui]")
 
 	// Ctrl (Cmd) on a periodic curve changes its phase: the sine starts at its middle, a quarter of a period in.
 	mode("sine");
-	f.app.ui().drag(f.window, f.at(0, 0, 0.0), f.at(0, 1, 1.0), {"ctrl"});
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 4, 1.0), {}}, {f.at(0, 5, 1.0), {"ctrl"}}});
 	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(0) - 0.5) < 0.02; }));
 	CHECK(valueAt(g_sixteenth) == Approx(1.0).margin(0.02));
 
@@ -1962,20 +1964,50 @@ TEST_CASE("the line tool's modifier keys shape the curve on a lane", "[ui]")
 	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 1.0), {"shift"}}});
 	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(g_quarter) - 1.0) < 0.02; }));
 	CHECK(valueAt(g_quarter / 2) == Approx(0.5).margin(0.02));
+
+	// A move that shapes the curve doesn't move the line's end: draw to an end first, then hold Alt (Opt) and move
+	// up, and the start and the end rise by the same amount, so the whole curve moves (p. 1186).
+	mode("parabola");
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 0.5), {}}, {f.at(0, 8, 0.75), {"alt"}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(valueAt(0) - 0.25) < 0.03 && std::abs(valueAt(2 * g_quarter) - 0.75) < 0.03; }));
+
+	// Shift changes the exponent without moving the end: the end value stays, and the curve bends more.
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 0.5), {}}, {f.at(0, 8, 0.75), {"shift"}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(valueAt(2 * g_quarter) - 0.5) < 0.03 && std::abs(valueAt(g_quarter) - 0.0625) < 0.02; }));
+
+	// Ctrl (Cmd) on the sine shifts its phase without moving the end position: the line still ends at the eighth
+	// sixteenth, and starts three quarters of a period in (so at its start it is at its middle).
+	mode("sine");
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 1.0), {}}, {f.at(0, 11, 1.0), {"ctrl"}}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(0) - 0.5) < 0.02 && valueAt(11 * g_sixteenth) < 0.0; }));
+	CHECK(f.controllers().size() == 9); // the line ends at 8 sixteenths, not past the 11 the Ctrl move went to
 }
 
 TEST_CASE("the key editor's info line shows the selected controller event", "[ui]")
 {
 	// Reference manual p. 1181: with a controller event of a lane selected, the key editor's info line shows its
-	// Type, Start position, Value, Channel and Curve Type; with a note selected last, the note's fields again.
+	// Type, Start position, Value, Channel and Curve Type; with a note selected last, the note's fields again. The
+	// Value is the list editor's, in MIDI 1.0's units.
 	Fixture f;
 	const std::vector<uint64_t> notes = f.add({0, 4});
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
 	REQUIRE(
 		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
-	f.app.call("controller.add",
-		{{"part", f.part},
-			{"controllers", {{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}, {"channel", 3}}}}});
+	// A controller at 0.1, a pitch bend, an RPN at its maximum and a program change, besides the modulation at 0.5.
+	constexpr double g_maxController = 4294967295.0;
+	Json controllers = Json::array();
+	controllers.push_back({{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}, {"channel", 3}});
+	controllers.push_back({{"position", 6 * g_sixteenth}, {"number", 7}, {"value", 0.1}});
+	controllers.push_back({{"position", 8 * g_sixteenth}, {"type", "pitchBend"},
+		{"value", engine::midi::pitchBendFromMidi1(8192 + 4096) / g_maxController}});
+	controllers.push_back({{"position", 10 * g_sixteenth}, {"type", "registered"}, {"number", 0}, {"value", 1.0}});
+	controllers.push_back({{"position", 12 * g_sixteenth}, {"type", "program"}, {"number", 5}});
+	const Json added = f.app.call("controller.add", {{"part", f.part}, {"controllers", std::move(controllers)}});
+	std::vector<uint64_t> events;
+	for (const Json& each : added.at("controllers"))
+		events.push_back(each.at("id").get<uint64_t>());
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
 	const auto field = [&](const std::string& name)
 	{
@@ -1983,18 +2015,56 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
 	};
 
-	// A click on the event selects it, and the info line shows it.
+	// Selecting each event shows its fields; the Value each shows is remembered for the list editor below.
 	f.tool("objectSelection");
-	f.click(f.at(0, 5, 0.5));
-	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	std::vector<std::pair<uint64_t, std::string>> shown; // the event and the Value it showed
+	const std::vector<std::pair<uint64_t, std::string>> types = {{events[0], "Modulation (CC 1)"},
+		{events[1], "Volume (CC 7)"}, {events[2], "Pitchbend"}, {events[3], "Pitch Bend Sensitivity (RPN 0/0)"},
+		{events[4], "Program Change"}};
+	for (const auto& [id, type] : types)
+	{
+		Json selection = Json::array();
+		selection.push_back({{"part", f.part}, {"controller", id}});
+		f.app.call("editor.set", {{"editor", "window"}, {"controllerSelection", std::move(selection)}});
+		REQUIRE(f.app.waitUntil([&] { return field("controllerType") == type; }));
+		shown.emplace_back(id, field("controllerValue"));
+	}
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").empty(); }));
-	CHECK(field("controllerType") == "Modulation (CC 1)");
-	CHECK(!field("controllerStart").empty());
-	CHECK(field("controllerValue") == "64");
-	CHECK(field("controllerChannel") == "4");
-	CHECK(field("curveType") == "Step");
 	CHECK(f.elements(".key-editor-info .info-field[info-field=controllerType]:not(.unavailable)").size() == 1);
 	CHECK(f.elements(".key-editor-info .info-field[info-field=pitch].unavailable").size() == 1);
+
+	// The list editor shows the same values: 0.1 as 12, not 13; the RPN's 14 bits at its maximum; the pitch bend in
+	// steps and the program change's program number in their Subtype.
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
+	const auto cell = [&](uint64_t id, const std::string& name)
+	{
+		const Json found =
+			f.elements(".list-row[controller=" + std::to_string(id) + "] textdisplay[field=" + name + "]");
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+	REQUIRE(f.app.waitUntil([&] { return !cell(events[1], "value").empty(); }));
+	for (const auto& [id, value] : shown)
+	{
+		// The pitch bend and the program change show in the list's Subtype column, the rest in Main Value.
+		const std::string list = (id == events[2] || id == events[4]) ? cell(id, "subtype") : cell(id, "value");
+		INFO("event " << id);
+		CHECK(value == list);
+	}
+	CHECK(shown[1].second == "12");    // 0.1 in MIDI 1.0's 0-127
+	CHECK(shown[2].second == "4096");  // the pitch bend's steps
+	CHECK(shown[3].second == "16383"); // the RPN's 14 bits at its maximum
+	CHECK(shown[4].second == "5");     // the program change's program number
+
+	// Back in the key editor: a click on the lane's event selects it, and the info line shows it.
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "key"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
+	f.click(f.at(0, 5, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return field("controllerType") == "Modulation (CC 1)"; }));
+	CHECK(field("controllerValue") == "64");
+	CHECK(!field("controllerStart").empty());
+	CHECK(field("controllerChannel") == "4"); // the modulation's channel 3
+	CHECK(field("curveType") == "Step");
 
 	// A note selected last brings the note's fields back.
 	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", notes[1]}}}}});

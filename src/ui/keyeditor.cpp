@@ -2049,15 +2049,18 @@ namespace gnubase::ui
 			const TimeContext time = projectTime(m_project);
 			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
-			// The value as the event's kind shows it: a program change's program, a pitchbend's steps from -8192,
-			// any other's 0-127.
+			// The value as the event's kind shows it, with the list editor's conversions (ui/controllerlanes.h): a
+			// program change's program number, a pitch bend in -8192 to 8191, a registered or assignable
+			// controller's 14 bits, controllers and pressure in MIDI 1.0's 0-127.
 			std::string controllerValue;
 			if (type == "program")
-				controllerValue = std::to_string(number + 1);
+				controllerValue = std::to_string(number);
 			else if (type == "pitchBend")
-				controllerValue = std::to_string(std::llround(value * 16383.0) - 8192);
+				controllerValue = std::to_string(pitchBendValueMidi1(value));
+			else if (type == "registered" || type == "assignable")
+				controllerValue = std::to_string(parameterValueMidi1(value));
 			else
-				controllerValue = std::to_string(std::lround(value * g_maxVelocity));
+				controllerValue = std::to_string(controllerValueMidi1(value));
 			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
 				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},

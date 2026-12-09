@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/controllerlanes.h"
 
+#include "engine/document/serialize.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/keyeditor.h"
@@ -32,6 +34,9 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// MIDI 1.0 pitch bend's no bend, of its 14 bits.
+		constexpr int64_t g_bendCenter = 8192;
+
 		// The lanes' types as the menus list them (p. 1158), the controller events' first; controllers come after.
 		constexpr std::array<std::pair<const char*, const char*>, 9> g_types = {{
 			{"velocity", "Velocity"},
@@ -261,6 +266,25 @@ namespace gnubase::ui
 	std::string laneDisplayName(const std::string& type, int number)
 	{
 		return laneName(type, number);
+	}
+
+	int64_t controllerValueMidi1(double value)
+	{
+		return engine::midi::controllerToMidi1(
+			static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue)));
+	}
+
+	int64_t pitchBendValueMidi1(double value)
+	{
+		return engine::midi::pitchBendToMidi1(
+				   static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue))) -
+			g_bendCenter;
+	}
+
+	int64_t parameterValueMidi1(double value)
+	{
+		return engine::midi::scaleDown(
+			static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue)), 32, 14);
 	}
 
 	ControllerLanes::ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view)
@@ -1493,6 +1517,7 @@ namespace gnubase::ui
 			m_linePulse = 0.0;
 			m_linePeriod = 0;
 			m_lineLast = m_pressedAt;
+			m_lineEnd = m_pressedAt;
 		}
 		else if (m_tool == "erase" && m_pressed && !notes)
 		{
@@ -1571,8 +1596,21 @@ namespace gnubase::ui
 						: std::max<int64_t>(grid(), std::llround(std::round(length / gridTicks) * gridTicks));
 				}
 			}
+			// A move that shapes the curve doesn't move the line's end: the line ends where the last plain move
+			// went, so that Alt (Opt) moves the whole curve instead of changing its shape (p. 1186).
+			if (!lineShapes(ctrl, alt, shift))
+				m_lineEnd = {ticks, value};
 			m_lineLast = {ticks, value};
 		}
+	}
+
+	bool ControllerLanes::lineShapes(bool ctrl, bool alt, bool shift) const
+	{
+		if (m_lineMode == "parabola")
+			return alt || (shift && !ctrl);
+		if (m_lineMode != "line" && m_lineMode != "paint")
+			return ctrl; // the phase (Ctrl) and the pulse (Shift+Ctrl); Shift alone sets the period, not the end
+		return false;
 	}
 
 	std::optional<ControllerLanes::Item> ControllerLanes::noteNear(const Lane& lane, double ticks) const
@@ -1642,10 +1680,14 @@ namespace gnubase::ui
 		}
 		else
 		{
-			// Ctrl (Cmd) held at the release reverses the parabola (p. 1186).
-			const bool reverse = m_lineMode == "parabola" &&
-				(event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0);
-			finishLine(m_lane, end, m_snapOff, reverse);
+			// The release is a move too: with no shaping modifier held it sets the line's end. Ctrl (Cmd) held at
+			// the release reverses the parabola (p. 1186).
+			const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			const bool alt = event.GetParameter("alt_key", 0) != 0;
+			const bool shift = event.GetParameter("shift_key", 0) != 0;
+			if (!lineShapes(ctrl, alt, shift))
+				m_lineEnd = end;
+			finishLine(m_lane, m_lineEnd, m_snapOff, m_lineMode == "parabola" && ctrl);
 		}
 	}
 

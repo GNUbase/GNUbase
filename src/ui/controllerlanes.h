@@ -36,6 +36,13 @@ namespace gnubase::ui
 	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
 	std::string laneDisplayName(const std::string& type, int number);
 
+	// A controller event's value 0-1 in MIDI 1.0's units, as the list editor's cells and the key editor's info line
+	// show them (docs/features/list-editor.md): controllers and pressure 0-127, pitch bend -8192 to 8191, a
+	// registered or assignable controller's 14-bit data entry 0-16383.
+	int64_t controllerValueMidi1(double value);
+	int64_t pitchBendValueMidi1(double value);
+	int64_t parameterValueMidi1(double value);
+
 	// Fills the key editor's controller display: a lane per entry of the editor view's lanes, each showing the notes'
 	// velocities, off velocities, play probabilities or velocity variances as bars, or controller events of a type
 	// as steps, under the note display and on its time axis; a menu per lane to change its type, select its events,
@@ -220,6 +227,11 @@ namespace gnubase::ui
 		// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, with
 		// the modifier keys the drag held shaping the curve; reverse is Ctrl (Cmd) at the release, for the parabola.
 		void finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff, bool reverse);
+		// Whether a move with these modifiers held shapes the line tool's curve (p. 1186), so that it doesn't set
+		// the line's end: Alt (Opt) moves the whole curve, Shift the parabola's exponent, Ctrl (Cmd) a periodic
+		// curve's phase and Shift+Ctrl its pulse. Shift alone on a periodic curve sets its period and still moves
+		// the end.
+		bool lineShapes(bool ctrl, bool alt, bool shift) const;
 		// A drag from beside the events drew the selection rectangle (p. 1187): the lane's events inside it become the
 		// controller selection, and with any of them the controller event editor opens over the rectangle. A click
 		// beside the events deselects them.
@@ -293,6 +305,7 @@ namespace gnubase::ui
 		double m_linePulse = 0.0; // 0: unset
 		int64_t m_linePeriod = 0;
 		std::pair<double, double> m_lineLast; // where the drag last was: ticks and value
+		std::pair<double, double> m_lineEnd;  // the line's end: the last move that didn't shape the curve
 		// The selection rectangle being dragged, by lane, and the controller event editor's lane and range (p. 1187).
 		std::optional<std::pair<size_t, Rectangle>> m_range;
 		std::optional<std::pair<size_t, Rectangle>> m_editor;
