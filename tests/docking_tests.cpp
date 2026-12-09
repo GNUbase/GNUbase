@@ -2096,12 +2096,17 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 		REQUIRE(found.size() == 1);
 		CHECK(!has(found[0], "no-room"));
 		app.ui().click(stripWindow, at(button), ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil(
-			[&app, stripWindow, &id]
-			{
-				const Json menu = elements(app, id, stripWindow);
-				return menu.size() == 1 && menu[0].value("visible", false);
-			}));
+		const auto open = [&app, stripWindow, &id]
+		{
+			for (const Json& each : elements(app, id, stripWindow))
+				if (each.value("visible", false))
+					return true;
+			return false;
+		};
+		REQUIRE(app.waitUntil(open));
+		const Json menus = elements(app, id, stripWindow);
+		INFO(id << " in the strip's window: " << menus.dump());
+		CHECK(menus.size() == 1); // the window has the button's menu once
 		const Json items = elements(app, id + " menuitem", stripWindow);
 		INFO(id << "'s items: " << items.dump());
 		CHECK(!items.empty());
