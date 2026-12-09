@@ -248,3 +248,51 @@ TEST_CASE("mixer.saveChannels and mixer.loadChannels keep the channels' settings
 	CHECK_THAT(f.fails("mixer.loadChannels", {{"channels", {first}}, {"path", junk}}),
 		ContainsSubstring("is not a mixer channel settings file"));
 }
+
+TEST_CASE("a loaded send's destination resolves by name, not by the saved id, in another project", "[unit]")
+{
+	Fixture f;
+	const ObjectId guitar =
+		f.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId reverb =
+		f.call("track.add", {{"type", "effect"}, {"name", "Reverb"}}).at("channel").at("id").get<ObjectId>();
+	f.call("channel.set",
+		{{"channel", guitar}, {"sends", {{{"send", 1}, {"destination", reverb}, {"on", true}, {"level", -10.0}}}}});
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "channels.mcs").u8string();
+	f.call("mixer.saveChannels", {{"channels", {guitar}}, {"path", file}});
+
+	// The file keeps the destination's name with its id.
+	std::ifstream in(dir.path() / "channels.mcs", std::ios::binary);
+	const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	CHECK(Json::parse(text).at("channels").at(0).at("sends").at(0).at("destinationName") == "Reverb");
+
+	// A new project reuses the ids: the saved destination's id belongs to another, sendable channel there.
+	f.call("project.new");
+	const ObjectId keys =
+		f.call("track.add", {{"type", "audio"}, {"name", "Keys"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId drums =
+		f.call("track.add", {{"type", "group"}, {"name", "Drums"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(drums == reverb); // the id the send saved is the group's now
+	const ObjectId reverbAgain =
+		f.call("track.add", {{"type", "effect"}, {"name", "Reverb"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(reverbAgain != reverb);
+	f.call("mixer.loadChannels", {{"channels", {keys}}, {"path", file}});
+	// The send goes to the channel of the saved name, not to the one that has the saved id.
+	const Json loaded = f.find("channels", keys).at("sends").at(0);
+	CHECK(loaded.at("destination") == reverbAgain);
+	CHECK(loaded.at("on") == true);
+	CHECK(loaded.at("level") == -10.0);
+
+	// Without a channel of the saved name, the send has no destination.
+	f.call("project.new");
+	const ObjectId bass =
+		f.call("track.add", {{"type", "audio"}, {"name", "Bass"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId group =
+		f.call("track.add", {{"type", "group"}, {"name", "Drums"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(group == reverb); // the same id again, of a channel with another name
+	f.call("mixer.loadChannels", {{"channels", {bass}}, {"path", file}});
+	const Json noDestination = f.find("channels", bass).at("sends").at(0);
+	CHECK(noDestination.at("destination") == 0);
+	CHECK(noDestination.at("level") == -10.0);
+}

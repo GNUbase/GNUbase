@@ -43,7 +43,8 @@ and panners' engine side is in [mixer.md](mixer.md).
   fader at 0 dB and the pan at the center, in one undo step. `mixer.saveChannels` writes the given audio channels'
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
-  channels in the order given, in one undo step, so that they load into any project.
+  channels in the order given, in one undo step, so that they load into any project; a saved send's destination
+  resolves by the name it had when saved, since ids are per project.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
   ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
   the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept

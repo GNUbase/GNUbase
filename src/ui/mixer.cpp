@@ -3016,9 +3016,10 @@ namespace gnubase::ui
 			{
 				const uint64_t id = idAttribute(*target, "visibility");
 				setHidden(id, !event.GetParameter("value", true));
-				// While Scroll to Selected Channel is on, selecting a channel on the Visibility tab displays it in the
-				// fader section (reference manual p. 461).
-				if (m_scrollToSelected)
+				// While Scroll to Selected Channel is on, picking a channel on the Visibility tab that the change
+				// shows displays it in the fader section and selects it (reference manual p. 461); hiding one selects
+				// nothing.
+				if (m_scrollToSelected && event.GetParameter("value", true))
 					select(id, false, false);
 			}
 			else if (target->HasAttribute("zone-lock"))

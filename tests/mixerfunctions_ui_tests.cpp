@@ -162,8 +162,12 @@ TEST_CASE("the Functions menu's Scroll to Selected Channel follows the setting a
 	app.appUi().docking().setVisible("mixer1", "left", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, ".mixer-visibility-item").size() == 4; }));
+	// Hiding a shown channel leaves the selection as it was: only showing one selects it.
+	click(app, mixer.window, ".mixer-visibility-item[visibility=" + std::to_string(mixer.guitar) + "]");
+	REQUIRE(app.waitUntil([&] { return strips(app, mixer.window).size() == 2; }));
+	CHECK(selected(app, mixer.window).empty());
 	click(app, mixer.window, ".mixer-visibility-item[visibility=" + std::to_string(mixer.bass) + "]");
-	REQUIRE(app.waitUntil([&] { return strips(app, mixer.window).size() == 4; }));
+	REQUIRE(app.waitUntil([&] { return strips(app, mixer.window).size() == 3; }));
 	REQUIRE(app.waitUntil([&] { return selected(app, mixer.window) == std::vector<uint64_t>{mixer.bass}; }));
 	CHECK(has(element(app, mixer.window, strip(mixer.bass)), "selected"));
 

@@ -13,6 +13,7 @@
 #include "engine/engine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -90,12 +91,34 @@ namespace gnubase::engine
 			return saved;
 		}
 
+		// The name of a channel's track, which the file keeps with each send's destination id: ids are per project and
+		// another project reuses them, so alone they don't say where a send goes there (reference manual p. 463).
+		std::string channelName(const Project& project, const Channel& channel)
+		{
+			const auto track = project.trackById.find(channel.track);
+			return track != project.trackById.end() ? track->second.name : std::string();
+		}
+
+		std::string destinationName(const Project& project, ObjectId destination)
+		{
+			const auto channel = project.channels.find(destination);
+			return channel != project.channels.end() ? channelName(project, channel->second) : std::string();
+		}
+
+		// One channel's settings as the file keeps them, with the name each send's destination had when saved.
+		struct SavedChannel
+		{
+			SnapshotChannel settings;
+			std::array<std::string, g_maxSends> sendNames = {};
+		};
+
 		Json savedJson(const Project& project, const SnapshotChannel& saved)
 		{
 			Json sends = Json::array();
 			for (const Send& send : saved.sends)
-				sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
-					{"preFader", send.preFader}});
+				sends.push_back(
+					{{"destination", send.destination}, {"destinationName", destinationName(project, send.destination)},
+						{"on", send.on}, {"level", send.level}, {"preFader", send.preFader}});
 			Json slots = Json::array();
 			for (const Slot& slot : saved.slots)
 				slots.push_back(toJson(slot));
@@ -125,36 +148,40 @@ namespace gnubase::engine
 
 		// One channel's settings as savedJson wrote them, checked as the snapshot file checks them; throws
 		// std::invalid_argument naming the channel for values out of range.
-		SnapshotChannel savedFromJson(const Json& entry, const std::string& name)
+		SavedChannel savedFromJson(const Json& entry, const std::string& name)
 		{
-			SnapshotChannel saved;
-			saved.id = entry.value("id", ObjectId{0});
-			saved.volume = checkedNumber(
+			SavedChannel saved;
+			SnapshotChannel& settings = saved.settings;
+			settings.id = entry.value("id", ObjectId{0});
+			settings.volume = checkedNumber(
 				entry.value("volume", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume, name + " volume");
-			saved.pan = checkedNumber(entry.value("pan", Json(0.0)), 0.0, -1.0, 1.0, name + " pan");
-			saved.panner =
+			settings.pan = checkedNumber(entry.value("pan", Json(0.0)), 0.0, -1.0, 1.0, name + " pan");
+			settings.panner =
 				entry.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
-			saved.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, -1.0, 1.0, name + " panLeft");
-			saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), 1.0, -1.0, 1.0, name + " panRight");
-			saved.panBypass = entry.value("panBypass", false);
-			saved.sections = sectionsFromJson(entry);
+			settings.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, -1.0, 1.0, name + " panLeft");
+			settings.panRight = checkedNumber(entry.value("panRight", Json(1.0)), 1.0, -1.0, 1.0, name + " panRight");
+			settings.panBypass = entry.value("panBypass", false);
+			settings.sections = sectionsFromJson(entry);
 			const Json sends = entry.value("sends", Json::array());
 			for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
-				saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
+			{
+				settings.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
 					checkedNumber(sends[s].value("level", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume,
 						name + " send " + std::to_string(s + 1) + " level"),
 					sends[s].value("preFader", false)};
+				saved.sendNames[s] = sends[s].value("destinationName", std::string());
+			}
 			const Json slots = entry.value("slots", Json::array());
 			for (const Json& slot : slots)
-				saved.slots.push_back(readSlot(slot));
-			if (saved.slots.size() > g_maxSlots)
+				settings.slots.push_back(readSlot(slot));
+			if (settings.slots.size() > g_maxSlots)
 				throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
 			return saved;
 		}
 
 		// The settings file's channels, in the order they were saved; throws std::invalid_argument for a file that
 		// isn't one.
-		std::vector<SnapshotChannel> readChannelsFile(const std::string& path)
+		std::vector<SavedChannel> readChannelsFile(const std::string& path)
 		{
 			std::ifstream in(fs::u8path(path), std::ios::binary);
 			if (!in)
@@ -175,7 +202,7 @@ namespace gnubase::engine
 			const Json& entries = json.at("channels");
 			if (!entries.is_array() || entries.empty())
 				fail(path + " has no channels");
-			std::vector<SnapshotChannel> saved;
+			std::vector<SavedChannel> saved;
 			saved.reserve(entries.size());
 			for (size_t i = 0; i < entries.size(); ++i)
 				saved.push_back(savedFromJson(entries.at(i), path + " channel " + std::to_string(i + 1)));
@@ -205,14 +232,34 @@ namespace gnubase::engine
 			replaceSlots(project, context, id, saved.slots);
 		}
 
-		// A loaded send keeps its destination only where the channel may still send, as channel.pasteSettings and a
-		// snapshot recall do. Checked once every loaded channel has its saved sends, so the order doesn't matter.
-		void keepSendableDestinations(Project& project, ObjectId id)
+		// A loaded send's destination, resolved by the name it had when saved, since ids are per project and another
+		// project reuses them (reference manual p. 463): the saved id only while the channel with that id still has
+		// that name, otherwise a channel of that name this one may send to, in track order, otherwise none. Checked
+		// once every loaded channel has its saved sends, so that the order of the loads doesn't matter.
+		void resolveSendDestinations(Project& project, ObjectId id, const std::array<std::string, g_maxSends>& names)
 		{
-			for (Send& send : project.channels.at(id).sends)
-				if (send.destination != 0 &&
-					(!isSendDestination(project, send.destination) || routingLoops(project, id, send.destination)))
-					send.destination = 0;
+			for (size_t s = 0; s < g_maxSends; ++s)
+			{
+				Send& send = project.channels.at(id).sends[s];
+				if (send.destination == 0)
+					continue;
+				ObjectId found = 0;
+				const auto same = project.channels.find(send.destination);
+				if (same != project.channels.end() && channelName(project, same->second) == names[s])
+					found = send.destination;
+				else
+					for (const ObjectId track : project.trackOrder())
+					{
+						const Track& each = project.trackById.at(track);
+						if (each.channel != 0 && each.name == names[s])
+						{
+							found = each.channel;
+							break;
+						}
+					}
+				send.destination =
+					found != 0 && isSendDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
+			}
 		}
 
 		// Reset Mixer Channels (reference manual p. 462) on one channel: the equalizer, the inserts and the sends to
@@ -330,7 +377,8 @@ namespace gnubase::engine
 				"Save Selected Channels (reference manual pp. 462-463): saves the settings of channels (ids of audio "
 				"channels, in the order given, as the mixer shows the selected ones) to a JSON file at path, in the "
 				"format \"gnubase-mixer-channels\": each channel's name, fader, pan, pre section, equalizer, strip "
-				"modules, sends and inserts (the plugin slots with their settings). Not the input/output routing "
+				"modules, sends (with each destination's id and its track's name, as ids are per project) and inserts "
+				"(the plugin slots with their settings). Not the input/output routing "
 				"(p. 463), the buttons, the notes or the MIDI settings. MIDI and VCA channels and busses are refused: "
 				"they have no channel settings. Changes nothing in the project and adds no undo step. Returns the "
 				"path and the channels.",
@@ -380,8 +428,10 @@ namespace gnubase::engine
 				"leave the rightmost saved settings unused; more leave the extra channels as they are. Each channel "
 				"gets the saved fader (below the project's maxVolume), pan, pre section, equalizer, strip modules, "
 				"sends and inserts, which are replaced by copies of the saved slots, the automation of the plugins "
-				"they had going with them. A send keeps its destination only if the channel may still send there, so "
-				"not to itself and never in a loop. The input/output routing stays as it is (p. 463). One undo step. "
+				"they had going with them. A send's destination resolves by the name it had when saved, since ids are "
+				"per "
+				"project: the saved id only while that channel still has the name, otherwise a channel of the name the "
+				"channel may send to, otherwise none. The input/output routing stays as it is (p. 463). One undo step. "
 				"Emits channel.changed, automationLane.removed, plugin.removed and plugin.added. Returns the channels "
 				"loaded.",
 				{{"type", "object"}, {"properties", {{"channels", idsSchema}, {"path", pathSchema}}},
@@ -393,7 +443,7 @@ namespace gnubase::engine
 				const auto targets = uniqueIds(context.parameters().at("channels"));
 				for (const ObjectId id : targets)
 					audioChannel(project, id);
-				std::vector<SnapshotChannel> saved;
+				std::vector<SavedChannel> saved;
 				try
 				{
 					saved = readChannelsFile(context.parameters().at("path").get<std::string>());
@@ -407,10 +457,10 @@ namespace gnubase::engine
 				for (size_t i = 0; i < count; ++i)
 				{
 					before.emplace_back(targets.at(i), project.channels.at(targets.at(i)));
-					applySaved(project, context, targets.at(i), saved.at(i));
+					applySaved(project, context, targets.at(i), saved.at(i).settings);
 				}
 				for (size_t i = 0; i < count; ++i)
-					keepSendableDestinations(project, targets.at(i));
+					resolveSendDestinations(project, targets.at(i), saved.at(i).sendNames);
 				Json loaded = Json::array();
 				for (size_t i = 0; i < count; ++i)
 				{
