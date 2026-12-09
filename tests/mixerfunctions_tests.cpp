@@ -296,3 +296,30 @@ TEST_CASE("a loaded send's destination resolves by name, not by the saved id, in
 	CHECK(noDestination.at("destination") == 0);
 	CHECK(noDestination.at("level") == -10.0);
 }
+
+TEST_CASE("a loaded send's destination by name skips channels of that name the send can't go to", "[unit]")
+{
+	Fixture f;
+	const ObjectId guitar =
+		f.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId reverb =
+		f.call("track.add", {{"type", "effect"}, {"name", "Reverb"}}).at("channel").at("id").get<ObjectId>();
+	f.call("channel.set",
+		{{"channel", guitar}, {"sends", {{{"send", 1}, {"destination", reverb}, {"on", true}, {"level", -10.0}}}}});
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "channels.mcs").u8string();
+	f.call("mixer.saveChannels", {{"channels", {guitar}}, {"path", file}});
+
+	// The saved id is another channel's now, and an audio track named "Reverb" comes before the effect channel.
+	f.call("project.new");
+	const ObjectId keys =
+		f.call("track.add", {{"type", "audio"}, {"name", "Keys"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId drums =
+		f.call("track.add", {{"type", "group"}, {"name", "Drums"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(drums == reverb);
+	f.call("track.add", {{"type", "audio"}, {"name", "Reverb"}});
+	const ObjectId reverbAgain =
+		f.call("track.add", {{"type", "effect"}, {"name", "Reverb"}}).at("channel").at("id").get<ObjectId>();
+	f.call("mixer.loadChannels", {{"channels", {keys}}, {"path", file}});
+	CHECK(f.find("channels", keys).at("sends").at(0).at("destination") == reverbAgain);
+}
