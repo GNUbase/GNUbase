@@ -475,6 +475,19 @@ namespace gnubase::ui
 					if (alive.expired() || !result.ok())
 						return;
 					m_presets = result.value.at("presets");
+					// A preset that went, e.g. removed or renamed in the rule editor, can't stay applied: clear it
+					// and its events, as No Focus does.
+					if (!m_focusPreset.empty() &&
+						std::none_of(m_presets.begin(), m_presets.end(),
+							[this](const Json& preset)
+							{
+								return !preset.value("factory", false) &&
+									preset.value("name", std::string()) == m_focusPreset;
+							}))
+					{
+						m_focusPreset.clear();
+						m_presetEvents.clear();
+					}
 					showFocusPresets();
 					if (!m_focusPreset.empty())
 						findPresetEvents();

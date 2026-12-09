@@ -695,25 +695,31 @@ TEST_CASE("the Focus menu's User Presets apply a rule preset's filter and its Se
 {
 	Fixture f;
 	// A user preset of the rule editor (midiRules.savePreset, kept in the settings folder): the events whose subtype
-	// is above 63, so the note of pitch 64 and none of the controllers (p. 1250).
-	f.app.call("midiRules.savePreset",
-		{{"name", "High notes"},
-			{"rules",
-				{{"filters", Json::array({{{"target", "subtype"}, {"condition", "bigger"}, {"parameter1", 63}}})},
-					{"function", "select"}, {"actions", Json::array()}}}});
+	// is above 63, so the notes of pitch 64 and 70 and none of the controllers (p. 1250).
+	const Json highNotes = {{"name", "High notes"},
+		{"rules",
+			{{"filters", Json::array({{{"target", "subtype"}, {"condition", "bigger"}, {"parameter1", 63}}})},
+				{"function", "select"}, {"actions", Json::array()}}}};
+	const auto saveHighNotes = [&] { f.app.call("midiRules.savePreset", highNotes); };
+	// Applies the preset in the Focus menu's User Presets submenu.
+	const auto applyHighNotes = [&]
+	{
+		f.click(of("#list-focus"));
+		f.app.ui().move(f.window, {"#list-focus-menu menuitem[submenu=presets]", 0, std::nullopt});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		// The submenu shows while the mouse is over its item (menuitem:hover > menu).
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json item = f.elements("#list-focus-presets-menu menuitem[focus-preset='High notes']");
+				return !item.empty() && item.at(0).at("visible").get<bool>();
+			}));
+		f.click(of("#list-focus-presets-menu menuitem[focus-preset='High notes']"));
+	};
+	saveHighNotes();
 	// The Focus menu's User Presets submenu lists the user's presets (midiRules.presets).
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus-presets-menu menuitem[focus-preset]").size() == 1; }));
-	f.click(of("#list-focus"));
-	f.app.ui().move(f.window, {"#list-focus-menu menuitem[submenu=presets]", 0, std::nullopt});
-	f.app.shell().step(std::chrono::milliseconds(0));
-	// The submenu shows while the mouse is over its item (menuitem:hover > menu).
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const Json item = f.elements("#list-focus-presets-menu menuitem[focus-preset='High notes']");
-			return !item.empty() && item.at(0).at("visible").get<bool>();
-		}));
-	f.click(of("#list-focus-presets-menu menuitem[focus-preset='High notes']"));
+	applyHighNotes();
 	// Only the events the preset's filters find show (midi.findByRules): the note of pitch 64, not the one of 60.
 	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note"}; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus").at(0).value("text", "") == "High notes"; }));
@@ -724,6 +730,16 @@ TEST_CASE("the Focus menu's User Presets apply a rule preset's filter and its Se
 			{"notes",
 				Json::array({{{"position", 2 * g_quarter}, {"length", g_quarter}, {"pitch", 70}, {"velocity", 0.5}},
 					{{"position", (2 * g_quarter) + 1}, {"length", g_quarter}, {"pitch", 40}, {"velocity", 0.5}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note", "note"}; }));
+	// A preset that goes, e.g. removed in the rule editor that Setup opens, can't stay applied: every event shows
+	// again and the Focus button reads No Focus.
+	f.app.call("midiRules.removePreset", {{"name", "High notes"}});
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus").at(0).value("text", "") == "No Focus"; }));
+	// Saved and applied again, it filters again.
+	saveHighNotes();
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus-presets-menu menuitem[focus-preset]").size() == 1; }));
+	applyHighNotes();
 	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note", "note"}; }));
 	// No Focus shows every event again.
 	f.click(of("#list-focus"));

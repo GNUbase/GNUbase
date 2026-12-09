@@ -122,7 +122,8 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   directions have no channel, so with one of them first Event Channels hides nothing. Its User Presets submenu lists the
   user's rule editor presets (midiRules.presets, the ones midiRules.savePreset saved in the settings folder); applying
   one shows only the events its filters find, which the editor asks again with midi.findByRules as the events change,
-  and the Focus button then names the preset. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
+  and the Focus button then names the preset; a preset removed or renamed while it is applied clears the filter, as
+  No Focus does. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
   and its selected notes, as MIDI > Rule Editor does, to create and save those presets (pp. 1250-1251).
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
@@ -236,7 +237,8 @@ toolbar; and windows of their own for the key and list editors, which share the 
   same value, a pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type,
   Ctrl showing one type and all again, and the Focus menu's subtype and channel; the Focus menu's User Presets listing a
   preset saved with `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it
-  finds showing as the project changes, No Focus showing all again, the Focus button naming the preset and its item
+  finds showing as the project changes, a removed preset clearing the filter so that all events show and the Focus
+  button reads No Focus, No Focus showing all again, the Focus button naming the preset and its item
   checked, and its Setup opening the rule editor for the editor's parts; the draw tool drawing a controller
   event and a note, the erase tool, moving a note in the event display and a drag in the value display; a move, a draw
   and a value display drag released outside the list editor and past the window's edge, each with its effect, also a
