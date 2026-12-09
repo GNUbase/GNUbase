@@ -527,13 +527,6 @@ TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and mon
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
 	app.shell().step(std::chrono::milliseconds(0));
-	const auto workspace = [&app](const std::string& name)
-	{
-		for (const Json& each : app.call("workspace.get").at("global"))
-			if (each.at("name") == name)
-				return each;
-		return Json();
-	};
 	// The strip's entry in ui.layout, which the docking system keeps its window's bounds and monitor in.
 	const auto strip = [&app]()
 	{
@@ -544,44 +537,43 @@ TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and mon
 			.value("strips", Json::object())
 			.value("toolbar", Json::object());
 	};
-	// The value at a path in a workspace's json, or null where there is none: a workspace that no strip floated in
-	// keeps no layout.
-	const auto path = [](const Json& from, std::initializer_list<const char*> keys)
-	{
-		const Json* at = &from;
-		for (const char* key : keys)
-		{
-			if (!at->is_object())
-				return Json();
-			const auto found = at->find(key);
-			if (found == at->end())
-				return Json();
-			at = &*found;
-		}
-		return *at;
-	};
 	// A workspace without the floating toolbar, and one with it where the user put it.
 	app.call("workspace.add", {{"name", "Docked"}, {"type", "global"}});
-	CHECK(path(workspace("Docked"), {"layout", "windows", "project", "strips", "toolbar"}).is_null());
 	docking.setStripPlace("project", "toolbar", "floating");
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
-	app.shell().setBounds(docking.stripWindow("toolbar")->id(), {320, 240, 700, 44});
+	const ui::WindowId stripWindow = docking.stripWindow("toolbar")->id();
+	app.shell().setBounds(stripWindow, {320, 240, 700, 44});
 	const Json bounds = Json{{"x", 320}, {"y", 240}, {"width", 700}, {"height", 44}};
+	REQUIRE(
+		app.waitUntil([&app, stripWindow] { return app.shell().bounds(stripWindow) == ui::Rect{320, 240, 700, 44}; }));
 	REQUIRE(app.waitUntil([&strip, &bounds] { return strip().value("bounds", Json()) == bounds; }));
 	docking.saveWindows();
+	const Json saved = strip();
+	CHECK(saved.value("place", std::string()) == "floating");
 	app.call("workspace.add", {{"name", "Floating"}, {"type", "global"}});
-	const Json floating = path(workspace("Floating"), {"layout", "windows", "project", "strips", "toolbar"});
-	CHECK(floating.value("place", std::string()) == "floating");
-	CHECK(floating.value("bounds", Json()) == bounds);
-	CHECK(floating.value("monitor", Json()) == strip().value("monitor", Json()));
 
-	// The workspace without it docks the toolbar again; the other one brings its window back where it was.
+	// The workspace without it docks the toolbar again, its controls back in the project window; the other one brings
+	// the window back where it was, on the monitor ui.layout kept with its bounds.
 	app.call("workspace.activate", {{"type", "global"}, {"name", "Docked"}});
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") == nullptr; }));
 	CHECK(docking.stripPlace("project", "toolbar") != "floating");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = elements(app, "#toolbar");
+			return found.size() == 1 && found[0].value("visible", false);
+		}));
 	app.call("workspace.activate", {{"type", "global"}, {"name", "Floating"}});
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
-	CHECK(app.shell().bounds(docking.stripWindow("toolbar")->id()) == ui::Rect{320, 240, 700, 44});
+	const ui::WindowId again = docking.stripWindow("toolbar")->id();
+	CHECK(app.shell().bounds(again) == ui::Rect{320, 240, 700, 44});
+	const Json docked = elements(app, "#toolbar");
+	REQUIRE(docked.size() == 1);
+	CHECK(!docked[0].value("visible", true));
+	// Its controls are the window's again, and the monitor came with the bounds.
+	CHECK(elements(app, "#strip #combine-selection-tools", again).size() == 1);
+	CHECK(strip().value("bounds", Json()) == bounds);
+	CHECK(strip().value("monitor", Json()) == saved.value("monitor", Json()));
 }
 
 TEST_CASE("the Windows dialog's mode select and buttons are one column inside the dialog, in every theme", "[ui]")

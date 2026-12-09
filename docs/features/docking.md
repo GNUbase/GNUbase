@@ -235,11 +235,11 @@ The status line has no context menu, so its grip moves it, and `ui.layout` float
   a button's `menu` or `tool-menu` attribute — are copied from the docking window's document too, with the menus those
   open in turn, since a menu is looked for in its button's own document (`ui/popupwidgets.cpp`), which the toolbar's
   snap type, grid type, nudge, tool and zoom presets menus need. The toggles of a floating strip's window check what
-  they toggle, as the docking window's do, so that the zone toggles show the zones' state wherever the toolbar is. Lua in a floating strip's window, such as the status line's
-  record format opening the project setup, runs its commands in the project window (`AppUi::callingWindow`), whose
-  dialogs don't fit the strip's window; a setup pane's Save Preset there opens its dialog in the docking window for the
-  same reason. Sections that `ui.layout` changes later and sections dropped for lack of room reach the floating window
-  too, as they reach the docking one.
+  they toggle, as the docking window's do, so that the zone toggles show the zones' state wherever the toolbar is. Lua
+  in a floating strip's window, such as the status line's record format opening the project setup, runs its commands in
+  the project window (`AppUi::callingWindow`), whose dialogs don't fit the strip's window; a setup pane's Save Preset
+  there opens its dialog in the docking window for the same reason. Sections that `ui.layout` changes later, and
+  sections dropped for lack of room, reach the floating window too, as they reach the docking one.
 
 ## The layout and the engine
 
