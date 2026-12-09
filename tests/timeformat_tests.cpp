@@ -168,6 +168,54 @@ TEST_CASE("seconds, timecode and samples on the ruler step in round units", "[un
 	CHECK(samples[1].position == Catch::Approx(10000.0 / 44100.0));
 }
 
+TEST_CASE("a ruler on a quarter-note axis labels its marks in the real times of the tempo map", "[unit]")
+{
+	// The list editor gives its ruler the scale for an axis in quarter notes, as the event display's time axis is
+	// linear in ticks; the marks in a time format are the real times at their positions, so that they follow the
+	// tempo (reference manual p. 70), the same times the list editor's columns show there.
+	ui::TimeContext context; // 120 BPM
+	context.tempo = time::TempoMap(120.0);
+	std::vector<ui::RulerMark> quarters;
+	ui::rulerScaleInQuarters(ui::TimeFormat::Seconds, context).marks(0.0, 8.0, 2.0, quarters);
+	const std::vector<ui::RulerMark> seconds = labelled(quarters);
+	REQUIRE(seconds.size() == 4); // every second, 0 to 3, labels 2 quarters (a second at 120 BPM) apart
+	for (const ui::RulerMark& mark : seconds)
+	{
+		const double at = context.tempo.toSecondsExact(mark.position * g_ticksPerQuarter);
+		CHECK(ui::formatTime(ui::TimeFormat::Seconds, at, context) == mark.label + ".000"); // the columns' time there
+	}
+	CHECK(seconds[1].label == "0:00:01");
+	CHECK(seconds[1].position == Catch::Approx(2.0)); // two quarters at 120 BPM are one second
+
+	// With a tempo change the marks lie where the tempo map puts them: 8 quarters at 120 BPM take 4 seconds, then a
+	// quarter takes a second, so the fifth second lies at 9 quarters.
+	const ui::TimeContext changed = changingContext();
+	quarters.clear();
+	ui::rulerScaleInQuarters(ui::TimeFormat::Seconds, changed).marks(0.0, 16.0, 2.0, quarters);
+	const std::vector<ui::RulerMark> after = labelled(quarters);
+	REQUIRE(after.size() == 12); // every second, 0 to 11
+	for (const ui::RulerMark& mark : after)
+	{
+		const double at = changed.tempo.toSecondsExact(mark.position * g_ticksPerQuarter);
+		CHECK(ui::formatTime(ui::TimeFormat::Seconds, at, changed) == mark.label + ".000");
+	}
+	CHECK(after[5].label == "0:00:05");
+	CHECK(after[5].position == Catch::Approx(9.0));
+
+	// Bars and beats still lie where the signatures put them: 4/4, 4/4, then 3/4 from bar 3, so bars 1 to 5 start
+	// at quarters 0, 4, 8, 11 and 14.
+	quarters.clear();
+	ui::rulerScaleInQuarters(ui::TimeFormat::BarsBeats, changed).marks(0.0, 16.0, 3.0, quarters);
+	const std::vector<ui::RulerMark> bars = labelled(quarters);
+	REQUIRE(bars.size() == 5);
+	const std::vector<double> starts{0.0, 4.0, 8.0, 11.0, 14.0};
+	for (size_t i = 0; i < bars.size(); ++i)
+	{
+		CHECK(bars[i].position == Catch::Approx(starts[i]));
+		CHECK(bars[i].label == std::to_string(i + 1));
+	}
+}
+
 TEST_CASE("labelled ruler marks are never closer than asked, across a tempo change", "[unit]")
 {
 	ui::TimeContext context;

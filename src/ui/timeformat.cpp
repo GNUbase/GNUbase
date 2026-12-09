@@ -670,4 +670,26 @@ namespace gnubase::ui
 		}
 		return scale;
 	}
+
+	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context)
+	{
+		RulerScale scale;
+		const RulerScale real = rulerScale(format, context);
+		const time::TempoMap tempo = context.tempo;
+		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
+		scale.marks = [real, tempo](double from, double to, double minimum, std::vector<RulerMark>& marks)
+		{
+			// The axis is in quarter notes; the marks are made in the real seconds of the tempo map, then put back
+			// where the tempo map has them, so that a time format's steps lie unevenly across a tempo change.
+			const double fromSeconds = tempo.toSecondsExact(from * quarter);
+			const double toSeconds = tempo.toSecondsExact(to * quarter);
+			const double minimumSeconds = tempo.toSecondsExact((from + minimum) * quarter) - fromSeconds;
+			std::vector<RulerMark> inSeconds;
+			real.marks(fromSeconds, toSeconds, minimumSeconds, inSeconds);
+			marks.reserve(inSeconds.size());
+			for (RulerMark& mark : inSeconds)
+				marks.push_back({tempo.toTicksExact(mark.position) / quarter, std::move(mark.label)});
+		};
+		return scale;
+	}
 }

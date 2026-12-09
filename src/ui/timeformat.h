@@ -101,4 +101,9 @@ namespace gnubase::ui
 	// display ticks; seconds, frames and samples in round steps. Labels leave out what is zero, e.g. "5.2" for the
 	// second beat of bar 5. Nothing before the project start.
 	RulerScale rulerScale(TimeFormat format, const TimeContext& context);
+
+	// A ruler scale for an axis in quarter notes, linear in ticks as the list editor's event display is: the marks
+	// are made in real time, from the context's tempo map, and each mark's position is mapped back to quarter notes,
+	// so that a ruler in a time format follows the tempo (reference manual p. 70).
+	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context);
 }

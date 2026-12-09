@@ -149,8 +149,9 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
   offset, frame rate and sample rate. The arrow button at its right end (button.list-ruler-format) and a right click in
   it open its time format menu (#list-ruler-format-menu); an item chosen with Ctrl (Cmd) also sets the project's primary
-  time format for all windows (p. 69). The ruler counts in quarter notes, as the event display's time axis is linear in
-  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)). The event display shows the editor's parts' whole
+  time format for all windows (p. 69). The ruler lies in quarter notes, as the event display's time axis is linear in
+  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)); its marks in a time format are the real times
+  at their positions, so that they follow the project's tempo (p. 70). The event display shows the editor's parts' whole
   range at first, and zooms and scrolls as the project window does ([event-display.md](event-display.md)): the zoom tool
   zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl (Cmd) and the wheel over it or the ruler zoom around the
   mouse, 1.25 per line, and Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower

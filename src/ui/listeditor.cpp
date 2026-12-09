@@ -354,9 +354,9 @@ namespace gnubase::ui
 			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"><ruler class="list-ruler"/>"
-			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" "
-			R"title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/>)"
+			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
+			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="list-value-lane"/></div>)"
 			R"(<div class="list-editor-body"><div class="list-editor-rows"/>)"
 			R"(<div class="list-row list-filler">)" +
@@ -615,15 +615,13 @@ namespace gnubase::ui
 			m_partsTo = std::max(m_partsTo, m_partsFrom + 1);
 		}
 		fitView();
-		// The ruler counts in quarter notes, so that it lies on the event display's axis, which is linear in ticks:
-		// a time context at 60 BPM with the project's signatures and bars, whose seconds are the quarter notes
-		// whatever format the view's ruler shows (pp. 1132, 69).
+		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
+		// view's time format are the real times at their positions, so that they follow the project's tempo
+		// (pp. 1132, 69-70).
 		if (auto* ruler = m_root ? dynamic_cast<Ruler*>(m_root->QuerySelector(".list-ruler")) : nullptr)
 		{
-			TimeContext quarters = m_time;
-			quarters.tempo = gnubase::time::TempoMap(60.0); // a local "time" hides the namespace
 			const TimeFormat format = editorTimeFormat(m_view, m_project);
-			ruler->setScale(rulerScale(format, quarters));
+			ruler->setScale(rulerScaleInQuarters(format, m_time));
 			ruler->SetAttribute("format", timeFormatName(format));
 		}
 		render();

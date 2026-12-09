@@ -792,6 +792,10 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	// At first the ruler follows the project's primary time format (pp. 69, 1132): bars and beats.
 	CHECK(ruler().value("format", "") == "barsBeats");
 	CHECK(ruler().value("contextmenu", "") == "list-ruler-format-menu");
+	// The header's event lane holds no text, and the arrow button's tooltip is its title.
+	CHECK(f.elements(".list-editor-header .list-event-lane").at(0).value("text", "") == "");
+	CHECK(f.elements(".list-editor-header .list-ruler-format").at(0).at("attributes").value("title", "") ==
+		"Ruler Time Format");
 	CHECK(f.cell(row("note", f.low), "start") == "1.1.1.0");
 	CHECK(f.elements("#list-ruler-format-menu menuitem[list-format=barsBeats]")
 			.at(0)
