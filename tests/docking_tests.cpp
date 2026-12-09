@@ -2016,17 +2016,15 @@ TEST_CASE("the project window's strips dock at its top or bottom by their grips 
 	CHECK(docking.stripPlace("project", "statusLine") == "top");
 	CHECK(!shown(app, ".strip-drop"));
 
-	// The toolbar's context menu, its setup pane, docks it at the bottom; it has no Float in Window.
+	// The toolbar's context menu, its setup pane, docks it at the bottom, and floats it in a window of its own
+	// (#1322).
 	app.ui().click(std::nullopt, middle(app, "#toolbar > .strip-grip"), ui::MouseButton::Right, 1, {});
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#toolbar-setup"); }));
 	CHECK(element(app, "#toolbar-setup menuitem[strip-place=top]").at("attributes").contains("checked"));
-	CHECK(elements(app, "#toolbar-setup menuitem[strip-place=floating]").empty());
+	CHECK(elements(app, "#toolbar-setup menuitem[strip-place=floating]").size() == 1);
 	app.ui().click(std::nullopt, at("#toolbar-setup menuitem[strip-place=bottom]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return boxOf(app, "#toolbar", "y") > boxOf(app, ".zones", "y"); }));
 	CHECK(docking.stripPlace("project", "toolbar") == "bottom");
-	docking.setStripPlace("project", "toolbar", "floating");
-	CHECK(docking.stripPlace("project", "toolbar") == "bottom");
-	CHECK(docking.stripWindow("toolbar") == nullptr);
 	// Its buttons work at the bottom: Show/Hide Left Zone shows the left zone.
 	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#left-zone"); }));
@@ -2034,6 +2032,137 @@ TEST_CASE("the project window's strips dock at its top or bottom by their grips 
 	// The info line's context menu docks it too, and floats it.
 	CHECK(elements(app, "#info-line-setup menuitem[strip-place=bottom]").size() == 1);
 	CHECK(elements(app, "#info-line-setup menuitem[strip-place=floating]").size() == 1);
+}
+
+TEST_CASE("the toolbar floats in a window of its own, where its controls work, and docks back", "[ui]")
+{
+	// CI's macOS runners cap windows at 1024x684, too narrow for every toolbar section, so only the sections the test
+	// uses are shown.
+	test::UiApp app({1000, 680});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	const std::vector<std::string> used = {"tools", "snap", "quantize", "color", "trackVisibility", "states", "zones"};
+	for (const std::string& section : docking.sections("project", "toolbar"))
+		docking.setSectionHidden(
+			"project", "toolbar", section, std::find(used.begin(), used.end(), section) == used.end());
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(shown(app, "#toolbar"));
+
+	// Float it from its context menu, its setup pane, which offers Float in Window as the other strips' do.
+	app.ui().click(std::nullopt, middle(app, "#toolbar > .strip-grip"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#toolbar-setup"); }));
+	CHECK(element(app, "#toolbar-setup menuitem[strip-place=top]").at("attributes").contains("checked"));
+	app.ui().click(std::nullopt, at("#toolbar-setup menuitem[strip-place=floating]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
+	const ui::WindowId stripWindow = docking.stripWindow("toolbar")->id();
+	CHECK(docking.stripPlace("project", "toolbar") == "floating");
+	CHECK(!shown(app, "#toolbar")); // the docked one hides
+	CHECK(element(app, "#strip", stripWindow).at("visible") == true);
+	CHECK(elements(app, "#strip #combine-selection-tools", stripWindow).size() == 1);
+	// As wide as its controls need, and as tall as its menus, which a window of the strip's own height would
+	// leave no room for, as a user makes it.
+	app.shell().setBounds(stripWindow, {40, 120, 1000, 560});
+	REQUIRE(app.waitUntil([&app, stripWindow] { return app.shell().bounds(stripWindow).height == 560; }));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A tool button there chooses its tool, and both toolbars show it.
+	app.ui().click(stripWindow, at("#strip button[tool=erase]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#event-display").at("attributes").at("tool") == "erase"; }));
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			return element(app, "#strip button[tool=erase]", stripWindow).at("attributes").contains("checked") &&
+				element(app, "#toolbar button[tool=erase]").at("attributes").contains("checked");
+		}));
+
+	// The snap type's menu opens in the floating window, and its choice shows in both toolbars.
+	app.ui().click(stripWindow, at("#strip #snap-type"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json found = elements(app, "#snap-type-menu", stripWindow);
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	app.ui().click(stripWindow, at("#snap-type-menu menuitem[snap-type=events]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("type") == "events"; }));
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			return element(app, "#strip #snap-type", stripWindow).at("text").get<std::string>() == "Events" &&
+				element(app, "#toolbar #snap-type").at("text").get<std::string>() == "Events";
+		}));
+
+	// The quantize panel, the color menu and the track visibility configurations are the floating window's own: their
+	// buttons open their menus there, with the items they have.
+	const auto opens = [&app, stripWindow](const std::string& button, const std::string& id)
+	{
+		const Json found = elements(app, button, stripWindow);
+		INFO(button << " in the strip's window: " << found.dump());
+		REQUIRE(found.size() == 1);
+		CHECK(!has(found[0], "no-room"));
+		app.ui().click(stripWindow, at(button), ui::MouseButton::Left, 1, {});
+		const auto open = [&app, stripWindow, &id]
+		{
+			const Json found = elements(app, id, stripWindow);
+			return std::any_of(
+				found.begin(), found.end(), [](const Json& each) { return each.value("visible", false); });
+		};
+		REQUIRE(app.waitUntil(open));
+		const Json menus = elements(app, id, stripWindow);
+		INFO(id << " in the strip's window: " << menus.dump());
+		CHECK(menus.size() == 1); // the window has the button's menu once
+		const Json items = elements(app, id + " menuitem", stripWindow);
+		INFO(id << "'s items: " << items.dump());
+		CHECK(!items.empty());
+		app.ui().key(stripWindow, "Escape");
+	};
+	opens("#strip #toolbar-quantize-presets", "#toolbar-quantize-presets-menu");
+	opens("#strip #select-color", "#color-menu");
+	opens("#strip #track-visibility-configurations", "#track-visibility-configurations-menu");
+
+	// The zone toggles work there, and both toolbars show them checked.
+	app.ui().click(stripWindow, at("#strip #show-left-zone"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#left-zone"); }));
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			return element(app, "#strip #show-left-zone", stripWindow).at("attributes").contains("checked") &&
+				element(app, "#toolbar #show-left-zone").at("attributes").contains("checked");
+		}));
+
+	// Its Deactivate All buttons light up while a channel has their state, and a click there turns it off.
+	const Json channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"mute", true}});
+	const std::string mute = "#strip button[deactivate=mute]";
+	CHECK(!has(element(app, mute, stripWindow), "no-room"));
+	REQUIRE(app.waitUntil([&app, stripWindow, &mute] { return has(element(app, mute, stripWindow), "checked"); }));
+	app.ui().click(stripWindow, at(mute), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app, stripWindow, &mute] { return !has(element(app, mute, stripWindow), "checked"); }));
+	const Json channels = app.call("project.get").at("channels");
+	CHECK(std::none_of(channels.begin(), channels.end(), [](const Json& each) { return each.value("mute", false); }));
+
+	// Dock it back at the top from the floating window's own context menu.
+	app.ui().click(stripWindow, at("#strip"), ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app, stripWindow]
+		{
+			const Json found = elements(app, "#toolbar-setup", stripWindow);
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	app.ui().click(stripWindow, at("#toolbar-setup menuitem[strip-place=top]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") == nullptr; }));
+	CHECK(docking.stripPlace("project", "toolbar") == "top");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return boxOf(app, "#toolbar", "y") + element(app, "#toolbar").at("box").at("height").get<int>() <=
+				boxOf(app, ".zones", "y");
+		}));
+	// The docked toolbar's controls work as before, and show the tool the floating one chose.
+	CHECK(element(app, "#toolbar button[tool=erase]").at("attributes").contains("checked"));
+	app.ui().click(std::nullopt, at("#toolbar #show-left-zone"), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#left-zone"); }));
 }
 
 TEST_CASE("the project window's info line and status line float in windows of their own and dock back", "[ui]")

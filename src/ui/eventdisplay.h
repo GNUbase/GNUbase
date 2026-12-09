@@ -342,6 +342,9 @@ namespace gnubase::ui
 		// selected and onChooseColor called (reference manual pp. 114-115).
 		void setToolColor(std::string color);
 		std::string toolColor() const;
+		// The toolbar in a window of its own (#1322), whose document is the window's: the display's controls there
+		// are the ones the element has, and its clicks and changes come to the display as the project window's do.
+		void addToolbar(Rml::Element& toolbar);
 		// Steps the tool's color through the color set, around at its ends, as the mouse wheel over the tool's button
 		// does; a color outside the set steps to its first.
 		void stepToolColor(int steps);
@@ -630,7 +633,46 @@ namespace gnubase::ui
 			int64_t start = 0; // samples
 			int64_t end = 0;
 		};
+		// The toolbar's controls that the display reads and sets, in the document of each toolbar: the project
+		// window's and, while it floats, the toolbar's own window's (#1322). A menu is looked for in its button's
+		// document, so each toolbar has its own.
+		struct ToolbarControls
+		{
+			Rml::ObserverPtr<Rml::Element> document; // the document the controls are in
+			Rml::Element* formatMenu = nullptr;      // the ruler's time format menu, null if it has none
+			Rml::Element* presetsMenu = nullptr;
+			Rml::Element* autoScrollButton = nullptr;
+			Rml::Element* autoScrollMenu = nullptr;
+			Rml::Element* snapButton = nullptr;
+			Rml::Element* snapTypeButton = nullptr;
+			Rml::Element* snapTypeMenu = nullptr;
+			Rml::Element* gridTypeButton = nullptr;
+			Rml::Element* gridTypeMenu = nullptr;
+			Rml::Element* zeroCrossingButton = nullptr;
+			Rml::Element* nudgeMenu = nullptr;
+			Rml::Element* nudgeButtonsToggle = nullptr; // the points beside the Nudge Settings
+			Rml::Element* nudgeButtonsRow = nullptr;
+			Rml::Element* rootKeyButton = nullptr; // the Project Root Key (#168)
+			Rml::Element* rootKeyMenu = nullptr;
+			std::vector<Rml::Element*> toolButtons;  // the tool buttons and menu items
+			std::vector<Rml::Element*> stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
+			Rml::Element* combineButton = nullptr;
+			Rml::Element* objectMenu = nullptr;
+			Rml::Element* lineMenu = nullptr;
+			Rml::Element* timeWarpMenu = nullptr;
+			Rml::Element* timeWarpToolbarMenu = nullptr;
+			Rml::Element* playMenu = nullptr;
+		};
 		void findControls();
+		// The toolbar's controls that a document has, which a floating toolbar's window may have too (#1322).
+		static void findControls(Rml::Element& document, ToolbarControls& controls);
+		// The toolbars' controls, the project window's first and then each floating toolbar's, without those whose
+		// document a closed window has freed.
+		std::vector<const ToolbarControls*> toolbars();
+		// The toolbar's controls in the document, or null if it has none.
+		const ToolbarControls* controlsOf(const Rml::Element& document);
+		// What a change of one of the toolbar's toggles does, in either toolbar (#1322).
+		void toolbarChanged(const Rml::Element* target, bool on);
 		// Every listener the display has on its root and document off them; the destructor calls it, and
 		// clearElements too, while the old root and document still exist.
 		void removeListeners();
@@ -1250,10 +1292,7 @@ namespace gnubase::ui
 		double m_dragAt = 0.0;     // dp from the left of the event lanes
 		bool m_dragZoomed = false;
 
-		Rml::Element* m_formatMenu = nullptr; // the document's, null if it has none
-		Rml::Element* m_presetsMenu = nullptr;
-		Rml::Element* m_autoScrollButton = nullptr;
-		Rml::Element* m_autoScrollMenu = nullptr;
+		std::vector<ToolbarControls> m_toolbars; // the toolbar's controls, the project window's first
 		Tool m_tool = Tool::ObjectSelection;
 		Tool m_pressTool = Tool::ObjectSelection; // the tool of the press now, upper or lower half when combined
 		bool m_combine = false;
@@ -1276,14 +1315,6 @@ namespace gnubase::ui
 		Rml::Element* m_rangeElement = nullptr;
 		Rml::Element* m_rangeVolume = nullptr; // the volume handle at the top of the selection range, in it
 		Rml::Element* m_rectangle = nullptr;
-		std::vector<Rml::Element*> m_toolButtons;  // the document's
-		std::vector<Rml::Element*> m_stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
-		Rml::Element* m_combineButton = nullptr;
-		Rml::Element* m_objectMenu = nullptr;
-		Rml::Element* m_lineMenu = nullptr;
-		Rml::Element* m_timeWarpMenu = nullptr;
-		Rml::Element* m_timeWarpToolbarMenu = nullptr;
-		Rml::Element* m_playMenu = nullptr;
 		Rml::Element* m_toolbox = nullptr;
 		Rml::Element* m_contextMenu = nullptr;
 		Rml::Element* m_notification = nullptr;
@@ -1311,17 +1342,6 @@ namespace gnubase::ui
 		bool m_nudgeButtonsShown = false; // the Nudge section's buttons, which its points show (p. 62)
 		int m_formatsSent = 0; // snap.set {format} from the ruler or the grid type menu that isn't answered yet
 		engine::midi::QuantizeSettings m_quantize;
-		Rml::Element* m_snapButton = nullptr;
-		Rml::Element* m_snapTypeButton = nullptr;
-		Rml::Element* m_snapTypeMenu = nullptr;
-		Rml::Element* m_gridTypeButton = nullptr;
-		Rml::Element* m_gridTypeMenu = nullptr;
-		Rml::Element* m_zeroCrossingButton = nullptr;
-		Rml::Element* m_nudgeMenu = nullptr;
-		Rml::Element* m_nudgeButtonsToggle = nullptr; // the points beside the Nudge Settings
-		Rml::Element* m_nudgeButtonsRow = nullptr;
-		Rml::Element* m_rootKeyButton = nullptr; // the Project Root Key (#168)
-		Rml::Element* m_rootKeyMenu = nullptr;
 		Rml::ObserverPtr<Rml::Element> m_dialog; // the dialog document open now
 		bool m_dialogForObjects = false;         // whether it is for objects of the project, which project.reset closes
 		// What the Tempo Detection dialog analyzes, and how its buttons changed the result.

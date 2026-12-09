@@ -102,6 +102,8 @@ namespace gnubase::ui
 		constexpr std::array<const char*, 5> g_lineModes = {"line", "parabola", "sine", "triangle", "square"};
 		constexpr std::array<const char*, 2> g_playModes = {"play", "scrub"};
 		constexpr std::array<const char*, 3> g_warpModes = {"warpGrid", "warpGridFollow", "freeWarp"};
+		// What the display listens to in a floating toolbar's window (#1322): its controls' clicks and changes.
+		constexpr std::array<Rml::EventId, 2> g_toolbarEvents = {Rml::EventId::Click, Rml::EventId::Change};
 	}
 
 	const char* toolName(Tool tool)
@@ -124,40 +126,94 @@ namespace gnubase::ui
 
 	void EventDisplay::findControls()
 	{
-		m_formatMenu = m_document->GetElementById("ruler-format-menu");
-		m_presetsMenu = m_document->GetElementById("zoom-presets-menu");
-		m_autoScrollButton = m_document->GetElementById("auto-scroll");
-		m_autoScrollMenu = m_document->GetElementById("auto-scroll-menu");
-		m_snapButton = m_document->GetElementById("snap");
-		m_snapTypeButton = m_document->GetElementById("snap-type");
-		m_snapTypeMenu = m_document->GetElementById("snap-type-menu");
-		m_gridTypeButton = m_document->GetElementById("grid-type");
-		m_gridTypeMenu = m_document->GetElementById("grid-type-menu");
-		m_zeroCrossingButton = m_document->GetElementById("snap-zero-crossing");
-		m_nudgeMenu = m_document->GetElementById("nudge-settings-menu");
-		m_nudgeButtonsToggle = m_document->GetElementById("nudge-show-buttons");
-		m_nudgeButtonsRow = m_document->GetElementById("nudge-commands");
-		m_rootKeyButton = m_document->GetElementById("root-key");
-		m_rootKeyMenu = m_document->GetElementById("root-key-menu");
-		Rml::ElementList buttons;
-		m_document->QuerySelectorAll(buttons, "button[tool], menuitem[tool]");
-		m_toolButtons.assign(buttons.begin(), buttons.end());
-		buttons.clear();
-		m_document->QuerySelectorAll(buttons, "#toolbar button[deactivate]");
-		m_stateButtons.assign(buttons.begin(), buttons.end());
-		m_combineButton = m_document->GetElementById("combine-selection-tools");
-		m_objectMenu = m_document->GetElementById("object-selection-menu");
-		m_lineMenu = m_document->GetElementById("line-menu");
-		m_playMenu = m_document->GetElementById("play-menu");
-		m_timeWarpMenu = m_document->GetElementById("time-warp-menu");
-		m_timeWarpToolbarMenu = m_document->GetElementById("time-warp-toolbar-menu");
+		// The project window's controls, and a floating toolbar's window keeps its own (#1322).
+		m_toolbars.erase(std::remove_if(m_toolbars.begin(), m_toolbars.end(), [this](const ToolbarControls& each)
+							 { return each.document == nullptr || each.document == m_document; }),
+			m_toolbars.end());
+		ToolbarControls& controls = m_toolbars.emplace_back();
+		controls.document = m_document->GetObserverPtr();
+		findControls(*m_document, controls);
 		m_toolbox = m_document->GetElementById("toolbox");
 		m_contextMenu = m_document->GetElementById("event-display-menu");
 		m_notification = m_document->GetElementById("tool-notification");
 		m_refusal = m_document->GetElementById("edit-refused");
-		if (m_formatMenu != nullptr)
-			m_ruler->SetAttribute("contextmenu", m_formatMenu->GetId()); // a right click in the ruler opens it
+		if (controls.formatMenu != nullptr)
+			m_ruler->SetAttribute("contextmenu", controls.formatMenu->GetId()); // a right click in the ruler opens it
 		showContextMenus();
+	}
+
+	void EventDisplay::findControls(Rml::Element& document, ToolbarControls& controls)
+	{
+		controls.formatMenu = document.GetElementById("ruler-format-menu");
+		controls.presetsMenu = document.GetElementById("zoom-presets-menu");
+		controls.autoScrollButton = document.GetElementById("auto-scroll");
+		controls.autoScrollMenu = document.GetElementById("auto-scroll-menu");
+		controls.snapButton = document.GetElementById("snap");
+		controls.snapTypeButton = document.GetElementById("snap-type");
+		controls.snapTypeMenu = document.GetElementById("snap-type-menu");
+		controls.gridTypeButton = document.GetElementById("grid-type");
+		controls.gridTypeMenu = document.GetElementById("grid-type-menu");
+		controls.zeroCrossingButton = document.GetElementById("snap-zero-crossing");
+		controls.nudgeMenu = document.GetElementById("nudge-settings-menu");
+		controls.nudgeButtonsToggle = document.GetElementById("nudge-show-buttons");
+		controls.nudgeButtonsRow = document.GetElementById("nudge-commands");
+		controls.rootKeyButton = document.GetElementById("root-key");
+		controls.rootKeyMenu = document.GetElementById("root-key-menu");
+		Rml::ElementList buttons;
+		document.QuerySelectorAll(buttons, "button[tool], menuitem[tool]");
+		controls.toolButtons.assign(buttons.begin(), buttons.end());
+		buttons.clear();
+		document.QuerySelectorAll(buttons, "[strip=toolbar] button[deactivate]");
+		controls.stateButtons.assign(buttons.begin(), buttons.end());
+		controls.combineButton = document.GetElementById("combine-selection-tools");
+		controls.objectMenu = document.GetElementById("object-selection-menu");
+		controls.lineMenu = document.GetElementById("line-menu");
+		controls.playMenu = document.GetElementById("play-menu");
+		controls.timeWarpMenu = document.GetElementById("time-warp-menu");
+		controls.timeWarpToolbarMenu = document.GetElementById("time-warp-toolbar-menu");
+	}
+
+	void EventDisplay::addToolbar(Rml::Element& toolbar)
+	{
+		Rml::ElementDocument* document = toolbar.GetOwnerDocument();
+		if (document == nullptr || document == m_document || controlsOf(*document) != nullptr)
+			return;
+		// Its window is the toolbar's own (#1322): the display listens to its clicks and changes, which the
+		// project window's document has too.
+		for (const Rml::EventId id : g_toolbarEvents)
+			document->AddEventListener(id, this);
+		ToolbarControls& controls = m_toolbars.emplace_back();
+		controls.document = document->GetObserverPtr();
+		findControls(*document, controls);
+		showTools();
+		showSnap();
+		showNudge();
+		showFormat();
+		showPresets();
+		showAutoScroll();
+		if (m_project.is_object())
+			showRootKey(m_project);
+	}
+
+	std::vector<const EventDisplay::ToolbarControls*> EventDisplay::toolbars()
+	{
+		// A floating toolbar's window closes, and its document goes with it: its controls are no more.
+		m_toolbars.erase(std::remove_if(m_toolbars.begin(), m_toolbars.end(),
+							 [](const ToolbarControls& controls) { return controls.document == nullptr; }),
+			m_toolbars.end());
+		std::vector<const ToolbarControls*> found;
+		found.reserve(m_toolbars.size());
+		for (const ToolbarControls& controls : m_toolbars)
+			found.push_back(&controls);
+		return found;
+	}
+
+	const EventDisplay::ToolbarControls* EventDisplay::controlsOf(const Rml::Element& document)
+	{
+		for (const ToolbarControls& controls : m_toolbars)
+			if (controls.document.get() == &document)
+				return &controls;
+		return nullptr;
 	}
 
 	// The cycle markers of the active marker track, for the zoom presets menu.
@@ -232,8 +288,13 @@ namespace gnubase::ui
 				action->second();
 			return;
 		}
-		if (const Rml::Element* button = closest(target, "button");
-			std::find(m_stateButtons.begin(), m_stateButtons.end(), button) != m_stateButtons.end())
+		if (const Rml::Element* button = closest(target, "button"); button != nullptr &&
+			std::any_of(m_toolbars.begin(), m_toolbars.end(),
+				[button](const ToolbarControls& each)
+				{
+					return std::find(each.stateButtons.begin(), each.stateButtons.end(), button) !=
+						each.stateButtons.end();
+				}))
 		{
 			m_binding.send("channel.deactivateAll", {{"state", button->GetAttribute<Rml::String>("deactivate", "")}});
 			return;
@@ -287,7 +348,9 @@ namespace gnubase::ui
 		}
 		const Rml::Element* menu = item->GetParentNode();
 		const std::string& id = item->GetId();
-		if (menu == m_formatMenu)
+		// A menu is the one of the toolbar the item is in (#1322).
+		const std::string menuId = menu != nullptr ? menu->GetId() : std::string();
+		if (menuId == "ruler-format-menu")
 		{
 			// With Ctrl/Cmd, the format is the primary time format too, for all windows (reference manual p. 69).
 			if (const auto format = timeFormatFromName(item->GetAttribute<Rml::String>("format", "")))
@@ -297,7 +360,7 @@ namespace gnubase::ui
 					m_binding.send("project.setTimeFormat", {{"timeFormat", timeFormatName(*format)}});
 			}
 		}
-		else if (menu == m_presetsMenu)
+		else if (menuId == "zoom-presets-menu")
 		{
 			const int marker = item->GetAttribute<int>("cycle-marker", -1);
 			if (item->HasAttribute("preset"))
@@ -312,36 +375,36 @@ namespace gnubase::ui
 			else if (id == "zoom-presets-organize")
 				openDialog("zoom-presets.rml");
 		}
-		else if (menu == m_rootKeyMenu)
+		else if (menuId == "root-key-menu")
 		{
 			m_binding.send("project.set", {{"rootKey", item->GetAttribute<Rml::String>("root-key", "")}});
 		}
-		else if (menu == m_snapTypeMenu)
+		else if (menuId == "snap-type-menu")
 		{
 			setSnap({{"type", item->GetAttribute<Rml::String>("snap-type", "")}});
 		}
-		else if (menu == m_gridTypeMenu)
+		else if (menuId == "grid-type-menu")
 		{
 			// In the format the menu shows, which may not be the engine's yet.
 			setSnap({{"grid", item->GetAttribute<Rml::String>("grid-type", "")}, {"format", timeFormatName(m_format)}});
 		}
-		else if (menu == m_objectMenu)
+		else if (menuId == "object-selection-menu")
 		{
 			if (item->HasAttribute("sizing"))
 				setSizingMovesContents(item->GetAttribute<Rml::String>("sizing", "") == "moveContents");
 		}
-		else if (menu == m_lineMenu)
+		else if (menuId == "line-menu")
 		{
 			const auto mode = item->GetAttribute<Rml::String>("line-mode", "");
 			for (size_t i = 0; i < g_lineModes.size(); ++i)
 				if (mode == g_lineModes[i])
 					setLineMode(static_cast<LineMode>(i));
 		}
-		else if (menu == m_playMenu)
+		else if (menuId == "play-menu")
 		{
 			setPlayMode(item->GetAttribute<Rml::String>("play-mode", "") == "scrub" ? PlayMode::Scrub : PlayMode::Play);
 		}
-		else if (menu == m_timeWarpMenu || menu == m_timeWarpToolbarMenu)
+		else if (menuId == "time-warp-menu" || menuId == "time-warp-toolbar-menu")
 		{
 			const auto mode = item->GetAttribute<Rml::String>("warp-mode", "");
 			for (size_t i = 0; i < g_warpModes.size(); ++i)
@@ -351,7 +414,7 @@ namespace gnubase::ui
 					setWarpMode(static_cast<WarpMode>(i));
 				}
 		}
-		else if (menu == m_autoScrollMenu)
+		else if (menuId == "auto-scroll-menu")
 		{
 			if (id == "page-scroll")
 				setAutoScrollMode(AutoScrollMode::Page);
@@ -509,37 +572,43 @@ namespace gnubase::ui
 
 	void EventDisplay::showFormat()
 	{
-		if (!alive() || m_formatMenu == nullptr)
+		if (!alive())
 			return;
-		for (int i = 0; i < m_formatMenu->GetNumChildren(); ++i)
-			if (Rml::Element* item = m_formatMenu->GetChild(i); item->HasAttribute("format"))
-				check(*item, item->GetAttribute<Rml::String>("format", "") == timeFormatName(m_format));
+		for (const ToolbarControls* controls : toolbars())
+			for (int i = 0; controls->formatMenu != nullptr && i < controls->formatMenu->GetNumChildren(); ++i)
+				if (Rml::Element* item = controls->formatMenu->GetChild(i); item->HasAttribute("format"))
+					check(*item, item->GetAttribute<Rml::String>("format", "") == timeFormatName(m_format));
 	}
 
 	// The presets before Zoom Full, the cycle markers after it.
 	void EventDisplay::showPresets()
 	{
-		if (!alive() || m_presetsMenu == nullptr)
+		if (!alive())
 			return;
-		for (int i = m_presetsMenu->GetNumChildren() - 1; i >= 0; --i)
-			if (Rml::Element* child = m_presetsMenu->GetChild(i);
-				child->HasAttribute("preset") || child->HasAttribute("cycle-marker"))
-				m_presetsMenu->RemoveChild(child);
-		Rml::Element* full = m_presetsMenu->QuerySelector("#zoom-full");
-		if (full == nullptr)
-			return;
-		for (const Json& preset : m_presets)
+		for (const ToolbarControls* controls : toolbars())
 		{
-			const auto name = preset.at("name").get<std::string>();
-			m_presetsMenu->InsertBefore(menuElement(*m_presetsMenu, "menuitem", "preset", name, name), full);
+			Rml::Element* menu = controls->presetsMenu;
+			if (menu == nullptr)
+				continue;
+			for (int i = menu->GetNumChildren() - 1; i >= 0; --i)
+				if (Rml::Element* child = menu->GetChild(i);
+					child->HasAttribute("preset") || child->HasAttribute("cycle-marker"))
+					menu->RemoveChild(child);
+			Rml::Element* full = menu->QuerySelector("#zoom-full");
+			if (full == nullptr)
+				continue;
+			for (const Json& preset : m_presets)
+			{
+				const auto name = preset.at("name").get<std::string>();
+				menu->InsertBefore(menuElement(*menu, "menuitem", "preset", name, name), full);
+			}
+			Rml::Element* next = full->GetNextSibling();
+			if (!m_cycleMarkers.empty())
+				menu->InsertBefore(menuElement(*menu, "menuseparator", "cycle-marker", "", ""), next);
+			for (size_t i = 0; i < m_cycleMarkers.size(); ++i)
+				menu->InsertBefore(
+					menuElement(*menu, "menuitem", "cycle-marker", std::to_string(i), m_cycleMarkers[i].name), next);
 		}
-		Rml::Element* next = full->GetNextSibling();
-		if (!m_cycleMarkers.empty())
-			m_presetsMenu->InsertBefore(menuElement(*m_presetsMenu, "menuseparator", "cycle-marker", "", ""), next);
-		for (size_t i = 0; i < m_cycleMarkers.size(); ++i)
-			m_presetsMenu->InsertBefore(
-				menuElement(*m_presetsMenu, "menuitem", "cycle-marker", std::to_string(i), m_cycleMarkers[i].name),
-				next);
 	}
 
 	namespace
@@ -619,24 +688,26 @@ namespace gnubase::ui
 	// The Project Root Key button shows the project's, its menu checks it.
 	void EventDisplay::showRootKey(const Json& project)
 	{
-		if (m_rootKeyMenu == nullptr)
-			return;
 		const std::string key = project.value("rootKey", std::string());
-		for (int i = 0; i < m_rootKeyMenu->GetNumChildren(); ++i)
-		{
-			Rml::Element* item = m_rootKeyMenu->GetChild(i);
-			const bool chosen = item->GetAttribute<Rml::String>("root-key", "") == key;
-			check(*item, chosen);
-			if (chosen && m_rootKeyButton != nullptr && m_rootKeyButton->GetInnerRML() != item->GetInnerRML())
-				m_rootKeyButton->SetInnerRML(item->GetInnerRML());
-		}
+		for (const ToolbarControls* controls : toolbars())
+			for (int i = 0; controls->rootKeyMenu != nullptr && i < controls->rootKeyMenu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = controls->rootKeyMenu->GetChild(i);
+				const bool chosen = item->GetAttribute<Rml::String>("root-key", "") == key;
+				check(*item, chosen);
+				if (chosen && controls->rootKeyButton != nullptr &&
+					controls->rootKeyButton->GetInnerRML() != item->GetInnerRML())
+					controls->rootKeyButton->SetInnerRML(item->GetInnerRML());
+			}
 	}
 
 	// The toolbar's state buttons light up while any channel has their state, as the mixer's do.
 	void EventDisplay::showStates(const Json& project)
 	{
-		for (Rml::Element* button : m_stateButtons)
-			button->SetClass("checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
+		for (const ToolbarControls* controls : toolbars())
+			for (Rml::Element* button : controls->stateButtons)
+				button->SetClass(
+					"checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
 	}
 
 	// The buttons show the settings, the snap type menu checks the type, the grid type menu has the format's grid
@@ -646,31 +717,34 @@ namespace gnubase::ui
 		if (!alive())
 			return;
 		showGrid();
-		if (m_snapButton != nullptr)
-			check(*m_snapButton, m_snap.on);
-		if (m_zeroCrossingButton != nullptr)
-			check(*m_zeroCrossingButton, m_snap.zeroCrossing);
-		if (m_snapTypeMenu != nullptr)
-			for (int i = 0; i < m_snapTypeMenu->GetNumChildren(); ++i)
+		for (const ToolbarControls* controls : toolbars())
+		{
+			if (controls->snapButton != nullptr)
+				check(*controls->snapButton, m_snap.on);
+			if (controls->zeroCrossingButton != nullptr)
+				check(*controls->zeroCrossingButton, m_snap.zeroCrossing);
+			for (int i = 0; controls->snapTypeMenu != nullptr && i < controls->snapTypeMenu->GetNumChildren(); ++i)
 			{
-				Rml::Element* item = m_snapTypeMenu->GetChild(i);
+				Rml::Element* item = controls->snapTypeMenu->GetChild(i);
 				const bool chosen = item->GetAttribute<Rml::String>("snap-type", "") == snapTypeName(m_snap.type);
 				check(*item, chosen);
-				if (chosen && m_snapTypeButton != nullptr)
-					m_snapTypeButton->SetInnerRML(item->GetInnerRML());
+				if (chosen && controls->snapTypeButton != nullptr)
+					controls->snapTypeButton->SetInnerRML(item->GetInnerRML());
 			}
-		if (m_gridTypeButton != nullptr)
-			m_gridTypeButton->SetInnerRML(Rml::StringUtilities::EncodeRml(gridText(m_snap.grid())));
-		if (m_gridTypeMenu == nullptr)
-			return;
-		while (m_gridTypeMenu->GetNumChildren() > 0)
-			m_gridTypeMenu->RemoveChild(m_gridTypeMenu->GetChild(0));
-		for (const engine::GridType grid : gridTypes(m_format))
-		{
-			Rml::ElementPtr item =
-				menuElement(*m_gridTypeMenu, "menuitem", "grid-type", engine::gridTypeName(grid), gridText(grid));
-			check(*item, grid == m_snap.grid());
-			m_gridTypeMenu->AppendChild(std::move(item));
+			if (controls->gridTypeButton != nullptr)
+				controls->gridTypeButton->SetInnerRML(Rml::StringUtilities::EncodeRml(gridText(m_snap.grid())));
+			Rml::Element* menu = controls->gridTypeMenu;
+			if (menu == nullptr)
+				continue;
+			while (menu->GetNumChildren() > 0)
+				menu->RemoveChild(menu->GetChild(0));
+			for (const engine::GridType grid : gridTypes(m_format))
+			{
+				Rml::ElementPtr item =
+					menuElement(*menu, "menuitem", "grid-type", engine::gridTypeName(grid), gridText(grid));
+				check(*item, grid == m_snap.grid());
+				menu->AppendChild(std::move(item));
+			}
 		}
 	}
 
@@ -679,47 +753,56 @@ namespace gnubase::ui
 	void EventDisplay::showNudgeButtons(bool shown)
 	{
 		m_nudgeButtonsShown = shown;
-		if (m_nudgeButtonsToggle != nullptr && m_nudgeButtonsToggle->IsClassSet("checked") != shown)
-			m_nudgeButtonsToggle->SetClass("checked", shown);
-		if (m_nudgeButtonsRow != nullptr)
-			m_nudgeButtonsRow->SetClass("hidden", !shown);
+		for (const ToolbarControls* controls : toolbars())
+		{
+			if (controls->nudgeButtonsToggle != nullptr && controls->nudgeButtonsToggle->IsClassSet("checked") != shown)
+				controls->nudgeButtonsToggle->SetClass("checked", shown);
+			if (controls->nudgeButtonsRow != nullptr)
+				controls->nudgeButtonsRow->SetClass("hidden", !shown);
+		}
 	}
 
 	// The nudge grid's menu (reference manual pp. 62, 258, 267): which link is on, its own time format, and the step of
 	// the format that the nudge grid follows, as the grid type menu has the ruler's.
 	void EventDisplay::showNudge()
 	{
-		if (!alive() || m_nudgeMenu == nullptr)
+		if (!alive())
 			return;
 		const engine::GridFormat format = nudgeFormat();
 		const engine::GridType grid = nudgeGridType();
-		std::vector<Rml::Element*> steps; // what the display adds to the menu
-		for (int i = 0; i < m_nudgeMenu->GetNumChildren(); ++i)
+		for (const ToolbarControls* controls : toolbars())
 		{
-			Rml::Element* item = m_nudgeMenu->GetChild(i);
-			if (item->HasAttribute("nudge-grid"))
-				steps.push_back(item);
-			else if (item->HasAttribute("nudge-link"))
-				check(*item,
-					item->GetAttribute<Rml::String>("nudge-link", "") == "grid"
-						? m_nudge.source == engine::NudgeGridSource::SnapGrid
-						: m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat);
-			else if (item->HasAttribute("nudge-format"))
-				check(*item,
-					m_nudge.source == engine::NudgeGridSource::Own &&
-						item->GetAttribute<Rml::String>("nudge-format", "") == engine::gridFormatName(format));
-		}
-		for (Rml::Element* item : steps)
-			m_nudgeMenu->RemoveChild(item);
-		for (const engine::GridType each : engine::gridTypes(format))
-		{
-			// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
-			if (each == engine::GridType::AdaptToZoom)
+			Rml::Element* menu = controls->nudgeMenu;
+			if (menu == nullptr)
 				continue;
-			Rml::ElementPtr item =
-				menuElement(*m_nudgeMenu, "menuitem", "nudge-grid", engine::gridTypeName(each), gridText(each));
-			check(*item, each == grid);
-			m_nudgeMenu->AppendChild(std::move(item));
+			std::vector<Rml::Element*> steps; // what the display adds to the menu
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				if (item->HasAttribute("nudge-grid"))
+					steps.push_back(item);
+				else if (item->HasAttribute("nudge-link"))
+					check(*item,
+						item->GetAttribute<Rml::String>("nudge-link", "") == "grid"
+							? m_nudge.source == engine::NudgeGridSource::SnapGrid
+							: m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat);
+				else if (item->HasAttribute("nudge-format"))
+					check(*item,
+						m_nudge.source == engine::NudgeGridSource::Own &&
+							item->GetAttribute<Rml::String>("nudge-format", "") == engine::gridFormatName(format));
+			}
+			for (Rml::Element* item : steps)
+				menu->RemoveChild(item);
+			for (const engine::GridType each : engine::gridTypes(format))
+			{
+				// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
+				if (each == engine::GridType::AdaptToZoom)
+					continue;
+				Rml::ElementPtr item =
+					menuElement(*menu, "menuitem", "nudge-grid", engine::gridTypeName(each), gridText(each));
+				check(*item, each == grid);
+				menu->AppendChild(std::move(item));
+			}
 		}
 	}
 
@@ -750,60 +833,84 @@ namespace gnubase::ui
 		m_root->SetAttribute("play-mode", g_playModes.at(static_cast<size_t>(m_playMode)));
 		m_root->SetAttribute("warp-mode", g_warpModes.at(static_cast<size_t>(m_warpMode)));
 		m_root->SetClass("cross-hair", m_crossHair && g_tools.at(static_cast<size_t>(m_tool)).crossHair);
-		for (Rml::Element* button : m_toolButtons)
+		for (const ToolbarControls* controls : toolbars())
 		{
-			const bool chosen = button->GetAttribute<Rml::String>("tool", "") == toolName(m_tool);
-			check(*button, chosen);
-			if (chosen && button->HasAttribute("tool-menu"))
-				button->SetAttribute("menu", button->GetAttribute<Rml::String>("tool-menu", ""));
-			else
-				button->RemoveAttribute("menu");
-		}
-		if (m_combineButton != nullptr)
-			check(*m_combineButton, m_combine);
-		if (m_objectMenu != nullptr)
-			for (int i = 0; i < m_objectMenu->GetNumChildren(); ++i)
-				if (Rml::Element* item = m_objectMenu->GetChild(i); item->HasAttribute("sizing"))
-					check(*item,
-						item->GetAttribute<Rml::String>("sizing", "") ==
-							(m_sizingMovesContents ? "moveContents" : "normal"));
-		if (m_lineMenu != nullptr)
-			for (int i = 0; i < m_lineMenu->GetNumChildren(); ++i)
-				if (Rml::Element* item = m_lineMenu->GetChild(i); item->HasAttribute("line-mode"))
-					check(*item,
-						item->GetAttribute<Rml::String>("line-mode", "") ==
-							g_lineModes.at(static_cast<size_t>(m_lineMode)));
-		if (m_playMenu != nullptr)
-			for (int i = 0; i < m_playMenu->GetNumChildren(); ++i)
-				if (Rml::Element* item = m_playMenu->GetChild(i); item->HasAttribute("play-mode"))
-					check(*item,
-						item->GetAttribute<Rml::String>("play-mode", "") ==
-							g_playModes.at(static_cast<size_t>(m_playMode)));
-		for (const Rml::Element* menu : {m_timeWarpMenu, m_timeWarpToolbarMenu})
-			if (menu != nullptr)
-				for (int i = 0; i < menu->GetNumChildren(); ++i)
-					if (Rml::Element* item = menu->GetChild(i); item->HasAttribute("warp-mode"))
+			for (Rml::Element* button : controls->toolButtons)
+			{
+				const bool chosen = button->GetAttribute<Rml::String>("tool", "") == toolName(m_tool);
+				check(*button, chosen);
+				if (chosen && button->HasAttribute("tool-menu"))
+					button->SetAttribute("menu", button->GetAttribute<Rml::String>("tool-menu", ""));
+				else
+					button->RemoveAttribute("menu");
+			}
+			if (controls->combineButton != nullptr)
+				check(*controls->combineButton, m_combine);
+			if (controls->objectMenu != nullptr)
+				for (int i = 0; i < controls->objectMenu->GetNumChildren(); ++i)
+					if (Rml::Element* item = controls->objectMenu->GetChild(i); item->HasAttribute("sizing"))
 						check(*item,
-							item->GetAttribute<Rml::String>("warp-mode", "") ==
-								g_warpModes.at(static_cast<size_t>(m_warpMode)));
+							item->GetAttribute<Rml::String>("sizing", "") ==
+								(m_sizingMovesContents ? "moveContents" : "normal"));
+			if (controls->lineMenu != nullptr)
+				for (int i = 0; i < controls->lineMenu->GetNumChildren(); ++i)
+					if (Rml::Element* item = controls->lineMenu->GetChild(i); item->HasAttribute("line-mode"))
+						check(*item,
+							item->GetAttribute<Rml::String>("line-mode", "") ==
+								g_lineModes.at(static_cast<size_t>(m_lineMode)));
+			if (controls->playMenu != nullptr)
+				for (int i = 0; i < controls->playMenu->GetNumChildren(); ++i)
+					if (Rml::Element* item = controls->playMenu->GetChild(i); item->HasAttribute("play-mode"))
+						check(*item,
+							item->GetAttribute<Rml::String>("play-mode", "") ==
+								g_playModes.at(static_cast<size_t>(m_playMode)));
+			for (const Rml::Element* menu : {controls->timeWarpMenu, controls->timeWarpToolbarMenu})
+				if (menu != nullptr)
+					for (int i = 0; i < menu->GetNumChildren(); ++i)
+						if (Rml::Element* item = menu->GetChild(i); item->HasAttribute("warp-mode"))
+							check(*item,
+								item->GetAttribute<Rml::String>("warp-mode", "") ==
+									g_warpModes.at(static_cast<size_t>(m_warpMode)));
+		}
 	}
 
 	void EventDisplay::showAutoScroll()
 	{
 		if (!alive())
 			return;
-		if (m_autoScrollButton != nullptr)
-		{
-			check(*m_autoScrollButton, m_autoScroll);
-			m_autoScrollButton->SetClass("suspended", m_suspended);
-		}
-		if (m_autoScrollMenu == nullptr)
-			return;
 		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
 			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
 			{"suspend-auto-scroll", m_suspendWhenEditing}};
-		for (const auto& [id, on] : items)
-			if (Rml::Element* item = m_autoScrollMenu->QuerySelector("#" + id))
-				check(*item, on);
+		for (const ToolbarControls* controls : toolbars())
+		{
+			if (controls->autoScrollButton != nullptr)
+			{
+				check(*controls->autoScrollButton, m_autoScroll);
+				controls->autoScrollButton->SetClass("suspended", m_suspended);
+			}
+			if (controls->autoScrollMenu == nullptr)
+				continue;
+			for (const auto& [id, on] : items)
+				if (Rml::Element* item = controls->autoScrollMenu->QuerySelector("#" + id))
+					check(*item, on);
+		}
+	}
+
+	// What a change of one of the toolbar's toggles does (#1322), which of the toolbars it came from.
+	void EventDisplay::toolbarChanged(const Rml::Element* target, bool on)
+	{
+		const Rml::ElementDocument* document = target != nullptr ? target->GetOwnerDocument() : nullptr;
+		const ToolbarControls* controls = document != nullptr ? controlsOf(*document) : nullptr;
+		if (controls == nullptr)
+			return;
+		// A click on the auto-scroll button switches it off, or on again while it's suspended.
+		if (target == controls->autoScrollButton)
+			setAutoScroll(m_suspended || on);
+		else if (target == controls->snapButton)
+			setSnap({{"on", on}});
+		else if (target == controls->zeroCrossingButton)
+			setSnap({{"zeroCrossing", on}});
+		else if (target == controls->combineButton)
+			setCombineSelectionTools(on);
 	}
 }
