@@ -2036,10 +2036,16 @@ TEST_CASE("the project window's strips dock at its top or bottom by their grips 
 
 TEST_CASE("the toolbar floats in a window of its own, where its controls work, and docks back", "[ui]")
 {
-	test::UiApp app({1200, 800});
+	// CI's macOS runners cap windows at 1024x684, too narrow for every toolbar section, so only the sections the test
+	// uses are shown.
+	test::UiApp app({1000, 680});
 	app.setDpRatio(1.0F);
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
+	const std::vector<std::string> used = {"tools", "snap", "quantize", "color", "trackVisibility", "states", "zones"};
+	for (const std::string& section : docking.sections("project", "toolbar"))
+		docking.setSectionHidden(
+			"project", "toolbar", section, std::find(used.begin(), used.end(), section) == used.end());
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(shown(app, "#toolbar"));
 
@@ -2056,7 +2062,7 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 	CHECK(elements(app, "#strip #combine-selection-tools", stripWindow).size() == 1);
 	// As wide as its controls need, and as tall as its menus, which a window of the strip's own height would
 	// leave no room for, as a user makes it.
-	app.shell().setBounds(stripWindow, {40, 120, 2400, 560});
+	app.shell().setBounds(stripWindow, {40, 120, 1000, 560});
 	REQUIRE(app.waitUntil([&app, stripWindow] { return app.shell().bounds(stripWindow).height == 560; }));
 	app.shell().step(std::chrono::milliseconds(0));
 
