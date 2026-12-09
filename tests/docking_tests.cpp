@@ -2098,10 +2098,9 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 		app.ui().click(stripWindow, at(button), ui::MouseButton::Left, 1, {});
 		const auto open = [&app, stripWindow, &id]
 		{
-			for (const Json& each : elements(app, id, stripWindow))
-				if (each.value("visible", false))
-					return true;
-			return false;
+			const Json found = elements(app, id, stripWindow);
+			return std::any_of(
+				found.begin(), found.end(), [](const Json& each) { return each.value("visible", false); });
 		};
 		REQUIRE(app.waitUntil(open));
 		const Json menus = elements(app, id, stripWindow);
@@ -2125,6 +2124,17 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 			return element(app, "#strip #show-left-zone", stripWindow).at("attributes").contains("checked") &&
 				element(app, "#toolbar #show-left-zone").at("attributes").contains("checked");
 		}));
+
+	// Its Deactivate All buttons light up while a channel has their state, and a click there turns it off.
+	const Json channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"mute", true}});
+	const std::string mute = "#strip button[deactivate=mute]";
+	CHECK(!has(element(app, mute, stripWindow), "no-room"));
+	REQUIRE(app.waitUntil([&app, stripWindow, &mute] { return has(element(app, mute, stripWindow), "checked"); }));
+	app.ui().click(stripWindow, at(mute), ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app, stripWindow, &mute] { return !has(element(app, mute, stripWindow), "checked"); }));
+	const Json channels = app.call("project.get").at("channels");
+	CHECK(std::none_of(channels.begin(), channels.end(), [](const Json& each) { return each.value("mute", false); }));
 
 	// Dock it back at the top from the floating window's own context menu.
 	app.ui().click(stripWindow, at("#strip"), ui::MouseButton::Right, 1, {});

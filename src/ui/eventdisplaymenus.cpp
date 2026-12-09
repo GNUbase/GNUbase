@@ -163,7 +163,7 @@ namespace gnubase::ui
 		document.QuerySelectorAll(buttons, "button[tool], menuitem[tool]");
 		controls.toolButtons.assign(buttons.begin(), buttons.end());
 		buttons.clear();
-		document.QuerySelectorAll(buttons, "#toolbar button[deactivate]");
+		document.QuerySelectorAll(buttons, "[strip=toolbar] button[deactivate]");
 		controls.stateButtons.assign(buttons.begin(), buttons.end());
 		controls.combineButton = document.GetElementById("combine-selection-tools");
 		controls.objectMenu = document.GetElementById("object-selection-menu");
