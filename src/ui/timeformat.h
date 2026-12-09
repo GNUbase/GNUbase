@@ -104,6 +104,7 @@ namespace gnubase::ui
 
 	// A ruler scale for an axis in quarter notes, linear in ticks as the list editor's event display is: the marks
 	// are made in real time, from the context's tempo map, and each mark's position is mapped back to quarter notes,
-	// so that a ruler in a time format follows the tempo (reference manual p. 70).
+	// so that a ruler in a time format follows the tempo (reference manual p. 70). Labelled marks stay at least
+	// minimum apart, also where a slower tempo brings the real-time steps closer.
 	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context);
 }

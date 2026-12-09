@@ -188,19 +188,22 @@ TEST_CASE("a ruler on a quarter-note axis labels its marks in the real times of 
 	CHECK(seconds[1].position == Catch::Approx(2.0)); // two quarters at 120 BPM are one second
 
 	// With a tempo change the marks lie where the tempo map puts them: 8 quarters at 120 BPM take 4 seconds, then a
-	// quarter takes a second, so the fifth second lies at 9 quarters.
+	// quarter takes a second. A label every second would be only one quarter apart from 8 quarters on, so past the
+	// change every other one is a minor tick and the labels stay 2 quarters apart.
 	const ui::TimeContext changed = changingContext();
 	quarters.clear();
 	ui::rulerScaleInQuarters(ui::TimeFormat::Seconds, changed).marks(0.0, 16.0, 2.0, quarters);
 	const std::vector<ui::RulerMark> after = labelled(quarters);
-	REQUIRE(after.size() == 12); // every second, 0 to 11
+	REQUIRE(after.size() == 8); // every second to the change, then every other second: 0 to 4, 6, 8 and 10
 	for (const ui::RulerMark& mark : after)
 	{
 		const double at = changed.tempo.toSecondsExact(mark.position * g_ticksPerQuarter);
 		CHECK(ui::formatTime(ui::TimeFormat::Seconds, at, changed) == mark.label + ".000");
 	}
-	CHECK(after[5].label == "0:00:05");
-	CHECK(after[5].position == Catch::Approx(9.0));
+	for (size_t i = 1; i < after.size(); ++i)
+		CHECK(after[i].position - after[i - 1].position >= 2.0 * (1.0 - 1e-6));
+	CHECK(after[5].label == "0:00:06");
+	CHECK(after[5].position == Catch::Approx(10.0)); // 8 quarters at 120 BPM, then 2 quarters at 60 BPM
 
 	// Bars and beats still lie where the signatures put them: 4/4, 4/4, then 3/4 from bar 3, so bars 1 to 5 start
 	// at quarters 0, 4, 8, 11 and 14.
@@ -218,18 +221,31 @@ TEST_CASE("a ruler on a quarter-note axis labels its marks in the real times of 
 
 TEST_CASE("labelled ruler marks are never closer than asked, across a tempo change", "[unit]")
 {
-	ui::TimeContext context;
-	context.tempo = time::TempoMap({{0, 60.0, false}, {16 * g_ticksPerQuarter, 240.0, true}});
-	for (const ui::TimeFormat format : {ui::TimeFormat::BarsBeats, ui::TimeFormat::Seconds, ui::TimeFormat::Timecode,
-			 ui::TimeFormat::Samples, ui::TimeFormat::UserFrames})
-		for (const double minimum : {0.01, 0.3, 2.0, 45.0})
-		{
-			INFO(ui::timeFormatName(format) << ", minimum " << minimum);
-			const std::vector<ui::RulerMark> majors = labelled(marks(format, context, 0.0, 200.0 * minimum, minimum));
-			REQUIRE(majors.size() >= 2);
-			for (size_t i = 1; i < majors.size(); ++i)
-				CHECK(majors[i].position - majors[i - 1].position >= minimum * (1.0 - 1e-6));
-		}
+	// A speeding-up and a slowing-down map. On a quarter-note axis, where the marks are made in real seconds, a
+	// slower tempo later in the range brings labels closer than asked unless the scale demotes them.
+	ui::TimeContext speeding;
+	speeding.tempo = time::TempoMap({{0, 60.0, false}, {16 * g_ticksPerQuarter, 240.0, true}});
+	ui::TimeContext slowing;
+	slowing.tempo = time::TempoMap({{0, 240.0, false}, {16 * g_ticksPerQuarter, 60.0, false}});
+	for (const ui::TimeContext& context : {speeding, slowing})
+		for (const ui::TimeFormat format : {ui::TimeFormat::BarsBeats, ui::TimeFormat::Seconds,
+				 ui::TimeFormat::Timecode, ui::TimeFormat::Samples, ui::TimeFormat::UserFrames})
+			for (const double minimum : {0.01, 0.3, 2.0, 45.0})
+			{
+				INFO(ui::timeFormatName(format) << ", minimum " << minimum);
+				const std::vector<ui::RulerMark> majors =
+					labelled(marks(format, context, 0.0, 200.0 * minimum, minimum));
+				REQUIRE(majors.size() >= 2);
+				for (size_t i = 1; i < majors.size(); ++i)
+					CHECK(majors[i].position - majors[i - 1].position >= minimum * (1.0 - 1e-6));
+				// The same on a quarter-note axis, as the list editor gives its ruler.
+				std::vector<ui::RulerMark> inQuarters;
+				ui::rulerScaleInQuarters(format, context).marks(0.0, 200.0 * minimum, minimum, inQuarters);
+				const std::vector<ui::RulerMark> quarterMajors = labelled(inQuarters);
+				REQUIRE(quarterMajors.size() >= 2);
+				for (size_t i = 1; i < quarterMajors.size(); ++i)
+					CHECK(quarterMajors[i].position - quarterMajors[i - 1].position >= minimum * (1.0 - 1e-6));
+			}
 }
 
 TEST_CASE("positions typed in every time format read back as the engine converts them", "[unit]")

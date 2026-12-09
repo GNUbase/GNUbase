@@ -680,15 +680,34 @@ namespace gnubase::ui
 		scale.marks = [real, tempo](double from, double to, double minimum, std::vector<RulerMark>& marks)
 		{
 			// The axis is in quarter notes; the marks are made in the real seconds of the tempo map, then put back
-			// where the tempo map has them, so that a time format's steps lie unevenly across a tempo change.
+			// where the tempo map has them, so that a time format's steps lie unevenly across a tempo change. A
+			// label that a slower tempo later in the range brings closer than minimum quarters to the one before
+			// it becomes a minor tick, so that the labelled marks keep at least minimum apart, as a scale promises.
 			const double fromSeconds = tempo.toSecondsExact(from * quarter);
 			const double toSeconds = tempo.toSecondsExact(to * quarter);
 			const double minimumSeconds = tempo.toSecondsExact((from + minimum) * quarter) - fromSeconds;
 			std::vector<RulerMark> inSeconds;
 			real.marks(fromSeconds, toSeconds, minimumSeconds, inSeconds);
 			marks.reserve(inSeconds.size());
+			double lastLabelled = 0.0;
+			bool hasLabel = false;
 			for (RulerMark& mark : inSeconds)
-				marks.push_back({tempo.toTicksExact(mark.position) / quarter, std::move(mark.label)});
+			{
+				const double position = tempo.toTicksExact(mark.position) / quarter;
+				if (!mark.label.empty())
+				{
+					if (hasLabel && position - lastLabelled < minimum * (1.0 - 1e-9))
+					{
+						mark.label.clear(); // closer than asked to the last label: a minor tick
+					}
+					else
+					{
+						lastLabelled = position;
+						hasLabel = true;
+					}
+				}
+				marks.push_back({position, std::move(mark.label)});
+			}
 		};
 		return scale;
 	}
