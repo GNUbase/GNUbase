@@ -4,7 +4,8 @@
 // tracks shown above the notes; and the key editor's (#127, pp. 1189-1220): the selected notes and step and MIDI input,
 // which editor.input applies; and whether an editor shows the key editor or the list editor (#130, pp. 1243-1258),
 // whose selection also has controller events; and the audio part editor's (#146, pp. 692-702), whose parts are audio
-// parts and whose selection is audio events. The commands keep the views on the command thread, outside the project,
+// parts and whose selection is audio events; and each editor's ruler time format (#2345, pp. 1132, 69). The commands
+// keep the views on the command thread, outside the project,
 // so they are no undo steps and don't make the project modified; editor.input's notes are.
 #include "engine/document/editors.h"
 
@@ -99,6 +100,9 @@ namespace gnubase::engine
 			bool showFilters = true;
 			bool showValueDisplay = true;
 			bool showStatusLine = false;
+			// The ruler's time format (pp. 1132, 69): "project" follows the project's primary time format, else one
+			// of g_rulerTimeFormats.
+			std::string timeFormat = "project";
 			std::vector<std::pair<ObjectId, ObjectId>> controllerSelection; // each a part and a controller event of it
 			// The attributes selected of selected notes on the Articulations lane (#1688, p. 1289), by part and note;
 			// a selected note without them has all its attributes selected.
@@ -495,7 +499,8 @@ namespace gnubase::engine
 				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
 				{"eventColors", view.eventColors}, {"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
-				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine}};
+				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
+				{"timeFormat", view.timeFormat}};
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -785,6 +790,11 @@ namespace gnubase::engine
 		const Json eventColorsSchema = {{"type", "string"},
 			{"enum", {"velocity", "pitch", "channel", "part", "gridMatch", "soundSlot", "voice", "scaleChords"}}};
 		const Json visibleSoundsSchema = {{"type", "string"}, {"enum", {"all", "withEvents", "inUse"}}};
+		// The ruler's time format (pp. 1132, 69): project follows the project's primary time format
+		// (project.setTimeFormat), else one of g_rulerTimeFormats.
+		std::vector<std::string> timeFormats{"project"};
+		timeFormats.insert(timeFormats.end(), g_rulerTimeFormats.begin(), g_rulerTimeFormats.end());
+		const Json timeFormatSchema = {{"type", "string"}, {"enum", std::move(timeFormats)}};
 		const Json expressionTypeSchema = {{"type", "string"}, {"enum", g_pointExpressionNames}};
 		const Json selectionSchema = {{"type", "array"},
 			{"items",
@@ -824,7 +834,7 @@ namespace gnubase::engine
 			{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"showExpression", boolean},
 			{"expressionDoubleClick", boolean}, {"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
 			{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
-			{"showValueDisplay", boolean}, {"showStatusLine", boolean}};
+			{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -839,7 +849,7 @@ namespace gnubase::engine
 					"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
 					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback",
 					"eventColors", "indicateTranspositions", "transpositions", "showFilters", "showValueDisplay",
-					"showStatusLine"}}};
+					"showStatusLine", "timeFormat"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -924,7 +934,11 @@ namespace gnubase::engine
 			"the semitones its notes from there on play transposed by, its own transpose, the root key's step and "
 			"the transpose track's (transpose.add) as playback adds them; empty while it is off. The list editor's "
 			"Set up Window Layout (pp. 1244, 1249-1250): showFilters shows its filters bar, showValueDisplay its "
-			"value display (both at first), showStatusLine its status line. View state: no "
+			"value display (both at first), showStatusLine its status line. timeFormat is the editor's ruler time "
+			"format (pp. 1132, 69): project, which follows the project's primary time format (project.setTimeFormat), "
+			"or one of barsBeats, seconds, timecode, samples and userFrames; the editor's ruler and the times it shows "
+			"and takes, such as the list editor's Start, End and Length columns and its status line's Mouse Time "
+			"Position (pp. 1250-1251) and the key editor's info line (p. 1199), are in it. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
 			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
 			"project that closes it, emit editor.changed with its view.";
@@ -1044,7 +1058,7 @@ namespace gnubase::engine
 					{"eventSelection", idsSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
 					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
-					{"showValueDisplay", boolean}, {"showStatusLine", boolean}}),
+					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1260,6 +1274,7 @@ namespace gnubase::engine
 				view.showFilters = parameters.value("showFilters", view.showFilters);
 				view.showValueDisplay = parameters.value("showValueDisplay", view.showValueDisplay);
 				view.showStatusLine = parameters.value("showStatusLine", view.showStatusLine);
+				view.timeFormat = parameters.value("timeFormat", view.timeFormat);
 				const bool autoSelectTurnsOn = parameters.value("autoSelectControllers", view.autoSelectControllers) &&
 					!view.autoSelectControllers;
 				if (parameters.contains("autoSelectControllers"))

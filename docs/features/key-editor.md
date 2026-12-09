@@ -216,11 +216,12 @@ keys, so Delete deletes the notes, not the project window's selected events.
   (#1817), and the controller lanes show that selection too, so that a lane edit acts on the same notes. Once the engine
   has answered them all, the view has the selection shown, unless the last one was refused, as when another client had
   just deleted the note: then the view's selection shows again (#1897).
-- **Info line** (p. 1199). Start, end and length in bars and beats, the pitch as a name such as C3 (typing a number
-  works too), velocities 0-127, the channel 1-16 and the Articulations, the attributes of the track's articulation map
-  that the note has, names separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every
-  selected note by as much as the first one's changes; a start before a note's part's start moves them only as far as
-  that. The channel and the attributes are set for all.
+- **Info line** (p. 1199). Start, end and length in the editor's ruler time format (`editor.set timeFormat`, pp. 1132,
+  1199: `project` follows the project's primary time format, else one of the five formats), the pitch as a name such as
+  C3 (typing a number works too), velocities 0-127, the channel 1-16 and the Articulations, the attributes of the
+  track's articulation map that the note has, names separated by commas ([articulation-maps.md](articulation-maps.md)).
+  A value typed moves every selected note by as much as the first one's changes; a start before a note's part's start
+  moves them only as far as that. The channel and the attributes are set for all.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
@@ -312,7 +313,9 @@ Start, Range End and Range Length (p. 1199).
   gesture's undo step named the same over notes of one part and of two, also the drumstick's delete drag
   (`tests/drumeditor_ui_tests.cpp`); the transpose palette, Up and Down (with Shift), Delete and Backspace, held Up
   and Down transposing once per key repeat (`tests/midifunctions_ui_tests.cpp`), and Transpose Up bound to another
-  key, and typing a pitch and a start before the part's on the info line; step input with
+  key, and typing a pitch and a start before the part's on the info line, the info line showing and taking the times
+  in the editor's ruler time format (`editor.set timeFormat`, then the project's primary format while it is
+  `project`); step input with
   its cursor, a click moving it, Right and Left moving it, and MIDI input selecting the next note; the Chord Editing
   section naming and changing a chord in the editor window's inspector, and in the project window's left zone's Editor
   tab for the lower zone's editor, empty while the lower zone shows no key editor (the drum editor's too, p. 1232) or

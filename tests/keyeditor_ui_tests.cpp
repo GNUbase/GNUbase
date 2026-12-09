@@ -2180,6 +2180,46 @@ TEST_CASE("a start typed on the info line before the part's start moves the sele
 	CHECK(f.note(ids[1]).at("position") == g_quarter);
 }
 
+TEST_CASE("the key editor's info line shows and takes the times in the editor's ruler time format", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{g_quarter, 60, g_quarter}});
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{ids[0]}; }));
+	const auto info = [&](const char* field)
+	{
+		return f.elements(std::string(".key-editor-info textdisplay[field=") + field + "]")
+			.at(0)
+			.at("attributes")
+			.at("value");
+	};
+	// At first the project's primary time format (pp. 69, 1132): bars and beats.
+	CHECK(info("start") == "1.2.1.0");
+	CHECK(info("end") == "1.3.1.0");
+	CHECK(info("length") == "0.1.0.0");
+
+	// The editor's own format (editor.set timeFormat, p. 1132): seconds at 120 BPM, a quarter half a second.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "seconds"}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("timeFormat") == "seconds"; }));
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "0:00:00.500"; }));
+	CHECK(info("end") == "0:00:01.000");
+	CHECK(info("length") == "0:00:00.500");
+
+	// A start typed in the format moves the selected note (p. 1199).
+	f.click(of(".key-editor-info textdisplay[field=start]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "0:00:01.500");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[0]).at("position") == 3 * g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "0:00:01.500"; }));
+
+	// "project" follows the project's primary time format again (p. 69): samples, 1.5 s at 48000 Hz.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "project"}});
+	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "72000"; }));
+	CHECK(info("length") == "24000"); // half a second
+}
+
 TEST_CASE("Up and Down transpose the selected notes, Delete and Backspace delete them", "[ui]")
 {
 	Fixture f;

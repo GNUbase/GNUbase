@@ -24,7 +24,7 @@ namespace
 	{
 		Fixture()
 		{
-			const uint64_t track = call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+			track = call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1920}})
 					   .at("part")
 					   .at("id")
@@ -61,6 +61,7 @@ namespace
 
 		engine::Engine engine;
 		engine::Client client{engine};
+		uint64_t track = 0;
 		uint64_t part = 0;
 		uint64_t other = 0;
 		uint64_t volume = 0;
@@ -142,6 +143,29 @@ TEST_CASE(
 	CHECK(f.call("editor.set", {{"editor", "window"}, {"showFilters", true}}).at("showFilters") == true);
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"showValueDisplay", "on"}}),
 		ContainsSubstring("showValueDisplay"));
+}
+
+TEST_CASE("an editor's ruler time format is view state of its own, following the project's at first", "[unit]")
+{
+	Fixture f;
+	// The ruler starts in the project's time format (reference manual pp. 1132, 69): "project".
+	const Json view = f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}, {"content", "list"}});
+	CHECK(view.at("timeFormat") == "project");
+	const Json history = f.call("history.get");
+	// The ruler time format menu (p. 1132) gives the editor its own.
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"timeFormat", "seconds"}}).at("timeFormat") == "seconds");
+	CHECK(f.call("history.get") == history);                                          // view state: no undo step
+	CHECK(f.call("editor.get", {{"editor", "lower"}}).at("timeFormat") == "project"); // each editor its own
+	CHECK(f.call("editor.set", {{"editor", "lower"}, {"timeFormat", "userFrames"}}).at("timeFormat") == "userFrames");
+	// An in-place editor has its own too.
+	const std::string inPlace = "inPlace:" + std::to_string(f.track);
+	f.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	CHECK(f.call("editor.get", {{"editor", inPlace}}).at("timeFormat") == "project");
+	CHECK(f.call("editor.set", {{"editor", inPlace}, {"timeFormat", "samples"}}).at("timeFormat") == "samples");
+	// Closing the editor keeps it, as the window layout's; "project" follows the project's again.
+	CHECK(f.call("editor.close", {{"editor", "window"}}).at("timeFormat") == "seconds");
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"timeFormat", "project"}}).at("timeFormat") == "project");
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"timeFormat", "bars"}}), ContainsSubstring("timeFormat"));
 }
 
 TEST_CASE("the MIDI SysEx Editor reads the first message of a .syx file and writes one", "[unit]")

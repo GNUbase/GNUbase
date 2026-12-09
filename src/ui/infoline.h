@@ -109,6 +109,9 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		// An editor.changed of an in-place editor: when its selection changed, the info line shows its notes.
 		void followEditor(const engine::Json& view);
+		// The time format the in-place editor whose notes show uses (pp. 1132, 1199): its view's timeFormat, or the
+		// project's primary time format while it is "project".
+		TimeFormat noteFormat() const;
 		// Shows the selection's values in the fields; changes the fields send meanwhile are no edits.
 		void show();
 		void showFields();
@@ -204,6 +207,7 @@ namespace gnubase::ui
 										   // as cycle markers on the arranger track
 		Subscription m_editors;            // editor.changed
 		std::map<std::string, engine::Json> m_viewSelections;    // each open in-place editor's selection seen
+		std::map<std::string, std::string> m_viewFormats;        // each open in-place editor's timeFormat seen
 		std::string m_noteView;                                  // the editor whose notes show
 		engine::Json m_noteSelection = engine::Json::array();    // its selection shown, or to show
 		std::vector<Note> m_notes;                               // the selected ones, the first one first

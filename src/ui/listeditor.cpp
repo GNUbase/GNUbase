@@ -116,6 +116,15 @@ namespace gnubase::ui
 		constexpr std::array<const char*, 11> g_lengths = {
 			"link", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4T", "1/8T", "1/16T"};
 
+		// The ruler time format menu's options (pp. 69, 1132), as editor.set's timeFormat names them.
+		constexpr std::array<std::pair<const char*, const char*>, 5> g_timeFormats = {{
+			{"barsBeats", "Bars+Beats"},
+			{"seconds", "Seconds"},
+			{"timecode", "Timecode"},
+			{"samples", "Samples"},
+			{"userFrames", "fps (User)"},
+		}};
+
 		// Whether events of the type have a MIDI channel: SysEx and directions don't.
 		bool hasChannel(const std::string& type)
 		{
@@ -345,10 +354,16 @@ namespace gnubase::ui
 			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"><ruler class="list-ruler"/></div><div class="list-value-lane"/></div>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/>)"
+			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
+			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
+			R"(<div class="list-value-lane"/></div>)"
 			R"(<div class="list-editor-body"><div class="list-editor-rows"/>)"
 			R"(<div class="list-row list-filler">)" +
 			spacers + R"(<div class="list-event-lane"/><div class="list-value-lane"/></div></div>)");
+		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
+		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
+			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		std::string types;
@@ -367,6 +382,10 @@ namespace gnubase::ui
 		for (const auto& [scheme, label] : g_eventColors)
 			schemes +=
 				std::string(R"(<menuitem type="toggle" event-colors=")") + scheme + R"(">)" + label + "</menuitem>";
+		std::string formats;
+		for (const auto& [format, label] : g_timeFormats)
+			formats +=
+				std::string(R"(<menuitem type="toggle" list-format=")") + format + R"(">)" + label + "</menuitem>";
 		// The articulations menu stays last (openArticulationMenu).
 		for (const std::string& rml : {R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
 				 R"(<menu id="list-length-menu">)" + lengths + "</menu>",
@@ -376,6 +395,7 @@ namespace gnubase::ui
 				 std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
 							 R"(</menuitem><menuitem type="toggle" layout="showStatusLine">Status Line</menuitem>)"
 							 R"(<menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem></menu>)"),
+				 std::string(R"(<menu id="list-ruler-format-menu">)" + formats + "</menu>)"),
 				 std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -409,6 +429,19 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok())
 					followTransport(result.value);
 			});
+		// The project's primary time format (project.setTimeFormat, project.changed): the ruler, the columns and
+		// the status line follow it while the view's timeFormat is "project" (pp. 69, 1132).
+		m_subscriptions.push_back(m_binding.on("project.changed",
+			[this](const engine::Event& event)
+			{
+				if (!event.data.contains("timeFormat"))
+					return;
+				const std::string format = event.data.at("timeFormat").get<std::string>();
+				if (m_project.value("timeFormat", std::string()) == format)
+					return;
+				m_project["timeFormat"] = format;
+				show(m_project, m_view);
+			}));
 		// The Event Colors menu's colors, which their setup dialogs change.
 		const auto schemeColors = [this](const Json& colors)
 		{
@@ -582,13 +615,14 @@ namespace gnubase::ui
 			m_partsTo = std::max(m_partsTo, m_partsFrom + 1);
 		}
 		fitView();
-		// The ruler counts in quarter notes, so that it lies on the event display's axis, which is linear in ticks:
-		// a time context at 60 BPM with the project's signatures and bars.
+		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
+		// view's time format are the real times at their positions, so that they follow the project's tempo
+		// (pp. 1132, 69-70).
 		if (auto* ruler = m_root ? dynamic_cast<Ruler*>(m_root->QuerySelector(".list-ruler")) : nullptr)
 		{
-			TimeContext quarters = m_time;
-			quarters.tempo = gnubase::time::TempoMap(60.0); // a local "time" hides the namespace
-			ruler->setScale(rulerScale(TimeFormat::BarsBeats, quarters));
+			const TimeFormat format = editorTimeFormat(m_view, m_project);
+			ruler->setScale(rulerScaleInQuarters(format, m_time));
+			ruler->SetAttribute("format", timeFormatName(format));
 		}
 		render();
 	}
@@ -663,11 +697,12 @@ namespace gnubase::ui
 		if (!value)
 			return "";
 		const TimeContext& time = m_time;
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1251)
 		if (field == "start" || field == "end")
-			return formatTime(TimeFormat::BarsBeats, time.tempo.toSeconds(*value), time);
+			return formatTime(format, time.tempo.toSeconds(*value), time);
 		if (field == "length")
-			return formatLength(TimeFormat::BarsBeats, time.tempo.toSeconds(row.start),
-				time.tempo.toSeconds(row.start + row.length), time);
+			return formatLength(
+				format, time.tempo.toSeconds(row.start), time.tempo.toSeconds(row.start + row.length), time);
 		if (field == "subtype" && (row.type == "note" || row.type == "polyPressure"))
 			return engine::midi::pitchName(static_cast<int>(*value)); // a pitch (p. 1252)
 		return std::to_string(*value);
@@ -677,15 +712,16 @@ namespace gnubase::ui
 	{
 		const TimeContext& time = m_time;
 		const std::string typed = Rml::StringUtilities::StripWhitespace(text);
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1251)
 		if (field == "start" || field == "end")
 		{
-			const std::optional<double> seconds = parseTime(TimeFormat::BarsBeats, typed, time);
+			const std::optional<double> seconds = parseTime(format, typed, time);
 			return seconds ? std::optional<int64_t>(time.tempo.toTicks(*seconds)) : std::nullopt;
 		}
 		if (field == "length")
 		{
 			const double start = time.tempo.toSeconds(row.start);
-			const std::optional<double> seconds = parseLength(TimeFormat::BarsBeats, typed, start, time);
+			const std::optional<double> seconds = parseLength(format, typed, start, time);
 			return seconds ? std::optional<int64_t>(time.tempo.toTicks(start + *seconds) - row.start) : std::nullopt;
 		}
 		char* end = nullptr;
@@ -768,11 +804,12 @@ namespace gnubase::ui
 						continue;
 					}
 					const std::string layout = attribute(*item, "layout");
+					const std::string format = timeFormatName(editorTimeFormat(m_view, m_project));
 					setChecked(*item,
 						attribute(*item, "insert-type") == m_insertType || attribute(*item, "length") == length ||
 							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors ||
-							(layout == "showFilters" && filters) || (layout == "showValueDisplay" && values) ||
-							(layout == "showStatusLine" && status));
+							attribute(*item, "list-format") == format || (layout == "showFilters" && filters) ||
+							(layout == "showValueDisplay" && values) || (layout == "showStatusLine" && status));
 				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
@@ -948,7 +985,7 @@ namespace gnubase::ui
 		if (field == nullptr)
 			return;
 		const auto ticks = std::max<time::Ticks>(0, std::llround(ticksAt(event, *lane)));
-		setText(field, formatTime(TimeFormat::BarsBeats, m_time.tempo.toSeconds(ticks), m_time));
+		setText(field, formatTime(editorTimeFormat(m_view, m_project), m_time.tempo.toSeconds(ticks), m_time));
 	}
 
 	void ListEditor::showPointer(const Rml::Event& event)
@@ -1452,6 +1489,16 @@ namespace gnubase::ui
 		{
 			const std::string name = attribute(*layout, "layout");
 			setView({{name, !m_view.value(name, name != "showStatusLine")}});
+			return;
+		}
+		if (target.HasAttribute("list-format"))
+		{
+			// The ruler time format menu (pp. 69, 1132): with Ctrl (Cmd), the format is the primary time
+			// format too, for all windows.
+			const std::string format = attribute(target, "list-format");
+			setView({{"timeFormat", format}});
+			if (ctrl)
+				m_binding.send("project.setTimeFormat", {{"timeFormat", format}});
 			return;
 		}
 		if (target.HasAttribute("list-tool"))

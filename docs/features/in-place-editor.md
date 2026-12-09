@@ -112,8 +112,8 @@ menu#in-place-editing-mode-menu-inPlace-<track>, menu#in-place-active-part-menu-
   the row and the editor follow it, and an editor that closes and opens again starts without them. It is view state
   of the UI, like the zoom.
 - **The project window's info line** (p. 1259) shows an editor's selected notes while its selection changed last, also
-  while its own toolbar, and with it its own info line, is hidden, and edits them as that info line does
-  ([inspector.md](inspector.md)).
+  while its own toolbar, and with it its own info line, is hidden, and edits them as that info line does, in the
+  editor's ruler time format (`editor.set timeFormat`, pp. 1132, 1199) ([inspector.md](inspector.md)).
 
 `resources/styles/keyeditor.rcss` lays the editors out; the themes give them an opaque background over the events
 (`tools/skin/generate.py`).
@@ -177,6 +177,6 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   they would land before it, within one part, and one that doesn't exist refusing the move; the result schema naming
   `notes` and `controllers`.
 - `tests/inspector_tests.cpp`: the project window's info line showing and editing the notes an in-place editor has
-  selected (inspector.md).
+  selected, in its ruler time format (`editor.set timeFormat`, then back to the project's) (inspector.md).
 
 Editor names use the track id's decimal spelling without leading zeros. Tests cover ids near Lua's signed integer limit; project loads refuse oversized ids before an editor can announce a name that scripts cannot use (project-files.md).

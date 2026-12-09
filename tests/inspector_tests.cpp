@@ -557,6 +557,20 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	select(Json::array());
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Keys"));
 
+	// The in-place editor's own ruler time format (editor.set timeFormat, pp. 1132, 1199): the info line shows
+	// and takes the times in it, here seconds at 120 BPM, a quarter half a second.
+	select(Json::array({{{"part", part}, {"note", first}}}));
+	REQUIRE(window.shows("#info-line textdisplay[field=pitch]", "C3"));
+	window.call("editor.set", {{"editor", editor}, {"timeFormat", "seconds"}});
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0:00:00.500"));
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0:00:01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0:00:00.500");
+	window.type("#info-line textdisplay[field=start]", "0:00:01.000");
+	REQUIRE(window.app.waitUntil([&] { return noteOf(first).at("position") == 2 * g_quarter; }));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0:00:01.000"));
+	window.call("editor.set", {{"editor", editor}, {"timeFormat", "project"}});
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+
 	// The editor closing ends its notes; a new selection shows them again.
 	select(Json::array({{{"part", part}, {"note", first}}}));
 	REQUIRE(window.shows("#info-line textdisplay[field=pitch]", "C3"));

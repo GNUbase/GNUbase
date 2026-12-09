@@ -188,6 +188,18 @@
 	drag: drag;
 }
 
+/* The arrow button at the ruler's right end, which with a right click in the ruler opens its time format menu
+   (pp. 69, 1132). */
+.list-ruler-format
+{
+	position: absolute;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	width: 24dp;
+	z-index: 1;
+}
+
 .list-row.list-filler
 {
 	flex: 1 1 auto;

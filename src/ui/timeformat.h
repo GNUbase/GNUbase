@@ -51,6 +51,10 @@ namespace gnubase::ui
 	// readTimeContext); building one walks the project's JSON and costs what its tempo and signature maps do.
 	TimeContext projectTime(const engine::Json& project);
 
+	// The time format an editor view shows its ruler's and its times in (reference manual pp. 1132, 69): the view's
+	// timeFormat (editor.set), or the project's primary time format (project.get's timeFormat) while it is "project".
+	TimeFormat editorTimeFormat(const engine::Json& view, const engine::Json& project);
+
 	// The Event Colors' Grid Match (reference manual p. 1133): where a position lies on a grid of grid ticks, as its
 	// cell's index within its bar, around at cells — or nothing when the position is off the grid, for the palette's
 	// last color. The grid counts from each bar's start, as quantize's does (midi/quantize.cpp).
@@ -97,4 +101,10 @@ namespace gnubase::ui
 	// display ticks; seconds, frames and samples in round steps. Labels leave out what is zero, e.g. "5.2" for the
 	// second beat of bar 5. Nothing before the project start.
 	RulerScale rulerScale(TimeFormat format, const TimeContext& context);
+
+	// A ruler scale for an axis in quarter notes, linear in ticks as the list editor's event display is: the marks
+	// are made in real time, from the context's tempo map, and each mark's position is mapped back to quarter notes,
+	// so that a ruler in a time format follows the tempo (reference manual p. 70). Labelled marks stay at least
+	// minimum apart, also where a slower tempo brings the real-time steps closer.
+	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context);
 }

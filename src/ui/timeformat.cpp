@@ -312,6 +312,15 @@ namespace gnubase::ui
 		return std::nullopt;
 	}
 
+	TimeFormat editorTimeFormat(const engine::Json& view, const engine::Json& project)
+	{
+		const std::string name = view.value("timeFormat", std::string("project"));
+		if (name != "project")
+			if (const std::optional<TimeFormat> format = timeFormatFromName(name))
+				return *format;
+		return timeFormatFromName(project.value("timeFormat", std::string())).value_or(TimeFormat::BarsBeats);
+	}
+
 	namespace
 	{
 		// The project setup's frame rate, start time and bar offset; the defaults for a project without them.
@@ -659,6 +668,47 @@ namespace gnubase::ui
 			};
 			break;
 		}
+		return scale;
+	}
+
+	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context)
+	{
+		RulerScale scale;
+		const RulerScale real = rulerScale(format, context);
+		const time::TempoMap tempo = context.tempo;
+		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
+		scale.marks = [real, tempo](double from, double to, double minimum, std::vector<RulerMark>& marks)
+		{
+			// The axis is in quarter notes; the marks are made in the real seconds of the tempo map, then put back
+			// where the tempo map has them, so that a time format's steps lie unevenly across a tempo change. A
+			// label that a slower tempo later in the range brings closer than minimum quarters to the one before
+			// it becomes a minor tick, so that the labelled marks keep at least minimum apart, as a scale promises.
+			const double fromSeconds = tempo.toSecondsExact(from * quarter);
+			const double toSeconds = tempo.toSecondsExact(to * quarter);
+			const double minimumSeconds = tempo.toSecondsExact((from + minimum) * quarter) - fromSeconds;
+			std::vector<RulerMark> inSeconds;
+			real.marks(fromSeconds, toSeconds, minimumSeconds, inSeconds);
+			marks.reserve(inSeconds.size());
+			double lastLabelled = 0.0;
+			bool hasLabel = false;
+			for (RulerMark& mark : inSeconds)
+			{
+				const double position = tempo.toTicksExact(mark.position) / quarter;
+				if (!mark.label.empty())
+				{
+					if (hasLabel && position - lastLabelled < minimum * (1.0 - 1e-9))
+					{
+						mark.label.clear(); // closer than asked to the last label: a minor tick
+					}
+					else
+					{
+						lastLabelled = position;
+						hasLabel = true;
+					}
+				}
+				marks.push_back({position, std::move(mark.label)});
+			}
+		};
 		return scale;
 	}
 }
