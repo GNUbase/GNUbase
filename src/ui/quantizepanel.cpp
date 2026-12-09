@@ -183,7 +183,9 @@ namespace gnubase::ui
 		  m_presetAttribute(layout == Layout::Panel ? "preset" : "toolbar-preset"), m_run(std::move(run)),
 		  m_audio(std::move(audio)), m_autoApply(std::move(autoApply))
 	{
-		std::string menus = "<menu id=\"" + m_prefix + "-presets-menu\"/>";
+		// The presets menu the button names, and the ones the panel's own menus open.
+		const std::string presets = "<menu id=\"" + m_prefix + "-presets-menu\"/>";
+		std::string menus;
 		if (layout == Layout::Toolbar)
 		{
 			element.SetInnerRML(
@@ -263,6 +265,18 @@ namespace gnubase::ui
 				"</menu>";
 		}
 		Rml::ElementDocument* document = element.GetOwnerDocument();
+		// A document that has the presets menu already, as a floating toolbar's window has, which copied it from its
+		// docking window's, keeps that one: the panel fills it, so that the id its button names leads to one menu
+		// (#1322).
+		if (Rml::Element* existing = document->GetElementById(m_prefix + "-presets-menu"))
+		{
+			existing->AddEventListener(Rml::EventId::Click, this);
+			m_menus.push_back(existing->GetObserverPtr());
+		}
+		else
+		{
+			menus = presets + menus;
+		}
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(menus);
 		while (holder->HasChildNodes())

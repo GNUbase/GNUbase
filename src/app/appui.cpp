@@ -1745,10 +1745,17 @@ namespace gnubase::app
 
 	void AppUi::addStrips()
 	{
-		// The project window's strips dock at its top or bottom (#1322); the info line, the status line and the
-		// transport bar also float in windows of their own, their context menus getting the dock items from the docking
-		// system as the toolbar's.
-		m_docking.addStrip({"toolbar", "project", "Toolbar", {}});
+		// The project window's strips dock at its top or bottom (#1322) and float in windows of their own, their
+		// context menus getting the dock items from the docking system. A floating toolbar's controls are the ones its
+		// own window's document has, which fillFloatingToolbar fills.
+		m_docking.addStrip({"toolbar", "project", "Toolbar", [this](Rml::Element& element)
+			{
+				auto floating = std::make_shared<FloatingToolbar>();
+				floating->element = element.GetObserverPtr();
+				m_floatingToolbar = floating;
+				fillFloatingToolbar();
+				return floating;
+			}});
 		m_docking.addStrip({"infoLine", "project", "Info Line", [this](Rml::Element& element)
 			{
 				auto floating = std::make_shared<FloatingInfoLine>();
@@ -1793,6 +1800,30 @@ namespace gnubase::app
 			floating->update();
 		if (m_maxRecordTime)
 			m_maxRecordTime->update();
+	}
+
+	void AppUi::fillFloatingToolbar()
+	{
+		const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
+		if (!floating || !floating->element || !m_eventDisplay)
+			return;
+		Rml::Element& toolbar = *floating->element.get();
+		Rml::ElementDocument* document = toolbar.GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		// The quantize panel of its section, the color menu of its color button, and the track visibility
+		// configurations of its menu, in the toolbar's own window's document.
+		if (!floating->quantize)
+			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
+					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
+		if (!floating->colorMenu)
+			floating->colorMenu = std::make_unique<ui::ColorMenu>(
+				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+		if (!floating->trackVisibility)
+			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document);
+		m_eventDisplay->addToolbar(toolbar);
 	}
 
 	void AppUi::fillFloatingInfoLine()
@@ -2262,6 +2293,9 @@ namespace gnubase::app
 			{
 				if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
 					panel->showHitpointTracks(hitpointTracks());
+				if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
+					floating && floating->quantize)
+					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
@@ -2284,6 +2318,9 @@ namespace gnubase::app
 			{
 				if (m_colorMenu)
 					m_colorMenu->showToolColor();
+				if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
+					floating && floating->colorMenu)
+					floating->colorMenu->showToolColor();
 			});
 		m_eventDisplay->onChooseColor(
 			[this](float x, float y)
@@ -2309,6 +2346,7 @@ namespace gnubase::app
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace =
 			std::make_unique<ui::InPlaceEditors>(*m_eventDisplay, m_binding, [this] { return m_trackList.get(); });
+		fillFloatingToolbar();
 		fillFloatingInfoLine();
 		if (m_infoLine)
 		{
