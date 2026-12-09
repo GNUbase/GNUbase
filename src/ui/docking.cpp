@@ -2019,12 +2019,20 @@ namespace gnubase::ui
 				if (Rml::Element* grip = content->GetFirstChild(); grip != nullptr && grip->IsClassSet("strip-grip"))
 					content->RemoveChild(grip);
 			}
-		if (strip.create)
-			shown.content = strip.create(*content);
-		// The menus its content opens, its own window's (#1322).
-		if (attached != m_windows.end())
+		// The menus its content opens, its own window's (#1322), before the content is made, as the controls that
+		// content makes, such as the toolbar's, look their menus up then; and afterwards, for the menus the content
+		// makes itself, such as the transport bar's setup pane.
+		const auto copyContentMenus = [&]
+		{
+			if (attached == m_windows.end())
+				return;
 			if (auto* source = dynamic_cast<Rml::ElementDocument*>(attached->second.document.get()))
 				copyMenus(document, *source, *content);
+		};
+		copyContentMenus();
+		if (strip.create)
+			shown.content = strip.create(*content);
+		copyContentMenus();
 		// The strip's own context menu when its content has it, such as the transport bar's setup pane with the dock
 		// items at its top, or a copy of the one in its docking window's document, such as the info line's setup pane;
 		// the window's #strip-menu, which docks the strip, otherwise.
