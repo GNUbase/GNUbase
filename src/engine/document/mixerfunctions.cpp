@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The mixer Functions menu's items that change channels (#542, docs/features/mixer-window.md, reference manual
+// pp. 461-463): mixer.resetChannels (Reset Mixer Channels, p. 462) and mixer.saveChannels and mixer.loadChannels
+// (Save and Load Selected Channels, pp. 462-463), which keep the selected channels' settings in a JSON file of their
+// own, so that they load into any project. Scroll to Selected Channel changes no channel: it is view-only, in the UI.
+#include "engine/document/mixerfunctions.h"
+
+#include "engine/document/channelsettings.h"
+#include "engine/document/document.h"
+#include "engine/document/mixerviews.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		namespace fs = std::filesystem;
+
+		// The mixer channel settings file's own format, so that a file of another kind is refused.
+		constexpr const char* g_fileFormat = "gnubase-mixer-channels";
+		constexpr int g_fileVersion = 1;
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
+
+		// For the file's own errors, which the load command reports as its CommandError.
+		void fail(const std::string& message)
+		{
+			throw std::invalid_argument(message);
+		}
+
+		// A channel with audio: what Save and Load Selected Channels work on. MIDI and VCA channels and busses have
+		// no channel settings, as channel.copySettings refuses them too.
+		const Channel& audioChannel(const Project& project, ObjectId id)
+		{
+			const auto found = project.channels.find(id);
+			require(found != project.channels.end(),
+				"no channel " + std::to_string(id) + ": busses have no channel settings");
+			require(found->second.format != ChannelFormat::None,
+				"channel " + std::to_string(id) + " has no audio: MIDI and VCA channels have no channel settings");
+			return found->second;
+		}
+
+		// The ids of channels and busses, once each, in the order given, which is the order the settings apply in.
+		std::vector<ObjectId> uniqueIds(const Json& list)
+		{
+			std::vector<ObjectId> ids;
+			for (const Json& item : list)
+			{
+				const ObjectId id = item.get<ObjectId>();
+				if (std::find(ids.begin(), ids.end(), id) == ids.end())
+					ids.push_back(id);
+			}
+			return ids;
+		}
+
+		// One channel's settings as mixer.saveChannels writes them: the fader, the pan, the pre section, the
+		// equalizer, the strip modules, the sends and the inserts with their plugins' settings, and its track's name
+		// to read. Not the input/output routing (reference manual p. 463), the buttons, the notes or the MIDI parts.
+		SnapshotChannel capture(const Project& project, ObjectId id)
+		{
+			const Channel& channel = audioChannel(project, id);
+			SnapshotChannel saved;
+			saved.id = id;
+			saved.volume = channel.volume;
+			saved.pan = channel.pan;
+			saved.panner = channel.panner;
+			saved.panLeft = channel.panLeft;
+			saved.panRight = channel.panRight;
+			saved.panBypass = channel.panBypass;
+			saved.sections = channel.sections;
+			saved.sends = channel.sends;
+			for (const ObjectId slot : channel.slots)
+				saved.slots.push_back(project.slots.at(slot));
+			return saved;
+		}
+
+		Json savedJson(const Project& project, const SnapshotChannel& saved)
+		{
+			Json sends = Json::array();
+			for (const Send& send : saved.sends)
+				sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
+					{"preFader", send.preFader}});
+			Json slots = Json::array();
+			for (const Slot& slot : saved.slots)
+				slots.push_back(toJson(slot));
+			Json json = {{"name", project.trackById.at(project.channels.at(saved.id).track).name},
+				{"volume", saved.volume}, {"pan", saved.pan},
+				{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", saved.panLeft},
+				{"panRight", saved.panRight}, {"panBypass", saved.panBypass}, {"sends", std::move(sends)},
+				{"slots", std::move(slots)}};
+			json.update(toJson(saved.sections));
+			return json;
+		}
+
+		// A finite number in its range from a file, or the fallback where there is none; throws std::invalid_argument
+		// naming what, for a value out of range.
+		double checkedNumber(const Json& json, double fallback, double minimum, double maximum, const std::string& name)
+		{
+			if (json.is_null())
+				return fallback;
+			if (!json.is_number())
+				throw std::invalid_argument(name + " must be a number");
+			const double value = json.get<double>();
+			if (!std::isfinite(value) || value < minimum || value > maximum)
+				throw std::invalid_argument(
+					name + " must be from " + std::to_string(minimum) + " to " + std::to_string(maximum));
+			return value;
+		}
+
+		// One channel's settings as savedJson wrote them, checked as the snapshot file checks them; throws
+		// std::invalid_argument naming the channel for values out of range.
+		SnapshotChannel savedFromJson(const Json& entry, const std::string& name)
+		{
+			SnapshotChannel saved;
+			saved.id = entry.value("id", ObjectId{0});
+			saved.volume = checkedNumber(
+				entry.value("volume", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume, name + " volume");
+			saved.pan = checkedNumber(entry.value("pan", Json(0.0)), 0.0, -1.0, 1.0, name + " pan");
+			saved.panner =
+				entry.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;
+			saved.panLeft = checkedNumber(entry.value("panLeft", Json(-1.0)), -1.0, -1.0, 1.0, name + " panLeft");
+			saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), 1.0, -1.0, 1.0, name + " panRight");
+			saved.panBypass = entry.value("panBypass", false);
+			saved.sections = sectionsFromJson(entry);
+			const Json sends = entry.value("sends", Json::array());
+			for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
+				saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
+					checkedNumber(sends[s].value("level", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume,
+						name + " send " + std::to_string(s + 1) + " level"),
+					sends[s].value("preFader", false)};
+			const Json slots = entry.value("slots", Json::array());
+			for (const Json& slot : slots)
+				saved.slots.push_back(readSlot(slot));
+			if (saved.slots.size() > g_maxSlots)
+				throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
+			return saved;
+		}
+
+		// The settings file's channels, in the order they were saved; throws std::invalid_argument for a file that
+		// isn't one.
+		std::vector<SnapshotChannel> readChannelsFile(const std::string& path)
+		{
+			std::ifstream in(fs::u8path(path), std::ios::binary);
+			if (!in)
+				fail("can't open " + path);
+			const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+			Json json;
+			try
+			{
+				json = Json::parse(text);
+			}
+			catch (const std::exception& error)
+			{
+				fail(path + " isn't JSON: " + error.what());
+			}
+			if (!json.is_object() || json.value("format", std::string()) != g_fileFormat ||
+				json.value("version", 0) != g_fileVersion)
+				fail(path + " is not a mixer channel settings file");
+			const Json& entries = json.at("channels");
+			if (!entries.is_array() || entries.empty())
+				fail(path + " has no channels");
+			std::vector<SnapshotChannel> saved;
+			saved.reserve(entries.size());
+			for (size_t i = 0; i < entries.size(); ++i)
+				saved.push_back(savedFromJson(entries.at(i), path + " channel " + std::to_string(i + 1)));
+			return saved;
+		}
+
+		// Gives a channel the saved settings: the fader below the project's maximum volume, the pan, the strip
+		// sections, the sends with their levels below it, and the inserts replaced by copies of the saved slots, whose
+		// plugins' automation goes with the ones they had. Emits nothing: the caller announces once every loaded
+		// channel has its saved sends, so that their destinations can be checked.
+		void applySaved(Project& project, CommandContext& context, ObjectId id, const SnapshotChannel& saved)
+		{
+			Channel& channel = project.channels.at(id);
+			channel.volume = std::clamp(saved.volume, g_minChannelVolume, project.maxVolume);
+			channel.pan = saved.pan;
+			channel.panner = saved.panner;
+			channel.panLeft = saved.panLeft;
+			channel.panRight = saved.panRight;
+			channel.panBypass = saved.panBypass;
+			// The combined panner is for stereo channels (as channel.set requires).
+			if (channel.panner == StereoPanner::Combined && channel.format != ChannelFormat::Stereo)
+				channel.panner = StereoPanner::Balance;
+			channel.sections = saved.sections;
+			channel.sends = saved.sends;
+			for (Send& send : channel.sends)
+				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
+			replaceSlots(project, context, id, saved.slots);
+		}
+
+		// A loaded send keeps its destination only where the channel may still send, as channel.pasteSettings and a
+		// snapshot recall do. Checked once every loaded channel has its saved sends, so the order doesn't matter.
+		void keepSendableDestinations(Project& project, ObjectId id)
+		{
+			for (Send& send : project.channels.at(id).sends)
+				if (send.destination != 0 &&
+					(!isSendDestination(project, send.destination) || routingLoops(project, id, send.destination)))
+					send.destination = 0;
+		}
+
+		// Reset Mixer Channels (reference manual p. 462) on one channel: the equalizer, the inserts and the sends to
+		// their defaults, solo and mute off, the fader at 0 dB and the pan at the center, where the channel has them.
+		void resetChannel(Project& project, CommandContext& context, ObjectId id)
+		{
+			Channel& channel = project.channels.at(id);
+			const Channel before = channel;
+			const TrackType type = project.trackById.at(channel.track).type;
+			if (channel.format != ChannelFormat::None)
+			{
+				channel.sections.eq = ChannelSections{}.eq;
+				channel.sections.eqBypass = false;
+				replaceSlots(project, context, id, {}); // the inserts go, with their plugins' automation
+				channel.sends = {};
+			}
+			else if (type == TrackType::Midi)
+			{
+				// A MIDI channel's inserts and sends are its MIDI effects.
+				Channel defaults = channel;
+				defaults.midiInserts = midi::EffectRack{};
+				defaults.midiSends = midi::EffectRack{};
+				removeMidiEffectLanes(project, context, channel, defaults);
+				channel.midiInserts = std::move(defaults.midiInserts);
+				channel.midiSends = std::move(defaults.midiSends);
+			}
+			channel.mute = false;
+			channel.solo = false;
+			if (channel.format != ChannelFormat::None || type == TrackType::Vca)
+				channel.volume = 0.0;                  // MIDI channels have no fader
+			if (channel.format != ChannelFormat::None) // VCA faders have no pan
+			{
+				channel.pan = 0.0;
+				if (channel.panner == StereoPanner::Combined)
+				{
+					channel.panLeft = 0.0;
+					channel.panRight = 0.0;
+				}
+			}
+			if (!(channel == before))
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+		}
+
+		// Reset Mixer Channels on one bus: its fader at 0 dB and its equalizer to its defaults.
+		void resetBus(Project& project, CommandContext& context, ObjectId id)
+		{
+			const auto found = std::find_if(
+				project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
+			if (found == project.busses.end())
+				return;
+			Bus& bus = *found;
+			const Bus before = bus;
+			bus.volume = 0.0;
+			bus.sections.eq = ChannelSections{}.eq;
+			bus.sections.eqBypass = false;
+			if (!(bus.sections == before.sections))
+				context.emit("bus.sections.changed", {{"bus", toJson(bus)}});
+			else if (!(bus.volume == before.volume))
+				context.emit("bus.volume.changed", {{"bus", toJson(bus)}});
+		}
+	}
+
+	void registerMixerFunctionCommands(ProjectModel& model, Engine& engine)
+	{
+		const Json idSchema = {{"type", "integer"}};
+		const Json idsSchema = {{"type", "array"}, {"items", idSchema}, {"minItems", 1}};
+		const Json pathSchema = {{"type", "string"}, {"minLength", 1}};
+		const Json channelsResult = {
+			{"type", "object"}, {"properties", {{"channels", idsSchema}}}, {"required", {"channels"}}};
+
+		model.addEdit(engine,
+			{"mixer.resetChannels", 1,
+				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
+				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
+				"0 dB and the pan at the center, where they have them: MIDI channels have no fader or pan, VCA faders "
+				"no pan, and busses no buttons, pan, sends or inserts. The equalizer's bands and bypass go to their "
+				"defaults, an audio channel's insert slots go with their plugins' automation, its sends go off, and a "
+				"MIDI channel's MIDI inserts and sends go to their defaults. The pre section and the strip modules "
+				"stay, and so does the routing. Without channels, every channel and bus of the project is reset. One "
+				"undo step. Emits channel.changed, bus.volume.changed, bus.sections.changed, automationLane.removed "
+				"and plugin.removed. Returns the channels and busses reset.",
+				{{"type", "object"}, {"properties", {{"channels", idsSchema}}}, {"additionalProperties", false}},
+				channelsResult, false},
+			"Reset Mixer Channels",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				std::vector<ObjectId> ids;
+				if (parameters.contains("channels"))
+				{
+					ids = uniqueIds(parameters.at("channels"));
+					for (const ObjectId id : ids)
+						require(!mixerChannelType(project, id).empty(),
+							"no channel or bus " + std::to_string(id) + " in the project");
+				}
+				else
+				{
+					for (const Bus& bus : project.busses)
+						ids.push_back(bus.id);
+					for (const auto& [id, channel] : project.channels)
+						ids.push_back(id);
+				}
+				for (const ObjectId id : ids)
+				{
+					if (project.channels.count(id) != 0)
+						resetChannel(project, context, id);
+					else
+						resetBus(project, context, id);
+				}
+				return Json{{"channels", ids}};
+			});
+
+		engine.registerCommand(
+			{"mixer.saveChannels", 1,
+				"Save Selected Channels (reference manual pp. 462-463): saves the settings of channels (ids of audio "
+				"channels, in the order given, as the mixer shows the selected ones) to a JSON file at path, in the "
+				"format \"gnubase-mixer-channels\": each channel's name, fader, pan, pre section, equalizer, strip "
+				"modules, sends and inserts (the plugin slots with their settings). Not the input/output routing "
+				"(p. 463), the buttons, the notes or the MIDI settings. MIDI and VCA channels and busses are refused: "
+				"they have no channel settings. Changes nothing in the project and adds no undo step. Returns the "
+				"path and the channels.",
+				{{"type", "object"}, {"properties", {{"channels", idsSchema}, {"path", pathSchema}}},
+					{"required", {"channels", "path"}}, {"additionalProperties", false}},
+				{{"type", "object"}, {"properties", {{"path", pathSchema}, {"channels", idsSchema}}},
+					{"required", {"path", "channels"}}},
+				true, true},
+			[&model](CommandContext& context)
+			{
+				const Project& project = model.project();
+				const auto channels = uniqueIds(context.parameters().at("channels"));
+				for (const ObjectId id : channels)
+					audioChannel(project, id); // refused before anything is written
+				Json list = Json::array();
+				for (const ObjectId id : channels)
+					list.push_back(savedJson(project, capture(project, id)));
+				const std::string path = context.parameters().at("path").get<std::string>();
+				const Json file = {{"format", g_fileFormat}, {"version", g_fileVersion}, {"channels", std::move(list)}};
+				try
+				{
+					const fs::path target = fs::u8path(path);
+					if (target.has_parent_path())
+						fs::create_directories(target.parent_path());
+					std::ofstream out(target, std::ios::binary | std::ios::trunc);
+					out << file.dump(2) << '\n';
+					out.close();
+					require(static_cast<bool>(out), "can't write " + path);
+				}
+				catch (const CommandError&)
+				{
+					throw;
+				}
+				catch (const std::exception& error)
+				{
+					throw CommandError(error.what());
+				}
+				return Json{{"path", path}, {"channels", channels}};
+			});
+
+		model.addEdit(engine,
+			{"mixer.loadChannels", 1,
+				"Load Selected Channels (reference manual pp. 462-463): loads the channel settings that "
+				"mixer.saveChannels saved at path and gives them to channels (ids of audio channels), in the order "
+				"given: the first saved channel's settings go to the first given channel, the second's to the second "
+				"and so on, as the reference applies them from left to right (p. 463). Fewer given channels than saved "
+				"leave the rightmost saved settings unused; more leave the extra channels as they are. Each channel "
+				"gets the saved fader (below the project's maxVolume), pan, pre section, equalizer, strip modules, "
+				"sends and inserts, which are replaced by copies of the saved slots, the automation of the plugins "
+				"they had going with them. A send keeps its destination only if the channel may still send there, so "
+				"not to itself and never in a loop. The input/output routing stays as it is (p. 463). One undo step. "
+				"Emits channel.changed, automationLane.removed, plugin.removed and plugin.added. Returns the channels "
+				"loaded.",
+				{{"type", "object"}, {"properties", {{"channels", idsSchema}, {"path", pathSchema}}},
+					{"required", {"channels", "path"}}, {"additionalProperties", false}},
+				channelsResult, false},
+			"Load Selected Channels",
+			[&model](Project& project, CommandContext& context)
+			{
+				const auto targets = uniqueIds(context.parameters().at("channels"));
+				for (const ObjectId id : targets)
+					audioChannel(project, id);
+				std::vector<SnapshotChannel> saved;
+				try
+				{
+					saved = readChannelsFile(context.parameters().at("path").get<std::string>());
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(error.what());
+				}
+				std::vector<std::pair<ObjectId, Channel>> before; // each loaded channel, as it was
+				const size_t count = std::min(saved.size(), targets.size());
+				for (size_t i = 0; i < count; ++i)
+				{
+					before.emplace_back(targets.at(i), project.channels.at(targets.at(i)));
+					applySaved(project, context, targets.at(i), saved.at(i));
+				}
+				for (size_t i = 0; i < count; ++i)
+					keepSendableDestinations(project, targets.at(i));
+				Json loaded = Json::array();
+				for (size_t i = 0; i < count; ++i)
+				{
+					const Channel& after = project.channels.at(targets.at(i));
+					if (!(after == before.at(i).second))
+						context.emit("channel.changed", {{"channel", toJson(after)}});
+					for (const ObjectId slot : after.slots)
+						context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
+					loaded.push_back(targets.at(i));
+				}
+				return Json{{"channels", std::move(loaded)}};
+			});
+	}
+}

@@ -91,6 +91,9 @@ namespace gnubase::engine
 	Json toJson(const midi::EffectRack& rack, bool sends);
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends);
 	Json toJson(const Slot& slot); // its state as base64
+	// A plugin slot as toJson(const Slot&) has it, and back, checked as the slot commands check it: throws
+	// std::invalid_argument for a slot they wouldn't make.
+	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
 	Json toJson(const ClipRegion& region);
 	Json toJson(const Clip& clip);

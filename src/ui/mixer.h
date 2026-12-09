@@ -121,6 +121,11 @@ namespace gnubase::ui
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
+		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
+		// app shows the file dialog in the window of the element; done gets the file the user chose, or an empty path
+		// when the dialog was cancelled or failed.
+		std::function<void(const Rml::Element& from, bool save, std::function<void(const std::string& path)> done)>
+			chooseChannelsFile;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
@@ -226,7 +231,7 @@ namespace gnubase::ui
 		void sendMenuClick(bool addEffect);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
-		// disables both while there are none.
+		// disables those and the menu's Save and Load Selected Channels while there are none.
 		std::vector<uint64_t> settingsChannels() const;
 		void showFunctions();
 		void show();
@@ -246,6 +251,8 @@ namespace gnubase::ui
 		// it, Shift-click selects the range from the anchor; a right click on one that isn't selected selects it
 		// alone, for the context menu. Find Track/Channel selects the channel it finds.
 		// A channel of a link group that links the selection takes the group's channels along (p. 460).
+		// While the Functions menu's Scroll to Selected Channel is on (p. 461), selecting a channel also scrolls the
+		// fader section to show its strip.
 		void select(uint64_t id, bool additive, bool range);
 		// The strips' selection and the toolbar's link group options.
 		void showSelection();
@@ -377,6 +384,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_dropLine; // the green line at the drop position (reference manual p. 496)
 		std::set<uint64_t> m_selected;             // the selected channels
 		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
+		bool m_scrollToSelected = false;           // the Functions menu's Scroll to Selected Channel (p. 461)
 		int m_viewSends = 0;                       // its mixer.set commands not answered yet
 		uint64_t m_linkChannel = 0;                // the channel whose display line's or VCA fader's menu opened last
 		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls

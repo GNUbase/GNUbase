@@ -755,6 +755,7 @@ namespace gnubase::ui
 				R"(<menuitem link-selected="vca">Add VCA Track to Selected Tracks</menuitem>)"},
 			// The Functions menu (reference manual pp. 461-462).
 			{R"(<menu id="mixer-functions-menu">)",
+				R"(<menuitem type="toggle" function="scrollToSelected">Scroll to Selected Channel</menuitem>)"
 				R"(<menuitem function="copy">Copy First Selected Channel's Settings</menuitem>)"
 				R"(<menuitem function="paste">Paste Settings to Selected Channels</menuitem>)"
 				R"(<menuitem submenu="zoom">Zoom<menu>)"
@@ -766,7 +767,11 @@ namespace gnubase::ui
 					std::string(m_actions.openAudioConnections
 							? R"(<menuitem function="audioConnections">Open Audio Connections</menuitem>)"
 							: "") +
-					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"},
+					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"
+					R"(<menuseparator/>)"
+					R"(<menuitem function="saveChannels">Save Selected Channels</menuitem>)"
+					R"(<menuitem function="loadChannels">Load Selected Channels</menuitem>)"
+					R"(<menuitem function="resetChannels">Reset Mixer Channels</menuitem>)"},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -922,7 +927,7 @@ namespace gnubase::ui
 		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "meter.colorHandles",
 				 "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
 				 "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
-				 "ui.selectionBrightness"})
+				 "ui.selectionBrightness", "mixer.scrollToSelectedChannel"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1379,7 +1384,7 @@ namespace gnubase::ui
 		Rml::Element* functions =
 			menu(m_kind == MixerKind::ChannelSettings ? "settings-functions-menu" : "mixer-functions-menu");
 		const bool any = !settingsChannels().empty();
-		for (const char* function : {"copy", "paste"})
+		for (const char* function : {"copy", "paste", "saveChannels", "loadChannels"})
 			if (Rml::Element* item = functions != nullptr
 					? functions->QuerySelector(std::string("menuitem[function=") + function + "]")
 					: nullptr)
@@ -1720,6 +1725,15 @@ namespace gnubase::ui
 			Rml::Element* functions = menu("mixer-functions-menu");
 			if (Rml::Element* item = functions != nullptr ? functions->QuerySelector("[function=constrain]") : nullptr)
 				setChecked(*item, value.get<bool>());
+			return;
+		}
+		if (key == "mixer.scrollToSelectedChannel")
+		{
+			m_scrollToSelected = value.get<bool>();
+			Rml::Element* functions = menu("mixer-functions-menu");
+			if (Rml::Element* item =
+					functions != nullptr ? functions->QuerySelector("[function=scrollToSelected]") : nullptr)
+				setChecked(*item, m_scrollToSelected);
 			return;
 		}
 		if (key == "audio.defaultSendLevel") // what a Ctrl-click gives a send (reference manual p. 552)
@@ -2189,6 +2203,11 @@ namespace gnubase::ui
 		if (!ranged)
 			takeAlong(id, m_selected.count(id) != 0);
 		showSelection();
+		if (m_scrollToSelected) // Scroll to Selected Channel (reference manual p. 461)
+		{
+			m_revealing = id;
+			scrollToRevealed();
+		}
 	}
 
 	void Mixer::showSelection()
@@ -2995,7 +3014,12 @@ namespace gnubase::ui
 			}
 			else if (target->HasAttribute("visibility"))
 			{
-				setHidden(idAttribute(*target, "visibility"), !event.GetParameter("value", true));
+				const uint64_t id = idAttribute(*target, "visibility");
+				setHidden(id, !event.GetParameter("value", true));
+				// While Scroll to Selected Channel is on, selecting a channel on the Visibility tab displays it in the
+				// fader section (reference manual p. 461).
+				if (m_scrollToSelected)
+					select(id, false, false);
 			}
 			else if (target->HasAttribute("zone-lock"))
 			{
@@ -3016,6 +3040,11 @@ namespace gnubase::ui
 			{
 				m_binding.send(
 					"settings.set", {{"key", "audio.constrainLatency"}, {"value", event.GetParameter("value", true)}});
+			}
+			else if (attribute(*target, "function") == "scrollToSelected") // Scroll to Selected Channel (p. 461)
+			{
+				m_binding.send("settings.set",
+					{{"key", "mixer.scrollToSelectedChannel"}, {"value", event.GetParameter("value", true)}});
 			}
 			else if (target->HasAttribute("meter") && attribute(*target, "meter") != "reset")
 			{
@@ -3194,6 +3223,34 @@ namespace gnubase::ui
 			else if (function == "audioConnections" && m_actions.openAudioConnections)
 			{
 				m_actions.openAudioConnections(*target);
+			}
+			else if ((function == "saveChannels" || function == "loadChannels") && !target->HasAttribute("disabled") &&
+				m_actions.chooseChannelsFile)
+			{
+				// Save and Load Selected Channels (reference manual pp. 462-463): the file dialog, then the command
+				// with the channels selected now, in the mixer's order.
+				const bool save = function == "saveChannels";
+				std::vector<uint64_t> channels = settingsChannels();
+				if (!channels.empty())
+					m_actions.chooseChannelsFile(*target, save,
+						[this, alive = std::weak_ptr<bool>(m_alive), save, channels = std::move(channels)](
+							const std::string& path)
+						{
+							if (alive.expired() || path.empty())
+								return;
+							m_binding.send(save ? "mixer.saveChannels" : "mixer.loadChannels",
+								{{"channels", channels}, {"path", path}});
+						});
+			}
+			else if (function == "resetChannels") // Reset Mixer Channels (reference manual p. 462)
+			{
+				// The selected channels, in the mixer's order, or all when none is selected.
+				Json channels = Json::array();
+				for (const MixerChannel& channel : m_channels)
+					if (m_selected.count(channel.id) != 0)
+						channels.push_back(channel.id);
+				m_binding.send(
+					"mixer.resetChannels", channels.empty() ? Json::object() : Json{{"channels", std::move(channels)}});
 			}
 			else if (target->HasAttribute("zoom") && !target->HasAttribute("disabled"))
 			{
