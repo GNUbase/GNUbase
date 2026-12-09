@@ -234,8 +234,8 @@ namespace gnubase::engine
 
 		// A loaded send's destination, resolved by the name it had when saved, since ids are per project and another
 		// project reuses them (reference manual p. 463): the saved id only while the channel with that id still has
-		// that name, otherwise a channel of that name this one may send to, in track order, otherwise none. Checked
-		// once every loaded channel has its saved sends, so that the order of the loads doesn't matter.
+		// that name, otherwise the first channel of that name in track order this one may send to, otherwise none.
+		// Checked once every loaded channel has its saved sends, so that the order of the loads doesn't matter.
 		void resolveSendDestinations(Project& project, ObjectId id, const std::array<std::string, g_maxSends>& names)
 		{
 			for (size_t s = 0; s < g_maxSends; ++s)
@@ -251,7 +251,8 @@ namespace gnubase::engine
 					for (const ObjectId track : project.trackOrder())
 					{
 						const Track& each = project.trackById.at(track);
-						if (each.channel != 0 && each.name == names[s])
+						if (each.channel != 0 && each.name == names[s] && isSendDestination(project, each.channel) &&
+							!routingLoops(project, id, each.channel))
 						{
 							found = each.channel;
 							break;
