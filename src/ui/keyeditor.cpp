@@ -448,6 +448,14 @@ namespace gnubase::ui
 							R"(title="Not in the track's articulation map"/>)"
 						: std::string()) +
 				"</div>";
+		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
+		// Its fields show only: changing the curve type comes with the ramps between events (pp. 1159, 1181).
+		for (const auto& [field, label] :
+			std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"}, {"controllerStart", "Start"},
+				{"controllerValue", "Value"}, {"controllerChannel", "Channel"}, {"curveType", "Curve Type"}})
+			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
+				R"(" label=")" + label + R"("><span class="info-label">)" + label +
+				R"(</span><textdisplay class="display" field=")" + field + R"(" disabled/></div>)";
 		// The rows of the grid from the highest pitch down, and the piano keyboard beside them: the white keys, then
 		// the black keys over them. The C keys are labelled (p. 1204). The drum editor's rows are its drum sounds
 		// (render).
@@ -1978,15 +1986,83 @@ namespace gnubase::ui
 	}
 
 	// The info line (p. 1199): the first selected note's start, end and length in the ruler's time format, pitch,
-	// velocities 0-127 and channel 1-16; .multiple with several notes selected.
+	// velocities 0-127 and channel 1-16; .multiple with several notes selected. With a controller event of a lane
+	// selected last, it shows that event's Type, Start, Value, Channel and Curve Type instead (p. 1181).
 	void KeyEditor::renderInfo()
 	{
 		Rml::Element* line = m_root.get()->QuerySelector(".key-editor-info");
 		if (line == nullptr)
 			return;
+		// What was selected last: the notes, or a controller event of a lane.
+		const Json& noteSelection = m_view.value("selection", Json::array());
+		const Json& controllerSelection = m_view.value("controllerSelection", Json::array());
+		if (m_infoSeen)
+		{
+			if (controllerSelection != m_infoLastControllers && noteSelection == m_infoLastNotes)
+				m_infoControllers = true;
+			else if (noteSelection != m_infoLastNotes)
+				m_infoControllers = false;
+		}
+		else
+		{
+			m_infoControllers = !controllerSelection.empty() && noteSelection.empty();
+			m_infoSeen = true;
+		}
+		m_infoLastNotes = noteSelection;
+		m_infoLastControllers = controllerSelection;
+		const bool controllers = m_infoControllers && !controllerSelection.empty();
 		const std::vector<const Note*> notes = selectedNotes();
-		setClass(line, "empty", notes.empty());
-		setClass(line, "multiple", notes.size() > 1);
+		setClass(line, "empty", !controllers && notes.empty());
+		setClass(line, "multiple", controllers ? controllerSelection.size() > 1 : notes.size() > 1);
+		setClass(line, "controllers", controllers);
+		// The fields of the kind not shown are unavailable.
+		Rml::ElementList fields;
+		line->QuerySelectorAll(fields, ".info-field");
+		for (Rml::Element* field : fields)
+		{
+			const std::string name = attribute(*field, "info-field");
+			const bool isController = name == "controllerType" || name == "controllerStart" ||
+				name == "controllerValue" || name == "controllerChannel" || name == "curveType";
+			setClass(field, "unavailable", isController != controllers);
+		}
+		if (controllers)
+		{
+			// The first selected controller event, as the project has it.
+			const Json& chosen = controllerSelection.at(0);
+			const uint64_t partId = chosen.at("part").get<uint64_t>();
+			int64_t partStart = 0;
+			for (const Part& part : m_parts)
+				if (part.id == partId)
+					partStart = part.start;
+			const Json* event = nullptr;
+			if (m_project.contains("midiParts"))
+				for (const Json& part : m_project.at("midiParts"))
+					if (part.at("id") == partId)
+						for (const Json& each : part.at("controllers"))
+							if (each.at("id") == chosen.at("controller"))
+								event = &each;
+			if (event == nullptr)
+				return;
+			const std::string type = event->at("type").get<std::string>();
+			const int number = event->value("number", 0);
+			const double value = event->value("value", 0.0);
+			const TimeContext time = projectTime(m_project);
+			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
+			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
+			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
+				{"controllerStart", formatTime(format, start, time)},
+				{"controllerValue",
+					type == "program"         ? std::to_string(number + 1)
+						: type == "pitchBend" ? std::to_string(std::llround(value * 16383.0) - 8192)
+											  : std::to_string(std::lround(value * g_maxVelocity))},
+				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},
+				{"curveType", "Step"}}; // the ramps between events come later (pp. 1159, 1181)
+			for (const auto& [field, text] : texts)
+				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
+					display != nullptr && attribute(*display, "value") != text)
+					display->SetAttribute("value", text);
+			return;
+		}
 		if (notes.empty())
 			return;
 		const Note& first = *notes.front();

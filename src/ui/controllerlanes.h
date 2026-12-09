@@ -32,6 +32,10 @@ namespace gnubase::time
 // The controller lanes (#128, reference manual pp. 1157-1188): docs/features/controller-lanes.md describes them.
 namespace gnubase::ui
 {
+	// The name a controller lane's header shows for a controller type and number, such as "Modulation (CC 1)" or
+	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
+	std::string laneDisplayName(const std::string& type, int number);
+
 	// Fills the key editor's controller display: a lane per entry of the editor view's lanes, each showing the notes'
 	// velocities, off velocities, play probabilities or velocity variances as bars, or controller events of a type
 	// as steps, under the note display and on its time axis; a menu per lane to change its type, select its events,
@@ -213,7 +217,9 @@ namespace gnubase::ui
 		void setView(engine::Json parameters);
 		void finishValue(size_t lane, double value);
 		void finishPaint(size_t lane);
-		void finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff);
+		// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, with
+		// the modifier keys the drag held shaping the curve; reverse is Ctrl (Cmd) at the release, for the parabola.
+		void finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff, bool reverse);
 		// A drag from beside the events drew the selection rectangle (p. 1187): the lane's events inside it become the
 		// controller selection, and with any of them the controller event editor opens over the rectangle. A click
 		// beside the events deselects them.
@@ -278,6 +284,15 @@ namespace gnubase::ui
 		std::optional<Item> m_pressed;
 		bool m_snapOff = false;
 		std::vector<std::pair<int64_t, double>> m_painted; // positions and values, as painted
+		// The line tool's modifier keys (p. 1186) held while its drag goes on, accumulated: the whole curve's offset
+		// (Alt), the parabola's exponent added to its default (Shift), the periodic modes' phase (Ctrl) and pulse
+		// (Shift+Ctrl), and the period set freely by Shift, 0 for the quantize grid.
+		double m_lineOffset = 0.0;
+		double m_lineExponent = 0.0;
+		double m_linePhase = 0.0;
+		double m_linePulse = 0.0; // 0: unset
+		int64_t m_linePeriod = 0;
+		std::pair<double, double> m_lineLast; // where the drag last was: ticks and value
 		// The selection rectangle being dragged, by lane, and the controller event editor's lane and range (p. 1187).
 		std::optional<std::pair<size_t, Rectangle>> m_range;
 		std::optional<std::pair<size_t, Rectangle>> m_editor;

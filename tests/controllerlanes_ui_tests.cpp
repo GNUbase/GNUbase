@@ -3,6 +3,7 @@
 // tools drive them: the velocity lane's bars, controller lanes made from the menus, the tools on the lanes, the line
 // tool's modes, the lane menus' functions, Auto Select Controllers, lane presets, and playback of what was drawn.
 // tests/controllerlanes_tests.cpp checks the engine's side.
+#include "engine/midi/chords.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/shell.h"
@@ -1887,4 +1888,126 @@ TEST_CASE(
 	}
 	CHECK(f.controllers()[0].at("value").get<double>() < 0.05); // 0.22 moved down by the drag, clamped at 0
 	f.expectStep(moving, "Edit controller events");
+}
+
+TEST_CASE("the line tool's modifier keys shape the curve on a lane", "[ui]")
+{
+	// Reference manual p. 1186: Ctrl (Cmd) reverses the parabola and changes a periodic curve's phase, Alt (Opt) moves
+	// the whole curve, Shift the parabola's exponent or sets a periodic curve's period, Shift+Ctrl the triangle's
+	// maximum or the square's pulse.
+	Fixture f;
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "pitchBend"}}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lengthQuantize", "1/16"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Pitchbend"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#key-length-quantize").at(0).at("text") == "1/16"; }));
+	f.tool("line");
+	const auto valueAt = [&](int64_t position)
+	{
+		for (const Json& each : f.controllers())
+			if (each.at("position") == position)
+				return each.at("value").get<double>();
+		return -1.0;
+	};
+	const auto mode = [&](const std::string& name)
+	{ f.choose(".key-tool[key-tool=line]", "#key-line-menu menuitem[line-mode=" + name + "]"); };
+	// A press, moves each holding its own modifiers, and a release: the line goes from the press to the release.
+	const auto gesture = [&](const std::vector<std::pair<ui::Target, std::vector<std::string>>>& path)
+	{
+		f.app.ui().press(f.window, path.front().first, ui::MouseButton::Left);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		for (size_t i = 1; i < path.size(); ++i)
+		{
+			f.app.ui().move(f.window, path[i].first, path[i].second);
+			f.app.shell().step(std::chrono::milliseconds(0));
+		}
+		f.app.ui().release(f.window, path.back().first, ui::MouseButton::Left);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Ctrl (Cmd) at the release reverses the parabola: fast first, 3/4 of the way at half the time.
+	mode("parabola");
+	f.app.ui().drag(f.window, f.at(0, 0, 0.0), f.at(0, 8, 1.0), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(g_quarter) - 0.75) < 0.02; }));
+
+	// Alt (Opt) while the drag goes on moves the whole curve up by as far as the mouse went: 0.5 at the start,
+	// 0.75 half way, clamped at the lane's top at the end.
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 0.5), {"alt"}}, {f.at(0, 8, 1.0), {}}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(0) - 0.5) < 0.03; }));
+	CHECK(valueAt(g_quarter) == Approx(0.75).margin(0.02));
+	CHECK(valueAt(2 * g_quarter) == Approx(1.0).margin(0.02));
+
+	// Shift while the drag goes on raises the parabola's exponent: an eighth of the way at half the time.
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 0.25), {"shift"}}, {f.at(0, 8, 1.0), {}}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(g_quarter) - 0.125) < 0.02; }));
+
+	// Ctrl (Cmd) on a periodic curve changes its phase: the sine starts at its middle, a quarter of a period in.
+	mode("sine");
+	f.app.ui().drag(f.window, f.at(0, 0, 0.0), f.at(0, 1, 1.0), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(0) - 0.5) < 0.02; }));
+	CHECK(valueAt(g_sixteenth) == Approx(1.0).margin(0.02));
+
+	// Shift+Ctrl on a square curve sets its pulse (a sawtooth): half a sixteenth of drag puts it at 5/8 of a
+	// period, so the curve is low at half a period and high at three quarters of it.
+	mode("square");
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 0.5, 0.5), {"shift", "ctrl"}}, {f.at(0, 8, 1.0), {}}});
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 9; }));
+	CHECK(valueAt(g_quarter / 2) == Approx(0.0).margin(0.02));
+	CHECK(valueAt(3 * g_quarter / 4) == Approx(1.0).margin(0.02));
+	CHECK(valueAt(g_quarter) == Approx(0.0).margin(0.02)); // the period starts over
+
+	// Shift alone sets the period freely, a multiple of the quantize grid with Snap on: the sine goes up and back
+	// over the drag's two quarters, so it peaks at one quarter.
+	mode("sine");
+	gesture({{f.at(0, 0, 0.0), {}}, {f.at(0, 8, 1.0), {"shift"}}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(valueAt(g_quarter) - 1.0) < 0.02; }));
+	CHECK(valueAt(g_quarter / 2) == Approx(0.5).margin(0.02));
+}
+
+TEST_CASE("the key editor's info line shows the selected controller event", "[ui]")
+{
+	// Reference manual p. 1181: with a controller event of a lane selected, the key editor's info line shows its
+	// Type, Start position, Value, Channel and Curve Type; with a note selected last, the note's fields again.
+	Fixture f;
+	const std::vector<uint64_t> notes = f.add({0, 4});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}, {"channel", 3}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
+	const auto field = [&](const std::string& name)
+	{
+		const Json found = f.elements(".key-editor-info textdisplay[field=" + name + "]");
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+
+	// A click on the event selects it, and the info line shows it.
+	f.tool("objectSelection");
+	f.click(f.at(0, 5, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").empty(); }));
+	CHECK(field("controllerType") == "Modulation (CC 1)");
+	CHECK(!field("controllerStart").empty());
+	CHECK(field("controllerValue") == "64");
+	CHECK(field("controllerChannel") == "4");
+	CHECK(field("curveType") == "Step");
+	CHECK(f.elements(".key-editor-info .info-field[info-field=controllerType]:not(.unavailable)").size() == 1);
+	CHECK(f.elements(".key-editor-info .info-field[info-field=pitch].unavailable").size() == 1);
+
+	// A note selected last brings the note's fields back.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", notes[1]}}}}});
+	REQUIRE(f.app.waitUntil([&] { return field("pitch") == engine::midi::pitchName(60); }));
+	CHECK(f.elements(".key-editor-info .info-field[info-field=pitch]:not(.unavailable)").size() == 1);
+	CHECK(f.elements(".key-editor-info .info-field[info-field=controllerType].unavailable").size() == 1);
+
+	// The event selected again shows the controller's fields again.
+	f.click(f.at(0, 5, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return field("controllerType") == "Modulation (CC 1)"; }));
+
+	// Nothing selected leaves the info line empty.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"selection", Json::array()}, {"controllerSelection", Json::array()}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").size() == 1; }));
 }

@@ -3868,7 +3868,9 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
 		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
 			"insertVelocity", "eventColors", "expression", "transpositions"});
-	CHECK(docking.sections("editorWindow", "keyEditorInfoLine").size() == 8);
+	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
+		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "velocity", "releaseVelocity",
+			"channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel", "curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 10);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));

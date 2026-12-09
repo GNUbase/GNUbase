@@ -216,12 +216,16 @@ keys, so Delete deletes the notes, not the project window's selected events.
   (#1817), and the controller lanes show that selection too, so that a lane edit acts on the same notes. Once the engine
   has answered them all, the view has the selection shown, unless the last one was refused, as when another client had
   just deleted the note: then the view's selection shows again (#1897).
-- **Info line** (p. 1199). Start, end and length in the editor's ruler time format (`editor.set timeFormat`, pp. 1132,
-  1199: `project` follows the project's primary time format, else one of the five formats), the pitch as a name such as
-  C3 (typing a number works too), velocities 0-127, the channel 1-16 and the Articulations, the attributes of the
-  track's articulation map that the note has, names separated by commas ([articulation-maps.md](articulation-maps.md)).
-  A value typed moves every selected note by as much as the first one's changes; a start before a note's part's start
-  moves them only as far as that. The channel and the attributes are set for all.
+- **Info line** (pp. 1181, 1199). With a note selected last, the first selected note's start, end and length in the
+  editor's ruler time format (`editor.set timeFormat`, pp. 1132, 1199: `project` follows the project's primary time
+  format, else one of the five formats), the pitch as a name such as C3 (typing a number works too), velocities 0-127,
+  the channel 1-16 and the Articulations, the attributes of the track's articulation map that the note has, names
+  separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every selected note by as
+  much as the first one's changes; a start before a note's part's start moves them only as far as that. The channel
+  and the attributes are set for all. With a controller event of a lane selected last, the info line shows that
+  event's Type (the lane's name), Start position in the ruler's format, Value (0-127, a pitchbend's steps from -8192,
+  a program change's program), Channel 1-16 and Curve Type (Step until the ramps between events, pp. 1159, 1181, come);
+  its fields show only. Which was selected last decides which fields show: the line's class is `controllers` then.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
@@ -276,7 +280,9 @@ Start, Range End and Range Length (p. 1199).
   Indicate Transpositions off at first, as view state, its steps from transpose events within the part (not before or
   after it) with the root key's step and the part's own transpose, muted transpose events and an Independent part.
 - `tests/keyeditor_ui_tests.cpp` drives the app with `ui::Automation`: the keyboard and notes at their time and pitch,
-  keys lit for selected notes; the piano keyboard at 1024x600, at dp ratios of 1.5 and 1: white keys of equal height
+  keys lit for selected notes; the info line showing a controller event of a lane selected last (its Type, Start,
+  Value, Channel and Curve Type, in `tests/controllerlanes_ui_tests.cpp`), and the note's fields again when a note is
+  selected last; the piano keyboard at 1024x600, at dp ratios of 1.5 and 1: white keys of equal height
   across the keyboard, black keys narrower on their rows, the mouse on the right part of a white key beside a black key
   over the white key, and a golden image of two octaves with a black and a white key lit
   (`tests/golden/ui/key-editor-keyboard.png`); pressing the right part of a white key beside a black key and the black

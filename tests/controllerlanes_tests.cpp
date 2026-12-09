@@ -438,6 +438,107 @@ TEST_CASE("controller.line draws controller events along a line, a parabola or a
 		ContainsSubstring("number"));
 }
 
+TEST_CASE("controller.line's modifier keys shape the curve: exponent, phase, offset and pulse", "[unit]")
+{
+	Fixture f;
+	const Json lane = {{"type", "controller"}, {"number", 7}};
+	const auto line = [&](const Json& extra)
+	{
+		Json parameters = {{"part", f.part}, {"lane", lane}, {"mode", "parabola"},
+			{"from", {{"position", 0}, {"value", 0.0}}}, {"to", {{"position", 2 * g_quarter}, {"value", 1.0}}},
+			{"density", g_quarter / 2}};
+		parameters.update(extra);
+		return f.call("controller.line", parameters);
+	};
+	const auto valueAt = [&](int64_t position)
+	{
+		for (const Json& event : f.controllers())
+			if (event.at("number") == 7 && event.at("position") == position)
+				return event.at("value").get<double>();
+		return -1.0;
+	};
+
+	// The parabola's exponent (Shift): 4 is slower at the start than the default 2, reversed fast first.
+	line(Json::object());
+	CHECK(valueAt(g_quarter) == Approx(0.25).margin(1e-6));
+	line({{"exponent", 4.0}});
+	CHECK(valueAt(g_quarter) == Approx(0.0625).margin(1e-6));
+	line({{"exponent", 4.0}, {"reverse", true}});
+	CHECK(valueAt(g_quarter) == Approx(0.9375).margin(1e-6));
+	line({{"exponent", 0.5}});
+	CHECK(valueAt(g_quarter) == Approx(std::sqrt(0.5)).margin(1e-6));
+
+	// The offset (Alt) moves the whole curve, clamped to the lane's range at its top.
+	line({{"mode", "line"}, {"offset", 0.5}});
+	CHECK(valueAt(0) == Approx(0.5).margin(1e-6));
+	CHECK(valueAt(g_quarter) == Approx(1.0).margin(1e-6)); // 0.5 + 0.5 would be past the top
+	CHECK(valueAt(2 * g_quarter) == Approx(1.0).margin(1e-6));
+	line({{"mode", "line"}, {"offset", -0.25}});
+	CHECK(valueAt(0) == Approx(0.0).margin(1e-6)); // clamped at the bottom
+	CHECK(valueAt(2 * g_quarter) == Approx(0.75).margin(1e-6));
+
+	// The periodic modes' phase (Ctrl): a quarter of a period shifts the sine up to its middle at the start.
+	const auto periodic = [&](const char* mode, const Json& extra)
+	{
+		Json parameters = {{"part", f.part}, {"lane", lane}, {"mode", mode},
+			{"from", {{"position", 0}, {"value", 0.2}}}, {"to", {{"position", 2 * g_quarter}, {"value", 0.8}}},
+			{"density", g_quarter / 4}, {"period", g_quarter}};
+		parameters.update(extra);
+		return f.call("controller.line", parameters);
+	};
+	periodic("sine", {{"phase", 0.25}});
+	CHECK(valueAt(0) == Approx(0.5).margin(1e-6));
+	CHECK(valueAt(g_quarter / 4) == Approx(0.8).margin(1e-6)); // a quarter of the period later it peaks
+	CHECK(valueAt(g_quarter) == Approx(0.5).margin(1e-6));
+	periodic("sine", {{"phase", -0.25}}); // a phase past 1 or below 0 wraps
+	CHECK(valueAt(0) == Approx(0.5).margin(1e-6));
+	CHECK(valueAt(3 * g_quarter / 4) == Approx(0.8).margin(1e-6));
+	// The offset moves a periodic curve too.
+	periodic("triangle", {{"offset", 0.1}});
+	CHECK(valueAt(g_quarter / 2) == Approx(0.9).margin(1e-6));
+
+	// The pulse (Shift+Ctrl): the triangle peaks where it says, a sawtooth, and the square's pulse is its width.
+	periodic("triangle", {{"pulse", 0.25}});
+	CHECK(valueAt(g_quarter / 4) == Approx(0.8).margin(1e-6)); // the peak at a quarter of the period
+	CHECK(valueAt(g_quarter / 2) == Approx(0.2 + (0.6 * (1.0 - 0.5) / 0.75)).margin(1e-6));
+	periodic("square", {{"pulse", 0.25}});
+	CHECK(valueAt(0) == Approx(0.2).margin(1e-6));
+	CHECK(valueAt(g_quarter / 4) == Approx(0.8).margin(1e-6)); // the pulse ends at a quarter of the period
+	CHECK(valueAt(g_quarter / 2) == Approx(0.8).margin(1e-6));
+	CHECK(valueAt(3 * g_quarter / 4) == Approx(0.8).margin(1e-6));
+	CHECK(valueAt(g_quarter) == Approx(0.2).margin(1e-6)); // the period starts over
+
+	// The modifier keys of a note lane's line clamp to its range too: the velocity variance from -1 to 1.
+	const uint64_t note =
+		f.call("note.add",
+			 {{"part", f.part},
+				 {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id")
+			.get<uint64_t>();
+	f.call("controller.line",
+		{{"part", f.part}, {"lane", {{"type", "velocityVariance"}}}, {"mode", "line"},
+			{"from", {{"position", 0}, {"value", -1.0}}}, {"to", {{"position", g_quarter}, {"value", 1.0}}},
+			{"offset", 0.5}});
+	CHECK(f.note(note).at("velocityVariance").get<double>() ==
+		Approx(-0.5).margin(1e-6)); // -1 at the start, moved up 0.5
+
+	// The parameters out of their ranges refuse the command.
+	CHECK_THAT(f.fails("controller.line",
+				   {{"part", f.part}, {"lane", lane}, {"mode", "parabola"}, {"from", {{"position", 0}, {"value", 0.0}}},
+					   {"to", {{"position", g_quarter}, {"value", 1.0}}}, {"exponent", 0.0}}),
+		ContainsSubstring("exponent"));
+	CHECK_THAT(f.fails("controller.line",
+				   {{"part", f.part}, {"lane", lane}, {"mode", "triangle"}, {"from", {{"position", 0}, {"value", 0.0}}},
+					   {"to", {{"position", g_quarter}, {"value", 1.0}}}, {"pulse", 1.0}}),
+		ContainsSubstring("pulse"));
+	CHECK_THAT(f.fails("controller.line",
+				   {{"part", f.part}, {"lane", lane}, {"mode", "line"}, {"from", {{"position", 0}, {"value", 0.0}}},
+					   {"to", {{"position", g_quarter}, {"value", 1.0}}}, {"offset", 2.0}}),
+		ContainsSubstring("offset"));
+}
+
 TEST_CASE("controller.line stays in the part and refuses lines of too many events", "[unit]")
 {
 	Fixture f;
