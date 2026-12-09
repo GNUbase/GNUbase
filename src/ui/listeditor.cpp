@@ -375,7 +375,9 @@ namespace gnubase::ui
 		// The articulations menu stays last (openArticulationMenu).
 		for (const std::string& rml : {R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
 				 R"(<menu id="list-length-menu">)" + lengths + "</menu>",
-				 R"(<menu id="list-focus-menu">)" + focuses + "</menu>",
+				 R"(<menu id="list-focus-menu">)" + focuses +
+					 R"(<menuseparator/><menuitem submenu="presets">User Presets<menu id="list-focus-presets-menu"/>)"
+					 R"(</menuitem><menuitem focus-setup="">Setup...</menuitem></menu>)",
 				 R"(<menu id="list-event-colors-menu">)" + schemes +
 					 R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
 				 std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
@@ -449,6 +451,38 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && m_schemeColors.is_null()) // newer changes win
 					schemeColors(result.value.at("value"));
 			});
+		// The Focus menu's User Presets (p. 1250): the user's rule editor presets, which midiRules.presetsChanged
+		// announces; its Setup opens the rule editor.
+		const auto presets = [this]
+		{
+			m_binding.send("midiRules.presets", Json::object(),
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || !result.ok())
+						return;
+					m_presets = result.value.at("presets");
+					// A preset that went, e.g. removed or renamed in the rule editor, can't stay applied: clear it
+					// and its events, as No Focus does.
+					if (!m_focusPreset.empty() &&
+						std::none_of(m_presets.begin(), m_presets.end(),
+							[this](const Json& preset)
+							{
+								return !preset.value("factory", false) &&
+									preset.value("name", std::string()) == m_focusPreset;
+							}))
+					{
+						m_focusPreset.clear();
+						m_presetEvents.clear();
+					}
+					showFocusPresets();
+					if (!m_focusPreset.empty())
+						findPresetEvents();
+					render();
+				});
+		};
+		m_subscriptions.push_back(
+			m_binding.on("midiRules.presetsChanged", [presets](const engine::Event&) { presets(); }));
+		presets();
 		// The MIDI SysEx Editor holds the old project's ids: OK would set whatever event has them in the new project.
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this](const engine::Event&)
@@ -610,6 +644,9 @@ namespace gnubase::ui
 			ruler->setScale(rulerScaleInQuarters(format, m_time));
 			ruler->SetAttribute("format", timeFormatName(format));
 		}
+		// A user preset applied as the Focus filter (p. 1250) finds its events again as the events change.
+		if (!m_focusPreset.empty())
+			findPresetEvents();
 		render();
 	}
 
@@ -618,6 +655,8 @@ namespace gnubase::ui
 	{
 		if (m_hidden.count(row.type) != 0)
 			return false;
+		if (!m_focusPreset.empty()) // a user preset's filters: only the events they find show
+			return m_presetEvents.count(row.id) != 0;
 		if (m_focus == "none" || first == nullptr)
 			return true;
 		const Row& focus = *first;
@@ -761,9 +800,12 @@ namespace gnubase::ui
 		};
 		label(root->QuerySelector("#list-insert-type"), typeLabel(m_insertType));
 		label(root->QuerySelector("#list-length-quantize"), length == "link" ? "Quantize Link" : length);
-		for (const auto& [focus, name] : g_focuses)
-			if (m_focus == focus)
-				label(root->QuerySelector("#list-focus"), name);
+		if (!m_focusPreset.empty())
+			label(root->QuerySelector("#list-focus"), Rml::StringUtilities::EncodeRml(m_focusPreset));
+		else
+			for (const auto& [focus, name] : g_focuses)
+				if (m_focus == focus)
+					label(root->QuerySelector("#list-focus"), name);
 		const std::string colors = m_view.value("eventColors", std::string("velocity"));
 		for (const auto& [scheme, name] : g_eventColors)
 			if (colors == scheme)
@@ -793,9 +835,11 @@ namespace gnubase::ui
 					const std::string format = timeFormatName(editorTimeFormat(m_view, m_project));
 					setChecked(*item,
 						attribute(*item, "insert-type") == m_insertType || attribute(*item, "length") == length ||
-							attribute(*item, "focus") == m_focus || attribute(*item, "event-colors") == colors ||
-							attribute(*item, "list-format") == format || (layout == "showFilters" && filters) ||
-							(layout == "showValueDisplay" && values) || (layout == "showStatusLine" && status));
+							(m_focusPreset.empty() && attribute(*item, "focus") == m_focus) ||
+							(!m_focusPreset.empty() && attribute(*item, "focus-preset") == m_focusPreset) ||
+							attribute(*item, "event-colors") == colors || attribute(*item, "list-format") == format ||
+							(layout == "showFilters" && filters) || (layout == "showValueDisplay" && values) ||
+							(layout == "showStatusLine" && status));
 				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
@@ -1498,6 +1542,22 @@ namespace gnubase::ui
 		else if (target.HasAttribute("focus"))
 		{
 			m_focus = attribute(target, "focus");
+			m_focusPreset.clear();
+			m_presetEvents.clear();
+		}
+		else if (target.HasAttribute("focus-preset"))
+		{
+			// A user preset of the rule editor, applied as the filter: only the events its filters find show
+			// (p. 1250).
+			m_focus = "none";
+			m_focusPreset = attribute(target, "focus-preset");
+			m_presetEvents.clear();
+			findPresetEvents();
+		}
+		else if (target.HasAttribute("focus-setup"))
+		{
+			openRulesSetup();
+			return;
 		}
 		else if (target.HasAttribute("length"))
 		{
@@ -1609,6 +1669,66 @@ namespace gnubase::ui
 	void ListEditor::openColorsSetup()
 	{
 		openDialog("event-colors.rml", {{"scheme", m_view.value("eventColors", std::string("velocity"))}});
+	}
+
+	void ListEditor::showFocusPresets()
+	{
+		const Rml::Element* root = m_root.get();
+		Rml::Element* menu = root != nullptr && root->GetOwnerDocument() != nullptr
+			? root->GetOwnerDocument()->GetElementById("list-focus-presets-menu")
+			: nullptr;
+		if (menu == nullptr)
+			return;
+		std::string items;
+		for (const Json& preset : m_presets)
+			if (!preset.value("factory", false))
+			{
+				const std::string name = Rml::StringUtilities::EncodeRml(preset.value("name", std::string()));
+				items.append(R"(<menuitem type="toggle" focus-preset=")")
+					.append(name)
+					.append(R"(">)")
+					.append(name)
+					.append("</menuitem>");
+			}
+		if (menu->GetInnerRML() != items)
+			menu->SetInnerRML(items);
+	}
+
+	void ListEditor::findPresetEvents()
+	{
+		if (m_focusPreset.empty() || !m_view.contains("parts"))
+			return;
+		const std::string preset = m_focusPreset;
+		m_binding.send("midi.findByRules", {{"parts", m_view.at("parts")}, {"preset", preset}},
+			[this, alive = std::weak_ptr<bool>(m_alive), preset](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || preset != m_focusPreset)
+					return;
+				std::set<uint64_t> found;
+				for (const Json& id : result.value.at("notes"))
+					found.insert(id.get<uint64_t>());
+				for (const Json& id : result.value.at("controllers"))
+					found.insert(id.get<uint64_t>());
+				if (found != m_presetEvents)
+				{
+					m_presetEvents = std::move(found);
+					render();
+				}
+			});
+	}
+
+	void ListEditor::openRulesSetup()
+	{
+		std::string parts;
+		for (const Json& id : m_view.value("parts", Json::array()))
+			parts += (parts.empty() ? "" : ",") + std::to_string(id.get<uint64_t>());
+		std::vector<std::pair<std::string, std::string>> attributes{{"parts", parts}};
+		std::string notes;
+		for (const Json& selected : m_view.value("selection", Json::array()))
+			notes += (notes.empty() ? "" : ",") + std::to_string(selected.at("note").get<uint64_t>());
+		if (!notes.empty())
+			attributes.emplace_back("notes", notes);
+		openDialog("rule-editor.rml", attributes);
 	}
 
 	void ListEditor::openSysexEditor(const Row& row)

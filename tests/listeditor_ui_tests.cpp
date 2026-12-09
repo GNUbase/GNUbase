@@ -691,6 +691,81 @@ TEST_CASE("the filters bar hides event types and the Focus menu shows the select
 	CHECK(f.has(row("controller", f.events[5]), "selected"));
 }
 
+TEST_CASE("the Focus menu's User Presets apply a rule preset's filter and its Setup opens the rule editor", "[ui]")
+{
+	Fixture f;
+	// A user preset of the rule editor (midiRules.savePreset, kept in the settings folder): the events whose subtype
+	// is above 63, so the notes of pitch 64 and 70 and none of the controllers (p. 1250).
+	const Json highNotes = {{"name", "High notes"},
+		{"rules",
+			{{"filters", Json::array({{{"target", "subtype"}, {"condition", "bigger"}, {"parameter1", 63}}})},
+				{"function", "select"}, {"actions", Json::array()}}}};
+	const auto saveHighNotes = [&] { f.app.call("midiRules.savePreset", highNotes); };
+	// Applies the preset in the Focus menu's User Presets submenu.
+	const auto applyHighNotes = [&]
+	{
+		f.click(of("#list-focus"));
+		f.app.ui().move(f.window, {"#list-focus-menu menuitem[submenu=presets]", 0, std::nullopt});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		// The submenu shows while the mouse is over its item (menuitem:hover > menu).
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json item = f.elements("#list-focus-presets-menu menuitem[focus-preset='High notes']");
+				return !item.empty() && item.at(0).at("visible").get<bool>();
+			}));
+		f.click(of("#list-focus-presets-menu menuitem[focus-preset='High notes']"));
+	};
+	saveHighNotes();
+	// The Focus menu's User Presets submenu lists the user's presets (midiRules.presets).
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus-presets-menu menuitem[focus-preset]").size() == 1; }));
+	applyHighNotes();
+	// Only the events the preset's filters find show (midi.findByRules): the note of pitch 64, not the one of 60.
+	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note"}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus").at(0).value("text", "") == "High notes"; }));
+	CHECK(f.has("#list-focus-presets-menu menuitem[focus-preset='High notes']", "checked"));
+	// A new event the preset finds shows once the project changes, one it doesn't find doesn't.
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 2 * g_quarter}, {"length", g_quarter}, {"pitch", 70}, {"velocity", 0.5}},
+					{{"position", (2 * g_quarter) + 1}, {"length", g_quarter}, {"pitch", 40}, {"velocity", 0.5}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note", "note"}; }));
+	// A preset that goes, e.g. removed in the rule editor that Setup opens, can't stay applied: every event shows
+	// again and the Focus button reads No Focus.
+	f.app.call("midiRules.removePreset", {{"name", "High notes"}});
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus").at(0).value("text", "") == "No Focus"; }));
+	// Saved and applied again, it filters again.
+	saveHighNotes();
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-focus-presets-menu menuitem[focus-preset]").size() == 1; }));
+	applyHighNotes();
+	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note", "note"}; }));
+	// No Focus shows every event again.
+	f.click(of("#list-focus"));
+	f.click(of("#list-focus-menu menuitem[focus=none]"));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10; }));
+	// Setup opens the rule editor for the editor's parts (p. 1251), as MIDI > Rule Editor does.
+	f.click(of("#list-focus"));
+	f.click(of("#list-focus-menu menuitem[focus-setup]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#rule-editor").empty(); }));
+	// Its preset list offers the user preset, and Apply with it (select) finds the editor's part's two high notes,
+	// so the dialog got the editor's parts.
+	const Json options = test::selectOptions(f.app, "#rule-editor-preset", f.window);
+	int high = 0;
+	for (size_t i = 0; i < options.size(); ++i)
+		if (options[i].at("value") == "High notes")
+			high = static_cast<int>(i);
+	REQUIRE(high > 0);
+	f.click(of("#rule-editor-preset"));
+	for (int i = 0; i < high; ++i)
+		f.app.ui().key(f.window, "Down");
+	f.click(of("#rule-editor-preset"));
+	f.click(of("#rule-editor-apply"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#rule-editor-message").at(0).value("text", std::string()) == "2 events found"; }));
+}
+
 TEST_CASE("Set up Window Layout and Show/Hide Value Display hide the filters bar and the value display", "[ui]")
 {
 	Fixture f;

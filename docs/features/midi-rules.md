@@ -71,7 +71,8 @@ input plays (the input transformers). A preset library holds named rules for bot
   so GNUbase processes on one settings folder keep each other's presets. A preset this GNUbase can't read is skipped
   with a problem in `midiRules.presets` and stays in the file. One library serves the rule editor and the input
   transformers; input transformers refuse select, and position and length in filters and actions, since live
-  events have neither.
+  events have neither. The MIDI editors' Focus menu applies a user preset's filters to their list, with
+  `midi.findByRules` ([list-editor.md](list-editor.md), reference manual p. 1250).
 
 ## In the UI
 

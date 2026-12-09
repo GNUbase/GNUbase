@@ -173,6 +173,15 @@ namespace gnubase::ui
 			const std::vector<std::pair<int64_t, const engine::Json*>>& chords);
 		// The menu's Setup: the scheme's setup dialog, event-colors.rml.
 		void openColorsSetup();
+		// The Focus menu's User Presets and Setup (pp. 1250-1251): the user's rule editor presets, as
+		// midiRules.presets lists them, one item each in the submenu #list-focus-presets-menu.
+		void showFocusPresets();
+		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
+		// show while a preset is applied.
+		void findPresetEvents();
+		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
+		// Editor opens it (docs/features/midi-rules.md).
+		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.
@@ -224,8 +233,11 @@ namespace gnubase::ui
 		std::string m_tool = "objectSelection";
 		std::string m_insertType = "note";
 		std::string m_focus = "none";
-		std::set<std::string> m_hidden; // event types the filters bar hides
-		engine::Json m_schemeColors;    // ui.eventColors, null until it comes
+		std::string m_focusPreset; // the Focus menu's user preset applied as the filter, empty for none
+		engine::Json m_presets = engine::Json::array(); // the user's rule editor presets, midiRules.presets
+		std::set<uint64_t> m_presetEvents;              // the events the applied preset's filters find, by id
+		std::set<std::string> m_hidden;                 // event types the filters bar hides
+		engine::Json m_schemeColors;                    // ui.eventColors, null until it comes
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_view = engine::Json::object();
 		TimeContext m_time; // the project's, read once per show

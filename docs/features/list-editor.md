@@ -43,7 +43,9 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
                                     while it shows)
   .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
   .toolbar.list-editor-filters
-    #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel])
+    #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel], the
+                                    User Presets submenu #list-focus-presets-menu (menuitem[focus-preset], [checked]
+                                    for the applied one) and menuitem[focus-setup])
     button.list-filter[event-type]  the event type options; .checked while the type is hidden
   .list-row.list-editor-header      the columns' names, and over the event display ruler.list-ruler, its start and
                                     end the stretch the event display shows, in quarter notes, its format the view's
@@ -117,7 +119,12 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
 - **Filters bar** (pp. 1250, 1254). A click on a type hides or shows it; with Ctrl (Cmd) it shows that type alone, and
   a second time all of them. The Focus menu shows only events of the first selected event's type (Event Types), also of
   its pitch, controller or parameter number (Event Types and Subtype), or of its channel (Event Channels); SysEx and
-  directions have no channel, so with one of them first Event Channels hides nothing.
+  directions have no channel, so with one of them first Event Channels hides nothing. Its User Presets submenu lists the
+  user's rule editor presets (midiRules.presets, the ones midiRules.savePreset saved in the settings folder); applying
+  one shows only the events its filters find, which the editor asks again with midi.findByRules as the events change,
+  and the Focus button then names the preset; a preset removed or renamed while it is applied clears the filter, as
+  No Focus does. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
+  and its selected notes, as MIDI > Rule Editor does, to create and save those presets (pp. 1250-1251).
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -201,12 +208,11 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
-in its hexadecimal field instead; the project cursor in the event display (p. 1245); the Focus menu's user presets and
-Setup (the transform editor); text, lyrics and SMF events, which the project has no type for; muting controller events
-other than directions, which have no mute in the project yet; key commands other than
-Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's
-Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the toolbar; and windows
-of their own for the key and list editors, which share the editor window.
+in its hexadecimal field instead; the project cursor in the event display (p. 1245); text, lyrics and SMF events, which
+the project has no type for; muting controller events other than directions, which have no mute in the project yet; key
+commands other than Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history;
+the status line's Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the
+toolbar; and windows of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -217,7 +223,9 @@ of their own for the key and list editors, which share the editor window.
   of the editable parts, each once, refused for events that don't exist or parts that aren't editable, leaving with
   removed events, a change of the editing mode and closing; `midiFile.readSysex` reading a .syx file's first message,
   past bytes before it, and refusing a file without one, `midiFile.writeSysex` writing a message that it reads back, and
-  refusing one without its F0 and F7.
+  refusing one without its F0 and F7; `tests/logical_tests.cpp`: `midi.findByRules` with a user preset saved by
+  `midiRules.savePreset` finding what its filters find and changing nothing, and refusing a removed preset, as the
+  Focus menu's User Presets apply one.
 - `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: the ruler time format menu's arrow button and a
   right click in the ruler opening it, an item setting the view's `timeFormat` (with Ctrl (Cmd) the project's primary
   time format too), the ruler's `format`, the columns and the status line's Mouse Time Position showing it and a typed
@@ -227,7 +235,11 @@ of their own for the key and list editors, which share the editor window.
   events listed with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type
   menu and their subtype and value typed; typing values for two selected notes keeps their distance, with Ctrl sets the
   same value, a pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type,
-  Ctrl showing one type and all again, and the Focus menu's subtype and channel; the draw tool drawing a controller
+  Ctrl showing one type and all again, and the Focus menu's subtype and channel; the Focus menu's User Presets listing a
+  preset saved with `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it
+  finds showing as the project changes, a removed preset clearing the filter so that all events show and the Focus
+  button reads No Focus, No Focus showing all again, the Focus button naming the preset and its item
+  checked, and its Setup opening the rule editor for the editor's parts; the draw tool drawing a controller
   event and a note, the erase tool, moving a note in the event display and a drag in the value display; a move, a draw
   and a value display drag released outside the list editor and past the window's edge, each with its effect, also a
   move with a Focus filter on, and ones whose mouseup never comes, ended by the next press without it, and a value
