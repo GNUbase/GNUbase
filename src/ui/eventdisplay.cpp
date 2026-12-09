@@ -66,6 +66,8 @@ namespace gnubase::ui
 		constexpr std::array<Rml::EventId, 7> g_documentEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup,
 			Rml::EventId::Resize, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown,
 			Rml::EventId::Keyup};
+		// What the display listens to in a floating toolbar's window (#1322): its controls' clicks and changes.
+		constexpr std::array<Rml::EventId, 2> g_toolbarEvents = {Rml::EventId::Click, Rml::EventId::Change};
 
 		Rml::Element& add(Rml::Element& parent, const char* tag, const char* classes)
 		{
@@ -1770,6 +1772,11 @@ namespace gnubase::ui
 				m_document->RemoveEventListener(id, this);
 			m_document->RemoveEventListener(m_reloadEvent, this);
 		}
+		// The floating toolbars' windows while their documents are still there (#1322).
+		for (const ToolbarControls& controls : m_toolbars)
+			if (Rml::Element* document = controls.document.get(); document != nullptr && document != m_document)
+				for (const Rml::EventId id : g_toolbarEvents)
+					document->RemoveEventListener(id, this);
 	}
 
 	void EventDisplay::clearElements()
@@ -1791,14 +1798,8 @@ namespace gnubase::ui
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = nullptr;
 		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
-		m_formatMenu = m_presetsMenu = m_autoScrollButton = m_autoScrollMenu = nullptr;
-		m_combineButton = m_objectMenu = m_lineMenu = m_timeWarpMenu = m_timeWarpToolbarMenu = m_playMenu = nullptr;
+		m_toolbars.clear(); // the project window's toolbar goes with its document
 		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
-		m_snapButton = m_snapTypeButton = m_snapTypeMenu = m_gridTypeButton = m_gridTypeMenu = nullptr;
-		m_zeroCrossingButton = m_nudgeMenu = m_nudgeButtonsToggle = m_nudgeButtonsRow = nullptr;
-		m_rootKeyButton = m_rootKeyMenu = nullptr;
-		m_toolButtons.clear();
-		m_stateButtons.clear();
 		m_alive.reset(); // the binding's answers that arrive later find it expired
 	}
 
@@ -1806,8 +1807,21 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		if (event.GetCurrentElement()->GetOwnerDocument() != m_document)
+		const Rml::ElementDocument* document = event.GetCurrentElement()->GetOwnerDocument();
+		if (document != m_document)
 		{
+			// A floating toolbar's window (#1322): the display's controls are the ones the toolbar there has, and
+			// its clicks and changes come to the display as the project window's do.
+			if (document != nullptr && controlsOf(*document) != nullptr)
+			{
+				Rml::Element* control = event.GetTargetElement();
+				if (event.GetId() == Rml::EventId::Click)
+					click(control,
+						event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0);
+				else if (event.GetId() == Rml::EventId::Change)
+					toolbarChanged(control, event.GetParameter<bool>("value", false));
+				return;
+			}
 			dialogEvent(event);
 			return;
 		}
@@ -1918,15 +1932,7 @@ namespace gnubase::ui
 			click(target, event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0);
 			break;
 		case Rml::EventId::Change:
-			// A click on the auto-scroll button switches it off, or on again while it's suspended.
-			if (target != nullptr && target == m_autoScrollButton)
-				setAutoScroll(m_suspended || event.GetParameter<bool>("value", false));
-			else if (target != nullptr && target == m_snapButton)
-				setSnap({{"on", event.GetParameter<bool>("value", false)}});
-			else if (target != nullptr && target == m_zeroCrossingButton)
-				setSnap({{"zeroCrossing", event.GetParameter<bool>("value", false)}});
-			else if (target != nullptr && target == m_combineButton)
-				setCombineSelectionTools(event.GetParameter<bool>("value", false));
+			toolbarChanged(target, event.GetParameter<bool>("value", false));
 			break;
 		default:
 			break;

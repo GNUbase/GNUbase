@@ -31,9 +31,10 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
   and at once when a window opens or closes through its command, and `open` when that changes. A window that never moved
   adds nothing, so the layout keeps only what the user did. When GNUbase starts, a window that `ui.layout` from the last
   session has open but that is closed gets `open: false` at once (and the other way round), so that a workspace added
-  then has the windows as they are. Panels in windows of their own keep their monitor too, and so does a floating strip,
-  whose entry under `windows`, `project`, `strips` keeps where it is docked (top or bottom) or that it floats, with its
-  window's bounds and monitor (#1322). The transport panel's entry also has `fittedWidth`, the width it last took from
+  then has the windows as they are. Panels in windows of their own keep their monitor too, and so does a floating strip —
+  the toolbar, the info line, the status line and the transport bar — whose entry under `windows`, `project`, `strips`
+  keeps where it is docked (top or bottom) or that it floats, with its window's bounds and monitor, which a workspace
+  saves and puts back, also a floating toolbar's (#1322). The transport panel's entry also has `fittedWidth`, the width it last took from
   its sections, which it follows while its bounds have that width, and the time display window's has `uiScale`, the UI
   scale its bounds were saved at, from which they are scaled to the one now when it opens or a workspace places it
   ([transport-bar.md](transport-bar.md)).
@@ -122,7 +123,8 @@ mode, which acts on a window's associated windows, and Reset Layout.
   and recalled where they were with both monitors, or without the right one fully visible on the left; maximized
   windows kept with their normal bounds and maximized again, the main window at the start too; in the app, the
   Workspaces menu with No Workspace and Update Workspace disabled, workspaces added through the New Workspace dialog,
-  the mixer window and the lower zone recalled from the menu with the active one checked, Update Workspace, and the
+  a workspace keeping a floating toolbar's window with its bounds and monitor, and putting it back there, the
+  mixer window and the lower zone recalled from the menu with the active one checked, Update Workspace, and the
   organizer renaming with Return, moving and deleting; the menu checking No Workspace with Update Workspace disabled
   when another client deletes the active global workspace, and the workspace again once it is back; the Windows
   dialog listing the project, markers and tempo track windows, following a window that opens, also right after the
