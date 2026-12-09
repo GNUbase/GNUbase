@@ -131,6 +131,30 @@ namespace gnubase::ui
 			menu.InsertBefore(document->CreateElement("menuseparator"), at);
 		}
 
+		// The menus that a strip's controls open (#1322): a button's menu or tool-menu attribute names one, and a menu
+		// is looked for in the button's own document, so a strip's window copies the ones its content opens from its
+		// docking window's document, and what those open in turn.
+		void copyMenus(Rml::ElementDocument& document, Rml::ElementDocument& source, Rml::Element& root)
+		{
+			Rml::ElementList controls;
+			root.QuerySelectorAll(controls, "[menu], [tool-menu]");
+			for (Rml::Element* control : controls)
+				for (const char* name : {"menu", "tool-menu"})
+				{
+					const std::string id = attribute(*control, name);
+					if (id.empty() || document.GetElementById(id) != nullptr)
+						continue;
+					Rml::Element* menu = source.GetElementById(id);
+					if (menu == nullptr)
+						continue;
+					Rml::ElementPtr copy = document.CreateElement(menu->GetTagName());
+					for (const auto& [each, value] : menu->GetAttributes())
+						copy->SetAttribute(each, value);
+					copy->SetInnerRML(menu->GetInnerRML());
+					copyMenus(document, source, *document.AppendChild(std::move(copy)));
+				}
+		}
+
 		// The value at the path in json, or null if it isn't there.
 		const Json* find(const Json& json, std::initializer_list<std::string> path)
 		{
@@ -1630,13 +1654,19 @@ namespace gnubase::ui
 					m_shell.setMenuBarShown(shown->id(), visible(window, "menuBar"));
 		for (const char* strip : {"toolbar", "infoLine", "overviewLine", "statusLine", "transportBar"})
 			document->SetClass(std::string("no-") + strip, !visible(window, strip));
-		for (Rml::Element* toggle : elements(*document, "[toggle]"))
+		// The toggles check what they toggle, in the docking window's document and in a floating strip's window of
+		// its own (#1322).
+		const auto checkToggles = [this, &window](Rml::ElementDocument& doc)
 		{
-			if (visible(window, attribute(*toggle, "toggle")))
-				toggle->SetAttribute("checked", "");
-			else
-				toggle->RemoveAttribute("checked");
-		}
+			for (Rml::Element* toggle : elements(doc, "[toggle]"))
+			{
+				if (visible(window, attribute(*toggle, "toggle")))
+					toggle->SetAttribute("checked", "");
+				else
+					toggle->RemoveAttribute("checked");
+			}
+		};
+		checkToggles(*document);
 		applySectionDocuments(window, attached);
 		// A floating strip's window of this window shows the same sections, with its dock items checked (#1322).
 		for (auto& [id, shown] : m_stripShown)
@@ -1646,6 +1676,7 @@ namespace gnubase::ui
 			if (info == nullptr || info->window != window || stripDocument == nullptr)
 				continue;
 			checkStripItems(*stripDocument);
+			checkToggles(*stripDocument);
 			stripDocument->GetContext()->RequestNextUpdate(0);
 		}
 		for (Rml::Element* item : elements(*document, "menuitem[tab]"))
@@ -1990,6 +2021,10 @@ namespace gnubase::ui
 			}
 		if (strip.create)
 			shown.content = strip.create(*content);
+		// The menus its content opens, its own window's (#1322).
+		if (attached != m_windows.end())
+			if (auto* source = dynamic_cast<Rml::ElementDocument*>(attached->second.document.get()))
+				copyMenus(document, *source, *content);
 		// The strip's own context menu when its content has it, such as the transport bar's setup pane with the dock
 		// items at its top, or a copy of the one in its docking window's document, such as the info line's setup pane;
 		// the window's #strip-menu, which docks the strip, otherwise.
