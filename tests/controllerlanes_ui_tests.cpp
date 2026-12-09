@@ -1996,12 +1996,12 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 	REQUIRE(
 		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
 	// A controller at 0.1, a pitch bend, an RPN at its maximum and a program change, besides the modulation at 0.5.
-	constexpr double g_maxController = 4294967295.0;
+	constexpr double maxController = 4294967295.0;
 	Json controllers = Json::array();
 	controllers.push_back({{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}, {"channel", 3}});
 	controllers.push_back({{"position", 6 * g_sixteenth}, {"number", 7}, {"value", 0.1}});
 	controllers.push_back({{"position", 8 * g_sixteenth}, {"type", "pitchBend"},
-		{"value", engine::midi::pitchBendFromMidi1(8192 + 4096) / g_maxController}});
+		{"value", engine::midi::pitchBendFromMidi1(8192 + 4096) / maxController}});
 	controllers.push_back({{"position", 10 * g_sixteenth}, {"type", "registered"}, {"number", 0}, {"value", 1.0}});
 	controllers.push_back({{"position", 12 * g_sixteenth}, {"type", "program"}, {"number", 5}});
 	const Json added = f.app.call("controller.add", {{"part", f.part}, {"controllers", std::move(controllers)}});
@@ -2021,12 +2021,13 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 	const std::vector<std::pair<uint64_t, std::string>> types = {{events[0], "Modulation (CC 1)"},
 		{events[1], "Volume (CC 7)"}, {events[2], "Pitchbend"}, {events[3], "Pitch Bend Sensitivity (RPN 0/0)"},
 		{events[4], "Program Change"}};
-	for (const auto& [id, type] : types)
+	for (const auto& entry : types)
 	{
+		const uint64_t id = entry.first;
 		Json selection = Json::array();
 		selection.push_back({{"part", f.part}, {"controller", id}});
 		f.app.call("editor.set", {{"editor", "window"}, {"controllerSelection", std::move(selection)}});
-		REQUIRE(f.app.waitUntil([&] { return field("controllerType") == type; }));
+		REQUIRE(f.app.waitUntil([&, name = entry.second] { return field("controllerType") == name; }));
 		shown.emplace_back(id, field("controllerValue"));
 	}
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").empty(); }));
@@ -2043,12 +2044,13 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
 	};
 	REQUIRE(f.app.waitUntil([&] { return !cell(events[1], "value").empty(); }));
-	for (const auto& [id, value] : shown)
+	for (const auto& entry : shown)
 	{
 		// The pitch bend and the program change show in the list's Subtype column, the rest in Main Value.
+		const uint64_t id = entry.first;
 		const std::string list = (id == events[2] || id == events[4]) ? cell(id, "subtype") : cell(id, "value");
 		INFO("event " << id);
-		CHECK(value == list);
+		CHECK(entry.second == list);
 	}
 	CHECK(shown[1].second == "12");    // 0.1 in MIDI 1.0's 0-127
 	CHECK(shown[2].second == "4096");  // the pitch bend's steps
