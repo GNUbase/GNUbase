@@ -1857,6 +1857,11 @@ namespace gnubase::engine
 		}
 	}
 
+	Slot readSlot(const Json& item)
+	{
+		return slotFromJson(item);
+	}
+
 	namespace
 	{
 		template <size_t N>

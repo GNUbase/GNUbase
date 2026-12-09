@@ -2758,6 +2758,27 @@ namespace gnubase::app
 								openOnce(*found, "audio-connections.rml", m_audioConnections);
 						});
 		};
+		// The Functions menu's Save Selected Channels and Load Selected Channels (pp. 462-463): the file dialog in the
+		// mixer's window, later in the step, outside the menu's click; done gets the file chosen, or an empty path when
+		// the dialog was cancelled or failed.
+		actions.chooseChannelsFile =
+			[this](const Rml::Element& from, bool save, std::function<void(const std::string& path)> done)
+		{
+			ui::FileDialog dialog;
+			dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
+			dialog.title = save ? "Save Selected Channels" : "Load Selected Channels";
+			dialog.filters = {{"Mixer channel settings", "mcs"}, {"All files", "*"}};
+			for (const ui::Window* window : m_shell.windows())
+				if (&window->context() == from.GetContext())
+					dialog.parent = window->id(); // the mixer's, e.g. on another monitor
+			m_shell.showFileDialog(dialog,
+				[done = std::move(done)](const ui::FileDialogResult& chosen)
+				{
+					if (!chosen.error.empty())
+						logging::warning("The file dialog failed: {}", chosen.error);
+					done(chosen.files.empty() ? std::string() : chosen.files.front().u8string());
+				});
+		};
 		actions.snapshotRecall = m_snapshotRecall;
 		actions.wentTo = [this](uint64_t track)
 		{

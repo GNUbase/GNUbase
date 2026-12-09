@@ -923,6 +923,10 @@ namespace gnubase::engine::settings
 				{"meter.truePeakTolerance",
 					"True Peak threshold's tolerance (reference manual p. 539), 0 to 10, in dB.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 10}}, 0.0},
+				{"mixer.scrollToSelectedChannel",
+					"Scroll to Selected Channel (the mixer's Functions menu, reference manual p. 461): while on, "
+					"selecting a channel in a mixer scrolls the fader section to show its strip.",
+					Json{{"type", "boolean"}}, false},
 				{"midi.chaseBeyondParts",
 					"Chases controller events from the whole track; off, only from the MIDI parts under the "
 					"position, so none outside parts.",
