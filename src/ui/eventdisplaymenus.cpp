@@ -195,22 +195,22 @@ namespace gnubase::ui
 			showRootKey(m_project);
 	}
 
-	std::vector<EventDisplay::ToolbarControls*> EventDisplay::toolbars()
+	std::vector<const EventDisplay::ToolbarControls*> EventDisplay::toolbars()
 	{
 		// A floating toolbar's window closes, and its document goes with it: its controls are no more.
 		m_toolbars.erase(std::remove_if(m_toolbars.begin(), m_toolbars.end(),
 							 [](const ToolbarControls& controls) { return controls.document == nullptr; }),
 			m_toolbars.end());
-		std::vector<ToolbarControls*> found;
+		std::vector<const ToolbarControls*> found;
 		found.reserve(m_toolbars.size());
-		for (ToolbarControls& controls : m_toolbars)
+		for (const ToolbarControls& controls : m_toolbars)
 			found.push_back(&controls);
 		return found;
 	}
 
-	EventDisplay::ToolbarControls* EventDisplay::controlsOf(const Rml::Element& document)
+	const EventDisplay::ToolbarControls* EventDisplay::controlsOf(const Rml::Element& document)
 	{
-		for (ToolbarControls& controls : m_toolbars)
+		for (const ToolbarControls& controls : m_toolbars)
 			if (controls.document.get() == &document)
 				return &controls;
 		return nullptr;
@@ -574,7 +574,7 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 			for (int i = 0; controls->formatMenu != nullptr && i < controls->formatMenu->GetNumChildren(); ++i)
 				if (Rml::Element* item = controls->formatMenu->GetChild(i); item->HasAttribute("format"))
 					check(*item, item->GetAttribute<Rml::String>("format", "") == timeFormatName(m_format));
@@ -585,7 +585,7 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			Rml::Element* menu = controls->presetsMenu;
 			if (menu == nullptr)
@@ -689,7 +689,7 @@ namespace gnubase::ui
 	void EventDisplay::showRootKey(const Json& project)
 	{
 		const std::string key = project.value("rootKey", std::string());
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 			for (int i = 0; controls->rootKeyMenu != nullptr && i < controls->rootKeyMenu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = controls->rootKeyMenu->GetChild(i);
@@ -704,7 +704,7 @@ namespace gnubase::ui
 	// The toolbar's state buttons light up while any channel has their state, as the mixer's do.
 	void EventDisplay::showStates(const Json& project)
 	{
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 			for (Rml::Element* button : controls->stateButtons)
 				button->SetClass(
 					"checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
@@ -717,7 +717,7 @@ namespace gnubase::ui
 		if (!alive())
 			return;
 		showGrid();
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->snapButton != nullptr)
 				check(*controls->snapButton, m_snap.on);
@@ -753,7 +753,7 @@ namespace gnubase::ui
 	void EventDisplay::showNudgeButtons(bool shown)
 	{
 		m_nudgeButtonsShown = shown;
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->nudgeButtonsToggle != nullptr && controls->nudgeButtonsToggle->IsClassSet("checked") != shown)
 				controls->nudgeButtonsToggle->SetClass("checked", shown);
@@ -770,7 +770,7 @@ namespace gnubase::ui
 			return;
 		const engine::GridFormat format = nudgeFormat();
 		const engine::GridType grid = nudgeGridType();
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			Rml::Element* menu = controls->nudgeMenu;
 			if (menu == nullptr)
@@ -833,7 +833,7 @@ namespace gnubase::ui
 		m_root->SetAttribute("play-mode", g_playModes.at(static_cast<size_t>(m_playMode)));
 		m_root->SetAttribute("warp-mode", g_warpModes.at(static_cast<size_t>(m_warpMode)));
 		m_root->SetClass("cross-hair", m_crossHair && g_tools.at(static_cast<size_t>(m_tool)).crossHair);
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			for (Rml::Element* button : controls->toolButtons)
 			{
@@ -881,7 +881,7 @@ namespace gnubase::ui
 		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
 			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
 			{"suspend-auto-scroll", m_suspendWhenEditing}};
-		for (ToolbarControls* controls : toolbars())
+		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->autoScrollButton != nullptr)
 			{

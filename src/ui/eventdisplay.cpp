@@ -1773,7 +1773,7 @@ namespace gnubase::ui
 			m_document->RemoveEventListener(m_reloadEvent, this);
 		}
 		// The floating toolbars' windows while their documents are still there (#1322).
-		for (ToolbarControls& controls : m_toolbars)
+		for (const ToolbarControls& controls : m_toolbars)
 			if (Rml::Element* document = controls.document.get(); document != nullptr && document != m_document)
 				for (const Rml::EventId id : g_toolbarEvents)
 					document->RemoveEventListener(id, this);
@@ -1807,7 +1807,7 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		Rml::ElementDocument* document = event.GetCurrentElement()->GetOwnerDocument();
+		const Rml::ElementDocument* document = event.GetCurrentElement()->GetOwnerDocument();
 		if (document != m_document)
 		{
 			// A floating toolbar's window (#1322): the display's controls are the ones the toolbar there has, and

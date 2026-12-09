@@ -668,9 +668,9 @@ namespace gnubase::ui
 		static void findControls(Rml::Element& document, ToolbarControls& controls);
 		// The toolbars' controls, the project window's first and then each floating toolbar's, without those whose
 		// document a closed window has freed.
-		std::vector<ToolbarControls*> toolbars();
+		std::vector<const ToolbarControls*> toolbars();
 		// The toolbar's controls in the document, or null if it has none.
-		ToolbarControls* controlsOf(const Rml::Element& document);
+		const ToolbarControls* controlsOf(const Rml::Element& document);
 		// What a change of one of the toolbar's toggles does, in either toolbar (#1322).
 		void toolbarChanged(const Rml::Element* target, bool on);
 		// Every listener the display has on its root and document off them; the destructor calls it, and

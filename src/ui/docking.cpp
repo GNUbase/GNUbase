@@ -138,13 +138,13 @@ namespace gnubase::ui
 		{
 			Rml::ElementList controls;
 			root.QuerySelectorAll(controls, "[menu], [tool-menu]");
-			for (Rml::Element* control : controls)
+			for (const Rml::Element* control : controls)
 				for (const char* name : {"menu", "tool-menu"})
 				{
 					const std::string id = attribute(*control, name);
 					if (id.empty() || document.GetElementById(id) != nullptr)
 						continue;
-					Rml::Element* menu = source.GetElementById(id);
+					const Rml::Element* menu = source.GetElementById(id);
 					if (menu == nullptr)
 						continue;
 					Rml::ElementPtr copy = document.CreateElement(menu->GetTagName());
