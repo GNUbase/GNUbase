@@ -544,13 +544,25 @@ TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and mon
 			.value("strips", Json::object())
 			.value("toolbar", Json::object());
 	};
+	// The value at a path in a workspace's json, or null where there is none: a workspace that no strip floated in
+	// keeps no layout.
+	const auto path = [](const Json& from, std::initializer_list<const char*> keys)
+	{
+		const Json* at = &from;
+		for (const char* key : keys)
+		{
+			if (!at->is_object())
+				return Json();
+			const auto found = at->find(key);
+			if (found == at->end())
+				return Json();
+			at = &*found;
+		}
+		return *at;
+	};
 	// A workspace without the floating toolbar, and one with it where the user put it.
 	app.call("workspace.add", {{"name", "Docked"}, {"type", "global"}});
-	CHECK(workspace("Docked")
-			  .at("layout")
-			  .at("windows")
-			  .value("project", Json::object())
-			  .value("strips", Json::object()) == Json::object());
+	CHECK(path(workspace("Docked"), {"layout", "windows", "project", "strips", "toolbar"}).is_null());
 	docking.setStripPlace("project", "toolbar", "floating");
 	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
 	app.shell().setBounds(docking.stripWindow("toolbar")->id(), {320, 240, 700, 44});
@@ -558,7 +570,7 @@ TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and mon
 	REQUIRE(app.waitUntil([&strip, &bounds] { return strip().value("bounds", Json()) == bounds; }));
 	docking.saveWindows();
 	app.call("workspace.add", {{"name", "Floating"}, {"type", "global"}});
-	const Json floating = workspace("Floating").at("layout").at("windows").at("project").at("strips").at("toolbar");
+	const Json floating = path(workspace("Floating"), {"layout", "windows", "project", "strips", "toolbar"});
 	CHECK(floating.value("place", std::string()) == "floating");
 	CHECK(floating.value("bounds", Json()) == bounds);
 	CHECK(floating.value("monitor", Json()) == strip().value("monitor", Json()));

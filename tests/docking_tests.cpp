@@ -2088,14 +2088,14 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 		}));
 
 	// The quantize panel, the color menu and the track visibility configurations are the floating window's own.
-	CHECK(elements(app, "#strip #toolbar-quantize button", stripWindow).size() > 0);
+	CHECK(!elements(app, "#strip #toolbar-quantize button", stripWindow).empty());
 	app.ui().click(stripWindow, at("#strip #toolbar-quantize-presets"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil(
 		[&app, stripWindow]
 		{
 			const Json found = elements(app, "#toolbar-quantize-presets-menu", stripWindow);
 			return found.size() == 1 && found[0].at("visible").get<bool>() &&
-				elements(app, "#toolbar-quantize-presets-menu menuitem", stripWindow).size() > 0;
+				!elements(app, "#toolbar-quantize-presets-menu menuitem", stripWindow).empty();
 		}));
 	app.ui().key(stripWindow, "Escape");
 	app.ui().click(stripWindow, at("#strip #select-color"), ui::MouseButton::Left, 1, {});
@@ -2104,7 +2104,7 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 		{
 			const Json found = elements(app, "#color-menu", stripWindow);
 			return found.size() == 1 && found[0].at("visible").get<bool>() &&
-				elements(app, "#color-menu menuitem", stripWindow).size() > 0;
+				!elements(app, "#color-menu menuitem", stripWindow).empty();
 		}));
 	app.ui().key(stripWindow, "Escape");
 	app.ui().click(stripWindow, at("#strip #track-visibility-configurations"), ui::MouseButton::Left, 1, {});
@@ -2113,7 +2113,7 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 		{
 			const Json found = elements(app, "#track-visibility-configurations-menu", stripWindow);
 			return found.size() == 1 && found[0].at("visible").get<bool>() &&
-				elements(app, "#track-visibility-configurations-menu menuitem", stripWindow).size() > 0;
+				!elements(app, "#track-visibility-configurations-menu menuitem", stripWindow).empty();
 		}));
 	app.ui().key(stripWindow, "Escape");
 
