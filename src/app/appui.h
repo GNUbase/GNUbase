@@ -355,6 +355,9 @@ namespace gnubase::app
 		void addStrips();
 		// Makes the floating info line's info line for the event display, if both are there.
 		void fillFloatingInfoLine();
+		// Fills a floating toolbar's controls, which look in the toolbar's own window's document (#1322), and gives
+		// them to the event display.
+		void fillFloatingToolbar();
 		void updateInfoLines();   // the docked and the floating one, after the selection changed
 		void updateStatusLines(); // their remaining record time, the Max. Record Time window's too
 		void addQuantize();
@@ -535,6 +538,17 @@ namespace gnubase::app
 		};
 		std::weak_ptr<FloatingInfoLine> m_floatingInfoLine;
 		std::weak_ptr<ui::StatusLine> m_floatingStatusLine;
+		// The toolbar in a window of its own (#1322), while it floats there: the docking system owns it, and the
+		// quantize panel, the color menu and the track visibility configurations of its controls are the window's
+		// own, as they look in their own document.
+		struct FloatingToolbar
+		{
+			Rml::ObserverPtr<Rml::Element> element;
+			std::unique_ptr<ui::QuantizePanel> quantize;
+			std::unique_ptr<ui::ColorMenu> colorMenu;
+			std::unique_ptr<ui::TrackVisibility> trackVisibility;
+		};
+		std::weak_ptr<FloatingToolbar> m_floatingToolbar;
 		// What the undo history can undo and redo now, for the Edit menu's Undo and Redo.
 		bool m_canUndo = false;
 		bool m_canRedo = false;
