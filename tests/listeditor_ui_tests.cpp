@@ -723,7 +723,7 @@ TEST_CASE("the Focus menu's User Presets apply a rule preset's filter and its Se
 		{{"part", f.part},
 			{"notes",
 				Json::array({{{"position", 2 * g_quarter}, {"length", g_quarter}, {"pitch", 70}, {"velocity", 0.5}},
-					{{"position", 2 * g_quarter + 1}, {"length", g_quarter}, {"pitch", 40}, {"velocity", 0.5}}})}});
+					{{"position", (2 * g_quarter) + 1}, {"length", g_quarter}, {"pitch", 40}, {"velocity", 0.5}}})}});
 	REQUIRE(f.app.waitUntil([&] { return f.types() == std::vector<std::string>{"note", "note"}; }));
 	// No Focus shows every event again.
 	f.click(of("#list-focus"));

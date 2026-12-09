@@ -1685,7 +1685,11 @@ namespace gnubase::ui
 			if (!preset.value("factory", false))
 			{
 				const std::string name = Rml::StringUtilities::EncodeRml(preset.value("name", std::string()));
-				items += R"(<menuitem type="toggle" focus-preset=")" + name + R"(">)" + name + "</menuitem>";
+				items.append(R"(<menuitem type="toggle" focus-preset=")")
+					.append(name)
+					.append(R"(">)")
+					.append(name)
+					.append("</menuitem>");
 			}
 		if (menu->GetInnerRML() != items)
 			menu->SetInnerRML(items);
