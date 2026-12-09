@@ -626,7 +626,8 @@ namespace gnubase::engine::midi
 		}
 		// The periodic modes go from the start value to the end value and back once a period, shifted by the phase
 		// (Ctrl), which is a share of a period counted from the start.
-		double at = std::fmod(static_cast<double>(position - from.position) / static_cast<double>(period) + phase, 1.0);
+		double at =
+			std::fmod((static_cast<double>(position - from.position) / static_cast<double>(period)) + phase, 1.0);
 		if (at < 0.0)
 			at += 1.0;
 		if (mode == "sine")

@@ -1537,22 +1537,32 @@ namespace gnubase::ui
 			const bool shift = event.GetParameter("shift_key", 0) != 0;
 			const double dx = ticks - m_lineLast.first;
 			const double dy = value - m_lineLast.second;
-			const double gridTicks = static_cast<double>(grid());
+			const auto gridTicks = static_cast<double>(grid());
 			if (m_lineMode == "parabola")
 			{
 				if (alt)
+				{
 					m_lineOffset += dy;
+				}
 				else if (shift && !ctrl)
+				{
 					m_lineExponent += 4.0 * dy;
+				}
 			}
 			else if (m_lineMode != "line" && m_lineMode != "paint")
 			{
 				if (alt && ctrl)
+				{
 					m_lineOffset += dy;
+				}
 				else if (ctrl && shift)
+				{
 					m_linePulse = std::clamp(0.5 + (dx / gridTicks), 0.01, 0.99);
+				}
 				else if (ctrl)
+				{
 					m_linePhase += dx / gridTicks;
+				}
 				else if (shift)
 				{
 					const double length = ticks - m_pressedAt.first;

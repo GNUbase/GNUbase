@@ -2049,12 +2049,17 @@ namespace gnubase::ui
 			const TimeContext time = projectTime(m_project);
 			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
+			// The value as the event's kind shows it: a program change's program, a pitchbend's steps from -8192,
+			// any other's 0-127.
+			std::string controllerValue;
+			if (type == "program")
+				controllerValue = std::to_string(number + 1);
+			else if (type == "pitchBend")
+				controllerValue = std::to_string(std::llround(value * 16383.0) - 8192);
+			else
+				controllerValue = std::to_string(std::lround(value * g_maxVelocity));
 			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
-				{"controllerStart", formatTime(format, start, time)},
-				{"controllerValue",
-					type == "program"         ? std::to_string(number + 1)
-						: type == "pitchBend" ? std::to_string(std::llround(value * 16383.0) - 8192)
-											  : std::to_string(std::lround(value * g_maxVelocity))},
+				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
 				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},
 				{"curveType", "Step"}}; // the ramps between events come later (pp. 1159, 1181)
 			for (const auto& [field, text] : texts)
