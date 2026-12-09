@@ -643,6 +643,27 @@ TEST_CASE("MIDI rule presets: factory presets, and the user's kept in the settin
 	CHECK(readJson(file).at("values").at("midiRules.presets").size() == 3); // Broken stays
 }
 
+TEST_CASE(
+	"midi.findByRules finds what a user preset's filters find, as the editors' Focus menu applies one", "[integration]")
+{
+	// The list editor's Focus menu applies a user preset's filter aspect with this command (p. 1250,
+	// docs/features/list-editor.md): only the events it finds stay in the list.
+	const gnubase::test::TempDir dir;
+	Fixture f(dir.path());
+	const std::vector<ObjectId> ids = f.add({{0, 120, 60, 100}, {120, 120, 64, 90}, {240, 120, 67, 80}});
+	run(f.client, "controller.add",
+		{{"part", f.part}, {"controllers", Json::array({{{"position", 0}, {"number", 7}, {"value", 1.0}}})}});
+	run(f.client, "midiRules.savePreset",
+		{{"name", "High notes"}, {"rules", rules({filter("subtype", "bigger", 63)}, "select")}});
+	const Json found = run(f.client, "midi.findByRules", {{"parts", Json::array({f.part})}, {"preset", "High notes"}});
+	CHECK(found.at("notes") == Json::array({ids[1], ids[2]}));
+	CHECK(found.at("controllers") == Json::array());
+	CHECK(f.notes().size() == 3); // it changes nothing
+	run(f.client, "midiRules.removePreset", {{"name", "High notes"}});
+	CHECK_THAT(reject(f.client, "midi.findByRules", {{"parts", Json::array({f.part})}, {"preset", "High notes"}}),
+		ContainsSubstring("no MIDI rule preset"));
+}
+
 namespace
 {
 	// Plays MIDI into the fixture's track and reads what its instrument played.
