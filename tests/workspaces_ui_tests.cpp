@@ -521,6 +521,57 @@ TEST_CASE("a workspace opens the Max. Record Time window where it was (#2096)", 
 	CHECK(app.shell().bounds(window().value_or(0)) == placed);
 }
 
+TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and monitor (#1322)", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto workspace = [&app](const std::string& name)
+	{
+		for (const Json& each : app.call("workspace.get").at("global"))
+			if (each.at("name") == name)
+				return each;
+		return Json();
+	};
+	// The strip's entry in ui.layout, which the docking system keeps its window's bounds and monitor in.
+	const auto strip = [&app]()
+	{
+		return app.call("settings.get", {{"key", "ui.layout"}})
+			.at("value")
+			.value("windows", Json::object())
+			.value("project", Json::object())
+			.value("strips", Json::object())
+			.value("toolbar", Json::object());
+	};
+	// A workspace without the floating toolbar, and one with it where the user put it.
+	app.call("workspace.add", {{"name", "Docked"}, {"type", "global"}});
+	CHECK(workspace("Docked")
+			  .at("layout")
+			  .at("windows")
+			  .value("project", Json::object())
+			  .value("strips", Json::object()) == Json::object());
+	docking.setStripPlace("project", "toolbar", "floating");
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
+	app.shell().setBounds(docking.stripWindow("toolbar")->id(), {320, 240, 700, 44});
+	const Json bounds = Json{{"x", 320}, {"y", 240}, {"width", 700}, {"height", 44}};
+	REQUIRE(app.waitUntil([&strip, &bounds] { return strip().value("bounds", Json()) == bounds; }));
+	docking.saveWindows();
+	app.call("workspace.add", {{"name", "Floating"}, {"type", "global"}});
+	const Json floating = workspace("Floating").at("layout").at("windows").at("project").at("strips").at("toolbar");
+	CHECK(floating.value("place", std::string()) == "floating");
+	CHECK(floating.value("bounds", Json()) == bounds);
+	CHECK(floating.value("monitor", Json()) == strip().value("monitor", Json()));
+
+	// The workspace without it docks the toolbar again; the other one brings its window back where it was.
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Docked"}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") == nullptr; }));
+	CHECK(docking.stripPlace("project", "toolbar") != "floating");
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Floating"}});
+	REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
+	CHECK(app.shell().bounds(docking.stripWindow("toolbar")->id()) == ui::Rect{320, 240, 700, 44});
+}
+
 TEST_CASE("the Windows dialog's mode select and buttons are one column inside the dialog, in every theme", "[ui]")
 {
 	// The select is as wide as the buttons below it and lies inside the dialog's frame, not 160 dp beside a column as
