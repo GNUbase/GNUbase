@@ -39,7 +39,10 @@ namespace gnubase::engine::midi
 	// What the line tool draws in a mode (reference manual pp. 1186, 1213), from one point to another, from <= to:
 	// controller.line's values, and the key editor's notes along a line (#679). line goes straight from the start value
 	// to the end value; parabola starts slowly, with reverse fast; sine, triangle and square go from the start value
-	// to the end value and back once every period ticks, counted from the start.
+	// to the end value and back once every period ticks, counted from the start. The line tool's modifier keys (p.
+	// 1186) shape it further: exponent is the parabola's (Shift), phase the periodic modes' starting phase as a share
+	// of a period (Ctrl), offset moves the whole curve's values (Alt) and pulse is where the triangle peaks and the
+	// square's pulse ends, as a share of a period (Shift+Ctrl, sawtooth curves).
 	struct LineShape
 	{
 		std::string mode;
@@ -47,6 +50,10 @@ namespace gnubase::engine::midi
 		LinePoint to;
 		bool reverse = false;
 		time::Ticks period = 1;
+		double exponent = 2.0;
+		double phase = 0.0;
+		double offset = 0.0;
+		double pulse = 0.5;
 
 		double at(time::Ticks position) const;
 	};

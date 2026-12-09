@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/controllerlanes.h"
 
+#include "engine/document/serialize.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/keyeditor.h"
@@ -32,6 +34,9 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// MIDI 1.0 pitch bend's no bend, of its 14 bits.
+		constexpr int64_t g_bendCenter = 8192;
+
 		// The lanes' types as the menus list them (p. 1158), the controller events' first; controllers come after.
 		constexpr std::array<std::pair<const char*, const char*>, 9> g_types = {{
 			{"velocity", "Velocity"},
@@ -80,6 +85,10 @@ namespace gnubase::ui
 
 		std::string laneName(const std::string& type, int number)
 		{
+			if (type == "articulation")
+				return "Articulation";
+			if (type == "sysEx")
+				return "SysEx";
 			if (type == "registered" || type == "assignable")
 			{
 				std::string text = (type == "registered" ? "RPN " : "NRPN ") + std::to_string(number / 128) + "/" +
@@ -252,6 +261,30 @@ namespace gnubase::ui
 		{
 			return type == "velocityVariance" ? (2.0 * value) - 1.0 : value;
 		}
+	}
+
+	std::string laneDisplayName(const std::string& type, int number)
+	{
+		return laneName(type, number);
+	}
+
+	int64_t controllerValueMidi1(double value)
+	{
+		return engine::midi::controllerToMidi1(
+			static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue)));
+	}
+
+	int64_t pitchBendValueMidi1(double value)
+	{
+		return engine::midi::pitchBendToMidi1(
+				   static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue))) -
+			g_bendCenter;
+	}
+
+	int64_t parameterValueMidi1(double value)
+	{
+		return engine::midi::scaleDown(
+			static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue)), 32, 14);
 	}
 
 	ControllerLanes::ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view)
@@ -1055,6 +1088,13 @@ namespace gnubase::ui
 		case Rml::EventId::Mousemove:
 			drag(event);
 			break;
+		case Rml::EventId::Drag:
+			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
+			// mousemove reaches them; only the line tool's modifier keys read them, and the same point twice, as
+			// within the lanes, changes nothing.
+			if (m_gesture == Gesture::Line)
+				drag(event);
+			break;
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)
 				release(event);
@@ -1471,6 +1511,13 @@ namespace gnubase::ui
 		else if (m_tool == "line")
 		{
 			m_gesture = Gesture::Line;
+			m_lineOffset = 0.0;
+			m_lineExponent = 0.0;
+			m_linePhase = 0.0;
+			m_linePulse = 0.0;
+			m_linePeriod = 0;
+			m_lineLast = m_pressedAt;
+			m_lineEnd = m_pressedAt;
 		}
 		else if (m_tool == "erase" && m_pressed && !notes)
 		{
@@ -1504,6 +1551,66 @@ namespace gnubase::ui
 			rect.valueTo = std::max(m_pressedAt.second, value);
 			placeItems();
 		}
+		else if (m_gesture == Gesture::Line)
+		{
+			// The line tool's modifier keys (p. 1186) shape the curve while the drag goes on: Alt (Opt) moves the
+			// whole curve, Shift the parabola's exponent, Ctrl (Cmd) the periodic modes' phase, Shift+Ctrl their
+			// pulse, and Shift alone sets their period freely, a multiple of the quantize grid with Snap on.
+			const auto [ticks, value] = at(event, m_lane);
+			const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			const bool alt = event.GetParameter("alt_key", 0) != 0;
+			const bool shift = event.GetParameter("shift_key", 0) != 0;
+			const double dx = ticks - m_lineLast.first;
+			const double dy = value - m_lineLast.second;
+			const auto gridTicks = static_cast<double>(grid());
+			if (m_lineMode == "parabola")
+			{
+				if (alt)
+				{
+					m_lineOffset += dy;
+				}
+				else if (shift && !ctrl)
+				{
+					m_lineExponent += 4.0 * dy;
+				}
+			}
+			else if (m_lineMode != "line" && m_lineMode != "paint")
+			{
+				if (alt && ctrl)
+				{
+					m_lineOffset += dy;
+				}
+				else if (ctrl && shift)
+				{
+					m_linePulse = std::clamp(0.5 + (dx / gridTicks), 0.01, 0.99);
+				}
+				else if (ctrl)
+				{
+					m_linePhase += dx / gridTicks;
+				}
+				else if (shift)
+				{
+					const double length = ticks - m_pressedAt.first;
+					m_linePeriod = m_snapOff
+						? std::llround(std::max(length, 1.0))
+						: std::max<int64_t>(grid(), std::llround(std::round(length / gridTicks) * gridTicks));
+				}
+			}
+			// A move that shapes the curve doesn't move the line's end: the line ends where the last plain move
+			// went, so that Alt (Opt) moves the whole curve instead of changing its shape (p. 1186).
+			if (!lineShapes(ctrl, alt, shift))
+				m_lineEnd = {ticks, value};
+			m_lineLast = {ticks, value};
+		}
+	}
+
+	bool ControllerLanes::lineShapes(bool ctrl, bool alt, bool shift) const
+	{
+		if (m_lineMode == "parabola")
+			return alt || (shift && !ctrl);
+		if (m_lineMode != "line" && m_lineMode != "paint")
+			return ctrl; // the phase (Ctrl) and the pulse (Shift+Ctrl); Shift alone sets the period, not the end
+		return false;
 	}
 
 	std::optional<ControllerLanes::Item> ControllerLanes::noteNear(const Lane& lane, double ticks) const
@@ -1573,7 +1680,14 @@ namespace gnubase::ui
 		}
 		else
 		{
-			finishLine(m_lane, end, m_snapOff);
+			// The release is a move too: with no shaping modifier held it sets the line's end. Ctrl (Cmd) held at
+			// the release reverses the parabola (p. 1186).
+			const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			const bool alt = event.GetParameter("alt_key", 0) != 0;
+			const bool shift = event.GetParameter("shift_key", 0) != 0;
+			if (!lineShapes(ctrl, alt, shift))
+				m_lineEnd = end;
+			finishLine(m_lane, m_lineEnd, m_snapOff, m_lineMode == "parabola" && ctrl);
 		}
 	}
 
@@ -1688,11 +1802,11 @@ namespace gnubase::ui
 	}
 
 	// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, in the
-	// part where it started; the quantize grid is a period, the length quantize the density of the events. On a
-	// note lane it changes the selected notes of the part, or all of them without a selection there. On a controller
-	// lane it replaces the events of every channel in the range, as painting does, and draws on the channel of the
-	// lane's events there (laneChannel).
-	void ControllerLanes::finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff)
+	// part where it started, with the modifier keys the drag held shaping the curve; the quantize grid is a period,
+	// the length quantize the density of the events. On a note lane it changes the selected notes of the part, or
+	// all of them without a selection there. On a controller lane it replaces the events of every channel in the
+	// range, as painting does, and draws on the channel of the lane's events there (laneChannel).
+	void ControllerLanes::finishLine(size_t lane, const std::pair<double, double>& end, bool snapOff, bool reverse)
 	{
 		const Lane& shown = m_lanes[lane];
 		std::pair<int64_t, double> first{snap(m_pressedAt.first, snapOff), m_pressedAt.second};
@@ -1722,7 +1836,22 @@ namespace gnubase::ui
 		Json parameters = {{"part", part->id}, {"lane", spec}, {"mode", m_lineMode},
 			{"from", {{"position", first.first - part->start}, {"value", fieldValue(shown.type, first.second)}}},
 			{"to", {{"position", last.first - part->start}, {"value", fieldValue(shown.type, last.second)}}},
-			{"density", lengthQuantize()}, {"period", grid()}};
+			{"density", lengthQuantize()}, {"period", m_linePeriod > 0 ? m_linePeriod : grid()}};
+		// The modifier keys the drag held (p. 1186): Ctrl reverses the parabola, Alt moves the whole curve, Shift
+		// the parabola's exponent or the periodic modes' period, Ctrl their phase and Shift+Ctrl their pulse.
+		if (reverse)
+			parameters["reverse"] = true;
+		if (m_lineOffset != 0.0)
+			parameters["offset"] = m_lineOffset;
+		if (m_lineMode == "parabola" && m_lineExponent != 0.0)
+			parameters["exponent"] = std::clamp(2.0 + m_lineExponent, 0.25, 16.0);
+		if (m_lineMode != "line" && m_lineMode != "parabola" && m_lineMode != "paint")
+		{
+			if (m_linePhase != 0.0)
+				parameters["phase"] = m_linePhase;
+			if (m_linePulse != 0.0)
+				parameters["pulse"] = m_linePulse;
+		}
 		if (isNoteLane(shown.type))
 		{
 			Json notes = Json::array();

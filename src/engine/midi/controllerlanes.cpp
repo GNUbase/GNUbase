@@ -129,13 +129,15 @@ namespace gnubase::engine::midi
 		Json lineOnNotes(MidiPart& part, const std::string& lane, const LineShape& shape, const Json& parameters,
 			CommandContext& context)
 		{
+			// The line tool's modifier keys can move the whole curve out of the lane's range: clamp there.
+			const double minimum = lane == "velocityVariance" ? -1.0 : 0.0;
 			Json changed = Json::array();
 			for (const ObjectId id : namedNotes(part, parameters))
 			{
 				Note& note = part.notes.at(id);
 				if (note.position < shape.from.position || note.position > shape.to.position)
 					continue;
-				const double value = shape.at(note.position);
+				const double value = std::clamp(shape.at(note.position), minimum, 1.0);
 				if (lane == "velocity")
 					note.velocity = static_cast<uint16_t>(std::lround(value * g_maxVelocity));
 				else if (lane == "offVelocity")
@@ -192,7 +194,8 @@ namespace gnubase::engine::midi
 				controller.position = position;
 				controller.type = type;
 				controller.channel = channel;
-				const double value = shape.at(position);
+				// The line tool's modifier keys can move the whole curve out of the lane's range: clamp there.
+				const double value = std::clamp(shape.at(position), 0.0, 1.0);
 				if (type == ControllerType::Program)
 				{
 					controller.number = static_cast<uint8_t>(std::lround(value * 127.0));
@@ -225,13 +228,17 @@ namespace gnubase::engine::midi
 			const double minimum = type == "velocityVariance" ? -1.0 : 0.0;
 			const LineShape shape{parameters.at("mode").get<std::string>(), pointFrom(parameters, "from", minimum),
 				pointFrom(parameters, "to", minimum), parameters.value("reverse", false),
-				parameters.value("period", project.quantize.grid.ticks())};
+				parameters.value("period", project.quantize.grid.ticks()), parameters.value("exponent", 2.0),
+				parameters.value("phase", 0.0), parameters.value("offset", 0.0), parameters.value("pulse", 0.5)};
 			require(shape.from.position <= shape.to.position, "from.position must not be after to.position");
 			const time::Ticks length = lengthInTicks(project, part);
 			// Playback leaves out events from the part's end on.
 			require(shape.to.position < length,
 				"to.position must lie before the part's end, " + std::to_string(length) + " ticks");
 			require(shape.period > 0, "period must be positive");
+			require(shape.exponent > 0.0, "exponent must be positive");
+			require(shape.offset >= -1.0 && shape.offset <= 1.0, "offset must be -1 to 1");
+			require(shape.pulse > 0.0 && shape.pulse < 1.0, "pulse must be more than 0 and less than 1");
 			if (isNoteLane(type))
 				return lineOnNotes(part, type, shape, parameters, context);
 			const time::Ticks density = parameters.value("density", project.quantize.grid.ticks());
@@ -613,16 +620,25 @@ namespace gnubase::engine::midi
 				? 0.0
 				: static_cast<double>(position - from.position) / static_cast<double>(to.position - from.position);
 			if (mode == "line")
-				return from.value + (range * t);
-			return from.value + (range * (reverse ? 1.0 - ((1.0 - t) * (1.0 - t)) : t * t));
+				return from.value + (range * t) + offset;
+			const double shaped = reverse ? 1.0 - std::pow(1.0 - t, exponent) : std::pow(t, exponent);
+			return from.value + (range * shaped) + offset;
 		}
-		// The periodic modes go from the start value to the end value and back once a period.
-		const double phase = static_cast<double>((position - from.position) % period) / static_cast<double>(period);
+		// The periodic modes go from the start value to the end value and back once a period, shifted by the phase
+		// (Ctrl), which is a share of a period counted from the start.
+		double at =
+			std::fmod((static_cast<double>(position - from.position) / static_cast<double>(period)) + phase, 1.0);
+		if (at < 0.0)
+			at += 1.0;
 		if (mode == "sine")
-			return from.value + (range * (1.0 - std::cos(2.0 * g_pi * phase)) / 2.0);
+			return from.value + (range * (1.0 - std::cos(2.0 * g_pi * at)) / 2.0) + offset;
 		if (mode == "triangle")
-			return from.value + (range * (1.0 - std::abs((2.0 * phase) - 1.0)));
-		return phase < 0.5 ? from.value : to.value; // square
+		{
+			// The peak sits at the pulse (Shift+Ctrl), which makes a sawtooth.
+			const double rise = at < pulse ? at / pulse : (1.0 - at) / (1.0 - pulse);
+			return from.value + (range * rise) + offset;
+		}
+		return (at < pulse ? from.value : to.value) + offset; // square
 	}
 
 	bool isLaneType(const std::string& type)
@@ -724,7 +740,14 @@ namespace gnubase::engine::midi
 				"-1 to 1; a program change's 0-1 is program 0-127). mode: line draws a straight line from the start to "
 				"the end value; parabola a curve "
 				"that starts slowly, with reverse fast; sine, triangle and square go from the start value to the end "
-				"value and back once every period ticks (default the quantize grid's). On a note lane the notes "
+				"value and back once every period ticks (default the quantize grid's). The line tool's modifier keys "
+				"(p. "
+				"1186) shape the curve further: reverse (Ctrl) makes the parabola start fast; exponent (Shift) is the "
+				"parabola's, default 2; phase (Ctrl) shifts the periodic modes' start by a share of a period; offset "
+				"(Alt) moves the whole curve's values, -1 to 1; pulse (Shift+Ctrl) is where the triangle peaks and the "
+				"square's pulse ends, as a share of a period, more than 0 and less than 1, default 0.5. Values clamp "
+				"to "
+				"the lane's range. On a note lane the notes "
 				"starting in the range, or those of them named in notes, take the value at their position. On a "
 				"controller "
 				"lane the lane's events of the channel in the range go, and new ones come every density ticks (default "
@@ -742,7 +765,8 @@ namespace gnubase::engine::midi
 							{"mode",
 								{{"type", "string"}, {"enum", {"line", "parabola", "sine", "triangle", "square"}}}},
 							{"from", point}, {"to", point}, {"reverse", {{"type", "boolean"}}}, {"period", integer},
-							{"density", integer}, {"notes", ids}}}},
+							{"density", integer}, {"exponent", {{"type", "number"}}}, {"phase", {{"type", "number"}}},
+							{"offset", {{"type", "number"}}}, {"pulse", {{"type", "number"}}}, {"notes", ids}}}},
 				{{"type", "object"}, {"required", {"notes", "controllers", "removed"}},
 					{"properties",
 						{{"notes", {{"type", "array"}}}, {"controllers", {{"type", "array"}}}, {"removed", ids}}}},

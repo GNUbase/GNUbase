@@ -37,11 +37,14 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 
 - **`controller.line`** (p. 1186) draws on a lane: `lane` is `{type, number, channel}`, `from` and `to` are positions
   in the part and values, `mode` is `line`, `parabola` (with `reverse` fast first), or `sine`, `triangle` and `square`,
-  which go from the start value to the end value and back every `period` ticks. On a note lane the notes starting in
-  the range (or those of `notes`) take the value at their position; on a controller lane the lane's events of the
-  channel in the range go and new ones come every `density` ticks and at the end, at most 65536 events. Period and
-  density default to the quantize grid. `to` lies before the part's end, since playback leaves out events from there
-  on. One undo step.
+  which go from the start value to the end value and back every `period` ticks. The line tool's modifier keys shape the
+  curve: `exponent` (default 2) is the parabola's, `phase` a share of a period by which the periodic modes' start
+  shifts, `offset` (-1 to 1) moves the whole curve's values and `pulse` (more than 0 and less than 1, default 0.5) is
+  where the triangle peaks and the square's pulse ends, as a share of a period. Values clamp to the lane's range. On
+  a note lane the notes starting in the range (or those of `notes`) take the value at their position; on a controller
+  lane the lane's events of the channel in the range go and new ones come every `density` ticks and at the end, at
+  most 65536 events. Period and density default to the quantize grid. `to` lies before the part's end, since playback
+  leaves out events from there on. One undo step.
 
 - **`controller.transform`** (p. 1187) applies one of the controller event editor's smart controls to controller
   events of a range of a part, as the handle the user dragged in the editor does: `controllers` names the events by
@@ -136,7 +139,7 @@ part, or else channel 0.
 | Object Selection | A click selects a controller event, Shift or Ctrl (Cmd) and a click adds or removes it, a click beside the events deselects them; a drag moves the value of the event or bar pressed, and of all selected ones with a selected one; a drag from beside the events draws the selection rectangle, which opens the controller event editor (p. 1187) | pp. 1166, 1181, 1187 |
 | Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (Ctrl: only where the mouse went) | pp. 1166, 1180 |
 | Erase | A click removes the controller event | |
-| Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
+| Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
 
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
@@ -187,8 +190,8 @@ import turning parameter number and data entry sequences into them, and the rule
 them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180); the rhombus for
 controllers with automation and the value at the project cursor (pp. 1161, 1166); the divider between the note display
 and the lanes (p. 1158); a channel per lane; a velocity variance and play probability chosen anew on each cycle pass;
-MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's modifier keys and its use
-in the note display; the info line for controller events. The drum editor
+MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's use in the note display.
+The drum editor
 ([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
 editor's lanes.
 
@@ -200,7 +203,9 @@ editor's lanes.
   probability 0, about half of those of 0.5 and the same ones each time, velocities varied within the variance up and
   down; `note.apply` keeping what plays and writing the played velocities, for named notes, with undo;
   `controller.line`'s line, parabola (and reversed), sine, triangle and square
-  on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; on note lanes
+  on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; its modifier
+  keys' `exponent`, `phase`, `offset` and `pulse` shaping the parabola and the periodic curves, clamped to the lane's
+  range, and their refusals; on note lanes
   for velocities, off velocities, probabilities and variances, named notes and undo; events it draws playing back
   through `midi.capture`; the lane clipboard: `controller.copy`, `controller.cut` and `controller.paste`'s paste at a
   position and at origin, between CC lanes, onto pitchbend and program lanes, with a channel of the lane's, replacing
@@ -217,7 +222,11 @@ editor's lanes.
   and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
   notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
   painted, selected, dragged and erased; the line tool's line, also with Quantize Link on the 1/4 grid (#832), square,
-  parabola, sine, triangle and Paint modes from its menu, which shows only after the second click; Ctrl painting only
+  parabola, sine, triangle and Paint modes from its menu, which shows only after the second click; the line tool's
+  modifier keys held during its drag shaping the curve on the lane: Ctrl (Cmd) reversing the parabola or shifting a
+  periodic curve's phase, Alt (Opt) moving the whole curve, Shift the parabola's exponent or a periodic curve's period,
+  Shift+Ctrl the square's pulse; the key editor's info line showing the selected controller event's Type, Start, Value,
+  Channel and Curve Type, and the note's fields again when a note is selected last; Ctrl painting only
   where the mouse went; poly pressure lanes taking the selected note's pitch and program change lanes; Show Used
   Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn, applied and reset,
   Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity Lane Only; a right

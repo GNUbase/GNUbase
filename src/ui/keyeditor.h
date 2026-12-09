@@ -474,6 +474,12 @@ namespace gnubase::ui
 		std::vector<Part> m_parts;
 		std::vector<Note> m_notes;
 		std::vector<std::pair<uint64_t, uint64_t>> m_selection;
+		// The info line's subject (renderInfo): whether it shows a selected controller event of a lane (p. 1181)
+		// rather than the selected notes, told by which of the view's selections changed last.
+		bool m_infoControllers = false;
+		bool m_infoSeen = false;
+		engine::Json m_infoLastNotes = engine::Json::array();
+		engine::Json m_infoLastControllers = engine::Json::array();
 		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
 		int64_t m_from = 0;      // the notes' time axis, project ticks: what the note display shows
 		int64_t m_to = 1;

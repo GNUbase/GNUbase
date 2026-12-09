@@ -11,6 +11,7 @@
 #include "platform/log.h"
 #include "ui/articulationnames.h"
 #include "ui/canvas.h"
+#include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
 
@@ -266,22 +267,12 @@ namespace gnubase::ui
 			return 3;
 		}
 
-		// Controller values and pressure in MIDI 1.0's 0-127, pitch bend in -8192 to 8191, and back.
-		int64_t toMidi1(double value)
-		{
-			return engine::midi::controllerToMidi1(static_cast<uint32_t>(std::llround(value * g_maxController)));
-		}
-
+		// Controller values and pressure in MIDI 1.0's 0-127, pitch bend in -8192 to 8191, and back; the to* ones
+		// are shared with the key editor's info line (ui/controllerlanes.h).
 		double fromMidi1(int64_t value)
 		{
 			return engine::midi::controllerFromMidi1(static_cast<uint8_t>(std::clamp<int64_t>(value, 0, 127))) /
 				g_maxController;
-		}
-
-		int64_t toBend(double value)
-		{
-			return engine::midi::pitchBendToMidi1(static_cast<uint32_t>(std::llround(value * g_maxController))) -
-				g_bendCenter;
 		}
 
 		double fromBend(int64_t value)
@@ -292,11 +283,6 @@ namespace gnubase::ui
 		}
 
 		// A registered or assignable controller's value as its 14-bit data entry, and back.
-		int64_t toParameter(double value)
-		{
-			return engine::midi::scaleDown(static_cast<uint32_t>(std::llround(value * g_maxController)), 32, 14);
-		}
-
 		double fromParameter(int64_t value)
 		{
 			return engine::midi::scaleUp(static_cast<uint32_t>(std::clamp<int64_t>(value, 0, g_maxParameter)), 14, 32) /
@@ -662,18 +648,18 @@ namespace gnubase::ui
 				type == "registered" || type == "assignable")
 				return row.number;
 			if (type == "channelPressure")
-				return toMidi1(row.value);
+				return controllerValueMidi1(row.value);
 			if (type == "pitchBend")
-				return toBend(row.value);
+				return pitchBendValueMidi1(row.value);
 		}
 		if (field == "value")
 		{
 			if (type == "note")
 				return std::lround(row.value * g_maxVelocity);
 			if (type == "controller" || type == "polyPressure")
-				return toMidi1(row.value);
+				return controllerValueMidi1(row.value);
 			if (type == "registered" || type == "assignable")
-				return toParameter(row.value);
+				return parameterValueMidi1(row.value);
 			if (type == "program" && row.bank)
 				return *row.bank;
 		}
