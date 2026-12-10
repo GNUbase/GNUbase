@@ -274,6 +274,24 @@ namespace gnubase::engine
 				array.push_back(toJson(entry.second));
 			return array;
 		}
+
+		// A track's pitchbend lane's semitones grid from the project file (#737, reference manual pp. 1173-1176);
+		// files from before it have the defaults.
+		PitchbendGrid pitchbendGridFromJson(const Json& track, ObjectId id)
+		{
+			const Json grid = track.value("pitchbendGrid", Json());
+			if (!grid.is_object())
+				return {};
+			PitchbendGrid result;
+			result.show = grid.value("show", false);
+			result.snap = grid.value("snap", false);
+			result.up = grid.value("up", 2);
+			result.down = grid.value("down", -2);
+			result.link = grid.value("link", true);
+			if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > 1)
+				throw std::invalid_argument("track " + std::to_string(id) + " has a pitchbend range out of range");
+			return result;
+		}
 	}
 
 	const char* trackTypeName(TrackType type)
@@ -2598,21 +2616,6 @@ namespace gnubase::engine
 
 	}
 
-	// A track's pitchbend lane's semitones grid from the project file (#737, reference manual pp. 1173-1176); files
-	// from before it have the defaults.
-	PitchbendGrid pitchbendGridFromJson(const Json& grid, ObjectId track)
-	{
-		PitchbendGrid result;
-		result.show = grid.value("show", false);
-		result.snap = grid.value("snap", false);
-		result.up = grid.value("up", 2);
-		result.down = grid.value("down", -2);
-		result.link = grid.value("link", true);
-		if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > 1)
-			throw std::invalid_argument("track " + std::to_string(track) + " has a pitchbend range out of range");
-		return result;
-	}
-
 	Project projectFromJson(const Json& json)
 	{
 		Project project;
@@ -2688,8 +2691,7 @@ namespace gnubase::engine
 			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
-			if (const Json grid = item.value("pitchbendGrid", Json()); grid.is_object())
-				track.pitchbendGrid = pitchbendGridFromJson(grid, track.id);
+			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
 			// Files from before #195 have no quick controls.
