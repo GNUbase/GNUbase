@@ -640,8 +640,10 @@ namespace gnubase::engine
 					merged.erase("muted");
 				Controller controller = controllerFrom(merged, name);
 				controller.id = current.id;
-				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid.
-				midi::snapPitchbendValue(project, part, controller);
+				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid, as
+				// does an event made a pitchbend one; a change of position or channel alone keeps the value.
+				if (item.contains("value") || current.type != ControllerType::PitchBend)
+					midi::snapPitchbendValue(project, part, controller);
 				controllers.push_back(std::move(controller));
 			}
 			Json result = Json::array();
@@ -854,9 +856,10 @@ namespace gnubase::engine
 				"value, channel, bank, data, articulation, reset, muted). A field the type doesn't have is an error, "
 				"such as value on a program change; a null bank removes it. A new type keeps the fields it shares with "
 				"the old one and needs the "
-				"others. A pitchBend event's new value snaps to its track's semitones grid (track.set pitchbendGrid) "
-				"while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). Returns the changed "
-				"controller events.",
+				"others. A pitchBend event's new value, or the value of an event made a pitchBend one, snaps to its "
+				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
+				"(reference manual pp. 1173-1176); a change without a value keeps a pitchBend event's value. Returns "
+				"the changed controller events.",
 				changesSchema("controllers",
 					{{"position", integer},
 						{"type",

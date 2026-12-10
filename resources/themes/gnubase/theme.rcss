@@ -1258,7 +1258,7 @@
 	}
 	.semitone-line.zero
 	{
-		background-color: #5f667b;
+		background-color: #696e81;
 	}
 	.semitone-label
 	{

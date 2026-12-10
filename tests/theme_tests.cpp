@@ -881,3 +881,26 @@ TEST_CASE("rendering track appearance belongs to each theme", "[unit]")
 		CHECK(found->second.find("font-style: italic") != std::string::npos);
 	}
 }
+
+TEST_CASE("every theme draws the pitchbend lane's middle semitone line stronger than the others", "[unit]")
+{
+	// The pitchbend lane's semitones grid (#737, docs/features/controller-lanes.md): the line at 0 semitones stands out
+	// from the lane's surface more than the lines of the other semitones. The rules come from tools/skin/generate.py.
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const std::string surface = readJson(themesDir() / theme / "tokens.json").at("surface").get<std::string>();
+		std::map<std::string, std::string> colors;
+		for (const auto& [selector, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
+		{
+			const size_t first = selector.find_first_not_of(" \t");
+			const std::string name = selector.substr(first, selector.find_last_not_of(" \t\r") + 1 - first);
+			const size_t color = declarations.find("background-color: #");
+			if (color != std::string::npos)
+				colors[name] = declarations.substr(color + 18, 7);
+		}
+		REQUIRE(colors.count(".semitone-line") == 1);
+		REQUIRE(colors.count(".semitone-line.zero") == 1);
+		CHECK(contrast(colors.at(".semitone-line.zero"), surface) > contrast(colors.at(".semitone-line"), surface));
+	}
+}

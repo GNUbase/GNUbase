@@ -1046,7 +1046,7 @@ namespace gnubase::engine
 		bool show = false; // Show Semitones Grid: the lane shows the semitone lines
 		bool snap = false; // Snap Pitchbend Events: pitchbend events snap to the grid
 		int up = 2;        // Pitchbend Range: Up, 1-96 semitones
-		int down = -2;     // Pitchbend Range: Down, -96 to 1 semitones
+		int down = -2;     // Pitchbend Range: Down, -96 to -1 semitones
 		bool link = true;  // Link: a range set alone sets the other to its opposite
 	};
 

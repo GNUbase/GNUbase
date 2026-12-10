@@ -75,12 +75,13 @@ Presets (#737) renames and deletes them in the dialog the zoom presets have, `zo
 
 **The pitchbend lane's semitones grid** (#737, reference manual pp. 1173-1176) is the track's `pitchbendGrid`, which
 `track.set` takes and `project.get` lists, saved with the project: `show` (Show Semitones Grid), `snap` (Snap
-Pitchbend Events), `up` and `down` (Pitchbend Range: Up, 1-96, and Down, -96 to 1 semitones, default 2 and -2) and
-`link` (Link, which while on keeps the ranges symmetric: an up range given sets the down one to its opposite, else a
-down range given sets the up one). Only MIDI and instrument tracks have one, and the grid settings only affect their
-track. Activating `snap` also activates `show`, unless the same
+Pitchbend Events), `up` and `down` (Pitchbend Range: Up, 1-96, and Down, the bends down, -96 to -1 semitones,
+default 2 and -2) and `link` (Link, which while on keeps the ranges symmetric: an up range given sets the down one to
+its opposite, else a down range given sets the up one). Only MIDI and instrument tracks have one, and the grid settings
+only affect their track. Activating `snap` also activates `show`, unless the same
 command says otherwise. While a track has `snap` on, `controller.add`, `controller.set` and `controller.line` snap a
-pitchbend event's value to the nearest semitone line of its grid (`midi::pitchbendSemitones`,
+pitchbend event's new value to the nearest semitone line of its grid, in `controller.set` a value it gives or that of
+an event it makes a pitchbend one, not one a change of position or channel keeps (`midi::pitchbendSemitones`,
 `midi::pitchbendValueAtSemitone`, `midi::pitchbendSnap`); `controller.transform` doesn't, as Snap Pitchbend Events is
 not effective in the controller event editor (p. 1174), and `controller.paste` keeps the values it copied.
 
@@ -157,7 +158,8 @@ part, or else channel 0.
   grid is the active part's track's, else the first part's. Beside the lane's name are Snap Pitchbend Events, which
   toggles the track's `snap` with `track.set` (activating it also activates `show`), and Set up Grid, which opens the
   Grid Settings pane (`pitchbend-grid-settings.rml`) filled from the track: Show Semitones Grid, Pitchbend Range: Up
-  and Down, and Link; its OK sends the fields with `track.set`. The grid is a visual help: changing it doesn't change
+  and Down, and Link; its OK sends the fields with `track.set`, with Link on a changed Down without the Up, which
+  follows it. The grid is a visual help: changing it doesn't change
   the events' values, and Snap Pitchbend Events makes the tools' edits snap to it, which the engine does in
   `controller.add`, `controller.set` and `controller.line`.
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
@@ -237,9 +239,10 @@ editor's lanes.
   outside the range refused; `note.apply` in a shared copy;
   the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
   `collapsedGroups`; the track's `pitchbendGrid` through `track.set` (the defaults, Link mirroring a range given alone,
-  activating `snap` also activating `show`, and the refusals), saved and loaded with the project; Snap Pitchbend Events
-  snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values to the grid's semitone lines,
-  their asymmetric ranges, not `controller.transform` and not other controllers' events.
+  activating `snap` also activating `show`, and the refusals, a Down of 0 or 1 too), saved and loaded with the
+  project; Snap Pitchbend Events snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values
+  to the grid's semitone lines, an event `controller.set` makes a pitchbend one, their asymmetric ranges, not a
+  `controller.set` of the position alone, not `controller.transform` and not other controllers' events.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
   and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
   notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
@@ -271,9 +274,11 @@ editor's lanes.
   sixteen and Continuous Controllers with all theirs hidden, and the MIDI Controller Setup dialog's Add >>, << Remove,
   Search, Cancel and OK; the pitchbend lane's semitone grid lines with their labels and heights, the lane's Snap
   Pitchbend Events and Set up Grid buttons, the Grid Settings pane filled from the track and its OK sending
-  `track.set`, and the draw tool's events on the lane snapping to the grid with Snap on and staying where painted with
-  it off. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`:
-  every theme draws play probability and velocity variance bars dashed.
+  `track.set`, also a Down changed with Link on, and the draw tool's events on the lane snapping to the grid with Snap
+  on and staying where painted with it off. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
+  `tests/uithemes_tests.cpp`:
+  every theme draws play probability and velocity variance bars dashed. `tests/theme_tests.cpp`: every theme draws
+  the pitchbend lane's middle semitone line stronger than the others.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the
   project, played and exported as parameter number and data entry, shown and drawn on their lanes, copied and pasted,
   and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI

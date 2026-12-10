@@ -1464,6 +1464,11 @@ namespace gnubase::ui
 				grid["down"] = static_cast<int64_t>(std::lround(down->GetAttribute<double>("value", -2.0)));
 			if (const Rml::Element* link = event.GetCurrentElement()->GetElementById("grid-link"))
 				grid["link"] = link->HasAttribute("checked");
+			// With Link on, track.set lets a given up range win: a changed Down goes alone, so that Up follows it.
+			if (grid.value("link", false) && grid.contains("down") &&
+				grid.at("down") != m_pitchbendGrid.value("down", -2) &&
+				grid.value("up", 2) == m_pitchbendGrid.value("up", 2))
+				grid.erase("up");
 			if (m_gridTrack != 0)
 				m_binding.send("track.set", {{"track", m_gridTrack}, {"pitchbendGrid", std::move(grid)}});
 			return;

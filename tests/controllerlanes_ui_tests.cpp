@@ -2111,7 +2111,7 @@ TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitch
 	CHECK(f.elements("#grid-up").at(0).at("attributes").at("value") == "2");
 	CHECK(f.elements("#grid-down").at(0).at("attributes").at("value") == "-2");
 	CHECK(f.elements("#grid-link").at(0).at("attributes").contains("checked"));
-	// Type 12 into Pitchbend Range: Up; with Link on, Down follows to -12.
+	// Type 12 into Pitchbend Range: Up; with Link on, Down follows to -12 on OK.
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#grid-up"); }));
 	f.app.ui().click(f.window, of("#grid-up"), ui::MouseButton::Left, 2, {});
 	f.app.ui().key(f.window, "Mod+A");
@@ -2131,6 +2131,19 @@ TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitch
 	CHECK(grid().at("up") == 12);
 	CHECK(grid().at("down") == -12);
 	CHECK(grid().at("show") == true);
+
+	// With Link on, a changed Down range is the one that counts too (p. 1175): -5 makes Up 5.
+	f.click(of(".pitchbend-control[lane-action=setupGrid]"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#grid-down"); }));
+	f.app.ui().click(f.window, of("#grid-down"), ui::MouseButton::Left, 2, {});
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "-5");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of("#pitchbend-grid-dialog button[result=ok]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").size() == 11; }));
+	CHECK(grid().at("up") == 5);
+	CHECK(grid().at("down") == -5);
 
 	// Back to +/- 2 for the snapping below. Snap Pitchbend Events on the lane's button also shows the grid (p. 1174).
 	f.app.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"show", false}, {"up", 2}}}});

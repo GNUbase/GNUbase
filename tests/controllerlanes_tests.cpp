@@ -1253,7 +1253,7 @@ TEST_CASE("a track's pitchbend grid settings go through track.set, linked, and a
 	CHECK(grid().at("link") == false);
 	CHECK(grid().at("down") == -7);
 	CHECK(grid().at("up") == 12);
-	// Link back on with both ranges given, as the Grid Settings pane sends them: the up range wins.
+	// Link back on with both ranges given: the up range wins.
 	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", true}, {"up", 5}, {"down", -9}}}});
 	CHECK(grid().at("up") == 5);
 	CHECK(grid().at("down") == -5);
@@ -1281,11 +1281,11 @@ TEST_CASE("a track's pitchbend grid settings go through track.set, linked, and a
 	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"up", 97}}}}), ContainsSubstring("up"));
 	CHECK_THAT(
 		f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", -97}}}}), ContainsSubstring("down"));
-	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", 2}}}}), ContainsSubstring("down"));
-	// With Link on, a down range of 1 would need an up range of -1, out of range.
-	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", true}}}});
-	CHECK_THAT(
-		f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", 1}}}}), ContainsSubstring("linked"));
+	// The lower range is bends down (p. 1175), -1 to -96 semitones: 0 or 1 would snap downward bends to the middle or
+	// upward.
+	for (const int down : {2, 1, 0})
+		CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", false}, {"down", down}}}}),
+			ContainsSubstring("down"));
 	// Only MIDI and instrument tracks have a grid.
 	const uint64_t audio = f.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
 	CHECK_THAT(f.fails("track.set", {{"track", audio}, {"pitchbendGrid", {{"show", true}}}}),
@@ -1338,8 +1338,26 @@ TEST_CASE("Snap Pitchbend Events snaps pitchbend events to the track's semitones
 
 	// On: controller.set and controller.add snap to the nearest semitone line.
 	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", true}}}}); // +/- 2, show on too
+	const auto valueOf = [&f](uint64_t event)
+	{
+		for (const Json& each : f.controllers())
+			if (each.at("id") == event)
+				return each.at("value").get<double>();
+		return -1.0;
+	};
+	// Only a new value snaps: a change of position alone, as a list editor nudge makes, keeps the value off the grid.
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"position", g_sixteenth / 2}}}}});
+	CHECK(valueOf(id) == Approx(0.7).margin(1e-6));
 	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"value", 0.7}}}}});
-	CHECK(f.controllers().at(0).at("value").get<double>() == Approx(0.75).margin(1e-6));
+	CHECK(valueOf(id) == Approx(0.75).margin(1e-6));
+	// An event made a pitchbend one snaps too, with or without a new value: channel pressure 0.3 becomes -1 semitone.
+	const Json pressure = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", g_sixteenth / 4}, {"type", "channelPressure"}, {"value", 0.3}}}}});
+	const uint64_t made = pressure.at("controllers").at(0).at("id").get<uint64_t>();
+	CHECK(valueOf(made) == Approx(0.3).margin(1e-6));
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", made}, {"type", "pitchBend"}}}}});
+	CHECK(valueOf(made) == Approx(0.25).margin(1e-6));
 	const Json added = f.call("controller.add",
 		{{"part", f.part},
 			{"controllers",

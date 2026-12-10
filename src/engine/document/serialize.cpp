@@ -288,7 +288,7 @@ namespace gnubase::engine
 			result.up = grid.value("up", 2);
 			result.down = grid.value("down", -2);
 			result.link = grid.value("link", true);
-			if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > 1)
+			if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > -1)
 				throw std::invalid_argument("track " + std::to_string(id) + " has a pitchbend range out of range");
 			return result;
 		}
