@@ -13,6 +13,9 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
   each bus its fader, pre section, equalizer and strip modules. MIDI channels and automation are not in snapshots.
 - **Commands** (`src/engine/document/mixersnapshots.cpp`), numbered from 1 in the order the snapshots were saved:
   - `mixer.snapshots` lists them with their names and notes.
+  - `mixer.snapshotAutomation` says, read-only, which of a snapshot's recalled channels contain automation data
+    (`automation`), with `channels` to limit the answer to those (Selected Channels only): a recall to one of them
+    warns before it might delete plug-in automation (pp. 452-454).
   - `mixer.saveSnapshot` (Save Mixer Snapshot) saves the settings as they are now, up to 10 snapshots, called
     Snapshot N unless named.
   - `mixer.updateSnapshot` (Update Selected Snapshot) saves them again into a snapshot, keeping its name and notes.
@@ -54,12 +57,15 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
   lasts across projects and restarts: the app reads it when it starts and follows `settings.changed`, and the
   dialog's OK writes it with `settings.set`.
 - **The recall's message and warning** (pp. 452-454): a `mixer.snapshotRecalled` shows in each open mixer a
-  notification over its top right corner, "Recalled <name>"; and when the recalled channels include one with
-  automation data and Warn Before Deleting Plug-in Automation is on, `app::AppUi` opens the warning
-  (`resources/ui/mixer-snapshot-warning.rml`) over a mixer window if one is open, else the main window.
-- **Key commands** (pp. 451-453): Save Mixer Snapshot (`mixer.saveSnapshot`) and Recall Snapshot 1 to 10
-  (`mixer.recallSnapshot` with `snapshot`) are in the key commands registry, without default keys, for the user to
-  give some ([key-commands.md](key-commands.md)).
+  notification over its top right corner, "Recalled <name>". The UI's recalls — the Snapshot Functions menu, the
+  Snapshots tab's Recall Snapshot x and the Recall Snapshot key commands — go through `app::AppUi::recallSnapshot`,
+  which asks first when Warn Before Deleting Plug-in Automation is on and `mixer.snapshotAutomation` says a recalled
+  channel has automation data: it opens the warning (`resources/ui/mixer-snapshot-warning.rml`) while the plug-in
+  automation is still there, and sends `mixer.recallSnapshot` only for Recall. A recall through MCP or Lua runs at
+  once, without the dialog.
+- **Key commands** (pp. 451-453): Save Mixer Snapshot (`mixer.saveSnapshot`) is in the key commands registry, and
+  Recall Snapshot 1 to 10 are UI commands of the app (`mixer.recallSnapshot1` to `mixer.recallSnapshot10`), which
+  recall through `app::AppUi::recallSnapshot`; none has default keys ([key-commands.md](key-commands.md)).
 
 ## Checks
 
@@ -68,14 +74,16 @@ pre gain, equalizer, send and inserts, leaves MIDI channels alone, and is one un
 ids; the recall settings and `channels` limit what is recalled, and channels added or removed since are left alone;
 snapshots are named, renamed, given notes and updated, not as undo steps, at most ten, and saved and loaded with the
 project; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have automation data, a
-fader and a plug-in lane counting and a lane without points not, and the recall settings are the user setting
-`mixer.snapshotRecall`, with its defaults, bad values refused, and kept across a restart on the same settings folder.
+fader and a plug-in lane counting and a lane without points not, `mixer.snapshotAutomation` answers the same without
+recalling and leaves the lanes in place, and the recall settings are the user setting `mixer.snapshotRecall`, with
+its defaults, bad values refused, and kept across a restart on the same settings folder.
 `tests/mixersnapshots_ui_tests.cpp` drives a mixer window: the toolbar saves a snapshot, the Snapshot
 Functions menu updates and recalls it as one undo step, and Save Mixer Snapshot is disabled at ten; the Snapshots tab
 lists, selects and renames snapshots (Enter, Escape, a click elsewhere), keeps typed notes, updates the snapshot a
 right click selected and recalls the selected one, and has the context menu in a window of its own too; the recall
 settings dialog leaves the faders alone and recalls only the selected channel, and mixer window 2 shows the same
-settings; a recall shows the "Recalled" message and opens the automation warning for a recalled channel with
-automation, the dialog's Warn Before Deleting Plug-in Automation turns the warning off and reaches
-`mixer.snapshotRecall`, and the next recall warns no more. `tests/keycommandsdialog_tests.cpp` lists Save Mixer
-Snapshot and Recall Snapshot 1 to 10 among the commands a key can run.
+settings; a menu recall with Warn Before Deleting Plug-in Automation on opens the warning while the channel is still
+unchanged, Cancel recalls nothing and shows no message, Recall recalls and shows the "Recalled" message, the
+Recall Snapshot 1 key command asks first too, the dialog's option turns the warning off and reaches
+`mixer.snapshotRecall`, and the next recall (of the renamed snapshot, so its message is new) warns no more.
+`tests/keycommandsdialog_tests.cpp` checks Save Mixer Snapshot is listed among the commands a key can run.

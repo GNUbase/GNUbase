@@ -131,6 +131,10 @@ namespace gnubase::ui
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
 		// its own.
 		std::shared_ptr<engine::Json> snapshotRecall;
+		// Recalls a mixer snapshot as the UI does (reference manual pp. 452-454), in the window of the element the
+		// recall was asked in: the app asks first when Warn Before Deleting Plug-in Automation is on and a recalled
+		// channel has automation data, and sends mixer.recallSnapshot itself.
+		std::function<void(const Rml::Element& from, const engine::Json& parameters)> recallSnapshot;
 	};
 
 	// Fills an element with a mixer: a toolbar and the fader section, a strip per channel that the mixer shows, which
@@ -195,6 +199,9 @@ namespace gnubase::ui
 		uint64_t track() const { return m_track; }
 		// Whether it follows the Edit Channel Settings buttons and the track selection (on by default).
 		bool follows() const { return m_follows; }
+		// The selected channels, not busses, in the mixer's order, e.g. for a recall with Selected Channels only (the
+		// app's Recall Snapshot key commands read it; the mixer's own recalls go through MixerSnapshots).
+		std::vector<uint64_t> selectedChannels() const;
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -256,9 +263,8 @@ namespace gnubase::ui
 		void select(uint64_t id, bool additive, bool range);
 		// The strips' selection and the toolbar's link group options.
 		void showSelection();
-		// The selected channels, not busses, in the mixer's order; the link group the first of them that has one is in,
-		// with controlled the one it controls as a VCA fader before the one it is in (nested VCA faders, p. 518).
-		std::vector<uint64_t> selectedChannels() const;
+		// The link group the first of the selected channels that has one is in, with controlled the one it controls
+		// as a VCA fader before the one it is in (nested VCA faders, p. 518).
 		const engine::Json* selectedGroup(bool controlled) const;
 		// The link group options for the selected channels (reference manual pp. 459-460, 517): link (the toolbar's
 		// Link: unlinks the group of a selected channel, or opens the Link Group Settings dialog for a new group of

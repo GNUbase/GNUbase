@@ -31,12 +31,15 @@ namespace gnubase::ui
 	// and which lasts across projects and restarts: pre, inserts, eq, strip, sends, pan and volume, true unless false,
 	// selectedOnly, which recalls only the channels selected gives, and warnBeforeDeletingPluginAutomation (p. 454).
 	// A mixer.snapshotRecalled shows the message that the snapshot was recalled (pp. 452-453) in a notification over
-	// the mixer. Use it on the UI thread; the binding must outlive it.
+	// the mixer. A recall goes through the app's function (recallSnapshot), which asks first when Warn Before
+	// Deleting Plug-in Automation is on and a recalled channel has automation data (p. 454), before it sends
+	// mixer.recallSnapshot. Use it on the UI thread; the binding must outlive it.
 	class MixerSnapshots final : private Rml::EventListener
 	{
 	public:
 		MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar, std::function<std::vector<uint64_t>()> selected,
-			std::shared_ptr<engine::Json> recall);
+			std::shared_ptr<engine::Json> recall,
+			std::function<void(const Rml::Element& from, const engine::Json& parameters)> recallSnapshot = {});
 		~MixerSnapshots() override;
 		MixerSnapshots(const MixerSnapshots&) = delete;
 		MixerSnapshots& operator=(const MixerSnapshots&) = delete;
@@ -53,7 +56,7 @@ namespace gnubase::ui
 		void request();
 		void show();
 		void select(int number);
-		void recall(int number);
+		void recall(int number, const Rml::Element& from);
 		void openRecallSettings(const Rml::Element& from);
 		void closeRecallSettings(const Rml::Event& event);
 		void rename(int number);
@@ -66,6 +69,9 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		std::function<std::vector<uint64_t>()> m_channels; // the selected channels
 		std::shared_ptr<engine::Json> m_recall;
+		// Recalls a snapshot as the UI does (pp. 452-454), asking first when Warn Before Deleting Plug-in Automation
+		// is on and a recalled channel has automation data; empty: the binding sends mixer.recallSnapshot at once.
+		std::function<void(const Rml::Element& from, const engine::Json& parameters)> m_recallSnapshot;
 		Rml::ObserverPtr<Rml::Element> m_toolbar;
 		Rml::ObserverPtr<Rml::Element> m_menu;    // in the toolbar's document's body
 		Rml::ObserverPtr<Rml::Element> m_tabMenu; // its copy in the tab's document, while that is another one

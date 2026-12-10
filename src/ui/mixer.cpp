@@ -702,8 +702,9 @@ namespace gnubase::ui
 		root.SetInnerRML(rml);
 		if (!settings)
 			m_snapshots = std::make_unique<MixerSnapshots>(
-				m_binding, *root.QuerySelector(".mixer-toolbar"), [this]
-				{ return std::vector<uint64_t>(m_selected.begin(), m_selected.end()); }, m_actions.snapshotRecall);
+				m_binding, *root.QuerySelector(".mixer-toolbar"),
+				[this] { return std::vector<uint64_t>(m_selected.begin(), m_selected.end()); },
+				m_actions.snapshotRecall, m_actions.recallSnapshot);
 		m_strips = root.QuerySelector(".mixer-channels")->GetObserverPtr();
 		m_dropLine = root.QuerySelector(".mixer-drop-line")->GetObserverPtr();
 		m_faderSection = root.QuerySelector(".mixer-fader-section")->GetObserverPtr();

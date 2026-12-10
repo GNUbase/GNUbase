@@ -454,10 +454,18 @@ namespace gnubase::app
 		bool dropArrangerEvents(const std::string& events, float x, float y);
 		// The Auto Fades dialog (resources/ui/auto-fades.rml) for the project, or for a track (not 0).
 		void openAutoFades(ui::Window& window, uint64_t track);
-		// A mixer.snapshotRecalled: opens the warning (reference manual pp. 452-454) when a recalled channel has
-		// automation data and the recall settings' Warn Before Deleting Plug-in Automation is on, over a mixer window
-		// if one is open, else the main window.
-		void recalledSnapshot(const engine::Json& recalled);
+		// Recalls a mixer snapshot as the UI does (reference manual pp. 452-454): with the recall settings (the user
+		// setting mixer.snapshotRecall) in parameters, asking first when Warn Before Deleting Plug-in Automation is
+		// on and a recalled channel has automation data (mixer.snapshotAutomation), so that the warning opens while
+		// the plug-in automation the recall might delete is still there; mixer.recallSnapshot runs only for Recall.
+		// ui::MixerSnapshots and the Recall Snapshot key commands both go through this.
+		void recallSnapshot(ui::Window& window, const engine::Json& parameters);
+		// The parameters a Recall Snapshot key command gives recallSnapshot: the snapshot's number, and the selected
+		// channels of the mixer in the window when Selected Channels only is on (recallSnapshot adds the rest of the
+		// recall settings).
+		engine::Json snapshotRecallParameters(const ui::Window& window, int64_t number);
+		// The mixer in the window, if it has one: a mixer window's, or the project window's lower zone mixer.
+		ui::Mixer* mixerOf(const ui::Window& window);
 		// The articulation map setup (resources/ui/articulation-maps.rml, #175) for a MIDI or instrument track, or with
 		// 0 for the first one selected in the track list, if any; one at a time (openOnce).
 		void openArticulationMaps(ui::Window& window, uint64_t track);
@@ -606,9 +614,11 @@ namespace gnubase::app
 		// setting mixer.snapshotRecall, so they last across projects and restarts.
 		std::shared_ptr<engine::Json> m_snapshotRecall = std::make_shared<engine::Json>(engine::Json::object());
 		std::vector<ui::Subscription> m_snapshotRecallChanged; // settings.changed of mixer.snapshotRecall
-		std::optional<ui::Subscription> m_snapshotRecalled;    // mixer.snapshotRecalled: the automation warning
-		Rml::ObserverPtr<Rml::Element> m_snapshotWarning;      // the open automation warning's document
-		MixerWindow m_channelSettings;                         // the first channel settings window
+		// The warning a recall opens before it might delete plug-in automation (pp. 452-454), while it is open.
+		Rml::ObserverPtr<Rml::Element> m_snapshotWarning; // the warning dialog's document
+		std::shared_ptr<void> m_snapshotWarningListener;  // keeps the dialog's close listener alive
+		engine::Json m_snapshotWarningRecall;             // the recall parameters to send for Recall
+		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
 		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there
 		struct EditorWindow
@@ -638,6 +648,12 @@ namespace gnubase::app
 		std::vector<ui::Subscription> m_editorSubscriptions;
 		// The key commands dialog (#161) and the user's key commands and macros, ui.keyCommands and ui.macros.
 		void addKeyCommandsDialog();
+		// The key commands Recall Snapshot 1 to 10 (reference manual pp. 451-453), which recall through
+		// recallSnapshot, so that they ask before deleting plug-in automation like the mixer's own recalls do.
+		void addSnapshotKeys();
+		// Opens the warning (resources/ui/mixer-snapshot-warning.rml) over the window before a recall that might
+		// delete plug-in automation runs; parameters are what Recall sends as mixer.recallSnapshot.
+		void openSnapshotWarning(ui::Window& window, engine::Json parameters);
 		void applyKeySettings();
 		Rml::ObserverPtr<Rml::Element> m_keyDialog;    // the open key commands dialog's document
 		Rml::ObserverPtr<Rml::Element> m_menuDocument; // the project window's, with the main menu

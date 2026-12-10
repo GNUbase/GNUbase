@@ -46,6 +46,38 @@ namespace gnubase::app
 {
 	namespace
 	{
+		// The warning before a mixer snapshot recall might delete plug-in automation (reference manual pp. 452-454),
+		// which AppUi::openSnapshotWarning opens before the recall runs: Recall runs the recall that was asked
+		// about, Cancel and Escape don't.
+		class SnapshotWarning final : private Rml::EventListener
+		{
+		public:
+			SnapshotWarning(Rml::ElementDocument& dialog, std::function<void()> onRecall)
+				: m_onRecall(std::move(onRecall))
+			{
+				m_dialog = dialog.GetObserverPtr();
+				dialog.AddEventListener(ui::g_dialogCloseEvent, this);
+			}
+			~SnapshotWarning() override
+			{
+				if (Rml::Element* dialog = m_dialog.get())
+					dialog->RemoveEventListener(ui::g_dialogCloseEvent, this);
+			}
+			SnapshotWarning(const SnapshotWarning&) = delete;
+			SnapshotWarning& operator=(const SnapshotWarning&) = delete;
+
+		private:
+			void ProcessEvent(Rml::Event& event) override
+			{
+				if (event.GetType() == ui::g_dialogCloseEvent &&
+					event.GetParameter<Rml::String>("result", "") == "recall")
+					m_onRecall();
+			}
+
+			std::function<void()> m_onRecall;
+			Rml::ObserverPtr<Rml::Element> m_dialog;
+		};
+
 		// GNUbase's fonts, which documents need, then the themes.
 		ui::Themes fontsAndThemes(const std::filesystem::path& resources)
 		{
@@ -1705,6 +1737,7 @@ namespace gnubase::app
 		}
 		addScripts();
 		addKeyCommandsDialog();
+		addSnapshotKeys();
 		addWorkspaces();
 	}
 
@@ -1979,10 +2012,6 @@ namespace gnubase::app
 				if (const auto value = values.find("mixer.snapshotRecall"); value != values.end())
 					*m_snapshotRecall = *value;
 			}));
-		// A recall announces itself (pp. 452-453): the mixers show the message, and the warning opens for a recalled
-		// channel with automation data when the recall settings say so (p. 454).
-		m_snapshotRecalled = m_binding.on(
-			"mixer.snapshotRecalled", [this](const engine::Event& event) { recalledSnapshot(event.data); });
 	}
 
 	void AppUi::applyKeySettings()
@@ -2019,26 +2048,84 @@ namespace gnubase::app
 		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);
 	}
 
-	void AppUi::recalledSnapshot(const engine::Json& recalled)
+	void AppUi::addSnapshotKeys()
 	{
-		// The warning (pp. 452-454) opens when a recalled channel has automation data, whose plug-in automation the
-		// recall may have deleted, and the recall settings' Warn Before Deleting Plug-in Automation is on (p. 454).
-		if (recalled.at("automation").empty() || !m_snapshotRecall->value("warnBeforeDeletingPluginAutomation", true))
+		// The key commands Recall Snapshot 1 to 10 (reference manual pp. 451-453): UI commands of their own, which
+		// recall through recallSnapshot below, so that they ask before deleting plug-in automation like the mixer's
+		// own recalls do; the engine's mixer.recallSnapshot, which MCP and Lua run, recalls at once.
+		for (int number = 1; number <= static_cast<int>(engine::g_maxMixerSnapshots); ++number)
+		{
+			m_keys.add({"mixer.recallSnapshot" + std::to_string(number),
+				"Recall Snapshot " + std::to_string(number) + ": gives the channels and busses what snapshot " +
+					std::to_string(number) + " saved (reference manual pp. 452-454).",
+				[this, number](ui::Window& window, Rml::Element*)
+				{ recallSnapshot(window, snapshotRecallParameters(window, number)); }});
+		}
+	}
+
+	ui::Mixer* AppUi::mixerOf(const ui::Window& window)
+	{
+		for (MixerWindow& mixer : m_mixers)
+			if (mixer.window == window.id())
+				return mixer.mixer.get();
+		if (window.id() == m_main.id())
+			if (const std::shared_ptr<ui::Mixer> lower = m_lowerMixer.lock())
+				return lower.get();
+		return nullptr;
+	}
+
+	engine::Json AppUi::snapshotRecallParameters(const ui::Window& window, int64_t number)
+	{
+		engine::Json parameters = {{"snapshot", number}};
+		if (m_snapshotRecall->value("selectedOnly", false))
+			if (const ui::Mixer* mixer = mixerOf(window))
+				parameters["channels"] = mixer->selectedChannels();
+		return parameters;
+	}
+
+	void AppUi::recallSnapshot(ui::Window& window, const engine::Json& parameters)
+	{
+		// The recall settings (the user setting mixer.snapshotRecall) choose what the recall gives back (p. 454).
+		engine::Json send = parameters;
+		for (const char* what : {"pre", "inserts", "eq", "strip", "sends", "pan", "volume"})
+			send[what] = m_snapshotRecall->value(what, true);
+		// Warn Before Deleting Plug-in Automation (p. 454): ask while the plug-in automation the recall might delete
+		// is still there (pp. 452-453), before the recall runs; mixer.recallSnapshot runs only for Recall.
+		if (!m_snapshotRecall->value("warnBeforeDeletingPluginAutomation", true))
+		{
+			m_binding.send("mixer.recallSnapshot", std::move(send));
 			return;
+		}
+		engine::Json query = {{"snapshot", parameters.at("snapshot")}};
+		if (const auto channels = send.find("channels"); channels != send.end())
+			query["channels"] = *channels;
+		const ui::WindowId id = window.id();
+		m_binding.send("mixer.snapshotAutomation", std::move(query),
+			[this, id, send = std::move(send)](const engine::Result& result) mutable
+			{
+				ui::Window* window = m_shell.find(id);
+				if (window == nullptr)
+					window = &m_main;
+				if (!result.ok() || result.value.at("automation").empty())
+				{
+					m_binding.send("mixer.recallSnapshot", send);
+					return;
+				}
+				openSnapshotWarning(*window, std::move(send));
+			});
+	}
+
+	void AppUi::openSnapshotWarning(ui::Window& window, engine::Json parameters)
+	{
 		if (m_snapshotWarning)
 			return; // one warning at a time: a recall while it is open waits for it
-		ui::Window* window = nullptr;
-		for (const MixerWindow& mixer : m_mixers)
-		{
-			if (mixer.window == 0)
-				continue;
-			window = m_shell.find(mixer.window);
-			if (window != nullptr)
-				break;
-		}
-		if (window == nullptr)
-			window = &m_main;
-		m_snapshotWarning = openDialog(*window, "mixer-snapshot-warning.rml").GetObserverPtr();
+		m_snapshotWarningRecall = std::move(parameters);
+		Rml::ElementDocument& dialog = openDialog(window, "mixer-snapshot-warning.rml");
+		m_snapshotWarning = dialog.GetObserverPtr();
+		// The listener goes when the dialog closes or the next warning replaces it, not from inside its own event:
+		// Recall sends the recall that was asked about.
+		m_snapshotWarningListener = std::make_shared<SnapshotWarning>(dialog,
+			[this] { m_binding.send("mixer.recallSnapshot", std::move(m_snapshotWarningRecall)); });
 	}
 
 	std::unique_ptr<ui::TransportControls> AppUi::transportControls(Rml::Element& root, ui::Window& window, bool fill)
@@ -2819,6 +2906,19 @@ namespace gnubase::app
 				});
 		};
 		actions.snapshotRecall = m_snapshotRecall;
+		// Recalls a snapshot as the UI does (pp. 452-454): asks first when Warn Before Deleting Plug-in Automation is
+		// on and a recalled channel has automation data, in the window of the element the recall was asked in.
+		actions.recallSnapshot = [this](const Rml::Element& from, const engine::Json& parameters)
+		{
+			ui::Window* window = nullptr;
+			for (ui::Window* each : m_shell.windows())
+				if (&each->context() == from.GetContext())
+				{
+					window = each;
+					break;
+				}
+			recallSnapshot(window != nullptr ? *window : m_main, parameters);
+		};
 		actions.wentTo = [this](uint64_t track)
 		{
 			if (m_trackList)
