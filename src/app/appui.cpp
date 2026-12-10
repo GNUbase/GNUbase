@@ -69,7 +69,6 @@ namespace gnubase::app
 			SnapshotWarning(SnapshotWarning&&) = delete;
 			SnapshotWarning& operator=(SnapshotWarning&&) = delete;
 
-		private:
 			void ProcessEvent(Rml::Event& event) override
 			{
 				if (event.GetType() == ui::g_dialogCloseEvent &&
@@ -77,6 +76,7 @@ namespace gnubase::app
 					m_recall();
 			}
 
+		private:
 			Rml::ObserverPtr<Rml::Element> m_dialog;
 			std::function<void()> m_recall;
 		};

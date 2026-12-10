@@ -321,8 +321,9 @@ TEST_CASE(
 
 	// Recall Snapshot 1 as a key command asks first too.
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
-	ui::Window& window = *app.shell().find(*mixer.window);
-	app.keys().run("mixer.recallSnapshot1", Json::object(), window, nullptr);
+	ui::Window* window = app.shell().find(app.appUi().mixerWindow(1));
+	REQUIRE(window != nullptr);
+	app.keys().run("mixer.recallSnapshot1", Json::object(), *window, nullptr);
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
 	CHECK(volume(app, mixer.guitar) == -12.0);
 	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=recall]");
