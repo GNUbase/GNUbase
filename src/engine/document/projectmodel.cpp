@@ -1804,6 +1804,47 @@ namespace gnubase::engine
 					track.nameList == "none" || track.type == TrackType::Midi || track.type == TrackType::Instrument,
 					"only MIDI and instrument tracks have a name list");
 			}
+			if (parameters.contains("pitchbendGrid"))
+			{
+				require(track.type == TrackType::Midi || track.type == TrackType::Instrument,
+					"only MIDI and instrument tracks have a pitchbend grid");
+				const Json& grid = parameters.at("pitchbendGrid");
+				PitchbendGrid next = track.pitchbendGrid;
+				if (grid.contains("show"))
+					next.show = grid.at("show").get<bool>();
+				if (grid.contains("snap"))
+					next.snap = grid.at("snap").get<bool>();
+				if (grid.contains("up"))
+				{
+					const int64_t up = grid.at("up").get<int64_t>();
+					require(up >= 1 && up <= 96, "pitchbendGrid.up must be 1 to 96 semitones");
+					next.up = static_cast<int>(up);
+				}
+				if (grid.contains("down"))
+				{
+					const int64_t down = grid.at("down").get<int64_t>();
+					require(down >= -96 && down <= 1, "pitchbendGrid.down must be -96 to 1 semitones");
+					next.down = static_cast<int>(down);
+				}
+				if (grid.contains("link"))
+					next.link = grid.at("link").get<bool>();
+				// Link (p. 1175): with it on, the ranges stay symmetric: an up range given sets the down one to its
+				// opposite, else a down range given sets the up one.
+				if (next.link)
+				{
+					if (grid.contains("up"))
+						next.down = -next.up;
+					else if (grid.contains("down"))
+						next.up = -next.down;
+					require(next.up >= 1 && next.up <= 96 && next.down >= -96 && next.down <= 1,
+						"the linked pitchbend ranges must stay in range");
+				}
+				// Activating Snap Pitchbend Events also activates Show Semitones Grid (p. 1174), unless the same
+				// command says otherwise.
+				if (next.snap && !grid.contains("show"))
+					next.show = true;
+				track.pitchbendGrid = next;
+			}
 			if (parameters.contains("articulationMap"))
 			{
 				track.articulationMap = parameters.at("articulationMap").get<ObjectId>();
@@ -3753,6 +3794,8 @@ namespace gnubase::engine
 			Json added = Json::array();
 			for (Controller& controller : controllers)
 			{
+				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event added snaps to the track's semitones grid.
+				midi::snapPitchbendValue(project, part, controller);
 				controller.id = project.newId();
 				part.controllers[controller.id] = controller;
 				added.push_back(toJson(controller));
@@ -5845,14 +5888,25 @@ namespace gnubase::engine
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
 				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
 				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
-				"Names. lock, for the signature track, is its Lock (reference manual p. 163): "
+				"Names. pitchbendGrid, for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
+				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
+				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
+				"(Pitchbend Range: Up 1-96 and Down -96 to 1 semitones, default 2 and -2) and link (Link, while on a "
+				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
+				"(reference manual p. 163): "
 				"while it is on, signature.add, signature.set and signature.remove are refused.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"nameList", enumSchema({"none", "gm", "pads"})}, {"lock", booleanSchema}},
+						{"nameList", enumSchema({"none", "gm", "pads"})},
+						{"pitchbendGrid",
+							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
+								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
+								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", 1}}},
+								{"link", booleanSchema}})},
+						{"lock", booleanSchema}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			setTrack);
@@ -6332,7 +6386,10 @@ namespace gnubase::engine
 				"directions of its group instead, and muted (default false) whether the mute tool muted it: a muted "
 				"direction selects no sound slot. It plays nothing itself. registered and assignable: MIDI 2.0's "
 				"registered (RPN) and assignable (NRPN) controllers, number 0-16383 (bank * 128 + index) and value "
-				"0-1; they play as the MIDI 1.0 control changes of their parameter number and data entry.",
+				"0-1; they play as the MIDI 1.0 control changes of their parameter number and data entry. A pitchBend "
+				"event snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap "
+				"Pitchbend "
+				"Events on (reference manual pp. 1173-1176).",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
 				{{"type", "object"}, {"properties", {{"controllers", {{"type", "array"}}}}},
 					{"required", {"controllers"}}},
