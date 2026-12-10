@@ -1147,6 +1147,13 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".articulation-item.muted.inactive", {"background-color": mix(c["surface"], c["textMuted"], .12)}),
         # The lane with the keyboard focus (#1658, #1688, p. 100) framed in the accent, as the docking zones are
         (".controller-lane-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
+        # The pitchbend lane's semitones grid (#737, pp. 1174-1175): a hairline at each semitone of the track's range,
+        # the middle one a little stronger, its value beside it muted; its Snap Pitchbend Events and Set up Grid
+        # buttons beside the lane's name, the snap one lit while it is on
+        (".semitone-line", {"height": f"{widths['hairline']}px", "background-color": mix(c["surface"], c["border"], .5)}),
+        (".semitone-line.zero", {"background-color": mix(c["surface"], c["textMuted"], .5)}),
+        (".semitone-label", {"color": c["textMuted"]}),
+        (".pitchbend-control.on", {"background-color": c["accent"], "color": c["background"]}),
         # The selection rectangle on a lane and the controller event editor that opens over it (p. 1187), framed in
         # the accents, the rectangle filled faintly, its smart controls' handles in the second accent
         (".controller-range", {"border-width": f"{widths['hairline']}px", "border-color": c["accent"],

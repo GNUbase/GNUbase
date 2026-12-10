@@ -1249,6 +1249,24 @@
 		border-width: 2dp;
 		border-color: #0969da;
 	}
+	.semitone-line
+	{
+		height: 1px;
+		background-color: #dce0e6;
+	}
+	.semitone-line.zero
+	{
+		background-color: #aab0b9;
+	}
+	.semitone-label
+	{
+		color: #566273;
+	}
+	.pitchbend-control.on
+	{
+		background-color: #0969da;
+		color: #eef1f5;
+	}
 	.controller-range
 	{
 		border-width: 1px;
