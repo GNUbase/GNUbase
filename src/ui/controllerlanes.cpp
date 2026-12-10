@@ -4,6 +4,7 @@
 #include "engine/document/serialize.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
@@ -260,6 +261,18 @@ namespace gnubase::ui
 		double fieldValue(const std::string& type, double value)
 		{
 			return type == "velocityVariance" ? (2.0 * value) - 1.0 : value;
+		}
+
+		// The pitchbendGrid JSON as the engine's struct, as track.set and project.get list it (#737).
+		engine::PitchbendGrid gridOf(const Json& grid)
+		{
+			engine::PitchbendGrid result;
+			result.show = grid.value("show", false);
+			result.snap = grid.value("snap", false);
+			result.up = grid.value("up", 2);
+			result.down = grid.value("down", -2);
+			result.link = grid.value("link", true);
+			return result;
 		}
 	}
 
@@ -526,7 +539,8 @@ namespace gnubase::ui
 					m_partIndex[found->first] = m_parts.size();
 					m_parts.push_back({found->first, ticksOf(track, position, time),
 						ticksOf(track, position + part.at("length").get<int64_t>(), time),
-						editable.count(found->first) != 0, part, track.value("articulationMap", uint64_t{0})});
+						editable.count(found->first) != 0, part, track.value("articulationMap", uint64_t{0}),
+						track.at("id").get<uint64_t>(), track.value("pitchbendGrid", Json::object())});
 					if (!shown.empty())
 					{
 						Json& notes = m_parts.back().json.at("notes");
@@ -549,6 +563,22 @@ namespace gnubase::ui
 					selected.at("part").get<uint64_t>(), selected.at("controller").get<uint64_t>());
 			for (const Json& lane : m_view.value("lanes", Json::array()))
 				m_lanes.push_back({lane.at("type").get<std::string>(), lane.value("number", 0)});
+			// The pitchbend lane's semitones grid comes from the active part's track, else the first part's (#737,
+			// pp. 1173-1176: the grid settings only affect their track).
+			m_gridTrack = 0;
+			if (const auto active = m_view.find("activePart"); active != m_view.end())
+				for (const Part& part : m_parts)
+					if (part.id == active->get<uint64_t>())
+						m_gridTrack = part.track;
+			if (m_gridTrack == 0 && !m_parts.empty())
+				m_gridTrack = m_parts.front().track;
+			m_pitchbendGrid = Json::object();
+			for (const Part& part : m_parts)
+				if (part.track == m_gridTrack)
+				{
+					m_pitchbendGrid = part.grid;
+					break;
+				}
 		}
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
@@ -667,6 +697,17 @@ namespace gnubase::ui
 			header += R"(">)";
 			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
 			header += "</button>";
+			// The pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid.
+			if (lane.type == "pitchBend")
+			{
+				header += R"(<div class="pitchbend-controls"><button class="pitchbend-control)";
+				if (m_pitchbendGrid.value("snap", false))
+					header += " on";
+				header +=
+					R"(" lane-action="snapPitchbend" title="Snap Pitchbend Events">Snap</button>)"
+					R"(<button class="pitchbend-control" lane-action="setupGrid" title="Set up Grid">Grid</button>)"
+					R"(</div>)";
+			}
 			rml += R"(<div class="controller-lane" lane=")";
 			rml += index;
 			rml += R"(" lane-kind=")";
@@ -720,6 +761,22 @@ namespace gnubase::ui
 			rml += R"(<div class="controller-lane-area" lane=")";
 			rml += index;
 			rml += R"(">)";
+			// The semitones grid the track shows (pp. 1174-1175): a line at each semitone of its range, with the value
+			// beside it, under the steps; code places the lines in percent of the area's height in placeItems.
+			if (lane.type == "pitchBend" && m_pitchbendGrid.value("show", false))
+			{
+				const engine::PitchbendGrid grid = gridOf(m_pitchbendGrid);
+				rml += R"(<div class="semitone-grid">)";
+				for (int s = std::min(grid.down, 0); s <= std::max(grid.up, 0); ++s)
+				{
+					rml += R"(<div class="semitone-line)";
+					if (s == 0)
+						rml += " zero";
+					rml += R"(" semitone=")" + std::to_string(s) + R"("><span class="semitone-label">)" +
+						(s > 0 ? "+" + std::to_string(s) : std::to_string(s)) + "</span></div>";
+				}
+				rml += "</div>";
+			}
 			m_items.push_back(items(lane));
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
@@ -833,12 +890,15 @@ namespace gnubase::ui
 					}
 				continue;
 			}
-			for (int child = 0;
-				area != nullptr && child < area->GetNumChildren() && static_cast<size_t>(child) < m_items[i].size();
+			// The semitones grid (#737) is the area's first child, before the bars and steps.
+			const int gridSkip =
+				area != nullptr && area->GetNumChildren() > 0 && area->GetChild(0)->IsClassSet("semitone-grid") ? 1 : 0;
+			for (int child = 0; area != nullptr && child + gridSkip < area->GetNumChildren() &&
+				static_cast<size_t>(child) < m_items[i].size();
 				++child)
 			{
 				const Item& item = m_items[i][static_cast<size_t>(child)];
-				Rml::Element* element = area->GetChild(child);
+				Rml::Element* element = area->GetChild(child + gridSkip);
 				const double left = at(item.start) * 100.0;
 				const double width = (at(item.end) - at(item.start)) * 100.0;
 				element->SetProperty(Rml::PropertyId::Left, percent(left));
@@ -862,6 +922,18 @@ namespace gnubase::ui
 			if (Rml::Element* laneArea =
 					list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]"))
 			{
+				// The semitones grid's lines at their semitones' heights (pp. 1174-1175), in percent of the area.
+				if (const Rml::Element* semitones = laneArea->QuerySelector(".semitone-grid"))
+				{
+					const engine::PitchbendGrid grid = gridOf(m_pitchbendGrid);
+					for (int child = 0; child < semitones->GetNumChildren(); ++child)
+					{
+						Rml::Element* line = semitones->GetChild(child);
+						const int semitone = line->GetAttribute<int>("semitone", 0);
+						const double value = engine::midi::pitchbendValueAtSemitone(grid, semitone);
+						line->SetProperty(Rml::PropertyId::Top, percent((1.0 - value) * 100.0));
+					}
+				}
 				if (m_range && m_range->first == i)
 					place(laneArea->QuerySelector(".controller-range"), m_range->second, "shown");
 				else
@@ -1043,10 +1115,17 @@ namespace gnubase::ui
 					directionMenu(target->GetParentNode());
 					break;
 				}
-				// The controls on the Articulations lane (pp. 1287-1288).
+				// The controls on the Articulations lane (pp. 1287-1288), and on a pitchbend lane Snap Pitchbend
+				// Events and Set up Grid (pp. 1174-1175).
 				if (const Rml::Element* control = withAttribute(target, "lane-action", m_root.get()))
 				{
-					articulationControl(attribute(*control, "lane-action"));
+					const std::string controlAction = attribute(*control, "lane-action");
+					if (controlAction == "snapPitchbend")
+						toggleSnap();
+					else if (controlAction == "setupGrid")
+						openGridDialog();
+					else
+						articulationControl(controlAction);
 					break;
 				}
 				// A click on an articulation's name collapses its group, on a collapsed group's name expands it.
@@ -1310,6 +1389,56 @@ namespace gnubase::ui
 		m_dialog = dialog->GetObserverPtr();
 	}
 
+	// Snap Pitchbend Events (p. 1174): the track's snap goes with track.set, which also activates Show Semitones
+	// Grid when it activates the snap, unless the same command says otherwise.
+	void ControllerLanes::toggleSnap()
+	{
+		if (m_gridTrack == 0)
+			return;
+		m_binding.send("track.set",
+			{{"track", m_gridTrack}, {"pitchbendGrid", {{"snap", !m_pitchbendGrid.value("snap", false)}}}});
+	}
+
+	// Set up Grid (p. 1175): the Grid Settings pane for the track, filled from its pitchbendGrid; its OK sends the
+	// fields with track.set (dialogEvent).
+	void ControllerLanes::openGridDialog()
+	{
+		const Rml::Element* root = m_root.get();
+		if (m_dialog || root == nullptr || root->GetContext() == nullptr || m_gridTrack == 0)
+			return;
+		const std::string path = std::filesystem::u8path(root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("pitchbend-grid-settings.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The controller lanes can't open the dialog {}", path);
+			return;
+		}
+		const engine::PitchbendGrid grid = gridOf(m_pitchbendGrid);
+		if (Rml::Element* show = dialog->GetElementById("grid-show"))
+		{
+			if (grid.show)
+				show->SetAttribute("checked", "");
+			else
+				show->RemoveAttribute("checked");
+		}
+		if (Rml::Element* up = dialog->GetElementById("grid-up"))
+			up->SetAttribute("value", std::to_string(grid.up));
+		if (Rml::Element* down = dialog->GetElementById("grid-down"))
+			down->SetAttribute("value", std::to_string(grid.down));
+		if (Rml::Element* link = dialog->GetElementById("grid-link"))
+		{
+			if (grid.link)
+				link->SetAttribute("checked", "");
+			else
+				link->RemoveAttribute("checked");
+		}
+		dialog->AddEventListener(Rml::EventId::Click, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+		m_dialog = dialog->GetObserverPtr();
+	}
+
 	void ControllerLanes::dialogEvent(Rml::Event& event)
 	{
 		const Rml::Element* element = event.GetTargetElement();
@@ -1323,6 +1452,25 @@ namespace gnubase::ui
 				list != nullptr && button->GetTagName() == "button")
 				if (Rml::Element* row = button->GetParentNode(); row != nullptr && row->IsClassSet("preset"))
 					row->SetClass("deleted", true);
+			return;
+		}
+		// The Grid Settings pane's OK (p. 1175): the fields go to the track with track.set.
+		if (const Rml::Element* show = event.GetCurrentElement()->GetElementById("grid-show"); show != nullptr)
+		{
+			Json grid = {{"show", show->HasAttribute("checked")}};
+			if (const Rml::Element* up = event.GetCurrentElement()->GetElementById("grid-up"))
+				grid["up"] = static_cast<int64_t>(std::lround(up->GetAttribute<double>("value", 2.0)));
+			if (const Rml::Element* down = event.GetCurrentElement()->GetElementById("grid-down"))
+				grid["down"] = static_cast<int64_t>(std::lround(down->GetAttribute<double>("value", -2.0)));
+			if (const Rml::Element* link = event.GetCurrentElement()->GetElementById("grid-link"))
+				grid["link"] = link->HasAttribute("checked");
+			// With Link on, track.set lets a given up range win: a changed Down goes alone, so that Up follows it.
+			if (grid.value("link", false) && grid.contains("down") &&
+				grid.at("down") != m_pitchbendGrid.value("down", -2) &&
+				grid.value("up", 2) == m_pitchbendGrid.value("up", 2))
+				grid.erase("up");
+			if (m_gridTrack != 0)
+				m_binding.send("track.set", {{"track", m_gridTrack}, {"pitchbendGrid", std::move(grid)}});
 			return;
 		}
 		if (list != nullptr)

@@ -274,6 +274,24 @@ namespace gnubase::engine
 				array.push_back(toJson(entry.second));
 			return array;
 		}
+
+		// A track's pitchbend lane's semitones grid from the project file (#737, reference manual pp. 1173-1176);
+		// files from before it have the defaults.
+		PitchbendGrid pitchbendGridFromJson(const Json& track, ObjectId id)
+		{
+			const Json grid = track.value("pitchbendGrid", Json());
+			if (!grid.is_object())
+				return {};
+			PitchbendGrid result;
+			result.show = grid.value("show", false);
+			result.snap = grid.value("snap", false);
+			result.up = grid.value("up", 2);
+			result.down = grid.value("down", -2);
+			result.link = grid.value("link", true);
+			if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > -1)
+				throw std::invalid_argument("track " + std::to_string(id) + " has a pitchbend range out of range");
+			return result;
+		}
 	}
 
 	const char* trackTypeName(TrackType type)
@@ -649,6 +667,9 @@ namespace gnubase::engine
 			{"channel", track.channel}, {"autoFades", track.autoFades ? toJson(*track.autoFades) : Json(nullptr)},
 			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
+			{"pitchbendGrid",
+				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
+					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
@@ -2669,6 +2690,8 @@ namespace gnubase::engine
 			track.nameList = item.value("nameList", std::string(item.value("gmNames", false) ? "gm" : "none"));
 			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
 				throw std::invalid_argument("unknown name list " + track.nameList);
+			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
+			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
 			// Files from before #195 have no quick controls.

@@ -1,0 +1,55 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The pitchbend controller lane's Grid Settings pane (#737, docs/features/controller-lanes.md, reference manual
+     p. 1175): ui::ControllerLanes opens it from a pitchbend lane's Set up Grid button, fills the fields from the
+     track's pitchbendGrid, and its OK sends them with track.set; Cancel drops them. -->
+<rml>
+<head>
+	<title>Grid Settings</title>
+	<style>
+		dialog
+		{
+			width: 320dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row .label
+		{
+			flex: 1;
+		}
+
+		.row valuefield
+		{
+			width: 60dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="pitchbend-grid-dialog">
+		<div class="dialog-titlebar">Grid Settings</div>
+		<div class="row"><input type="checkbox" id="grid-show"/><label for="grid-show">Show Semitones Grid</label></div>
+		<div class="row"><span class="label">Pitchbend Range: Up</span><valuefield id="grid-up" min="1" max="96" step="1" decimals="0" value="2" title="Pitchbend Range: Up"/></div>
+		<div class="row"><span class="label">Pitchbend Range: Down</span><valuefield id="grid-down" min="-96" max="-1" step="1" decimals="0" value="-2" title="Pitchbend Range: Down"/></div>
+		<div class="row"><input type="checkbox" id="grid-link" checked="checked"/><label for="grid-link">Link</label></div>
+		<div class="row buttons">
+			<button result="cancel">Cancel</button>
+			<button class="primary" result="ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

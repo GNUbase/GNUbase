@@ -2083,3 +2083,89 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 		"editor.set", {{"editor", "window"}, {"selection", Json::array()}, {"controllerSelection", Json::array()}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").size() == 1; }));
 }
+TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitchbend Events", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "pitchBend"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane[lane-kind=pitchBend]").size() == 1; }));
+	// No grid while the track's Show Semitones Grid is off.
+	CHECK(f.elements(".semitone-line").empty());
+
+	// On: the +/- 2 semitones of the default range (p. 1175), five lines, the middle one at the lane's half, each
+	// labelled with its value.
+	f.app.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"show", true}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").size() == 5; }));
+	const Json laneBox = f.box(Fixture::area(0));
+	const Json zeroBox = f.box(".semitone-line.zero");
+	CHECK(std::abs(zeroBox.at("y").get<double>() -
+			  (laneBox.at("y").get<double>() + (laneBox.at("height").get<double>() / 2.0))) < 2.0);
+	std::vector<std::string> labels;
+	for (const Json& label : f.elements(".semitone-label"))
+		labels.push_back(label.at("text").get<std::string>());
+	CHECK(labels == std::vector<std::string>{"-2", "-1", "0", "+1", "+2"});
+
+	// Set up Grid (p. 1175) opens the Grid Settings pane filled from the track; OK sends the fields with track.set.
+	f.click(of(".pitchbend-control[lane-action=setupGrid]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#pitchbend-grid-dialog").empty(); }));
+	CHECK(f.elements("#grid-show").at(0).at("attributes").contains("checked"));
+	CHECK(f.elements("#grid-up").at(0).at("attributes").at("value") == "2");
+	CHECK(f.elements("#grid-down").at(0).at("attributes").at("value") == "-2");
+	CHECK(f.elements("#grid-link").at(0).at("attributes").contains("checked"));
+	// Type 12 into Pitchbend Range: Up; with Link on, Down follows to -12 on OK.
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#grid-up"); }));
+	f.app.ui().click(f.window, of("#grid-up"), ui::MouseButton::Left, 2, {});
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "12");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of("#pitchbend-grid-dialog button[result=ok]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").size() == 25; }));
+	const auto grid = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == f.track)
+				return each.at("pitchbendGrid");
+		return Json();
+	};
+	CHECK(grid().at("up") == 12);
+	CHECK(grid().at("down") == -12);
+	CHECK(grid().at("show") == true);
+
+	// With Link on, a changed Down range is the one that counts too (p. 1175): -5 makes Up 5.
+	f.click(of(".pitchbend-control[lane-action=setupGrid]"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#grid-down"); }));
+	f.app.ui().click(f.window, of("#grid-down"), ui::MouseButton::Left, 2, {});
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "-5");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of("#pitchbend-grid-dialog button[result=ok]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").size() == 11; }));
+	CHECK(grid().at("up") == 5);
+	CHECK(grid().at("down") == -5);
+
+	// Back to +/- 2 for the snapping below. Snap Pitchbend Events on the lane's button also shows the grid (p. 1174).
+	f.app.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"show", false}, {"up", 2}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").empty(); }));
+	f.click(of(".pitchbend-control[lane-action=snapPitchbend]"));
+	REQUIRE(f.app.waitUntil([&] { return grid().at("snap") == true; }));
+	CHECK(grid().at("show") == true);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".semitone-line").size() == 5; }));
+	CHECK(f.elements(".pitchbend-control.on").size() == 1);
+
+	// The draw tool's events snap to the grid: 0.7 is 0.8 semitones up over 2, the nearest line +1, value 0.75.
+	f.tool("draw");
+	f.drag(f.at(0, 2.5, 0.7), f.at(0, 6.5, 0.7));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 5 && f.shows(0); }));
+	for (const Json& event : f.controllers())
+		CHECK(event.at("value").get<double>() == Approx(0.75).margin(0.03));
+
+	// Snap off: the same paint stays at 0.7.
+	f.click(of(".pitchbend-control[lane-action=snapPitchbend]"));
+	REQUIRE(f.app.waitUntil([&] { return grid().at("snap") == false; }));
+	f.drag(f.at(0, 2.5, 0.7), f.at(0, 6.5, 0.7));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 5 && f.shows(0); }));
+	for (const Json& event : f.controllers())
+		CHECK(event.at("value").get<double>() == Approx(0.7).margin(0.03));
+}

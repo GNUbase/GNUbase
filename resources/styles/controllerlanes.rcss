@@ -110,6 +110,51 @@
 	cursor: tool-mute;
 }
 
+/* The pitchbend lane's semitones grid (#737, reference manual pp. 1174-1175): a line at each semitone of the track's
+   range, with its value beside it, under the steps; code places the lines in percent of the area's height. The grid
+   takes no pointer events; the themes supply the colors. */
+.semitone-grid
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.semitone-line
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+.semitone-label
+{
+	position: absolute;
+	left: 2dp;
+	top: -5dp;
+	font-size: 8dp;
+	white-space: nowrap;
+}
+
+/* A pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid. */
+.pitchbend-controls
+{
+	display: flex;
+	flex-direction: row;
+}
+
+.pitchbend-control
+{
+	min-width: 0;
+	flex: 1;
+	height: 14dp;
+	padding: 0 2dp;
+	font-size: 8dp;
+}
+
 /* The selection rectangle that a drag on a lane draws with the object selection tool, and the controller event
    editor that opens over it (reference manual p. 1187): code places and sizes them in percent of the lane's area, as
    the bars and steps. The rectangle takes no pointer events; the themes supply the colors. */

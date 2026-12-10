@@ -103,8 +103,10 @@ namespace gnubase::ui
 			int64_t start = 0; // project ticks
 			int64_t end = 0;
 			bool editable = false;
-			engine::Json json; // the part as project.get lists it
-			uint64_t map = 0;  // its track's articulation map, 0 for none
+			engine::Json json;  // the part as project.get lists it
+			uint64_t map = 0;   // its track's articulation map, 0 for none
+			uint64_t track = 0; // its track, for the pitchbend lane's grid settings (#737)
+			engine::Json grid;  // the track's pitchbendGrid, as track.set takes it
 		};
 
 		// A bar or step of a lane: a note's value or a controller event's, 0 to 1 from the lane's bottom to its top.
@@ -170,6 +172,11 @@ namespace gnubase::ui
 		void setControllers(const engine::Json& values);
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
+		// The pitchbend lane's controls (reference manual pp. 1174-1175): Snap Pitchbend Events toggles the track's
+		// snap with track.set, and Set up Grid opens the Grid Settings pane (pitchbend-grid-settings.rml) for the
+		// track, whose OK sends its fields with track.set.
+		void toggleSnap();
+		void openGridDialog();
 
 		void render();
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
@@ -258,6 +265,9 @@ namespace gnubase::ui
 		std::string m_lineMode = "line";
 		engine::Json m_view = engine::Json::object();
 		int64_t m_grid = 0; // the project's quantize grid, ticks
+		// The pitchbend lane's semitones grid of the active part's track, else the first part's (#737, pp. 1173-1176).
+		engine::Json m_pitchbendGrid = engine::Json::object();
+		uint64_t m_gridTrack = 0;
 		std::vector<Part> m_parts;
 		std::map<uint64_t, engine::Json> m_maps;                 // the project's articulation maps by id
 		std::map<uint64_t, size_t> m_partIndex;                  // m_parts by id
