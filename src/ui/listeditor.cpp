@@ -1465,11 +1465,15 @@ namespace gnubase::ui
 			}
 			else if (row->isNote())
 			{
-				// Nudge Start moves the note's start, Nudge End its end, keeping the other edge.
+				// Nudge Start only moves the note's start, keeping its end (p. 1246): the new start stays within
+				// the part and at least a tick before the end.
 				if (action == "startLeft" || action == "startRight")
 				{
-					change["position"] = std::max<int64_t>(row->start - row->partStart + (direction * step), 0);
-					change["length"] = std::max<int64_t>(row->length - (direction * step), 1);
+					const int64_t end = row->start + row->length;
+					const int64_t start = std::clamp<int64_t>(
+						row->start + (direction * step), row->partStart, std::max(end - 1, row->partStart));
+					change["position"] = start - row->partStart;
+					change["length"] = end - start;
 				}
 				else
 				{
@@ -2797,8 +2801,8 @@ namespace gnubase::ui
 		{
 			// Gives the selected notes as much more or less length as the pressed one's end went, snapped (p. 1255).
 			const int64_t end = m_pressed->start + m_pressed->length;
-			const int64_t delta =
-				snap(static_cast<double>(end) + ticksAt(event, m_laneLeft, m_laneWidth), static_cast<double>(end)) -
+			const int64_t delta = snap(static_cast<double>(end) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt,
+									  static_cast<double>(end)) -
 				end;
 			std::map<std::pair<uint64_t, std::string>, Json> changes;
 			for (const Row* row : selectedRows())

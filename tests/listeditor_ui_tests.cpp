@@ -2365,6 +2365,14 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 		}));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
 	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("length") == 3 * g_quarter; }));
+	// Nudge Start at the part's start keeps the start at 0 and the end where it is (p. 1246): only the start moves.
+	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json note = shown(f.low, "notes");
+			return note.at("position") == 0 && note.at("length") == 3 * g_quarter;
+		}));
 	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
 	f.click(of(row("controller", f.events[0]) + " .list-type"));
 	REQUIRE(f.app.waitUntil(
@@ -2431,4 +2439,66 @@ TEST_CASE("the list editor's toolbar quantizes the selected notes and chooses th
 	f.click(of("#list-quantize-soft"));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("quantize.get").at("settings").at("soft") == true; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-quantize-soft", "checked"); }));
+}
+
+TEST_CASE("the list editor's event display snaps to the project's snap settings while snap is on", "[ui]")
+{
+	Fixture f;
+	// A two-bar part, so that the event display shows two bars and a drag of half its width is a bar.
+	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json ruler = f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes");
+			return std::stod(ruler.value("end", "nan")) == 8.0; // two bars, in quarter notes
+		}));
+	// Snap on, the grid on bars (p. 1247): a move drag in the event display lands on a bar.
+	f.app.call("snap.set", {{"on", true}, {"format", "barsBeats"}, {"grid", "bar"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == true; }));
+	f.settle(f.low); // the note at the start, a quarter long
+	const std::string low = row("note", f.low);
+	const double laneWidth = f.box(low + " .list-event-lane").at("width").get<double>();
+	const int y = f.middle(low + " .list-event");
+	const int x = static_cast<int>(std::lround(f.box(low + " .list-event").at("x").get<double>() + 10));
+	const int half = static_cast<int>(std::lround(laneWidth / 2));
+	f.app.ui().drag(f.window, Fixture::point(x, y), Fixture::point(x + half, y));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// The drag went a bar right, from the start to the second bar's start, which is on the grid.
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.low).at("position") == g_bar; }));
+
+	// A resize drag's end lands on a bar too: the high note made a bar long first, so that its event is wide enough
+	// to grab at its end, then dragged a bar right; its end at five quarters snaps forward to the second bar's
+	// start, and its length becomes seven quarters.
+	const std::string high = row("note", f.high);
+	f.app.call("note.set", {{"part", f.part}, {"notes", Json::array({{{"id", f.high}, {"length", g_bar}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.high).at("length") == g_bar; }));
+	// The event display shows the longer note, a bar of the two the lane shows: half the lane's width.
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(high + " .list-event").at("width").get<double>() - (laneWidth / 2)) < 2; }));
+	f.settle(f.high); // the note at a quarter, now a bar long
+	const int quarter = static_cast<int>(std::lround(laneWidth / 8));
+	const Json end = f.box(high + " .list-event");
+	const int ex = static_cast<int>(std::lround(end.at("x").get<double>() + end.at("width").get<double>() - 2));
+	f.app.ui().drag(f.window, Fixture::point(ex, f.middle(high + " .list-event")),
+		Fixture::point(ex + half, f.middle(high + " .list-event")));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.high).at("length") == 7 * g_quarter; }));
+	CHECK(f.event("notes", f.high).at("position") == g_quarter);
+
+	// With Snap Type Events, a drag near another event's start lands on it (p. 1247): the low note, now at the
+	// second bar's start, dragged back three quarters lands on the high note's start.
+	f.app.call("snap.set", {{"type", "events"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("type") == "events"; }));
+	f.settle(f.low);
+	// The event display shows the low note at the second bar's start: half the lane's width from its left edge. The
+	// rows are in playback order, so the note's row may have moved since the drag above: the drag's y comes from
+	// the row as it shows now.
+	const double laneX = f.box(low + " .list-event-lane").at("x").get<double>();
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(low + " .list-event").at("x").get<double>() - (laneX + (laneWidth / 2))) < 2; }));
+	const int lowY = f.middle(low + " .list-event");
+	const int lowX = static_cast<int>(std::lround(f.box(low + " .list-event").at("x").get<double>() + 10));
+	f.app.ui().drag(f.window, Fixture::point(lowX, lowY), Fixture::point(lowX - (3 * quarter), lowY));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.low).at("position") == g_quarter; }));
 }

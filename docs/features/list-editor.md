@@ -208,9 +208,10 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   time format when both are off, and the step of the format the nudge grid follows, which under Link to Grid is the
   snap grid's own step (`snap.set`). The points beside it show the six buttons, which nudge the selected events by a
   step of the nudge grid, in one undo step as `note.set` and `controller.set` move and resize them: Move Left and
-  Move Right move every selected event, Nudge Start Left and Right move a note's start (its length grows and shrinks),
-  Nudge End Left and Right its end; a controller event has no start or end to nudge, so only the moves reach it. The
-  settings come with `nudge.changed` and `snap.changed`, so a change from anywhere shows in the menu.
+  Move Right move every selected event, Nudge Start Left and Right move a note's start but keep its end, so that the
+  length follows and the start stays within the part and a tick before the end, and Nudge End Left and Right move
+  its end; a controller event has no start or end to nudge, so only the moves reach it. The settings come with
+  `nudge.changed` and `snap.changed`, so a change from anywhere shows in the menu.
 - **Snap** (p. 1247, #719). Snap On/Off and the Snap Type menu change the project's snap settings (`snap.set`), which
   the project window's toolbar shows too. While snap is on, the event display's mouse snaps as the project window's
   does (`engine::snap`): to the grid of the snap format in use, or to the other events' edges and the project cursor
@@ -313,4 +314,5 @@ key and list editors, which share the editor window.
   event by a step of the nudge grid; the toolbar's Snap On/Off and Snap Type menu setting `snap.set`, the button showing
   the type and the menu checking it, and an engine change showing again; and the toolbar's Quantize section applying
   `quantize.apply` to the selected note, its Quantize Presets menu choosing a preset and Soft Quantize On/Off setting
-  `soft`.
+  `soft`; Nudge Start at the part's start keeping the note's end; and while snap is on, a move drag and a resize
+  drag in the event display landing on a bar of the snap grid and, with Snap Type Events, on another event's start.
