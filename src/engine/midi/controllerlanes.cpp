@@ -660,9 +660,9 @@ namespace gnubase::engine::midi
 	{
 		const double s = std::clamp(semitones, -96.0, 96.0);
 		if (s >= 0.0)
-			return std::clamp(0.5 + s / (2.0 * grid.up), 0.0, 1.0);
+			return std::clamp(0.5 + (s / (2.0 * grid.up)), 0.0, 1.0);
 		const double low = -static_cast<double>(grid.down);
-		return low > 0.0 ? std::clamp(0.5 + s / (2.0 * low), 0.0, 1.0) : 0.5;
+		return low > 0.0 ? std::clamp(0.5 + (s / (2.0 * low)), 0.0, 1.0) : 0.5;
 	}
 
 	double pitchbendSnap(const PitchbendGrid& grid, double value)

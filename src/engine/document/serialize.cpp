@@ -2598,6 +2598,21 @@ namespace gnubase::engine
 
 	}
 
+	// A track's pitchbend lane's semitones grid from the project file (#737, reference manual pp. 1173-1176); files
+	// from before it have the defaults.
+	PitchbendGrid pitchbendGridFromJson(const Json& grid, ObjectId track)
+	{
+		PitchbendGrid result;
+		result.show = grid.value("show", false);
+		result.snap = grid.value("snap", false);
+		result.up = grid.value("up", 2);
+		result.down = grid.value("down", -2);
+		result.link = grid.value("link", true);
+		if (result.up < 1 || result.up > 96 || result.down < -96 || result.down > 1)
+			throw std::invalid_argument("track " + std::to_string(track) + " has a pitchbend range out of range");
+		return result;
+	}
+
 	Project projectFromJson(const Json& json)
 	{
 		Project project;
@@ -2674,17 +2689,7 @@ namespace gnubase::engine
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			if (const Json grid = item.value("pitchbendGrid", Json()); grid.is_object())
-			{
-				track.pitchbendGrid.show = grid.value("show", false);
-				track.pitchbendGrid.snap = grid.value("snap", false);
-				track.pitchbendGrid.up = grid.value("up", 2);
-				track.pitchbendGrid.down = grid.value("down", -2);
-				track.pitchbendGrid.link = grid.value("link", true);
-				if (track.pitchbendGrid.up < 1 || track.pitchbendGrid.up > 96 || track.pitchbendGrid.down < -96 ||
-					track.pitchbendGrid.down > 1)
-					throw std::invalid_argument(
-						"track " + std::to_string(track.id) + " has a pitchbend range out of range");
-			}
+				track.pitchbendGrid = pitchbendGridFromJson(grid, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
 			// Files from before #195 have no quick controls.

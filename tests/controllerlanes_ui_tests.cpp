@@ -2098,7 +2098,7 @@ TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitch
 	const Json laneBox = f.box(Fixture::area(0));
 	const Json zeroBox = f.box(".semitone-line.zero");
 	CHECK(std::abs(zeroBox.at("y").get<double>() -
-			  (laneBox.at("y").get<double>() + laneBox.at("height").get<double>() / 2.0)) < 2.0);
+			  (laneBox.at("y").get<double>() + (laneBox.at("height").get<double>() / 2.0))) < 2.0);
 	std::vector<std::string> labels;
 	for (const Json& label : f.elements(".semitone-label"))
 		labels.push_back(label.at("text").get<std::string>());

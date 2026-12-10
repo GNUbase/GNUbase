@@ -1391,7 +1391,7 @@ TEST_CASE("Snap Pitchbend Events snaps pitchbend events to the track's semitones
 			{"controllers",
 				{{{"position", 5 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.9}},
 					{{"position", 6 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.1}}}}});
-	CHECK(wide.at("controllers").at(0).at("value").get<double>() == Approx(0.5 + 10.0 / 24.0).margin(1e-6));
+	CHECK(wide.at("controllers").at(0).at("value").get<double>() == Approx(0.5 + (10.0 / 24.0)).margin(1e-6));
 	CHECK(wide.at("controllers").at(1).at("value").get<double>() == Approx(0.0).margin(1e-6));
 
 	// Off again: values stay as given.

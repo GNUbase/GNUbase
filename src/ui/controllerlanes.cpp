@@ -923,7 +923,7 @@ namespace gnubase::ui
 					list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]"))
 			{
 				// The semitones grid's lines at their semitones' heights (pp. 1174-1175), in percent of the area.
-				if (Rml::Element* semitones = laneArea->QuerySelector(".semitone-grid"))
+				if (const Rml::Element* semitones = laneArea->QuerySelector(".semitone-grid"))
 				{
 					const engine::PitchbendGrid grid = gridOf(m_pitchbendGrid);
 					for (int child = 0; child < semitones->GetNumChildren(); ++child)
@@ -1455,7 +1455,7 @@ namespace gnubase::ui
 			return;
 		}
 		// The Grid Settings pane's OK (p. 1175): the fields go to the track with track.set.
-		if (Rml::Element* show = event.GetCurrentElement()->GetElementById("grid-show"); show != nullptr)
+		if (const Rml::Element* show = event.GetCurrentElement()->GetElementById("grid-show"); show != nullptr)
 		{
 			Json grid = {{"show", show->HasAttribute("checked")}};
 			if (const Rml::Element* up = event.GetCurrentElement()->GetElementById("grid-up"))
