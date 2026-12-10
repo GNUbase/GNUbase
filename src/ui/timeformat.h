@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "engine/schema.h"
 #include "engine/time/signaturemap.h"
@@ -107,4 +108,8 @@ namespace gnubase::ui
 	// so that a ruler in a time format follows the tempo (reference manual p. 70). Labelled marks stay at least
 	// minimum apart, also where a slower tempo brings the real-time steps closer.
 	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context);
+
+	// What the grid type menu and its button, and the nudge settings menu, call a grid type (reference manual
+	// pp. 107-108): "Bar", "Use Quantize", "100ms", and the engine's name for the rest.
+	const char* gridTypeText(engine::GridType grid);
 }

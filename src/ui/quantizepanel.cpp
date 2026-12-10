@@ -177,9 +177,11 @@ namespace gnubase::ui
 
 	QuantizePanel::QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
 		std::function<void(const std::string&)> run, std::function<void(const std::string&, engine::Json)> audio,
-		std::function<void(int gesture)> autoApply)
+		std::function<void(int gesture)> autoApply, std::string prefix)
 		: m_binding(binding), m_root(element.GetObserverPtr()), m_layout(layout),
-		  m_prefix(layout == Layout::Panel ? "quantize" : "toolbar-quantize"),
+		  m_prefix(!prefix.empty()
+				  ? std::move(prefix)
+				  : (layout == Layout::Panel ? std::string("quantize") : std::string("toolbar-quantize"))),
 		  m_presetAttribute(layout == Layout::Panel ? "preset" : "toolbar-preset"), m_run(std::move(run)),
 		  m_audio(std::move(audio)), m_autoApply(std::move(autoApply))
 	{
@@ -188,16 +190,18 @@ namespace gnubase::ui
 		std::string menus;
 		if (layout == Layout::Toolbar)
 		{
-			element.SetInnerRML(
-				R"(<button id="toolbar-quantize-apply" class="icon-only" action="apply" title="Apply Quantize">)"
-				R"(<svg class="icon" src="../icons/general-quantize.svg"/></button>)"
-				R"(<button id="toolbar-quantize-presets" menu="toolbar-quantize-presets-menu" )"
-				R"(title="Quantize Presets"/><button id="toolbar-quantize-soft" type="toggle" action="soft" )"
-				R"(title="Soft Quantize On/Off">Soft</button><button id="toolbar-quantize-warp" type="toggle" )"
-				R"(action="warp" fit="spare" title="Warp Quantize On/Off">Warp</button>)"
-				R"(<button id="toolbar-quantize-panel" class="icon-only" )"
-				R"(action="panel" title="Open Quantize Panel"><svg class="icon" src="../icons/general-more.svg"/>)"
-				R"(</button>)");
+			element.SetInnerRML(std::string(R"(<button id=")") + m_prefix +
+				R"(-apply" class="icon-only" action="apply" )"
+				R"(title="Apply Quantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>)" +
+				std::string(R"(<button id=")") + m_prefix + R"(-presets" menu=")" + m_prefix +
+				R"(-presets-menu" title="Quantize Presets"/><button id=")" + m_prefix +
+				R"(-soft" type="toggle" action="soft" title="Soft Quantize On/Off">Soft</button>)" +
+				std::string(R"(<button id=")") + m_prefix +
+				R"(-warp" type="toggle" action="warp" fit="spare" )"
+				R"(title="Warp Quantize On/Off">Warp</button>)" +
+				std::string(R"(<button id=")") + m_prefix +
+				R"(-panel" class="icon-only" action="panel" )"
+				R"(title="Open Quantize Panel"><svg class="icon" src="../icons/general-more.svg"/></button>)");
 		}
 		else
 		{
