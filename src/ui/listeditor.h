@@ -61,7 +61,9 @@ namespace gnubase::ui
 		ListEditor(ListEditor&&) = delete;
 		ListEditor& operator=(ListEditor&&) = delete;
 
-		void show(const engine::Json& project, const engine::Json& view);
+		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
+		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
+		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -264,6 +266,8 @@ namespace gnubase::ui
 		std::string m_focusPreset;     // the Focus menu's user preset applied as the filter, empty for none
 		engine::SnapSettings m_snap;   // the project's, from project.get's snap or snap.changed
 		engine::NudgeSettings m_nudge; // the project's, from project.get's nudge or nudge.changed
+		uint64_t m_snapHanded = 0;     // EngineBinding::handed() when the last snap.changed came
+		uint64_t m_nudgeHanded = 0;    // and the last nudge.changed
 		bool m_nudgeButtonsShown = false;
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section (#list-quantize)
 		engine::Json m_presets = engine::Json::array(); // the user's rule editor presets, midiRules.presets

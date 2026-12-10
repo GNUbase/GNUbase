@@ -2333,6 +2333,11 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("grids").at("samples") == "100samples"; }));
 	REQUIRE(
 		f.app.waitUntil([&] { return f.has("#list-nudge-settings-menu menuitem[nudge-grid=100samples]", "checked"); }));
+	// A view that comes later, with the project as it was read before these changes, doesn't take them back.
+	f.app.call("editor.set", {{"editor", "window"}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("#editor-keep-contents", "checked"); }));
+	CHECK(f.has("#list-nudge-settings-menu menuitem[nudge-grid=100samples]", "checked"));
+	CHECK(!f.has("#list-nudge-settings-menu menuitem[nudge-link=grid]", "checked"));
 	// A change from the engine shows in the menu again.
 	f.app.call("nudge.set", {{"linkToGrid", true}});
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-settings-menu menuitem[nudge-link=grid]", "checked"); }));

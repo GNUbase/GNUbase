@@ -338,7 +338,7 @@ namespace gnubase::ui
 			if (m_keys)
 				m_keys->show(m_project, m_view, m_read);
 			if (m_list)
-				m_list->show(m_project, m_view);
+				m_list->show(m_project, m_view, m_read);
 			if (m_audio)
 				m_audio->show(m_project, m_view);
 			if (m_pattern)

@@ -477,11 +477,13 @@ namespace gnubase::ui
 					if (snap)
 					{
 						m_snap = engine::snapSettingsFrom(data.data, m_snap);
+						m_snapHanded = m_binding.handed();
 						showSnap();
 					}
 					else
 					{
 						m_nudge = engine::nudgeSettingsFrom(data.data, m_nudge);
+						m_nudgeHanded = m_binding.handed();
 						showNudge();
 					}
 				}));
@@ -626,7 +628,7 @@ namespace gnubase::ui
 			}
 	}
 
-	void ListEditor::show(const Json& project, const Json& view)
+	void ListEditor::show(const Json& project, const Json& view, uint64_t read)
 	{
 		m_project = project;
 		m_view = view;
@@ -637,9 +639,12 @@ namespace gnubase::ui
 		// Once per show: every cell's time and every typed one use it, and building it reads the tempo map.
 		m_time = projectTime(m_project);
 		// The project's snap and nudge settings too, which the toolbar shows (snap.changed and nudge.changed bring
-		// changes that make no project update).
-		m_snap = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snap);
-		m_nudge = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudge);
+		// changes that make no project update). A view can come with a project read before the last of those events,
+		// e.g. a selection's, and that project's settings are older then.
+		if (read > m_snapHanded)
+			m_snap = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snap);
+		if (read > m_nudgeHanded)
+			m_nudge = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudge);
 		const TimeContext& time = m_time;
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
