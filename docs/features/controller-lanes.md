@@ -73,6 +73,17 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 **Lane presets** are the user setting `ui.controllerLanePresets`, each a name and its lanes (p. 1166). Organize
 Presets (#737) renames and deletes them in the dialog the zoom presets have, `zoom-presets.rml`.
 
+**The pitchbend lane's semitones grid** (#737, reference manual pp. 1173-1176) is the track's `pitchbendGrid`, which
+`track.set` takes and `project.get` lists, saved with the project: `show` (Show Semitones Grid), `snap` (Snap
+Pitchbend Events), `up` and `down` (Pitchbend Range: Up, 1-96, and Down, -96 to 1 semitones, default 2 and -2) and
+`link` (Link, which while on keeps the ranges symmetric: an up range given sets the down one to its opposite, else a
+down range given sets the up one). Only MIDI and instrument tracks have one, and the grid settings only affect their
+track. Activating `snap` also activates `show`, unless the same
+command says otherwise. While a track has `snap` on, `controller.add`, `controller.set` and `controller.line` snap a
+pitchbend event's value to the nearest semitone line of its grid (`midi::pitchbendSemitones`,
+`midi::pitchbendValueAtSemitone`, `midi::pitchbendSnap`); `controller.transform` doesn't, as Snap Pitchbend Events is
+not effective in the controller event editor (p. 1174), and `controller.paste` keeps the values it copied.
+
 **The MIDI Controller Setup** (#737, p. 1165) hides controllers: the user setting `ui.hiddenControllers` lists the
 controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen with none left is
 left out) and the inspector's Note Expression controller rows and Input
@@ -141,6 +152,14 @@ part, or else channel 0.
 | Erase | A click removes the controller event | |
 | Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
 
+- **The pitchbend lane's semitones grid** (pp. 1173-1176): while the shown parts' track has Show Semitones Grid on,
+  the lane's area shows a line at each semitone of its range, labelled with its value, the middle one stronger; the
+  grid is the active part's track's, else the first part's. Beside the lane's name are Snap Pitchbend Events, which
+  toggles the track's `snap` with `track.set` (activating it also activates `show`), and Set up Grid, which opens the
+  Grid Settings pane (`pitchbend-grid-settings.rml`) filled from the track: Show Semitones Grid, Pitchbend Range: Up
+  and Down, and Link; its OK sends the fields with `track.set`. The grid is a visual help: changing it doesn't change
+  the events' values, and Snap Pitchbend Events makes the tools' edits snap to it, which the engine does in
+  `controller.add`, `controller.set` and `controller.line`.
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from
@@ -183,14 +202,14 @@ part, or else channel 0.
 
 ## Not yet
 
-Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); the pitchbend lane's
-semitone grid, Grid Settings and Snap Pitchbend Events (pp. 1173-1176); SysEx and dynamics lanes, and the Dynamics
-Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable controller events, MIDI file
-import turning parameter number and data entry sequences into them, and the rule editor and MIDI effects seeing
-them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180); the rhombus for
-controllers with automation and the value at the project cursor (pp. 1161, 1166); the divider between the note display
-and the lanes (p. 1158); a channel per lane; a velocity variance and play probability chosen anew on each cycle pass;
-MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's use in the note display.
+Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); SysEx and dynamics
+lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable
+controller events, MIDI file import turning parameter number and data entry sequences into them, and the rule editor
+and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180);
+the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166); the divider between
+the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play probability chosen anew on
+each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's use in
+the note display.
 The drum editor
 ([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
 editor's lanes.
@@ -217,7 +236,10 @@ editor's lanes.
   `controller.transform` over two adjacent parts with the whole range per part, one center given, and a named event
   outside the range refused; `note.apply` in a shared copy;
   the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
-  `collapsedGroups`.
+  `collapsedGroups`; the track's `pitchbendGrid` through `track.set` (the defaults, Link mirroring a range given alone,
+  activating `snap` also activating `show`, and the refusals), saved and loaded with the project; Snap Pitchbend Events
+  snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values to the grid's semitone lines,
+  their asymmetric ranges, not `controller.transform` and not other controllers' events.
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
   and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
   notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
@@ -247,7 +269,10 @@ editor's lanes.
   with Remove Preset, renamed and deleted with Organize Presets; events drawn on a lane playing back; a step that
   another event now starts with losing its width (#1580); hidden controllers leaving the lane menus, also a group of
   sixteen and Continuous Controllers with all theirs hidden, and the MIDI Controller Setup dialog's Add >>, << Remove,
-  Search, Cancel and OK. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`:
+  Search, Cancel and OK; the pitchbend lane's semitone grid lines with their labels and heights, the lane's Snap
+  Pitchbend Events and Set up Grid buttons, the Grid Settings pane filled from the track and its OK sending
+  `track.set`, and the draw tool's events on the lane snapping to the grid with Snap on and staying where painted with
+  it off. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`:
   every theme draws play probability and velocity variance bars dashed.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the
   project, played and exported as parameter number and data entry, shown and drawn on their lanes, copied and pasted,
