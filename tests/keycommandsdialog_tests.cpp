@@ -301,6 +301,13 @@ TEST_CASE("the key commands list every command a key can run with its default ke
 	// Lock Record and Unlock Record (p. 356) too (#645).
 	CHECK(entryOf(commands, "transport.set", {{"lockRecord", true}}).at("keys") == Json::array());
 	CHECK(entryOf(commands, "transport.set", {{"lockRecord", false}}).at("keys") == Json::array());
+	// Save Mixer Snapshot runs without parameters, and Recall Snapshot 1 to 10 (pp. 451-453) are listed with their
+	// number, without keys, for the user to give some.
+	CHECK(entryOf(commands, "mixer.saveSnapshot").at("keys") == Json::array());
+	CHECK(entryOf(commands, "mixer.recallSnapshot").is_null());
+	for (int number = 1; number <= 10; ++number)
+		CHECK(entryOf(commands, "mixer.recallSnapshot", {{"snapshot", number}}).at("keys") == Json::array());
+	CHECK(entryOf(commands, "mixer.recallSnapshot", {{"snapshot", 11}}).is_null());
 	keys.customize(Json::array({{{"command", "arranger.trigger"}, {"parameters", {{"number", 2}}}, {"keys", {"F8"}}}}),
 		Json::array());
 	CHECK(keys.keysFor("arranger.trigger", {{"number", 2}}) == Strings{"F8"});

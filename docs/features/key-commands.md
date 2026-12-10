@@ -242,7 +242,9 @@ The UI command `window.keyCommands` opens `resources/ui/key-commands.rml`, modal
 the commands with their default keys from `gnubase.ui.keyCommands()` (`KeyCommands::commands`: the UI's commands, the
 engine's that change something and run without parameters, the default bindings' commands with their parameters, and
 Trigger Arranger Event 1 to 9, `arranger.trigger` with `number`, without default keys ([arranger.md](arranger.md)),
-and Lock Record and Unlock Record, `transport.set` with `lockRecord` true and false, likewise ([recording.md](recording.md)); not
+Lock Record and Unlock Record, `transport.set` with `lockRecord` true and false, likewise
+([recording.md](recording.md)), and Save Mixer Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10,
+`mixer.recallSnapshot` with `snapshot`, likewise ([mixer-snapshots.md](mixer-snapshots.md)); not
 those that need one of their parameters though none is required, such as `chordPads.trigger` and `marker.locate`, whose
 schema says so with `minProperties`, `engine::needsOne`) and writes keys with `gnubase.ui.keyName`, which takes `keys`
 as the settings write them, or a key event's `key` with `ctrl`, `alt`, `shift` and `meta`, and returns `keys` and
