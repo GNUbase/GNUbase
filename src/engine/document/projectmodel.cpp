@@ -1823,7 +1823,8 @@ namespace gnubase::engine
 				if (grid.contains("down"))
 				{
 					const int64_t down = grid.at("down").get<int64_t>();
-					require(down >= -96 && down <= 1, "pitchbendGrid.down must be -96 to 1 semitones");
+					// The lower range is bends down, -1 to -96 semitones (p. 1175).
+					require(down >= -96 && down <= -1, "pitchbendGrid.down must be -96 to -1 semitones");
 					next.down = static_cast<int>(down);
 				}
 				if (grid.contains("link"))
@@ -1836,7 +1837,7 @@ namespace gnubase::engine
 						next.down = -next.up;
 					else if (grid.contains("down"))
 						next.up = -next.down;
-					require(next.up >= 1 && next.up <= 96 && next.down >= -96 && next.down <= 1,
+					require(next.up >= 1 && next.up <= 96 && next.down >= -96 && next.down <= -1,
 						"the linked pitchbend ranges must stay in range");
 				}
 				// Activating Snap Pitchbend Events also activates Show Semitones Grid (p. 1174), unless the same
@@ -5891,7 +5892,7 @@ namespace gnubase::engine
 				"Names. pitchbendGrid, for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
-				"(Pitchbend Range: Up 1-96 and Down -96 to 1 semitones, default 2 and -2) and link (Link, while on a "
+				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
 				"while it is on, signature.add, signature.set and signature.remove are refused.",
@@ -5904,7 +5905,7 @@ namespace gnubase::engine
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
-								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", 1}}},
+								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
 						{"lock", booleanSchema}},
 					{"track"}),
