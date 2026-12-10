@@ -1966,6 +1966,23 @@ namespace gnubase::app
 				if (changed)
 					applyKeySettings();
 			}));
+		// The mixer snapshots' recall settings (reference manual pp. 453-454), which every mixer shares: the user
+		// setting mixer.snapshotRecall, so they last across projects and restarts.
+		if (const engine::Result recallSettings =
+				engine::Client(m_engine).call("settings.get", {{"key", "mixer.snapshotRecall"}});
+			recallSettings.ok())
+			*m_snapshotRecall = recallSettings.value.at("value");
+		m_snapshotRecallChanged.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const engine::Json& values = event.data.at("values");
+				if (const auto value = values.find("mixer.snapshotRecall"); value != values.end())
+					*m_snapshotRecall = *value;
+			}));
+		// A recall announces itself (pp. 452-453): the mixers show the message, and the warning opens for a recalled
+		// channel with automation data when the recall settings say so (p. 454).
+		m_snapshotRecalled = m_binding.on(
+			"mixer.snapshotRecalled", [this](const engine::Event& event) { recalledSnapshot(event.data); });
 	}
 
 	void AppUi::applyKeySettings()
@@ -2000,6 +2017,23 @@ namespace gnubase::app
 		}
 		m_menu.reset(); // its items are gone
 		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);
+	}
+
+	void AppUi::recalledSnapshot(const engine::Json& recalled)
+	{
+		// The warning (pp. 452-454) opens when a recalled channel has automation data, whose plug-in automation the
+		// recall may have deleted, and the recall settings' Warn Before Deleting Plug-in Automation is on (p. 454).
+		if (recalled.at("automation").empty() || !m_snapshotRecall->value("warnBeforeDeletingPluginAutomation", true))
+			return;
+		if (m_snapshotWarning)
+			return; // one warning at a time: a recall while it is open waits for it
+		ui::Window* window = nullptr;
+		for (const MixerWindow& mixer : m_mixers)
+			if (mixer.window != 0 && (window = m_shell.find(mixer.window)) != nullptr)
+				break;
+		if (window == nullptr)
+			window = &m_main;
+		m_snapshotWarning = openDialog(*window, "mixer-snapshot-warning.rml").GetObserverPtr();
 	}
 
 	std::unique_ptr<ui::TransportControls> AppUi::transportControls(Rml::Element& root, ui::Window& window, bool fill)

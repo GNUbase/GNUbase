@@ -2436,6 +2436,17 @@ notification.shown
 	display: block;
 }
 
+/* A message below a toolbar's right end, such as the mixer's that a snapshot was recalled (reference manual p. 452,
+   docs/features/mixer-snapshots.md). */
+notification.mixer-message
+{
+	position: absolute;
+	z-index: 10;
+	right: 8dp;
+	top: 36dp;
+	white-space: nowrap;
+}
+
 /* Dialogs open in the middle of the window, and their title bar moves them. */
 dialog
 {

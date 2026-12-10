@@ -109,6 +109,12 @@ namespace gnubase::ui
 				m_selected = 0;
 				request();
 			}));
+		m_subscriptions.push_back(m_binding.on("mixer.snapshotRecalled",
+			[this](const engine::Event& event)
+			{
+				// A message informs that the snapshot is recalled (pp. 452-453).
+				notify("Recalled " + event.data.at("name").get<std::string>());
+			}));
 		request();
 	}
 
@@ -128,6 +134,10 @@ namespace gnubase::ui
 				tab->RemoveEventListener(id, this, id == Rml::EventId::Blur || id == Rml::EventId::Keydown);
 		removeMenu(m_menu, *this);
 		removeMenu(m_tabMenu, *this);
+		if (Rml::Element* message = m_message.get())
+			if (Rml::Element* parent = message->GetParentNode())
+				parent->RemoveChild(message);
+		m_message.reset();
 	}
 
 	std::string MixerSnapshots::toolbarRml()
@@ -283,8 +293,30 @@ namespace gnubase::ui
 			return;
 		Rml::ElementList boxes;
 		dialog->QuerySelectorAll(boxes, "[recall]");
+		Json value = Json::object();
 		for (const Rml::Element* box : boxes)
-			(*m_recall)[text(*box, "recall")] = box->HasAttribute("checked");
+			value[text(*box, "recall")] = box->HasAttribute("checked");
+		*m_recall = value;
+		// The recall settings are the user setting mixer.snapshotRecall (pp. 453-454), which every mixer shares, so
+		// they last across projects and restarts.
+		m_binding.send("settings.set", {{"key", "mixer.snapshotRecall"}, {"value", value}});
+	}
+
+	void MixerSnapshots::notify(const std::string& text)
+	{
+		Rml::Element* toolbar = m_toolbar.get();
+		Rml::Element* parent = toolbar != nullptr ? toolbar->GetParentNode() : nullptr;
+		if (parent == nullptr)
+			return;
+		if (m_message == nullptr)
+		{
+			// The notification goes next to the toolbar, over the mixer's top right corner.
+			const Rml::ElementPtr holder = parent->GetOwnerDocument()->CreateElement("div");
+			holder->SetInnerRML(R"(<notification class="mixer-message tooltip" duration="3"></notification>)");
+			m_message = parent->AppendChild(holder->RemoveChild(holder->GetFirstChild()))->GetObserverPtr();
+		}
+		if (Rml::Element* message = m_message.get())
+			message->SetAttribute("text", text);
 	}
 
 	void MixerSnapshots::rename(int number)

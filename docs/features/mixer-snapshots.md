@@ -23,10 +23,14 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
     after the save stay as they are; those removed since are left out. A channel whose inserts are as saved keeps
     them, so their plugins keep their automation; other inserts are replaced by copies of the saved ones, as
     `channel.pasteSettings` does, and the automation of the plugins they had goes. A send keeps its destination only
-    while the channel may still send there, and faders and send levels stay below the project's maximum volume.
-- A recall is one undo step (p. 444) and emits `channel.changed`, `bus.volume.changed`, `bus.sections.changed` and the
-  plugin events. The snapshots themselves are settings saved with the project (`mixerSnapshots`), like the mixers'
-  views: saving, updating and renaming one is no undo step, and undo leaves them as they are. Those emit
+    while the channel may still send there, and faders and send levels stay below the project's maximum volume. The
+    result also has `automation`, of the recalled channels the ones that contain automation data (a lane with points
+    on their track), read before the recall changes or deletes any of it: snapshots don't save automation, so a recall
+    to one of them warns (pp. 452-453).
+- A recall is one undo step (p. 444) and emits `channel.changed`, `bus.volume.changed`, `bus.sections.changed`, the
+  plugin events and `mixer.snapshotRecalled` with the snapshot, its name, the recalled channels and busses and those of
+  them with automation data. The snapshots themselves are settings saved with the project (`mixerSnapshots`), like
+  the mixers' views: saving, updating and renaming one is no undo step, and undo leaves them as they are. Those emit
   `mixer.snapshots.changed` with the list. Files from before snapshots have none.
 
 ## In the mixer
@@ -44,14 +48,18 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
   with the tab in a window of its own. Snapshot Notes
   (`.mixer-snapshot-notes`) shows the selected snapshot's notes; what is typed is sent when the field loses the focus.
 - **Recall settings** (pp. 453-454): the dialog `resources/ui/mixer-snapshot-recall.rml` with Pre, Inserts, EQ,
-  Channel Strip, Sends, Pan, Volume and Selected Channels only, which recalls only the mixer's selected channels
-  (`channels`). The app keeps them for every mixer until it quits.
-
-## Not yet
-
-Warn Before Deleting Plug-in Automation and the warning when a recalled channel has automation, the message that a
-snapshot was recalled, the key commands for Save Mixer Snapshot and Recall Snapshot x (pp. 451-453), and keeping the
-recall settings as a user setting.
+  Channel Strip, Sends, Pan, Volume, Selected Channels only, which recalls only the mixer's selected channels
+  (`channels`), and Warn Before Deleting Plug-in Automation, which opens the warning when a recall goes to a channel
+  with automation data. They are the user setting `mixer.snapshotRecall`, which every mixer of the app shares and which
+  lasts across projects and restarts: the app reads it when it starts and follows `settings.changed`, and the
+  dialog's OK writes it with `settings.set`.
+- **The recall's message and warning** (pp. 452-454): a `mixer.snapshotRecalled` shows in each open mixer a
+  notification over its top right corner, "Recalled <name>"; and when the recalled channels include one with
+  automation data and Warn Before Deleting Plug-in Automation is on, `app::AppUi` opens the warning
+  (`resources/ui/mixer-snapshot-warning.rml`) over a mixer window if one is open, else the main window.
+- **Key commands** (pp. 451-453): Save Mixer Snapshot (`mixer.saveSnapshot`) and Recall Snapshot 1 to 10
+  (`mixer.recallSnapshot` with `snapshot`) are in the key commands registry, without default keys, for the user to
+  give some ([key-commands.md](key-commands.md)).
 
 ## Checks
 
@@ -59,9 +67,15 @@ recall settings as a user setting.
 pre gain, equalizer, send and inserts, leaves MIDI channels alone, and is one undo step; inserts as saved keep their
 ids; the recall settings and `channels` limit what is recalled, and channels added or removed since are left alone;
 snapshots are named, renamed, given notes and updated, not as undo steps, at most ten, and saved and loaded with the
-project. `tests/mixersnapshots_ui_tests.cpp` drives a mixer window: the toolbar saves a snapshot, the Snapshot
+project; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have automation data, a
+fader and a plug-in lane counting and a lane without points not, and the recall settings are the user setting
+`mixer.snapshotRecall`, with its defaults, bad values refused, and kept across a restart on the same settings folder.
+`tests/mixersnapshots_ui_tests.cpp` drives a mixer window: the toolbar saves a snapshot, the Snapshot
 Functions menu updates and recalls it as one undo step, and Save Mixer Snapshot is disabled at ten; the Snapshots tab
 lists, selects and renames snapshots (Enter, Escape, a click elsewhere), keeps typed notes, updates the snapshot a
 right click selected and recalls the selected one, and has the context menu in a window of its own too; the recall
 settings dialog leaves the faders alone and recalls only the selected channel, and mixer window 2 shows the same
-settings.
+settings; a recall shows the "Recalled" message and opens the automation warning for a recalled channel with
+automation, the dialog's Warn Before Deleting Plug-in Automation turns the warning off and reaches
+`mixer.snapshotRecall`, and the next recall warns no more. `tests/keycommandsdialog_tests.cpp` lists Save Mixer
+Snapshot and Recall Snapshot 1 to 10 among the commands a key can run.

@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The warning that a recalled mixer snapshot went to a channel that has automation data (reference manual
+     pp. 452-454, docs/features/mixer-snapshots.md): app::AppUi opens it on a mixer.snapshotRecalled whose automation
+     isn't empty, when the recall settings' Warn Before Deleting Plug-in Automation is on. Automation data is not
+     saved in mixer snapshots, and the plug-in automation of the inserts the recall replaced is deleted. -->
+<rml>
+<head>
+	<title>Mixer Snapshot Recall</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body>
+	<dialog id="mixer-snapshot-warning-dialog">
+		<div class="dialog-titlebar">Mixer Snapshot Recall</div>
+		<div class="row">A recalled channel contains automation data. Automation data is not saved in mixer snapshots,
+			and the plug-in automation of the inserts the recall replaced is deleted.</div>
+		<div class="row buttons">
+			<button class="primary" result="ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>
