@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/keycommands.h"
 
-#include "engine/document/document.h"
 #include "engine/schema.h"
 #include "platform/log.h"
 #include "platform/text.h"
@@ -405,18 +404,13 @@ namespace gnubase::ui
 			add(binding.command, binding.parameters, about);
 		}
 		// Commands with parameters that no default key runs, for the user to give keys to: Trigger Arranger Event 1 to
-		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645), and
-		// Recall Snapshot 1 to 10 in the mixer area (pp. 451-453): mixer.recallSnapshot with its number, without
-		// default keys, like Save Mixer Snapshot (mixer.saveSnapshot), which runs without parameters.
+		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645).
 		if (const auto trigger = m_engineCommands.find("arranger.trigger"); trigger != m_engineCommands.end())
 			for (int number = 1; number <= 9; ++number)
 				add(trigger->first, Json{{"number", number}}, trigger->second.description);
 		if (const auto set = m_engineCommands.find("transport.set"); set != m_engineCommands.end())
 			for (const bool locked : {true, false})
 				add(set->first, Json{{"lockRecord", locked}}, set->second.description);
-		if (const auto recall = m_engineCommands.find("mixer.recallSnapshot"); recall != m_engineCommands.end())
-			for (size_t number = 1; number <= engine::g_maxMixerSnapshots; ++number)
-				add(recall->first, Json{{"snapshot", number}}, recall->second.description);
 		std::stable_sort(found.begin(), found.end(), [](const Json& a, const Json& b)
 			{ return a.at("command").get<std::string>() < b.at("command").get<std::string>(); });
 		return found;

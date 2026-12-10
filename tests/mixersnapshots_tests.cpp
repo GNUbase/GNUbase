@@ -290,7 +290,8 @@ TEST_CASE("a recall keeps faders and send levels below a maximum volume lowered 
 	CHECK(f.find("busses", output).at("volume") == 6.0);
 }
 
-TEST_CASE("a mixer snapshot recall reports the recalled channels that have automation data, and announces the recall",
+TEST_CASE("a mixer snapshot recall reports the recalled channels with automation data, the query tells them before it, "
+		  "and the recall announces itself",
 	"[unit]")
 {
 	Fixture f;
@@ -322,6 +323,14 @@ TEST_CASE("a mixer snapshot recall reports the recalled channels that have autom
 	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}});
 	// An insert added since the save: the recall replaces the inserts, and the plug-in automation goes with them.
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
+
+	// The query says which recalled channels have automation data, without recalling: the plug-in lane stays in place.
+	CHECK(f.call("mixer.snapshotAutomation", {{"snapshot", 1}}).at("automation") == Json::array({audio}));
+	CHECK(f.call("mixer.snapshotAutomation", {{"snapshot", 1}, {"channels", {effect}}}).at("automation").empty());
+	CHECK(f.call("automationLane.list", {{"track", audioTrack}}).at("lanes").size() == 2);
+	CHECK_THAT(f.fails("mixer.snapshotAutomation", {{"snapshot", 2}}), ContainsSubstring("no snapshot 2"));
+	CHECK_THAT(f.fails("mixer.snapshotAutomation", {{"snapshot", 1}, {"channels", {12345}}}),
+		ContainsSubstring("no channel or bus 12345"));
 
 	std::mutex mutex;
 	std::vector<Json> announced;

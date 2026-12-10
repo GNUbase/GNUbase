@@ -185,6 +185,35 @@ namespace gnubase::engine
 				{ return entry.second.track == channel.track && !entry.second.points.empty(); });
 		}
 
+		// The channels and busses a recall is limited to (Selected Channels only), when the parameters give them.
+		std::optional<std::set<ObjectId>> channelsOnly(const Project& project, const Json& parameters)
+		{
+			if (!parameters.contains("channels"))
+				return std::nullopt;
+			std::optional<std::set<ObjectId>> only = parameters.at("channels").get<std::set<ObjectId>>();
+			for (const ObjectId id : *only)
+				require(!mixerChannelType(project, id).empty(),
+					"no channel or bus " + std::to_string(id) + " in the project");
+			return only;
+		}
+
+		// The recalled channels that have automation data, read before the recall changes or deletes any of it
+		// (pp. 452-453): the recall warns for them, as snapshots don't save automation.
+		Json automationOf(
+			const Project& project, const MixerSnapshot& snapshot, const std::optional<std::set<ObjectId>>& only)
+		{
+			Json automation = Json::array();
+			for (const SnapshotChannel& saved : snapshot.channels)
+			{
+				if (only && only->count(saved.id) == 0)
+					continue;
+				const auto channel = project.channels.find(saved.id);
+				if (channel != project.channels.end() && hasAutomation(project, channel->second))
+					automation.push_back(saved.id);
+			}
+			return automation;
+		}
+
 		Json snapshotJson(const Project& project, size_t index)
 		{
 			const MixerSnapshot& snapshot = project.mixerSnapshots.at(index);
@@ -240,6 +269,25 @@ namespace gnubase::engine
 					{"required", {"snapshots"}}},
 				true},
 			[&model](CommandContext&) { return snapshotsJson(model.project()); });
+
+		const Json channelsSchema = {{"type", "array"}, {"items", {{"type", "integer"}}}};
+		engine.registerCommand(
+			{"mixer.snapshotAutomation", 1,
+				"Which of a mixer snapshot's recalled channels contain automation data (reference manual pp. 452-454): "
+				"automation is not saved in snapshots, so a recall to one of them warns before it might delete plug-in "
+				"automation. channels (ids of channels and busses), when given, limits the answer to those (Selected "
+				"Channels only). Read-only: nothing is recalled.",
+				{{"type", "object"}, {"properties", {{"snapshot", numberSchema}, {"channels", channelsSchema}}},
+					{"required", {"snapshot"}}, {"additionalProperties", false}},
+				{{"type", "object"}, {"properties", {{"automation", channelsSchema}}}, {"required", {"automation"}}},
+				true},
+			[&model](CommandContext& context)
+			{
+				const Project& project = model.project();
+				const Json& parameters = context.parameters();
+				const MixerSnapshot& snapshot = project.mixerSnapshots.at(snapshotIndex(project, parameters));
+				return Json{{"automation", automationOf(project, snapshot, channelsOnly(project, parameters))}};
+			});
 
 		model.addEdit(engine,
 			{"mixer.saveSnapshot", 1,
@@ -343,25 +391,10 @@ namespace gnubase::engine
 						 std::pair{"eq", &what.eq}, std::pair{"strip", &what.strip}, std::pair{"sends", &what.sends},
 						 std::pair{"pan", &what.pan}, std::pair{"volume", &what.volume}})
 					*value = parameters.value(key, true);
-				std::optional<std::set<ObjectId>> only;
-				if (parameters.contains("channels"))
-				{
-					only = parameters.at("channels").get<std::set<ObjectId>>();
-					for (const ObjectId id : *only)
-						require(!mixerChannelType(project, id).empty(),
-							"no channel or bus " + std::to_string(id) + " in the project");
-				}
-				// The recalled channels that have automation data, read before the recall changes or deletes any of
-				// it (pp. 452-453): the recall warns for them, as snapshots don't save automation.
-				Json automation = Json::array();
-				for (const SnapshotChannel& saved : snapshot.channels)
-				{
-					if (only && only->count(saved.id) == 0)
-						continue;
-					const auto channel = project.channels.find(saved.id);
-					if (channel != project.channels.end() && hasAutomation(project, channel->second))
-						automation.push_back(saved.id);
-				}
+				const std::optional<std::set<ObjectId>> only = channelsOnly(project, parameters);
+				// Read before the recall changes any of it; mixer.snapshotAutomation answers the same without
+				// recalling.
+				Json automation = automationOf(project, snapshot, only);
 				Json recalled = Json::array();
 				std::vector<std::pair<Channel, bool>> changed; // each recalled channel before, and if its inserts went
 				for (const SnapshotChannel& saved : snapshot.channels)
@@ -396,8 +429,7 @@ namespace gnubase::engine
 						for (const ObjectId slot : after.slots)
 							context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
 				}
-				// A message tells that the snapshot was recalled (pp. 452-453), with the channels that had
-				// automation data, for the warning.
+				// The mixers say that the snapshot was recalled (pp. 452-453).
 				context.emit("mixer.snapshotRecalled",
 					{{"snapshot", index + 1}, {"name", snapshot.name}, {"channels", recalled},
 						{"automation", automation}});

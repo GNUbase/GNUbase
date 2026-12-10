@@ -269,9 +269,10 @@ TEST_CASE("the snapshot recall settings choose what a recall gives back, and to 
 	REQUIRE(app.waitUntil([&] { return elements(app, second, dialog).empty(); }));
 }
 
-TEST_CASE("a recall says the snapshot was recalled, and warns before deleting plug-in automation (pp. 452-454)", "[ui]")
+TEST_CASE(
+	"a recall asks before it might delete plug-in automation, and says the snapshot was recalled (pp. 452-454)", "[ui]")
 {
-	test::UiApp app({1200, 700});
+	test::UiApp app({1000, 680}); // fits CI's macOS windows
 	const Mixer mixer = openMixer(app);
 	app.call("mixer.saveSnapshot", {{"name", "Verse"}});
 	// Automation data on the guitar channel's track.
@@ -283,20 +284,63 @@ TEST_CASE("a recall says the snapshot was recalled, and warns before deleting pl
 	app.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -3.0}}}}});
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
 
-	// The recall (p. 452): a message informs that the snapshot was recalled, and the warning opens, as a recalled
-	// channel has automation data and Warn Before Deleting Plug-in Automation is on by default (p. 454).
+	// Recall Snapshot 1 to 10 are key commands of the app's own (pp. 451-453), which ask before recalling like the
+	// mixer's menu does.
+	bool listed = false;
+	for (const Json& command : app.keys().commands())
+		if (command.at("command") == "mixer.recallSnapshot1")
+			listed = true;
+	CHECK(listed);
+
+	// A menu recall with Warn Before Deleting Plug-in Automation on (p. 454) opens the warning while the plug-in
+	// automation the recall might delete is still there: the guitar is still at -12 dB.
 	click(app, mixer.window, "#mixer-snapshot-functions");
 	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
+	CHECK(volume(app, mixer.guitar) == -12.0);
+
+	// Cancel: no recall, and no message.
+	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(volume(app, mixer.guitar) == -12.0);
+	CHECK(elements(app, mixer.window, "notification.mixer-message").empty());
+
+	// Recall: the snapshot is recalled, and the message says so (pp. 452-453).
+	click(app, mixer.window, "#mixer-snapshot-functions");
+	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
+	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=recall]");
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == 0.0; }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			return element(app, mixer.window, "notification.mixer-message").at("attributes").value("text", "") ==
-				"Recalled Verse";
+			const Json found = elements(app, mixer.window, "notification.mixer-message");
+			return found.size() == 1 && found.at(0).at("attributes").value("text", "") == "Recalled Verse";
 		}));
+
+	// Recall Snapshot 1 as a key command asks first too.
+	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
+	ui::Window& window = *app.shell().find(*mixer.window);
+	app.keys().run("mixer.recallSnapshot1", Json::object(), window, nullptr);
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
-	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=ok]");
-	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").empty(); }));
+	CHECK(volume(app, mixer.guitar) == -12.0);
+	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=recall]");
+	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == 0.0; }));
+
+	// A recall through MCP or Lua runs at once and opens no dialog; the mixer still says so. The snapshot is renamed
+	// first, so that waiting for its new name's message proves the recall's event arrived.
+	app.call("mixer.setSnapshot", {{"snapshot", 1}, {"name", "Chorus"}});
+	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
+	app.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(volume(app, mixer.guitar) == 0.0);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, mixer.window, "notification.mixer-message");
+			return found.size() == 1 && found.at(0).at("attributes").value("text", "") == "Recalled Chorus";
+		}));
+	CHECK(elements(app, mixer.window, "#mixer-snapshot-warning-dialog").empty());
 
 	// Warn Before Deleting Plug-in Automation off (p. 454), in the recall settings dialog: the user setting
 	// mixer.snapshotRecall keeps it, for every mixer and across projects and restarts.
@@ -318,7 +362,9 @@ TEST_CASE("a recall says the snapshot was recalled, and warns before deleting pl
 					   .at("warnBeforeDeletingPluginAutomation") == false;
 		}));
 
-	// The next recall warns no more, and still says the snapshot was recalled.
+	// The next recall warns no more. The snapshot is renamed first, so that the message of this recall is new: waiting
+	// for it proves the recall's event arrived, and only then is the warning checked for.
+	app.call("mixer.setSnapshot", {{"snapshot", 1}, {"name", "Bridge"}});
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
 	click(app, mixer.window, "#mixer-snapshot-functions");
 	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
@@ -326,9 +372,8 @@ TEST_CASE("a recall says the snapshot was recalled, and warns before deleting pl
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			return element(app, mixer.window, "notification.mixer-message").at("attributes").value("text", "") ==
-				"Recalled Verse";
+			const Json found = elements(app, mixer.window, "notification.mixer-message");
+			return found.size() == 1 && found.at(0).at("attributes").value("text", "") == "Recalled Bridge";
 		}));
-	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(app, mixer.window, "#mixer-snapshot-warning-dialog").empty());
 }

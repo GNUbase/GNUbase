@@ -89,10 +89,10 @@ namespace gnubase::ui
 	}
 
 	MixerSnapshots::MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar,
-		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall)
+		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall, RecallSnapshot recallSnapshot)
 		: m_binding(binding), m_channels(std::move(selected)),
 		  m_recall(recall ? std::move(recall) : std::make_shared<Json>(Json::object())),
-		  m_toolbar(toolbar.GetObserverPtr())
+		  m_recallSnapshot(std::move(recallSnapshot)), m_toolbar(toolbar.GetObserverPtr())
 	{
 		m_menu = addMenu(*toolbar.GetOwnerDocument(), *this);
 		toolbar.AddEventListener(Rml::EventId::Click, this);
@@ -248,14 +248,25 @@ namespace gnubase::ui
 		show();
 	}
 
-	void MixerSnapshots::recall(int number)
+	Json MixerSnapshots::recallParameters(const Json& settings, int number, const std::vector<uint64_t>& selected)
 	{
 		Json parameters = {{"snapshot", number}};
 		for (const char* what : g_recalled)
-			parameters[what] = m_recall->value(what, true);
-		if (m_recall->value("selectedOnly", false))
-			parameters["channels"] = m_channels ? m_channels() : std::vector<uint64_t>();
-		m_binding.send("mixer.recallSnapshot", std::move(parameters));
+			parameters[what] = settings.value(what, true);
+		if (settings.value("selectedOnly", false))
+			parameters["channels"] = selected;
+		return parameters;
+	}
+
+	void MixerSnapshots::recall(int number, const Rml::Element* from)
+	{
+		Json parameters = recallParameters(*m_recall, number, m_channels ? m_channels() : std::vector<uint64_t>());
+		if (from == nullptr)
+			from = m_toolbar.get();
+		if (m_recallSnapshot && from != nullptr)
+			m_recallSnapshot(*from, std::move(parameters));
+		else
+			m_binding.send("mixer.recallSnapshot", std::move(parameters));
 	}
 
 	void MixerSnapshots::openRecallSettings(const Rml::Element& from)
@@ -392,9 +403,9 @@ namespace gnubase::ui
 							select(result.value.at("snapshot").get<int>());
 					});
 			else if (target->GetId() == "mixer-snapshot-recall")
-				recall(m_selected);
+				recall(m_selected, target);
 			else if (target->HasAttribute("snapshot-recall"))
-				recall(number(*target, "snapshot-recall"));
+				recall(number(*target, "snapshot-recall"), target);
 			else if (text(*target, "snapshot-function") == "update" && m_selected != 0)
 				m_binding.send("mixer.updateSnapshot", {{"snapshot", m_selected}});
 			else if (text(*target, "snapshot-function") == "settings")

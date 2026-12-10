@@ -131,6 +131,9 @@ namespace gnubase::ui
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
 		// its own.
 		std::shared_ptr<engine::Json> snapshotRecall;
+		// Recalls a snapshot with mixer.recallSnapshot's parameters, in the window of the element: the app warns first
+		// when the recall might delete plug-in automation (reference manual p. 454). Empty: sent at once.
+		std::function<void(const Rml::Element& from, engine::Json parameters)> recallSnapshot;
 	};
 
 	// Fills an element with a mixer: a toolbar and the fader section, a strip per channel that the mixer shows, which
@@ -195,6 +198,8 @@ namespace gnubase::ui
 		uint64_t track() const { return m_track; }
 		// Whether it follows the Edit Channel Settings buttons and the track selection (on by default).
 		bool follows() const { return m_follows; }
+		// Recall Snapshot x (reference manual p. 452) as the mixer's toolbar recalls it, with its selected channels.
+		void recallSnapshot(int number);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
