@@ -181,10 +181,8 @@ namespace gnubase::engine
 		// that contains automation data warns, as plug-in automation the recall deletes goes with the inserts).
 		bool hasAutomation(const Project& project, const Channel& channel)
 		{
-			for (const auto& [id, lane] : project.automation)
-				if (lane.track == channel.track && !lane.points.empty())
-					return true;
-			return false;
+			return std::any_of(project.automation.begin(), project.automation.end(), [&channel](const auto& entry)
+				{ return entry.second.track == channel.track && !entry.second.points.empty(); });
 		}
 
 		Json snapshotJson(const Project& project, size_t index)

@@ -2029,8 +2029,13 @@ namespace gnubase::app
 			return; // one warning at a time: a recall while it is open waits for it
 		ui::Window* window = nullptr;
 		for (const MixerWindow& mixer : m_mixers)
-			if (mixer.window != 0 && (window = m_shell.find(mixer.window)) != nullptr)
+		{
+			if (mixer.window == 0)
+				continue;
+			window = m_shell.find(mixer.window);
+			if (window != nullptr)
 				break;
+		}
 		if (window == nullptr)
 			window = &m_main;
 		m_snapshotWarning = openDialog(*window, "mixer-snapshot-warning.rml").GetObserverPtr();

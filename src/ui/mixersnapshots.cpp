@@ -304,7 +304,7 @@ namespace gnubase::ui
 
 	void MixerSnapshots::notify(const std::string& text)
 	{
-		Rml::Element* toolbar = m_toolbar.get();
+		const Rml::Element* toolbar = m_toolbar.get();
 		Rml::Element* parent = toolbar != nullptr ? toolbar->GetParentNode() : nullptr;
 		if (parent == nullptr)
 			return;
