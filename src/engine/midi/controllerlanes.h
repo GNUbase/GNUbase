@@ -36,6 +36,18 @@ namespace gnubase::engine::midi
 		double value = 0.0;
 	};
 
+	// The pitchbend controller lane's semitones grid (#737, reference manual pp. 1173-1176): a pitchbend value 0-1
+	// as semitones, from the grid's down at the lane's bottom to its up at the top, and the value at a semitone, 0-1;
+	// and a value snapped to the nearest semitone, which changes nothing while Snap Pitchbend Events is off.
+	double pitchbendSemitones(const PitchbendGrid& grid, double value);
+	double pitchbendValueAtSemitone(const PitchbendGrid& grid, double semitones);
+	double pitchbendSnap(const PitchbendGrid& grid, double value);
+
+	// Snaps a controller event's value to its part's track's semitones grid, when the track has Snap Pitchbend Events
+	// on and the event is a pitchbend one (pp. 1173-1176): Snap Pitchbend Events restricts their vertical movement and
+	// positioning to the grid, except in the controller event editor, which controller.transform serves.
+	void snapPitchbendValue(const Project& project, const MidiPart& part, Controller& event);
+
 	// What the line tool draws in a mode (reference manual pp. 1186, 1213), from one point to another, from <= to:
 	// controller.line's values, and the key editor's notes along a line (#679). line goes straight from the start value
 	// to the end value; parabola starts slowly, with reverse fast; sine, triangle and square go from the start value

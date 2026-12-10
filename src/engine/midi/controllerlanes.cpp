@@ -11,6 +11,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/functions.h"
+#include "engine/midi/midivalues.h"
 
 #include <algorithm>
 #include <cmath>
@@ -206,6 +207,8 @@ namespace gnubase::engine::midi
 					controller.number = numbered ? number : 0;
 					controller.value = static_cast<uint32_t>(std::llround(value * g_maxControllerValue));
 				}
+				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend line snaps to the track's semitones grid.
+				snapPitchbendValue(project, part, controller);
 				part.controllers[controller.id] = controller;
 				added.push_back(toJson(controller));
 			}
@@ -646,6 +649,42 @@ namespace gnubase::engine::midi
 		return std::find(g_laneTypes.begin(), g_laneTypes.end(), type) != g_laneTypes.end();
 	}
 
+	double pitchbendSemitones(const PitchbendGrid& grid, double value)
+	{
+		// The lane's value 0-1 is the bend's share of its half: -1 at the bottom, +1 at the top, 0 in the middle.
+		const double offset = std::clamp((value - 0.5) * 2.0, -1.0, 1.0);
+		return offset >= 0.0 ? offset * grid.up : offset * -static_cast<double>(grid.down);
+	}
+
+	double pitchbendValueAtSemitone(const PitchbendGrid& grid, double semitones)
+	{
+		const double s = std::clamp(semitones, -96.0, 96.0);
+		if (s >= 0.0)
+			return std::clamp(0.5 + s / (2.0 * grid.up), 0.0, 1.0);
+		const double low = -static_cast<double>(grid.down);
+		return low > 0.0 ? std::clamp(0.5 + s / (2.0 * low), 0.0, 1.0) : 0.5;
+	}
+
+	double pitchbendSnap(const PitchbendGrid& grid, double value)
+	{
+		if (!grid.snap)
+			return value;
+		return pitchbendValueAtSemitone(grid, std::round(pitchbendSemitones(grid, value)));
+	}
+
+	void snapPitchbendValue(const Project& project, const MidiPart& part, Controller& event)
+	{
+		if (event.type != ControllerType::PitchBend)
+			return;
+		const auto found = project.trackById.find(part.track);
+		if (found == project.trackById.end())
+			return;
+		const Track& track = found->second;
+		if ((track.type != TrackType::Midi && track.type != TrackType::Instrument) || !track.pitchbendGrid.snap)
+			return;
+		event.value = controllerFromUnit(pitchbendSnap(track.pitchbendGrid, controllerToUnit(event.value)));
+	}
+
 	bool isNoteLane(const std::string& type)
 	{
 		return type == "velocity" || type == "offVelocity" || type == "probability" || type == "velocityVariance";
@@ -751,7 +790,9 @@ namespace gnubase::engine::midi
 				"starting in the range, or those of them named in notes, take the value at their position. On a "
 				"controller "
 				"lane the lane's events of the channel in the range go, and new ones come every density ticks (default "
-				"the quantize grid's) and at the end, at most 65536. Returns the notes changed, the controller events "
+				"the quantize grid's) and at the end, at most 65536. A pitchBend lane's values snap to the track's "
+				"semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on (reference "
+				"manual pp. 1173-1176). Returns the notes changed, the controller events "
 				"added and the ids of those "
 				"removed.",
 				{{"type", "object"}, {"additionalProperties", false},
@@ -792,7 +833,9 @@ namespace gnubase::engine::midi
 				"toward the range's end as the drag goes right, compressRight moves the right part away from the "
 				"range's start as the drag goes right, and stretch scales the whole range around its middle, each by "
 				"delta in position; an event that would leave the part refuses the command. Values clamp to 0-1; a "
-				"program change's 0-1 is program 0-127. One undo step. Returns the events changed.",
+				"program change's 0-1 is program 0-127. Snap Pitchbend Events is not effective here (p. 1174). One "
+				"undo "
+				"step. Returns the events changed.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"required", {"part", "controllers", "mode", "from", "to", "delta"}},
 					{"properties",
