@@ -5,6 +5,7 @@
 // lanes in the app.
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
 
@@ -1225,4 +1226,177 @@ TEST_CASE("the lane clipboard keeps project positions: paste at origin after the
 	REQUIRE(gone.at("controllers").size() == 2);
 	CHECK(gone.at("controllers").at(0).at("position") == g_bar);
 	CHECK(gone.at("controllers").at(1).at("position") == g_bar + g_quarter);
+}
+
+TEST_CASE("a track's pitchbend grid settings go through track.set, linked, and are refused out of range", "[unit]")
+{
+	Fixture f;
+	const auto grid = [&f]
+	{
+		const Json project = f.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == f.track)
+				return each.at("pitchbendGrid");
+		return Json();
+	};
+	// The defaults (p. 1175): +/- 2 semitones, linked, nothing shown, nothing snapped.
+	CHECK(grid() == Json({{"show", false}, {"snap", false}, {"up", 2}, {"down", -2}, {"link", true}}));
+
+	// Link on: a range given alone sets the other to its opposite (p. 1175).
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"show", true}, {"up", 12}}}});
+	CHECK(grid().at("up") == 12);
+	CHECK(grid().at("down") == -12);
+	CHECK(grid().at("show") == true);
+
+	// Link off: the ranges go their own ways.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", false}, {"down", -7}}}});
+	CHECK(grid().at("link") == false);
+	CHECK(grid().at("down") == -7);
+	CHECK(grid().at("up") == 12);
+	// Link back on with both ranges given, as the Grid Settings pane sends them: the up range wins.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", true}, {"up", 5}, {"down", -9}}}});
+	CHECK(grid().at("up") == 5);
+	CHECK(grid().at("down") == -5);
+	// One undo step takes the grid back to the unlinked ranges.
+	f.call("history.undo");
+	CHECK(grid().at("up") == 12);
+	CHECK(grid().at("down") == -7);
+	CHECK(grid().at("link") == false);
+	f.call("history.redo");
+	CHECK(grid().at("up") == 5);
+	CHECK(grid().at("down") == -5);
+
+	// Activating Snap Pitchbend Events also activates Show Semitones Grid (p. 1174), unless the same command says
+	// otherwise.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", true}}}});
+	CHECK(grid().at("snap") == true);
+	CHECK(grid().at("show") == true);
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"show", false}}}});
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", false}, {"show", false}}}});
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", true}, {"show", false}}}});
+	CHECK(grid().at("snap") == true);
+	CHECK(grid().at("show") == false);
+
+	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"up", 0}}}}), ContainsSubstring("up"));
+	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"up", 97}}}}), ContainsSubstring("up"));
+	CHECK_THAT(
+		f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", -97}}}}), ContainsSubstring("down"));
+	CHECK_THAT(f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", 2}}}}), ContainsSubstring("down"));
+	// With Link on, a down range of 1 would need an up range of -1, out of range.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", true}}}});
+	CHECK_THAT(
+		f.fails("track.set", {{"track", f.track}, {"pitchbendGrid", {{"down", 1}}}}), ContainsSubstring("linked"));
+	// Only MIDI and instrument tracks have a grid.
+	const uint64_t audio = f.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	CHECK_THAT(f.fails("track.set", {{"track", audio}, {"pitchbendGrid", {{"show", true}}}}),
+		ContainsSubstring("pitchbend grid"));
+}
+
+TEST_CASE("the pitchbend grid settings are saved with the project", "[integration]")
+{
+	const test::TempDir dir;
+	Fixture f;
+	f.call("track.set",
+		{{"track", f.track},
+			{"pitchbendGrid", {{"show", true}, {"snap", true}, {"up", 12}, {"down", -5}, {"link", false}}}});
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	const Json project = f.call("project.get");
+	for (const Json& each : project.at("tracks"))
+		if (each.at("id") == f.track)
+		{
+			CHECK(each.at("pitchbendGrid") ==
+				Json({{"show", true}, {"snap", true}, {"up", 12}, {"down", -5}, {"link", false}}));
+			return;
+		}
+	FAIL("no track " << f.track << " in the loaded project");
+}
+
+TEST_CASE("Snap Pitchbend Events snaps pitchbend events to the track's semitones grid", "[unit]")
+{
+	Fixture f;
+	// The grid's math (pp. 1173-1176): a value 0-1 as semitones, +/- 2 by default, and back.
+	const engine::PitchbendGrid grid{true, true, 2, -2, true};
+	CHECK(engine::midi::pitchbendSemitones(grid, 0.5) == Approx(0.0));
+	CHECK(engine::midi::pitchbendSemitones(grid, 1.0) == Approx(2.0));
+	CHECK(engine::midi::pitchbendSemitones(grid, 0.0) == Approx(-2.0));
+	CHECK(engine::midi::pitchbendValueAtSemitone(grid, 1.0) == Approx(0.75));
+	CHECK(engine::midi::pitchbendValueAtSemitone(grid, -1.0) == Approx(0.25));
+	CHECK(engine::midi::pitchbendSnap(grid, 0.7) == Approx(0.75)); // 0.8 semitones up, nearest line +1
+	CHECK(engine::midi::pitchbendSnap(grid, 0.6) == Approx(0.5));  // 0.4 semitones, nearest line 0
+	CHECK(engine::midi::pitchbendSnap(grid, 0.3) == Approx(0.25)); // -0.8 semitones, nearest line -1
+	CHECK(engine::midi::pitchbendSnap(grid, 0.9) == Approx(1.0));  // 1.6 semitones, nearest line +2
+	const engine::PitchbendGrid off{true, false, 2, -2, true};
+	CHECK(engine::midi::pitchbendSnap(off, 0.7) == Approx(0.7)); // snap off: unchanged
+
+	// Off by default: an added event keeps its value.
+	const Json plain = f.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 0}, {"type", "pitchBend"}, {"value", 0.7}}}}});
+	const uint64_t id = plain.at("controllers").at(0).at("id").get<uint64_t>();
+	CHECK(plain.at("controllers").at(0).at("value").get<double>() == Approx(0.7).margin(1e-6));
+
+	// On: controller.set and controller.add snap to the nearest semitone line.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", true}}}}); // +/- 2, show on too
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"value", 0.7}}}}});
+	CHECK(f.controllers().at(0).at("value").get<double>() == Approx(0.75).margin(1e-6));
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", g_sixteenth}, {"type", "pitchBend"}, {"value", 0.6}},
+					{{"position", 2 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.3}},
+					{{"position", 3 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.9}},
+					{{"position", 4 * g_sixteenth}, {"type", "controller"}, {"number", 7}, {"value", 0.7}}}}});
+	REQUIRE(added.at("controllers").size() == 4);
+	CHECK(added.at("controllers").at(0).at("value").get<double>() == Approx(0.5).margin(1e-6));
+	CHECK(added.at("controllers").at(1).at("value").get<double>() == Approx(0.25).margin(1e-6));
+	CHECK(added.at("controllers").at(2).at("value").get<double>() == Approx(1.0).margin(1e-6));
+	// A controller event of another type doesn't snap.
+	CHECK(added.at("controllers").at(3).at("value").get<double>() == Approx(0.7).margin(1e-6));
+
+	// controller.line snaps its events: 0.1 to 0.9 over a quarter, an event every sixteenth.
+	const Json lane = {{"type", "pitchBend"}};
+	f.call("controller.line",
+		{{"part", f.part}, {"lane", lane}, {"mode", "line"}, {"from", {{"position", 0}, {"value", 0.1}}},
+			{"to", {{"position", g_quarter}, {"value", 0.9}}}, {"density", g_sixteenth}});
+	std::vector<Json> bends;
+	for (const Json& event : f.controllers())
+		if (event.at("type") == "pitchBend")
+			bends.push_back(event);
+	REQUIRE(bends.size() == 5); // the line replaced the pitchbend events in its range, the CC one stays
+	const std::vector<double> expected{0.0, 0.25, 0.5, 0.75, 1.0};
+	for (size_t i = 0; i < bends.size(); ++i)
+	{
+		CHECK(bends[i].at("position").get<int64_t>() == static_cast<int64_t>(i) * g_sixteenth);
+		CHECK(bends[i].at("value").get<double>() == Approx(expected[i]).margin(1e-6));
+	}
+
+	// Snap Pitchbend Events is not effective in the controller event editor (p. 1174): controller.transform moves a
+	// value off the grid.
+	uint64_t middle = 0;
+	for (const Json& event : bends)
+		if (event.at("position") == 2 * g_sixteenth)
+			middle = event.at("id").get<uint64_t>();
+	f.call("controller.transform",
+		{{"part", f.part}, {"controllers", Json::array({middle})}, {"mode", "moveVertical"}, {"from", 0},
+			{"to", g_quarter}, {"delta", 0.01}});
+	for (const Json& event : f.controllers())
+		if (event.at("id") == middle)
+			CHECK(event.at("value").get<double>() == Approx(0.51).margin(1e-6));
+
+	// Asymmetric ranges, unlinked: 0.9 is 9.6 semitones up over 12, nearest line +10; 0.1 is -1.6 over 2, line -2.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"link", false}, {"up", 12}, {"down", -2}}}});
+	const Json wide = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 5 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.9}},
+					{{"position", 6 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.1}}}}});
+	CHECK(wide.at("controllers").at(0).at("value").get<double>() == Approx(0.5 + 10.0 / 24.0).margin(1e-6));
+	CHECK(wide.at("controllers").at(1).at("value").get<double>() == Approx(0.0).margin(1e-6));
+
+	// Off again: values stay as given.
+	f.call("track.set", {{"track", f.track}, {"pitchbendGrid", {{"snap", false}}}});
+	const Json loose = f.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 7 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.7}}}}});
+	CHECK(loose.at("controllers").at(0).at("value").get<double>() == Approx(0.7).margin(1e-6));
 }
