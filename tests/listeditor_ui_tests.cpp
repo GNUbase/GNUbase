@@ -2392,6 +2392,20 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
 }
 
+TEST_CASE("the list editor shows the nudge settings changed while the window showed another editor", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "key"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor").size() == 1; }));
+	// nudge.set makes no project update, and the list editor comes after it with the project the window read before:
+	// the window reads it again for the list editor to show the new settings.
+	f.app.call("nudge.set", {{"linkToGrid", false}, {"format", "samples"}, {"grid", "100samples"}});
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 8 && f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.has("#list-nudge-settings-menu menuitem[nudge-grid=100samples]", "checked"));
+	CHECK(!f.has("#list-nudge-settings-menu menuitem[nudge-link=grid]", "checked"));
+}
+
 TEST_CASE("the list editor's toolbar's Snap On/Off and Snap Type set the project's snap settings", "[ui]")
 {
 	Fixture f;
