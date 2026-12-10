@@ -35,6 +35,19 @@ which returns the first message of a .syx file at `path` (from its first F0 to t
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
     #list-length-quantize           Length Quantize, menu #list-length-menu, the view's lengthQuantize
     valuefield#list-insert-velocity Note Insert Velocity, the view's insertVelocity
+    #list-nudge-settings            Nudge Settings, menu #list-nudge-settings-menu (menuitem[nudge-link=grid|
+                                    primaryTimeFormat], menuitem[nudge-format], menuitem[nudge-grid], [checked]
+                                    for the link, the own format and the step in use)
+    #list-nudge-show                the points that show the Nudge section's buttons; .checked while they show
+    #list-nudge-commands            the six nudges, button[list-nudge=startLeft|startRight|left|right|endLeft|
+                                    endRight]; .hidden until #list-nudge-show shows them
+    #list-snap                      Snap On/Off, .checked while the project's snap is on
+    #list-snap-type                 Snap Type, menu #list-snap-type-menu (menuitem[snap-type], [checked] for the
+                                    current one); the button shows its text
+    #list-quantize                  the Quantize section, which ui::QuantizePanel fills (docs/features/quantize.md):
+                                    #list-quantize-apply, #list-quantize-presets with menu
+                                    #list-quantize-presets-menu (menuitem[toolbar-preset]), #list-quantize-soft,
+                                    #list-quantize-panel; #list-quantize-warp stays .hidden, no audio events here
     #list-event-colors              Event Colors, the view's eventColors, menu #list-event-colors-menu
                                     (menuitem[event-colors], [checked] for the current one; menuitem[event-colors-setup])
     #list-value-display             Show/Hide Value Display, .checked while it shows
@@ -190,6 +203,25 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   never comes at all ends without its effect at the next left press anywhere in that document, which the editor hears
   in the capture phase, before anything else; the value display shows the events' values again at once. Other
   buttons don't end a gesture.
+- **Nudge** (pp. 1246, 62, 258, 267, #719). The Nudge Settings menu changes the project's nudge grid (`nudge.set`): the
+  links Link to Grid (the snap grid's) and Link to Primary Time Format, at most one of them on, the nudge grid's own
+  time format when both are off, and the step of the format the nudge grid follows, which under Link to Grid is the
+  snap grid's own step (`snap.set`). The points beside it show the six buttons, which nudge the selected events by a
+  step of the nudge grid, in one undo step as `note.set` and `controller.set` move and resize them: Move Left and
+  Move Right move every selected event, Nudge Start Left and Right move a note's start but keep its end, so that the
+  length follows and the start stays within the part and a tick before the end, and Nudge End Left and Right move
+  its end; a controller event has no start or end to nudge, so only the moves reach it. The settings come with
+  `nudge.changed` and `snap.changed`, so a change from anywhere shows in the menu; a project read before the last of
+  them, which a later view can come with, doesn't take them back.
+- **Snap** (p. 1247, #719). Snap On/Off and the Snap Type menu change the project's snap settings (`snap.set`), which
+  the project window's toolbar shows too. While snap is on, the event display's mouse snaps as the project window's
+  does (`engine::snap`): to the grid of the snap format in use, or to the other events' edges and the project cursor
+  when the type has them; while it is off, the mouse keeps snapping to the quantize grid, as the key editor's does.
+- **Quantize** (p. 1247, #719, docs/features/quantize.md). The section is a `ui::QuantizePanel` of its own ids in the
+  editor's document: Apply Quantize runs `edit.quantize` in the editor's window, so that it quantizes the selected
+  notes of the editor's view, or every note of its editable parts when none is selected, through `quantize.apply`;
+  the Quantize Presets menu and Soft Quantize On/Off change the project's quantize settings (`quantize.set`); Open
+  Quantize Panel opens the panel. Warp Quantize On/Off stays hidden, as the list editor has no audio events.
 - **Set up Window Layout** (pp. 1243-1244, 1249-1250, 1252, #719). Its menu at the toolbar's right end shows or hides
   the filters bar (Filters), the status line (Status Line) and the value display (Value Display), and Show/Hide Value
   Display beside it the value display alone; each sends `editor.set` with `showFilters`, `showStatusLine` or
@@ -211,8 +243,8 @@ editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysE
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); text, lyrics and SMF events, which
 the project has no type for; muting controller events other than directions, which have no mute in the project yet; key
 commands other than Delete and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history;
-the status line's Track Loop Start/End, as there is no independent track loop yet; nudging, snap and quantize on the
-toolbar; and windows of their own for the key and list editors, which share the editor window.
+the status line's Track Loop Start/End, as there is no independent track loop yet; and windows of their own for the
+key and list editors, which share the editor window.
 
 ## Checks
 
@@ -277,4 +309,11 @@ toolbar; and windows of their own for the key and list editors, which share the 
   Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower half zooming in and out around
   where it started and one in its upper half not, zooming in at the least stretch keeping it in place, the stretch
   keeping its length inside the parts' range as a part shortens and the whole range following a part that grows, and the
-  draw tool drawing in the stretch shown.
+  draw tool drawing in the stretch shown; the toolbar's Nudge Settings menu setting the links, the own time format and
+  the step of the format the nudge grid follows through `nudge.set`, showing an engine change again, the points beside
+  it showing the six buttons, and the buttons moving and resizing the selected note and moving the selected controller
+  event by a step of the nudge grid; the toolbar's Snap On/Off and Snap Type menu setting `snap.set`, the button showing
+  the type and the menu checking it, and an engine change showing again; and the toolbar's Quantize section applying
+  `quantize.apply` to the selected note, its Quantize Presets menu choosing a preset and Soft Quantize On/Off setting
+  `soft`; Nudge Start at the part's start keeping the note's end; and while snap is on, a move drag and a resize
+  drag in the event display landing on a bar of the snap grid and, with Snap Type Events, on another event's start.

@@ -39,6 +39,10 @@ namespace gnubase::ui
 	// made it, or 0, so that a drag can be one undo step, or without autoApply by running edit.quantize. Open Quantize
 	// Panel runs window.quantizePanel. Use it on the UI thread; the binding must outlive it.
 	//
+	// prefix gives the ids of the toolbar's section a prefix of their own, for a second toolbar section in a document
+	// that already has one, such as the list editor's (empty for the usual ones: "quantize" for the panel,
+	// "toolbar-quantize" for a toolbar's section).
+	//
 	// Audio (#145, docs/features/audio-quantize.md): Warp Quantize On/Off (settings.warpQuantize) in both, and in the
 	// panel the section for several audio tracks: Range and Offset with Slice (quantize.slice) and its Reset
 	// (quantize.resetSlices), or with warp quantizing on Create (quantize.createWarpMarkers) and its Reset
@@ -59,7 +63,7 @@ namespace gnubase::ui
 		QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
 			std::function<void(const std::string&)> run,
 			std::function<void(const std::string&, engine::Json)> audio = {},
-			std::function<void(int gesture)> autoApply = {});
+			std::function<void(int gesture)> autoApply = {}, const std::string& prefix = {});
 		~QuantizePanel() override;
 
 		// The panel's Hitpoint Tracks: [{track, name}], such as the tracks of the audio events it would slice that have
@@ -99,7 +103,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Layout m_layout;
-		std::string m_prefix;          // of the ids: quantize or toolbar-quantize
+		std::string m_prefix;          // of the ids: quantize, toolbar-quantize or the given one
 		std::string m_presetAttribute; // of the presets menu's items: preset or toolbar-preset
 		std::function<void(const std::string&)> m_run;
 		std::function<void(const std::string&, engine::Json)> m_audio;
