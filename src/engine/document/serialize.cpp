@@ -649,6 +649,9 @@ namespace gnubase::engine
 			{"channel", track.channel}, {"autoFades", track.autoFades ? toJson(*track.autoFades) : Json(nullptr)},
 			{"enabled", track.enabled}, {"picture", track.picture}, {"frozen", nullptr}, {"drumMap", track.drumMap},
 			{"articulationMap", track.articulationMap}, {"nameList", track.nameList},
+			{"pitchbendGrid",
+				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
+					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
 			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
@@ -2669,6 +2672,19 @@ namespace gnubase::engine
 			track.nameList = item.value("nameList", std::string(item.value("gmNames", false) ? "gm" : "none"));
 			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
 				throw std::invalid_argument("unknown name list " + track.nameList);
+			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
+			if (const Json grid = item.value("pitchbendGrid", Json()); grid.is_object())
+			{
+				track.pitchbendGrid.show = grid.value("show", false);
+				track.pitchbendGrid.snap = grid.value("snap", false);
+				track.pitchbendGrid.up = grid.value("up", 2);
+				track.pitchbendGrid.down = grid.value("down", -2);
+				track.pitchbendGrid.link = grid.value("link", true);
+				if (track.pitchbendGrid.up < 1 || track.pitchbendGrid.up > 96 || track.pitchbendGrid.down < -96 ||
+					track.pitchbendGrid.down > 1)
+					throw std::invalid_argument(
+						"track " + std::to_string(track.id) + " has a pitchbend range out of range");
+			}
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
 			// Files from before #195 have no quick controls.

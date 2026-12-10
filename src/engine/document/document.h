@@ -1039,6 +1039,22 @@ namespace gnubase::engine
 	// A track has at most this many quick controls (reference manual p. 1007).
 	inline constexpr size_t g_maxQuickControls = 8;
 
+	// A MIDI or instrument track's pitchbend controller lane's semitones grid (#737, reference manual pp.
+	// 1173-1176), saved with the project. The grid settings only affect their track, so each track has its own.
+	struct PitchbendGrid
+	{
+		bool show = false; // Show Semitones Grid: the lane shows the semitone lines
+		bool snap = false; // Snap Pitchbend Events: pitchbend events snap to the grid
+		int up = 2;        // Pitchbend Range: Up, 1-96 semitones
+		int down = -2;     // Pitchbend Range: Down, -96 to 1 semitones
+		bool link = true;  // Link: a range set alone sets the other to its opposite
+	};
+
+	inline bool operator==(const PitchbendGrid& a, const PitchbendGrid& b)
+	{
+		return std::tie(a.show, a.snap, a.up, a.down, a.link) == std::tie(b.show, b.snap, b.up, b.down, b.link);
+	}
+
 	struct Track
 	{
 		ObjectId id = 0;
@@ -1069,6 +1085,10 @@ namespace gnubase::engine
 		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names, or
 		// "pads" for the names of the pads of the drum machine they play (#1838).
 		std::string nameList = "none";
+		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
+		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		PitchbendGrid pitchbendGrid = {};
 		// Audio, instrument and MIDI tracks: their versions in the order they were made; none for a track that has
 		// only its first one, v1 with ID 1 (versionsOf). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
@@ -2430,11 +2450,11 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.versions, a.activeVersion, a.lock, a.quickControls,
+				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock, a.quickControls,
 				   a.quickControlTracks) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.versions, b.activeVersion, b.lock, b.quickControls,
+				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock, b.quickControls,
 				b.quickControlTracks);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
