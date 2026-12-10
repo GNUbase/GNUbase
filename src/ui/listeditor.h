@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/nudge.h"
+#include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -29,11 +32,15 @@ namespace Rml
 namespace gnubase::ui
 {
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
-	// Insert Velocity, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
+	// Insert Velocity, the Nudge section with its settings menu and buttons, the Snap On/Off and Snap Type, the
+	// Quantize section, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
 	// event of the editor's parts in playback order: the event list's columns, the event in the event display at its
 	// time and its value as a bar in the value display, and under them the status line (Mouse Time Position, Current
 	// Chord Display); the filters bar, the value display and the status line as the view's showFilters,
-	// showValueDisplay and showStatusLine say.
+	// showValueDisplay and showStatusLine say. The Nudge, Snap and Quantize controls change the project's nudge, snap
+	// and quantize settings and nudge and quantize the selected events, through the engine's nudge.*, snap.* and
+	// quantize.* commands (pp. 1246-1247); runCommand runs a UI command of the Quantize section's buttons, such as
+	// edit.quantize of Apply Quantize.
 	// The ruler over the event display shows the stretch it shows, in the view's time format (editor.set timeFormat,
 	// pp. 1132, 69): the arrow button at its right end and a right click in it open its time format menu, which the
 	// zoom tool, the wheel and a drag in the ruler zoom and scroll.
@@ -46,7 +53,8 @@ namespace gnubase::ui
 	{
 	public:
 		ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
-			std::function<int64_t()> playbackPosition = {});
+			std::function<int64_t()> playbackPosition = {},
+			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
 		~ListEditor() override;
 		ListEditor(const ListEditor&) = delete;
 		ListEditor& operator=(const ListEditor&) = delete;
@@ -204,10 +212,30 @@ namespace gnubase::ui
 		double ticksAt(const Rml::Event& event, Rml::Element& lane) const;
 		double ticksAt(const Rml::Event& event, float left, float width) const;
 		double ticksAt(double x, float left, float width) const;
-		int64_t snap(double ticks) const;
+		int64_t snap(double ticks, std::optional<double> from = std::nullopt) const;
+		// The grid step in use at a position, in ticks: the snap grid's while snap is on, else the quantize grid's.
+		int64_t snapStep(double ticks) const;
 		int64_t grid() const;
 		int64_t lengthQuantize() const;
 		const Part* partAt(int64_t ticks) const;
+
+		// The toolbar's Nudge section (pp. 1246): the project's nudge settings (nudge.get, nudge.changed) and snap
+		// settings (snap.get, snap.changed), the menu #list-nudge-settings-menu changes through nudge.set, the points
+		// #list-nudge-show show the buttons #list-nudge-commands, and the buttons nudge the selected events by a
+		// step of the nudge grid, as note.set and controller.set move and resize them.
+		engine::SnapGrid snapGridOf(engine::GridFormat format) const;
+		engine::GridFormat primaryFormat() const;
+		engine::GridFormat nudgeFormat() const;
+		engine::GridType nudgeGridType() const;
+		int64_t nudgeStep(int64_t at) const;
+		void nudge(const std::string& action);  // startLeft, startRight, left, right, endLeft or endRight
+		void setNudge(engine::Json parameters); // sends nudge.set
+		void showNudgeButtons(bool shown);
+		void showSnap();  // #list-snap and the snap type menu and button
+		void showNudge(); // #list-nudge-settings-menu's items
+		// The zone the list editor lies in, with its focuszone attribute, for UI commands its toolbar runs.
+		Rml::Element* zoneElement() const;
+		void runCommand(const std::string& command);
 
 		// The view's selected notes and controller events.
 		std::set<std::pair<uint64_t, uint64_t>> viewSelection() const;
@@ -233,7 +261,11 @@ namespace gnubase::ui
 		std::string m_tool = "objectSelection";
 		std::string m_insertType = "note";
 		std::string m_focus = "none";
-		std::string m_focusPreset; // the Focus menu's user preset applied as the filter, empty for none
+		std::string m_focusPreset;     // the Focus menu's user preset applied as the filter, empty for none
+		engine::SnapSettings m_snap;   // the project's, from project.get's snap or snap.changed
+		engine::NudgeSettings m_nudge; // the project's, from project.get's nudge or nudge.changed
+		bool m_nudgeButtonsShown = false;
+		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section (#list-quantize)
 		engine::Json m_presets = engine::Json::array(); // the user's rule editor presets, midiRules.presets
 		std::set<uint64_t> m_presetEvents;              // the events the applied preset's filters find, by id
 		std::set<std::string> m_hidden;                 // event types the filters bar hides
@@ -286,8 +318,9 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuRow; // the part and note or direction of the menu
 		bool m_menuNote = false;
 		std::function<int64_t()> m_playbackPosition;
-		int64_t m_cursor = 0;               // the project cursor, samples
-		std::vector<time::Ticks> m_starts;  // the rows shown's starts, in their order
+		std::function<void(const std::string&, Rml::Element*)> m_runCommand; // runs a UI command of the toolbar
+		int64_t m_cursor = 0;                                                // the project cursor, samples
+		std::vector<time::Ticks> m_starts;                                   // the rows shown's starts, in their order
 		std::vector<time::Ticks> m_lengths; // and their notes' lengths, 0 for other events, which keep their width
 		int m_atCursor = -1;                // the row shown that the arrow is at, -1 for none
 		std::vector<Subscription> m_subscriptions;

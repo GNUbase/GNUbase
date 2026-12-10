@@ -63,7 +63,7 @@ namespace gnubase::ui
 		QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
 			std::function<void(const std::string&)> run,
 			std::function<void(const std::string&, engine::Json)> audio = {},
-			std::function<void(int gesture)> autoApply = {}, std::string prefix = {});
+			std::function<void(int gesture)> autoApply = {}, const std::string& prefix = {});
 		~QuantizePanel() override;
 
 		// The panel's Hitpoint Tracks: [{track, name}], such as the tracks of the audio events it would slice that have

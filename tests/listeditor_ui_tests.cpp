@@ -2306,3 +2306,129 @@ TEST_CASE("the event display's stretch stays in place at the least zoom and with
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 8.0); }));
 }
+
+TEST_CASE("the list editor's toolbar nudges the selected events by a step of the nudge grid", "[ui]")
+{
+	Fixture f;
+	// The Nudge Settings menu (p. 1246): the links, the nudge grid's own time format, and the step of the format it
+	// follows, which the engine's nudge.set changes show too.
+	REQUIRE(f.elements("#list-nudge-settings").size() == 1);
+	f.click(of("#list-nudge-settings"));
+	f.click(of("#list-nudge-settings-menu menuitem[nudge-link=primaryTimeFormat]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("linkToPrimaryTimeFormat") == true; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.has("#list-nudge-settings-menu menuitem[nudge-link=primaryTimeFormat]", "checked"); }));
+	CHECK(!f.has("#list-nudge-settings-menu menuitem[nudge-link=grid]", "checked"));
+	f.click(of("#list-nudge-settings"));
+	f.click(of("#list-nudge-settings-menu menuitem[nudge-format=samples]"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json nudge = f.app.call("nudge.get");
+			return nudge.at("format") == "samples" && nudge.at("linkToGrid") == false &&
+				nudge.at("linkToPrimaryTimeFormat") == false;
+		}));
+	f.click(of("#list-nudge-settings"));
+	f.click(of("#list-nudge-settings-menu menuitem[nudge-grid=100samples]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("nudge.get").at("grids").at("samples") == "100samples"; }));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.has("#list-nudge-settings-menu menuitem[nudge-grid=100samples]", "checked"); }));
+	// A change from the engine shows in the menu again.
+	f.app.call("nudge.set", {{"linkToGrid", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-settings-menu menuitem[nudge-link=grid]", "checked"); }));
+
+	// The points beside the Nudge Settings show the six buttons (p. 1246), which nudge the selected events.
+	f.click(of("#list-nudge-show"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-nudge-commands button[list-nudge]").size() == 6; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-show", "checked"); }));
+	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits go through the
+	// project the UI has processed (the event display's), so that the next nudge reads the rows as they are now.
+	const auto shown = [&](uint64_t id, const char* key)
+	{
+		for (const Json& part : f.display.project().at("midiParts"))
+			for (const Json& item : part.at(key))
+				if (item.at("id") == id)
+					return item;
+		return Json();
+	};
+	f.app.call("snap.set", {{"grid", "beat"}});
+	f.app.call("nudge.set", {{"linkToGrid", true}});
+	f.settle(f.low); // the note at the start, a quarter long
+	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("position") == g_quarter; }));
+	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json note = shown(f.low, "notes");
+			return note.at("position") == 0 && note.at("length") == 2 * g_quarter;
+		}));
+	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
+	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("length") == 3 * g_quarter; }));
+	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
+	f.click(of(row("controller", f.events[0]) + " .list-type"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json selection = f.view().at("controllerSelection");
+			return selection.size() == 1 && selection.at(0).value("controller", uint64_t{0}) == f.events[0];
+		}));
+	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return shown(f.events[0], "controllers").at("position") == g_quarter; }));
+	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
+	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
+}
+
+TEST_CASE("the list editor's toolbar's Snap On/Off and Snap Type set the project's snap settings", "[ui]")
+{
+	Fixture f;
+	REQUIRE(f.app.call("snap.get").at("on") == false);
+	CHECK(!f.has("#list-snap", "checked"));
+	// Snap On/Off (p. 1247) changes the project's snap setting, which the project window's toolbar shows too.
+	f.click(of("#list-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-snap", "checked"); }));
+	// The Snap Type menu chooses the type, and its button shows the choice.
+	f.click(of("#list-snap-type"));
+	f.click(of("#list-snap-type-menu menuitem[snap-type=events]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("type") == "events"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-snap-type").at(0).value("text", "") == "Events"; }));
+	CHECK(f.has("#list-snap-type-menu menuitem[snap-type=events]", "checked"));
+	// A change from the engine shows in the menu and the button again.
+	f.app.call("snap.set", {{"type", "gridCursor"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-snap-type").at(0).value("text", "") == "Grid + Cursor"; }));
+	CHECK(f.has("#list-snap-type-menu menuitem[snap-type=gridCursor]", "checked"));
+	// Off again.
+	f.click(of("#list-snap"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#list-snap", "checked"); }));
+}
+
+TEST_CASE("the list editor's toolbar quantizes the selected notes and chooses the quantize presets", "[ui]")
+{
+	Fixture f;
+	// A note off the 1/16 grid.
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", (g_quarter / 2) + 30}, {"length", g_quarter / 4}, {"pitch", 70},
+					{"velocity", 0.5}}})}});
+	const uint64_t off = added.at("notes").at(0).at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 9; }));
+	f.settle(off);
+	// Apply Quantize (p. 1247) moves the selected note's start to the nearest grid position.
+	f.click(of("#list-quantize-apply"));
+	REQUIRE(f.app.waitUntil([&] { return f.event("notes", off).at("position") == g_quarter / 2; }));
+
+	// The Quantize Presets menu lists the presets, and choosing one sets the project's quantize settings.
+	f.click(of("#list-quantize-presets"));
+	REQUIRE(
+		f.app.waitUntil([&] { return !f.elements("#list-quantize-presets-menu menuitem[toolbar-preset]").empty(); }));
+	f.click(of("#list-quantize-presets-menu menuitem[toolbar-preset='1/8']"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("quantize.get").at("preset") == "1/8"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-quantize-presets").at(0).value("text", "") == "1/8"; }));
+	// Soft Quantize On/Off (p. 1247) changes the project's setting.
+	f.click(of("#list-quantize-soft"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("quantize.get").at("settings").at("soft") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-quantize-soft", "checked"); }));
+}

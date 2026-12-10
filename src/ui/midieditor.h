@@ -73,6 +73,13 @@ namespace gnubase::ui
 		// What the list editor's auditioning column reads the playback position from (ListEditor), before the list
 		// editor shows.
 		void setPlaybackPosition(std::function<int64_t()> read) { m_playbackPosition = std::move(read); }
+		// How the list editor runs a UI command of its toolbar, such as edit.quantize of its Apply Quantize button:
+		// run(command, zone) runs it as a key command in the window and zone it is given (app::AppUi gives the app's
+		// key commands), before the list editor shows.
+		void setCommandRunner(std::function<void(const std::string&, Rml::Element*)> run)
+		{
+			m_commandRunner = std::move(run);
+		}
 		// The list editor, of an EditorPart::Editor while it shows the list editor.
 		ListEditor* listEditor() { return m_list.get(); }
 		// The audio part editor, of an EditorPart::Editor while it shows audio parts.
@@ -129,6 +136,7 @@ namespace gnubase::ui
 		std::function<void()> m_moved;
 		std::function<void()> m_drumMapSetup;
 		std::function<int64_t()> m_playbackPosition;
+		std::function<void(const std::string&, Rml::Element*)> m_commandRunner;
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();

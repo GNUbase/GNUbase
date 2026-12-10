@@ -159,6 +159,38 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The button the element is in, or null: a click on a button's icon hears the icon.
+		Rml::Element* buttonOf(Rml::Element* element)
+		{
+			while (element != nullptr && element->GetTagName() != "button")
+				element = element->GetParentNode();
+			return element;
+		}
+
+		// The toolbar's Nudge section's buttons (p. 1246): what a click on each nudges, with its title and icon.
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {{
+			{"startLeft", "Nudge Start Left"},
+			{"startRight", "Nudge Start Right"},
+			{"left", "Move Left"},
+			{"right", "Move Right"},
+			{"endLeft", "Nudge End Left"},
+			{"endRight", "Nudge End Right"},
+		}};
+		constexpr std::array<const char*, 6> g_nudgeIcons = {"nudge-start-left", "nudge-start-right", "nudge-move-left",
+			"nudge-move-right", "nudge-end-left", "nudge-end-right"};
+
+		// The Snap Type menu's types (p. 1247), as snap.set's type names them.
+		constexpr std::array<std::pair<const char*, const char*>, 8> g_snapTypes = {{
+			{"grid", "Grid"},
+			{"gridRelative", "Grid Relative"},
+			{"events", "Events"},
+			{"shuffle", "Shuffle"},
+			{"cursor", "Cursor"},
+			{"gridCursor", "Grid + Cursor"},
+			{"eventsCursor", "Events + Cursor"},
+			{"eventsGridCursor", "Events + Grid + Cursor"},
+		}};
+
 		void setClass(Rml::Element* element, const char* name, bool set)
 		{
 			if (element != nullptr && element->IsClassSet(name) != set)
@@ -302,10 +334,10 @@ namespace gnubase::ui
 		}
 	}
 
-	ListEditor::ListEditor(
-		EngineBinding& binding, Rml::Element& root, std::string view, std::function<int64_t()> playbackPosition)
+	ListEditor::ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
+		std::function<int64_t()> playbackPosition, std::function<void(const std::string&, Rml::Element*)> runCommand)
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_playbackPosition(std::move(playbackPosition))
+		  m_playbackPosition(std::move(playbackPosition)), m_runCommand(std::move(runCommand))
 	{
 		std::string tools;
 		for (const auto& [tool, title] : g_tools)
@@ -315,6 +347,12 @@ namespace gnubase::ui
 		for (const auto& [type, label] : g_types)
 			filters += std::string(R"(<button class="list-filter" event-type=")") + type + R"(" title="Hide )" + label +
 				R"(">)" + label + "</button>";
+		// The Nudge section (p. 1246): the Nudge Settings with their menu, the points beside them that show the
+		// buttons, and the six nudges of the selected events.
+		std::string nudges;
+		for (size_t i = 0; i < g_nudges.size(); ++i)
+			nudges += std::string(R"(<button list-nudge=")") + g_nudges[i].first + R"(" class="icon-only" title=")" +
+				g_nudges[i].second + R"("><svg class="icon" src="../icons/)" + g_nudgeIcons[i] + R"(.svg"/></button>)";
 		// The header, and the empty row under the events that drawing can start in, have the rows' columns.
 		std::string header = R"(<span class="list-audition"/><span class="list-type">Type</span>)";
 		std::string spacers = R"(<span class="list-audition"/><span class="list-type"/>)";
@@ -327,8 +365,17 @@ namespace gnubase::ui
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
-			R"(step="1" decimals="0" title="Note Insert Velocity"/><span class="separator"/>)"
-			R"(<button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/>)"
+			R"(step="1" decimals="0" title="Note Insert Velocity"/><span class="separator"/>)" +
+			R"(<button id="list-nudge-settings" menu="list-nudge-settings-menu" title="Nudge Settings">)"
+			R"(Nudge Settings</button><button id="list-nudge-show" class="icon-only" title="Show Nudge Buttons">)"
+			R"(<svg class="icon" src="../icons/general-more.svg"/></button>)"
+			R"(<div id="list-nudge-commands" class="nudge-commands hidden">)" +
+			nudges + R"(</div>)" +
+			R"(<button id="list-snap" type="toggle" class="icon-only" title="Snap On/Off">)"
+			R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
+			R"(<button id="list-snap-type" menu="list-snap-type-menu" title="Snap Type">Grid</button>)"
+			R"(<div id="list-quantize" class="toolbar-quantize"/>)"
+			R"(<span class="separator"/><button id="list-event-colors" menu="list-event-colors-menu" title="Event Colors"/>)"
 			// The window zone controls (p. 1249): Show/Hide Value Display and Set up Window Layout.
 			R"(<div class="spacer"/><button id="list-value-display" class="icon-only" layout="showValueDisplay" )"
 			R"(title="Show/Hide Value Display"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)"
@@ -372,6 +419,15 @@ namespace gnubase::ui
 		for (const auto& [format, label] : g_timeFormats)
 			formats +=
 				std::string(R"(<menuitem type="toggle" list-format=")") + format + R"(">)" + label + "</menuitem>";
+		// The Nudge Settings menu (pp. 1246, 62, 258, 267): the links, the nudge grid's own time format, and the step
+		// of the format it follows, which showNudge appends after the last separator.
+		std::string nudgeFormats;
+		for (const auto& [format, label] : g_timeFormats)
+			nudgeFormats += std::string(R"(<menuitem nudge-format=")") + format + R"(">)" + label + "</menuitem>";
+		// The Snap Type menu (p. 1247).
+		std::string snapTypes;
+		for (const auto& [type, label] : g_snapTypes)
+			snapTypes += std::string(R"(<menuitem snap-type=")") + type + R"(">)" + label + "</menuitem>";
 		// The articulations menu stays last (openArticulationMenu).
 		for (const std::string& rml : {R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
 				 R"(<menu id="list-length-menu">)" + lengths + "</menu>",
@@ -384,6 +440,11 @@ namespace gnubase::ui
 							 R"(</menuitem><menuitem type="toggle" layout="showStatusLine">Status Line</menuitem>)"
 							 R"(<menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem></menu>)"),
 				 std::string(R"(<menu id="list-ruler-format-menu">)" + formats + "</menu>)"),
+				 std::string(R"(<menu id="list-nudge-settings-menu"><menuitem nudge-link="grid">Link to Grid)"
+							 R"(</menuitem><menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format)"
+							 R"(</menuitem><menuseparator/>)" +
+					 nudgeFormats + R"(<menuseparator/></menu>)"),
+				 std::string(R"(<menu id="list-snap-type-menu">)" + snapTypes + "</menu>"),
 				 std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -392,6 +453,38 @@ namespace gnubase::ui
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
 		}
+		// The toolbar's Quantize section (p. 1247): Apply Quantize, the Quantize Presets menu, Soft Quantize On/Off and
+		// Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Warp Quantize is
+		// for audio events, which the list editor has none of.
+		if (Rml::Element* quantize = root.QuerySelector("#list-quantize"))
+		{
+			m_quantizePanel = std::make_unique<QuantizePanel>(
+				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				[this](const std::string& command) { ListEditor::runCommand(command); },
+				std::function<void(const std::string&, engine::Json)>(), std::function<void(int)>(), "list-quantize");
+			if (Rml::Element* warp = document->GetElementById("list-quantize-warp"))
+				warp->SetClass("hidden", true);
+		}
+		// The project's snap and nudge settings, which the toolbar's controls show and change (snap.set, nudge.set
+		// make no undo step, so they come with their own events).
+		for (const char* event : {"snap.changed", "nudge.changed"})
+			m_subscriptions.push_back(m_binding.on(event,
+				[this, alive = std::weak_ptr<bool>(m_alive), snap = std::string(event) == "snap.changed"](
+					const engine::Event& data)
+				{
+					if (alive.expired())
+						return;
+					if (snap)
+					{
+						m_snap = engine::snapSettingsFrom(data.data, m_snap);
+						showSnap();
+					}
+					else
+					{
+						m_nudge = engine::nudgeSettingsFrom(data.data, m_nudge);
+						showNudge();
+					}
+				}));
 		// The mouseup that ends a gesture goes to the document (listen), so that it ends wherever the mouse goes up in
 		// it. Past the window's edge RmlUi has no element to send the mouseup to; during a gesture the body is a drag
 		// element (in-gesture), whose dragend comes wherever the button goes up.
@@ -543,6 +636,10 @@ namespace gnubase::ui
 			return;
 		// Once per show: every cell's time and every typed one use it, and building it reads the tempo map.
 		m_time = projectTime(m_project);
+		// The project's snap and nudge settings too, which the toolbar shows (snap.changed and nudge.changed bring
+		// changes that make no project update).
+		m_snap = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snap);
+		m_nudge = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudge);
 		const TimeContext& time = m_time;
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
@@ -844,6 +941,9 @@ namespace gnubase::ui
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
 			std::to_string(std::lround(m_view.value("insertVelocity", 100.0 / g_maxVelocity) * g_maxVelocity)));
+		// The toolbar's Snap and Nudge sections show the project's settings.
+		showSnap();
+		showNudge();
 
 		// The rows only change when events come, go or move; the values go into the elements there. The selection
 		// only changes classes, so that the second click of a double click that edits a value finds its element.
@@ -1158,8 +1258,86 @@ namespace gnubase::ui
 		return engine::midi::noteValueFromString(grid).value_or(engine::midi::NoteValue{}).ticks();
 	}
 
-	int64_t ListEditor::snap(double ticks) const
+	engine::SnapGrid ListEditor::snapGridOf(engine::GridFormat format) const
 	{
+		engine::SnapGrid grid;
+		grid.tempo = m_time.tempo;
+		grid.signatures = m_time.signatures;
+		grid.sampleRate = m_time.sampleRate;
+		grid.quantize = engine::midi::quantizeSettingsFromJson(m_project.value("quantize", Json::object()));
+		grid.frameRate = format == engine::GridFormat::UserFrames
+			? time::FrameRate{m_time.userFramesPerSecond, false, false}
+			: m_time.frameRate;
+		grid.startTime = m_time.startTime;
+		return grid;
+	}
+
+	engine::GridFormat ListEditor::primaryFormat() const
+	{
+		if (const auto format = engine::gridFormatFromName(m_project.value("timeFormat", std::string())))
+			return *format;
+		return m_snap.format;
+	}
+
+	engine::GridFormat ListEditor::nudgeFormat() const
+	{
+		return engine::nudgeFormat(m_nudge, m_snap, primaryFormat());
+	}
+
+	engine::GridType ListEditor::nudgeGridType() const
+	{
+		return engine::nudgeGrid(m_nudge, m_snap, primaryFormat());
+	}
+
+	// A step of the grid at a position, in ticks: how far a nudge or, while snap is on, the mouse's snapping goes.
+	int64_t ListEditor::snapStep(double ticks) const
+	{
+		const engine::GridFormat format = m_snap.on ? m_snap.format : engine::GridFormat::BarsBeats;
+		const engine::GridType type = m_snap.on ? m_snap.grid() : engine::GridType::Quantize;
+		const time::Samples at =
+			time::toSamples(time::Position{time::TimeBase::Musical, static_cast<time::Ticks>(std::llround(ticks))},
+				m_time.tempo, m_time.sampleRate);
+		return time::toTicks(engine::gridStep(type, snapGridOf(format), at), m_time.tempo, m_time.sampleRate);
+	}
+
+	int64_t ListEditor::nudgeStep(int64_t at) const
+	{
+		const time::Samples position =
+			time::toSamples(time::Position{time::TimeBase::Musical, at}, m_time.tempo, m_time.sampleRate);
+		return time::toTicks(
+			engine::gridStep(nudgeGridType(), snapGridOf(nudgeFormat()), position), m_time.tempo, m_time.sampleRate);
+	}
+
+	int64_t ListEditor::snap(double ticks, std::optional<double> from) const
+	{
+		if (m_snap.on)
+		{
+			// The project's snap settings (p. 1247): the grid of the format in use, or the other events' edges and
+			// the cursor when near, as snap.position does.
+			const auto samples = [this](double at)
+			{
+				return time::toSamples(
+					time::Position{time::TimeBase::Musical, static_cast<time::Ticks>(std::llround(at))}, m_time.tempo,
+					m_time.sampleRate);
+			};
+			engine::SnapTarget target;
+			target.position = samples(ticks);
+			if (from)
+				target.from = samples(*from);
+			target.cursor = m_cursor;
+			target.range =
+				static_cast<time::Samples>(std::llround(m_time.sampleRate / 10.0)); // as snap.position's default
+			for (const Row& row : m_rows)
+			{
+				if (selected(row))
+					continue;
+				target.magnets.push_back(samples(static_cast<double>(row.start)));
+				if (row.isNote())
+					target.magnets.push_back(samples(static_cast<double>(row.start + row.length)));
+			}
+			return time::toTicks(
+				engine::snap(m_snap, snapGridOf(m_snap.format), target), m_time.tempo, m_time.sampleRate);
+		}
 		const auto step = static_cast<double>(grid());
 		return std::llround(std::round(ticks / step) * step);
 	}
@@ -1180,6 +1358,145 @@ namespace gnubase::ui
 				(found == nullptr || Json(part.id) == m_view.at("activePart")))
 				found = &part;
 		return found;
+	}
+
+	void ListEditor::setNudge(Json parameters)
+	{
+		m_binding.send("nudge.set", std::move(parameters));
+	}
+
+	// The points beside the Nudge Settings show the Nudge section's buttons, and hide them again (p. 1246).
+	void ListEditor::showNudgeButtons(bool shown)
+	{
+		m_nudgeButtonsShown = shown;
+		if (Rml::Element* root = m_root.get())
+		{
+			setClass(root->QuerySelector("#list-nudge-show"), "checked", shown);
+			setClass(root->QuerySelector("#list-nudge-commands"), "hidden", !shown);
+		}
+	}
+
+	// The Snap On/Off button and the Snap Type menu and button show the project's snap settings (p. 1247).
+	void ListEditor::showSnap()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		setClass(root->QuerySelector("#list-snap"), "checked", m_snap.on);
+		Rml::Element* button = root->QuerySelector("#list-snap-type");
+		const Rml::Element* menu = root->GetOwnerDocument()->GetElementById("list-snap-type-menu");
+		if (menu == nullptr)
+			return;
+		const std::string chosen = engine::snapTypeName(m_snap.type);
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			const bool is = attribute(*item, "snap-type") == chosen;
+			setChecked(*item, is);
+			if (is && button != nullptr)
+				button->SetInnerRML(item->GetInnerRML());
+		}
+	}
+
+	// The Nudge Settings menu (pp. 1246, 62, 258, 267): which link is on, its own time format, and the step of the
+	// format that the nudge grid follows, as the grid type menu has the ruler's.
+	void ListEditor::showNudge()
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* menu = root->GetOwnerDocument()->GetElementById("list-nudge-settings-menu");
+		if (menu == nullptr)
+			return;
+		const engine::GridFormat format = nudgeFormat();
+		const engine::GridType grid = nudgeGridType();
+		std::vector<Rml::Element*> steps; // what this adds to the menu
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			if (item->HasAttribute("nudge-grid"))
+				steps.push_back(item);
+			else if (item->HasAttribute("nudge-link"))
+				setChecked(*item,
+					attribute(*item, "nudge-link") == "grid"
+						? m_nudge.source == engine::NudgeGridSource::SnapGrid
+						: m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat);
+			else if (item->HasAttribute("nudge-format"))
+				setChecked(*item,
+					m_nudge.source == engine::NudgeGridSource::Own &&
+						attribute(*item, "nudge-format") == engine::gridFormatName(format));
+		}
+		for (Rml::Element* item : steps)
+			menu->RemoveChild(item);
+		for (const engine::GridType each : engine::gridTypes(format))
+		{
+			// Adapt to zoom is the view's, not a nudge grid (reference manual p. 107).
+			if (each == engine::GridType::AdaptToZoom)
+				continue;
+			Rml::ElementPtr item = menu->GetOwnerDocument()->CreateElement("menuitem");
+			item->SetAttribute("nudge-grid", engine::gridTypeName(each));
+			item->SetInnerRML(Rml::StringUtilities::EncodeRml(gridTypeText(each)));
+			setChecked(*item, each == grid);
+			menu->AppendChild(std::move(item));
+		}
+	}
+
+	// The Nudge section's buttons (p. 1246): they move the selected events, or resize the selected notes, by a step
+	// of the nudge grid, as note.set and controller.set change their positions and lengths.
+	void ListEditor::nudge(const std::string& action)
+	{
+		std::vector<const Row*> rows;
+		for (const Row* row : selectedRows())
+			if (row->editable)
+				rows.push_back(row);
+		if (rows.empty())
+			return;
+		const int64_t step = nudgeStep(rows.front()->start);
+		if (step <= 0)
+			return;
+		const int direction = (action == "startLeft" || action == "left" || action == "endLeft") ? -1 : 1;
+		std::map<std::pair<uint64_t, std::string>, Json> changes;
+		for (const Row* row : rows)
+		{
+			Json change = {{"id", row->id}};
+			if (action == "left" || action == "right")
+			{
+				change["position"] = std::max<int64_t>(row->start - row->partStart + (direction * step), 0);
+			}
+			else if (row->isNote())
+			{
+				// Nudge Start moves the note's start, Nudge End its end, keeping the other edge.
+				if (action == "startLeft" || action == "startRight")
+				{
+					change["position"] = std::max<int64_t>(row->start - row->partStart + (direction * step), 0);
+					change["length"] = std::max<int64_t>(row->length - (direction * step), 1);
+				}
+				else
+				{
+					change["length"] = std::max<int64_t>(row->length + (direction * step), 1);
+				}
+			}
+			else
+			{
+				continue; // a controller event has no start or end to nudge
+			}
+			changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(std::move(change));
+		}
+		edit(std::move(changes));
+	}
+
+	Rml::Element* ListEditor::zoneElement() const
+	{
+		for (Rml::Element* element = m_root.get(); element != nullptr; element = element->GetParentNode())
+			if (element->HasAttribute("focuszone"))
+				return element;
+		return nullptr;
+	}
+
+	void ListEditor::runCommand(const std::string& command)
+	{
+		if (m_runCommand)
+			m_runCommand(command, zoneElement());
 	}
 
 	std::set<std::pair<uint64_t, uint64_t>> ListEditor::viewSelection() const
@@ -1511,6 +1828,71 @@ namespace gnubase::ui
 		if (target.HasAttribute("articulation") && target.GetTagName() == "menuitem")
 		{
 			chooseArticulation(attribute(target, "articulation"));
+			return;
+		}
+		// The toolbar's Nudge section (p. 1246): the points beside the Nudge Settings show its buttons, and the
+		// buttons nudge the selected events by a step of the nudge grid.
+		if (const Rml::Element* button = buttonOf(&target); button != nullptr)
+		{
+			if (button->HasAttribute("list-nudge"))
+			{
+				nudge(attribute(*button, "list-nudge"));
+				return;
+			}
+			if (button->GetId() == "list-nudge-show")
+			{
+				showNudgeButtons(!m_nudgeButtonsShown);
+				return;
+			}
+			// The Snap On/Off (p. 1247): the project's snap setting, which the project window's toolbar shows too.
+			if (button->GetId() == "list-snap")
+			{
+				m_binding.send("snap.set", {{"on", !m_snap.on}});
+				return;
+			}
+		}
+		// The Nudge Settings menu (pp. 1246, 62, 258, 267): a link takes the other's place, or goes off again and
+		// leaves the nudge grid a time format of its own; choosing a format deactivates both links, and a step is
+		// that of the format the nudge grid follows.
+		if (target.HasAttribute("nudge-link"))
+		{
+			const bool grid = attribute(target, "nudge-link") == "grid";
+			const bool on = grid ? m_nudge.source == engine::NudgeGridSource::SnapGrid
+								 : m_nudge.source == engine::NudgeGridSource::PrimaryTimeFormat;
+			if (on)
+				setNudge({{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false}});
+			else if (grid)
+				setNudge({{"linkToGrid", true}});
+			else
+				setNudge({{"linkToPrimaryTimeFormat", true}});
+			return;
+		}
+		if (target.HasAttribute("nudge-format"))
+		{
+			setNudge({{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false},
+				{"format", attribute(target, "nudge-format")}});
+			return;
+		}
+		if (target.HasAttribute("nudge-grid"))
+		{
+			// The step of the format the nudge grid follows, which leaves the own format as it is. Under Link to
+			// Grid, where that step is the snap grid's, the snap grid's own step changes instead (p. 62).
+			const std::string step = attribute(target, "nudge-grid");
+			const std::string format = engine::gridFormatName(nudgeFormat());
+			if (m_nudge.source == engine::NudgeGridSource::SnapGrid)
+			{
+				m_binding.send("snap.set", {{"grid", step}, {"format", format}});
+				return;
+			}
+			Json grids = Json::object();
+			grids[format] = step;
+			setNudge({{"grids", std::move(grids)}});
+			return;
+		}
+		// The Snap Type menu (p. 1247).
+		if (target.HasAttribute("snap-type"))
+		{
+			m_binding.send("snap.set", {{"type", attribute(target, "snap-type")}});
 			return;
 		}
 		// Set up Window Layout's items and Show/Hide Value Display, whose click can be on its icon.
@@ -1991,7 +2373,8 @@ namespace gnubase::ui
 			// Draws in the event display: a click a note of the length quantize's length, a drag a multiple of it.
 			if (lane != nullptr)
 			{
-				m_pressedAt = static_cast<double>(snap(ticksAt(event, *lane) - (static_cast<double>(grid()) / 2.0)));
+				const double at = ticksAt(event, *lane);
+				m_pressedAt = static_cast<double>(snap(at - (static_cast<double>(snapStep(at)) / 2.0)));
 				m_gesture = Gesture::Draw;
 			}
 			return;
@@ -2415,7 +2798,8 @@ namespace gnubase::ui
 			// Gives the selected notes as much more or less length as the pressed one's end went, snapped (p. 1255).
 			const int64_t end = m_pressed->start + m_pressed->length;
 			const int64_t delta =
-				snap(static_cast<double>(end) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt) - end;
+				snap(static_cast<double>(end) + ticksAt(event, m_laneLeft, m_laneWidth), static_cast<double>(end)) -
+				end;
 			std::map<std::pair<uint64_t, std::string>, Json> changes;
 			for (const Row* row : selectedRows())
 				if (row->editable && row->isNote() && delta != 0)
@@ -2429,7 +2813,8 @@ namespace gnubase::ui
 			// press copies them there, each with every field but its id and its quantize origin: that is the original's
 			// timing before a quantize, which a copy at another position doesn't share (p. 1255).
 			const int64_t delta =
-				snap(static_cast<double>(m_pressed->start) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt) -
+				snap(static_cast<double>(m_pressed->start) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt,
+					static_cast<double>(m_pressed->start)) -
 				m_pressed->start;
 			if (delta == 0)
 				return;

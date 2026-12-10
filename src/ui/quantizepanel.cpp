@@ -173,15 +173,19 @@ namespace gnubase::ui
 		{
 			return std::string(R"(<button id=")") + id + R"(" menu=")" + id + R"(-menu" title=")" + title + R"("/>)";
 		}
+		// The ids' prefix of the layout, or the given one for a second section in a document that has one.
+		std::string idPrefix(QuantizePanel::Layout layout, const std::string& prefix)
+		{
+			if (!prefix.empty())
+				return prefix;
+			return layout == QuantizePanel::Layout::Panel ? "quantize" : "toolbar-quantize";
+		}
 	}
 
 	QuantizePanel::QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
 		std::function<void(const std::string&)> run, std::function<void(const std::string&, engine::Json)> audio,
-		std::function<void(int gesture)> autoApply, std::string prefix)
-		: m_binding(binding), m_root(element.GetObserverPtr()), m_layout(layout),
-		  m_prefix(!prefix.empty()
-				  ? std::move(prefix)
-				  : (layout == Layout::Panel ? std::string("quantize") : std::string("toolbar-quantize"))),
+		std::function<void(int gesture)> autoApply, const std::string& prefix)
+		: m_binding(binding), m_root(element.GetObserverPtr()), m_layout(layout), m_prefix(idPrefix(layout, prefix)),
 		  m_presetAttribute(layout == Layout::Panel ? "preset" : "toolbar-preset"), m_run(std::move(run)),
 		  m_audio(std::move(audio)), m_autoApply(std::move(autoApply))
 	{

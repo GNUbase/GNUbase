@@ -896,6 +896,8 @@ namespace gnubase::app
 						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility);
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
+					shown->setCommandRunner([this](const std::string& command, Rml::Element* zone)
+						{ m_keys.run(command, engine::Json::object(), m_main, zone); });
 					if (editor)
 						m_lowerEditor = shown;
 					return std::shared_ptr<void>(shown);
@@ -3227,6 +3229,12 @@ namespace gnubase::app
 		m_editor.editor = std::make_unique<ui::MidiEditor>(
 			m_binding, m_projectReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
 		m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
+		m_editor.editor->setCommandRunner(
+			[this](const std::string& command, Rml::Element* zone)
+			{
+				ui::Window* window = m_shell.find(m_editor.window);
+				m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, zone);
+			});
 		m_editor.editor->setDrumMapSetup(
 			[this]
 			{
