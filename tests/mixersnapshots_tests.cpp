@@ -158,9 +158,10 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:limiter"}});
 
 	// Only the volume, and only of the first channel.
-	CHECK(f.call("mixer.recallSnapshot",
-			  {{"snapshot", 1}, {"pre", false}, {"inserts", false}, {"eq", false}, {"strip", false}, {"sends", false},
-				  {"pan", false}, {"channels", {first}}}) == Json{{"channels", {first}}});
+	CHECK(
+		f.call("mixer.recallSnapshot",
+			{{"snapshot", 1}, {"pre", false}, {"inserts", false}, {"eq", false}, {"strip", false}, {"sends", false},
+				{"pan", false}, {"channels", {first}}}) == Json{{"channels", {first}}, {"automation", Json::array()}});
 	CHECK(f.find("channels", first).at("volume") == -6.0);
 	CHECK(f.find("channels", first).at("pan") == 0.5);
 	CHECK(f.find("channels", first).at("pre").at("gain") == 0.0);
@@ -287,4 +288,101 @@ TEST_CASE("a recall keeps faders and send levels below a maximum volume lowered 
 	CHECK(channel.at("volume") == 6.0);
 	CHECK(channel.at("sends").at(0).at("level") == 6.0);
 	CHECK(f.find("busses", output).at("volume") == 6.0);
+}
+
+TEST_CASE("a mixer snapshot recall reports the recalled channels that have automation data, and announces the recall",
+	"[unit]")
+{
+	Fixture f;
+	const ObjectId audio = f.channel("audio");
+	const ObjectId effect = f.channel("effect");
+	const ObjectId audioTrack = f.find("channels", audio).at("track").get<ObjectId>();
+	const ObjectId effectTrack = f.find("channels", effect).at("track").get<ObjectId>();
+	f.call("channel.set", {{"channel", audio}, {"volume", -6.0}});
+	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
+	f.call("mixer.saveSnapshot");
+
+	// Automation on the audio channel: a fader lane with a point, and one on the inserted plug-in.
+	const ObjectId slot = f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id").get<ObjectId>();
+	const ObjectId faderLane = f.call("automationLane.add", {{"track", audioTrack}, {"target", {{"type", "volume"}}}})
+								   .at("lane")
+								   .at("id")
+								   .get<ObjectId>();
+	f.call("automationPoint.add", {{"lane", faderLane}, {"points", {{{"position", 0}, {"value", -3.0}}}}});
+	const ObjectId pluginLane =
+		f.call("automationLane.add",
+			 {{"track", audioTrack}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	f.call("automationPoint.add", {{"lane", pluginLane}, {"points", {{{"position", 0}, {"value", 0.5}}}}});
+	// A lane without points is no automation data; the effect channel has only that.
+	f.call("automationLane.add", {{"track", effectTrack}, {"target", {{"type", "volume"}}}});
+
+	f.call("channel.set", {{"channel", audio}, {"volume", 0.0}});
+	// An insert added since the save: the recall replaces the inserts, and the plug-in automation goes with them.
+	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
+
+	std::mutex mutex;
+	std::vector<Json> announced;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			if (event.name == "mixer.snapshotRecalled")
+			{
+				const std::scoped_lock lock(mutex);
+				announced.push_back(event.data);
+			}
+		});
+
+	const Json result = f.call("mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(std::count(result.at("channels").begin(), result.at("channels").end(), Json(audio)) == 1);
+	CHECK(result.at("automation") == Json::array({audio}));
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(announced.size() == 1);
+		CHECK(announced.back().at("snapshot") == 1);
+		CHECK(announced.back().at("name") == "Snapshot 1");
+		CHECK(announced.back().at("channels") == result.at("channels"));
+		CHECK(announced.back().at("automation") == Json::array({audio}));
+	}
+	// The plug-in automation the recall deleted is gone; the fader lane stays.
+	const Json lanes = f.call("automationLane.list", {{"track", audioTrack}}).at("lanes");
+	REQUIRE(lanes.size() == 1);
+	CHECK(lanes.at(0).at("target").at("type") == "volume");
+
+	// A recall of only the channel without automation data reports none.
+	CHECK(f.call("mixer.recallSnapshot", {{"snapshot", 1}, {"channels", {effect}}}).at("automation").empty());
+}
+
+TEST_CASE("the recall settings are the user setting mixer.snapshotRecall, kept across restarts", "[unit]")
+{
+	const test::TempDir dir;
+	{
+		engine::Engine engine(audio::makeBackends(), dir.path());
+		engine::Client client(engine);
+		// Nothing set yet: the defaults (pp. 453-454).
+		CHECK(client.call("settings.get", {{"key", "mixer.snapshotRecall"}}).value.at("value") ==
+			Json{{"pre", true}, {"inserts", true}, {"eq", true}, {"strip", true}, {"sends", true}, {"pan", true},
+				{"volume", true}, {"selectedOnly", false}, {"warnBeforeDeletingPluginAutomation", true}});
+		const engine::Result result = client.call("settings.set",
+			{{"key", "mixer.snapshotRecall"},
+				{"value", {{"volume", false}, {"selectedOnly", true}, {"warnBeforeDeletingPluginAutomation", false}}}});
+		INFO(result.error);
+		REQUIRE(result.ok());
+		const engine::Result bad =
+			client.call("settings.set", {{"key", "mixer.snapshotRecall"}, {"value", {{"volume", "yes"}}}});
+		CHECK(!bad.ok());
+		const engine::Result unknown =
+			client.call("settings.set", {{"key", "mixer.snapshotRecall"}, {"value", {{"loudness", true}}}});
+		CHECK(!unknown.ok());
+	}
+	// Another start on the same settings folder reads them back: the recall settings last across projects and
+	// restarts (pp. 453-454).
+	engine::Engine restarted(audio::makeBackends(), dir.path());
+	engine::Client client(restarted);
+	const engine::Result result = client.call("settings.get", {{"key", "mixer.snapshotRecall"}});
+	REQUIRE(result.ok());
+	CHECK(result.value.at("value") ==
+		Json{{"volume", false}, {"selectedOnly", true}, {"warnBeforeDeletingPluginAutomation", false}});
 }

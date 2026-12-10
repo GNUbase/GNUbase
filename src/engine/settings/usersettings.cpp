@@ -923,6 +923,25 @@ namespace gnubase::engine::settings
 				{"meter.truePeakTolerance",
 					"True Peak threshold's tolerance (reference manual p. 539), 0 to 10, in dB.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 10}}, 0.0},
+				{"mixer.snapshotRecall",
+					"The mixer snapshots' recall settings (the Mixer Snapshot Recall Settings dialog, reference manual "
+					"pp. 453-454), which every mixer of the app shares and which last across projects and restarts: "
+					"pre "
+					"(the filters, the gain and the phase), inserts, eq, strip (the channel strip modules), sends, pan "
+					"and volume recall those settings of a snapshot, selectedOnly recalls only the mixer's selected "
+					"channels, and warnBeforeDeletingPluginAutomation opens a warning when a recall goes to a channel "
+					"that has automation data, whose plug-in automation the recall may delete (pp. 452-453).",
+					Json{{"type", "object"},
+						{"properties",
+							{{"pre", {{"type", "boolean"}}}, {"inserts", {{"type", "boolean"}}},
+								{"eq", {{"type", "boolean"}}}, {"strip", {{"type", "boolean"}}},
+								{"sends", {{"type", "boolean"}}}, {"pan", {{"type", "boolean"}}},
+								{"volume", {{"type", "boolean"}}}, {"selectedOnly", {{"type", "boolean"}}},
+								{"warnBeforeDeletingPluginAutomation", {{"type", "boolean"}}}}},
+						{"additionalProperties", false}},
+					Json{{"pre", true}, {"inserts", true}, {"eq", true}, {"strip", true}, {"sends", true},
+						{"pan", true}, {"volume", true}, {"selectedOnly", false},
+						{"warnBeforeDeletingPluginAutomation", true}}},
 				{"mixer.scrollToSelectedChannel",
 					"Scroll to Selected Channel (the mixer's Functions menu, reference manual p. 461): while on, "
 					"selecting a channel in a mixer scrolls the fader section to show its strip.",
