@@ -48,16 +48,15 @@ namespace
 	{
 		INFO(name);
 		std::optional<std::pair<ui::WindowId, std::string>> shown;
-		const bool found =
-			app.waitUntil([&app, &name, &shown] { return (shown = shownDocument(app, name)).has_value(); });
-		REQUIRE(found);
+		REQUIRE(app.waitUntil([&app, &name, &shown] { return (shown = shownDocument(app, name)).has_value(); }));
+		const auto [window, title] = shown.value();
 		app.shell().step(std::chrono::milliseconds(0));
-		CHECK(test::translated(shown->second));
-		const Json elements = app.ui().dom(shown->first, "#" + name + "-dialog", 32).at("elements");
+		CHECK(test::translated(title));
+		const Json elements = app.ui().dom(window, "#" + name + "-dialog", 32).at("elements");
 		REQUIRE(elements.size() == 1);
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
-		return shown->first;
+		return window;
 	}
 
 	void click(test::UiApp& app, ui::WindowId window, const std::string& selector)

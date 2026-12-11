@@ -38,10 +38,12 @@ namespace gnubase::ui
 				for (Rml::Element* select : selects)
 					if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
 						for (int i = 0; i < list->GetNumOptions(); ++i)
-							if (Rml::Element* option = list->GetOption(i); option != nullptr &&
-								option->HasAttribute("data-i18n") &&
+						{
+							const Rml::Element* option = list->GetOption(i);
+							if (option != nullptr && option->HasAttribute("data-i18n") &&
 								std::find(elements.begin(), elements.end(), option) == elements.end())
-								elements.push_back(option);
+								elements.push_back(list->GetOption(i));
+						}
 				// Replacing a parent's contents removes its children, so handle descendants first.
 				for (auto it = elements.rbegin(); it != elements.rend(); ++it)
 				{
