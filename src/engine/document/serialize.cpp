@@ -595,13 +595,17 @@ namespace gnubase::engine
 			if (const auto found = json.find(name); found != json.end() && found->is_number() &&
 				found->get<double>() >= 0.0 && found->get<double>() <= maximum)
 				*value = found->get<double>();
-		using Names = std::initializer_list<std::string_view>;
-		for (const auto& [name, value, names] : {std::tuple{"lastTouchedParameter", &settings.lastTouchedParameter,
-													 Names{"off", "atTop", "nextAutomationTrack"}},
-				 std::tuple{"freezeTrim", &settings.freezeTrim, Names{"manually", "onPassEnd", "onLeavingTrimMode"}}})
+		// The names are the call's argument: an initializer list nested in a range-for's list dies before the loop
+		// body runs (C++17).
+		const auto setName = [&json](
+								 const char* name, std::string& value, std::initializer_list<std::string_view> names)
+		{
 			if (const auto found = json.find(name); found != json.end() && found->is_string() &&
 				std::find(names.begin(), names.end(), found->get<std::string>()) != names.end())
-				*value = found->get<std::string>();
+				value = found->get<std::string>();
+		};
+		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
+		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
 		return settings;
 	}
 
