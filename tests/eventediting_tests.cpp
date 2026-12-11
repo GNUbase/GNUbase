@@ -5811,6 +5811,60 @@ TEST_CASE("grid lines show the grid behind the events, and a line at an audio ev
 	REQUIRE(f.waitUntil([&] { return points().empty(); }));
 }
 
+TEST_CASE(
+	"grid lines on metronome clicks show the level of the click pattern's accent there, while that is on", "[unit]")
+{
+	// Reference manual p. 320: Use Metronome Click Pattern Level for Grid Line Emphasis. At 120 BPM in 4/4, a beat
+	// every half second.
+	Fixture f;
+	const auto lines = [&f](const std::string& kind)
+	{
+		std::vector<double> at;
+		const std::vector<ui::EventLanes::Lane>& lanes = f.lanes(kind);
+		if (!lanes.empty())
+			for (const ui::TimeSpan& line : lanes[0].events)
+				if (line.start < 4.25)
+					at.push_back(std::round(line.start * 4.0) / 4.0);
+		return at;
+	};
+	const auto accent = [&lines](int level) { return lines("grid-accents.accent-" + std::to_string(level)); };
+	using Seconds = std::vector<double>;
+	f.call("snap.set", {{"grid", "beat"}});
+	REQUIRE(f.waitUntil([&] { return lines("grid-lines").size() == 9; }));
+	for (int level = 1; level <= 4; ++level)
+		CHECK(accent(level).empty()); // off by default
+
+	// The default pattern: accent 1 on the bar, accent 2 on the other beats; no line stays plain.
+	f.call("snap.set", {{"clickPatternEmphasis", true}});
+	REQUIRE(f.waitUntil([&] { return accent(1) == Seconds{0.0, 2.0, 4.0}; }));
+	CHECK(accent(2) == Seconds{0.5, 1.0, 1.5, 2.5, 3.0, 3.5});
+	CHECK(lines("grid-lines").empty());
+
+	// The signature's pattern: a muted click's line stays plain, lines between clicks too.
+	f.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0, 3, 4}}});
+	REQUIRE(f.waitUntil([&] { return accent(3) == Seconds{1.0, 3.0}; }));
+	CHECK(accent(4) == Seconds{1.5, 3.5});
+	CHECK(accent(2).empty());
+	CHECK(lines("grid-lines") == Seconds{0.5, 2.5});
+	f.call("snap.set", {{"grid", "quantize"}});
+	f.call("quantize.set", {{"preset", "1/8"}});
+	REQUIRE(f.waitUntil([&] { return lines("grid-lines").size() == 10; }));
+	CHECK(accent(1) == Seconds{0.0, 2.0, 4.0});
+	f.call("snap.set", {{"grid", "beat"}});
+
+	// A signature event's own pattern, from bar 2 in 3/4: bars at 2 and 3.5 seconds.
+	f.call("signature.add", {{"bar", 1}, {"numerator", 3}, {"denominator", 4}, {"clickPattern", {4, 1, 2}}});
+	REQUIRE(f.waitUntil([&] { return accent(4) == Seconds{1.5, 2.0, 3.5}; }));
+	CHECK(accent(1) == Seconds{0.0, 2.5, 4.0});
+	CHECK(accent(2) == Seconds{3.0});
+	CHECK(accent(3) == Seconds{1.0});
+
+	// Off again, every line is plain.
+	f.call("snap.set", {{"clickPatternEmphasis", false}});
+	REQUIRE(f.waitUntil([&] { return accent(1).empty() && accent(4).empty(); }));
+	CHECK(lines("grid-lines").size() == 9);
+}
+
 TEST_CASE("a drag of the handle in the middle of an event's right border repeats it, Alt at its lower right corner too",
 	"[unit]")
 {

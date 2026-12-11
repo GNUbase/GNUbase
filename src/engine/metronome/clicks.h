@@ -8,12 +8,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <tuple>
 #include <vector>
 
 // Where the metronome clicks: the clicks of every bar's pattern on a timeline of tempo and signatures. Real-time
-// safe: nothing here allocates.
+// safe: nothing here allocates but patternTable, which the command thread and the UI call.
 namespace gnubase::engine::metronome
 {
 	// The project's tempo and signatures.
@@ -84,6 +85,21 @@ namespace gnubase::engine::metronome
 			return found != entries.end() && found->signature == signature ? &*found : nullptr;
 		}
 	};
+
+	// The patterns of a project's metronome settings (MetronomeSettings::patterns, sorted), compiled.
+	inline PatternTable patternTable(const std::vector<ClickPattern>& patterns)
+	{
+		PatternTable table;
+		for (const ClickPattern& pattern : patterns)
+		{
+			PatternTable::Entry entry;
+			entry.signature = pattern.signature;
+			entry.clicks = static_cast<int>(std::min<size_t>(pattern.accents.size(), g_maxClicks));
+			std::copy_n(pattern.accents.begin(), entry.clicks, entry.accents.begin());
+			table.entries.push_back(entry);
+		}
+		return table;
+	}
 
 	// Calls click(position, accent) for each click from begin up to end, in order, on a timeline. A bar's clicks are
 	// evenly spread over it, at whole ticks, and play at the sample their tick falls on. Clicks with no accent are

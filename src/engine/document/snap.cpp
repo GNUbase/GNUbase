@@ -261,7 +261,8 @@ namespace gnubase::engine
 			for (const auto& [format, grid] : settings.newerGrids)
 				grids[format] = grid;
 		return {{"on", settings.on}, {"type", snapTypeName(settings.type)}, {"format", gridFormatName(settings.format)},
-			{"grid", gridTypeName(settings.grid())}, {"grids", grids}, {"zeroCrossing", settings.zeroCrossing}};
+			{"grid", gridTypeName(settings.grid())}, {"grids", grids}, {"zeroCrossing", settings.zeroCrossing},
+			{"clickPatternEmphasis", settings.clickPatternEmphasis}};
 	}
 
 	namespace
@@ -304,7 +305,8 @@ namespace gnubase::engine
 			return settings;
 		}
 		for (const auto& [name, value] : {std::pair<const char*, bool*>{"on", &settings.on},
-				 std::pair<const char*, bool*>{"zeroCrossing", &settings.zeroCrossing}})
+				 std::pair<const char*, bool*>{"zeroCrossing", &settings.zeroCrossing},
+				 std::pair<const char*, bool*>{"clickPatternEmphasis", &settings.clickPatternEmphasis}})
 			if (const auto found = json.find(name); found != json.end())
 			{
 				if (found->is_boolean())
@@ -560,9 +562,9 @@ namespace gnubase::engine
 			gridsProperties[format] = gridSchema;
 		const Json gridsSchema = {{"type", "object"}, {"properties", gridsProperties}, {"additionalProperties", false}};
 		const Json settingsProperties = {{"on", boolean}, {"type", typeSchema}, {"format", formatSchema},
-			{"grid", gridSchema}, {"grids", gridsSchema}, {"zeroCrossing", boolean}};
+			{"grid", gridSchema}, {"grids", gridsSchema}, {"zeroCrossing", boolean}, {"clickPatternEmphasis", boolean}};
 		Json settingsSchema = {{"type", "object"}, {"properties", settingsProperties},
-			{"required", {"on", "type", "format", "grid", "grids", "zeroCrossing"}}};
+			{"required", {"on", "type", "format", "grid", "grids", "zeroCrossing", "clickPatternEmphasis"}}};
 		settingsSchema["properties"]["grids"]["required"] =
 			std::vector<std::string>(std::begin(g_gridFormatNames), std::end(g_gridFormatNames));
 		const std::string settingsText =
@@ -578,7 +580,10 @@ namespace gnubase::engine
 			"for samples 1sample, 10samples, 100samples, 44100samples. A grid type without a format switches to its "
 			"format (the frames to timecode unless userFrames is in use). grids: the grid type each format keeps, "
 			"by default bar, 100ms, frame, 100samples and frame. zeroCrossing: splitting and resizing audio events, "
-			"and the edges of selection ranges, in the project window go where the audio crosses zero.";
+			"and the edges of selection ranges, in the project window go where the audio crosses zero. "
+			"clickPatternEmphasis: the project window's grid lines on a metronome click show the level of its accent "
+			"in the click pattern there, the ruler context menu's Use Metronome Click Pattern Level for Grid Line "
+			"Emphasis.";
 
 		engine.registerCommand(
 			{"snap.get", 1, "The project's snap settings. " + settingsText,

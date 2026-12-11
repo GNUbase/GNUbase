@@ -350,7 +350,12 @@ namespace gnubase::ui
 		const std::string& id = item->GetId();
 		// A menu is the one of the toolbar the item is in (#1322).
 		const std::string menuId = menu != nullptr ? menu->GetId() : std::string();
-		if (menuId == "ruler-format-menu")
+		if (menuId == "ruler-format-menu" && item->HasAttribute("click-emphasis"))
+		{
+			// Use Metronome Click Pattern Level for Grid Line Emphasis (reference manual p. 320).
+			setSnap({{"clickPatternEmphasis", !m_snap.clickPatternEmphasis}});
+		}
+		else if (menuId == "ruler-format-menu")
 		{
 			// With Ctrl/Cmd, the format is the primary time format too, for all windows (reference manual p. 69).
 			if (const auto format = timeFormatFromName(item->GetAttribute<Rml::String>("format", "")))
@@ -677,6 +682,9 @@ namespace gnubase::ui
 				check(*controls->snapButton, m_snap.on);
 			if (controls->zeroCrossingButton != nullptr)
 				check(*controls->zeroCrossingButton, m_snap.zeroCrossing);
+			for (int i = 0; controls->formatMenu != nullptr && i < controls->formatMenu->GetNumChildren(); ++i)
+				if (Rml::Element* item = controls->formatMenu->GetChild(i); item->HasAttribute("click-emphasis"))
+					check(*item, m_snap.clickPatternEmphasis);
 			for (int i = 0; controls->snapTypeMenu != nullptr && i < controls->snapTypeMenu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = controls->snapTypeMenu->GetChild(i);

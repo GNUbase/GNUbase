@@ -92,6 +92,9 @@ namespace gnubase::engine
 		std::array<GridType, g_gridFormatCount> grids = {
 			GridType::Bar, GridType::Ms100, GridType::Frame, GridType::Samples100, GridType::Frame};
 		bool zeroCrossing = false; // splitting and resizing audio events cut where the audio crosses zero
+		// The project window's grid lines show the level of the metronome click pattern's clicks on them (reference
+		// manual p. 320): the ruler context menu's Use Metronome Click Pattern Level for Grid Line Emphasis.
+		bool clickPatternEmphasis = false;
 		// The grids entries of a newer build that this one can't read, by format name: a format it doesn't know, or
 		// a grid type it doesn't know for one it does. Saving writes them back, until this build chooses another grid
 		// type for that format. In the order of the names, as JSON objects have them.
@@ -109,7 +112,8 @@ namespace gnubase::engine
 	inline bool operator==(const SnapSettings& a, const SnapSettings& b)
 	{
 		return a.on == b.on && a.type == b.type && a.format == b.format && a.grids == b.grids &&
-			a.zeroCrossing == b.zeroCrossing && a.newerGrids == b.newerGrids;
+			a.zeroCrossing == b.zeroCrossing && a.clickPatternEmphasis == b.clickPatternEmphasis &&
+			a.newerGrids == b.newerGrids;
 	}
 
 	const char* snapTypeName(SnapType type);

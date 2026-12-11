@@ -179,9 +179,26 @@ replacing the project closes it too. Existing click activation, sounds, routing 
 The controls cache metronome settings and use the transport's cached time maps, without full project reads on pattern or
 level edits. The compact layout fits a 1024x600 window and scrolls in shorter windows.
 
-The signature-event pattern editor and signature track pattern controls remain for a later slice of #101. The transport
-pattern editor still edits the project-wide pattern. Grid line emphasis also remains; its key-editor files overlap an
-open pull request.
+The editor shows the pattern at the cursor (reference manual p. 322): when the signature event in force there has a
+pattern of its own, it edits that event's pattern through `signature.set` `clickPattern`, one undo step per edit, and
+its heading names the event's bar; otherwise it edits the signature's pattern for the whole project. Moving the cursor
+to another event with a pattern of its own, or from one to an event without, closes the editor like a change of
+signature.
+
+## Grid line emphasis
+
+Use Metronome Click Pattern Level for Grid Line Emphasis in the project window ruler's context menu (reference manual
+p. 320) turns the snap setting `clickPatternEmphasis` on or off. While it is on, the event display draws the grid lines
+that fall on a metronome click in the brightness of the click's accent, from the same patterns the metronome plays:
+the signature event's own, the signature's or the default one ([snap.md](snap.md)). Muted clicks and lines between
+clicks stay plain. `engine::metronome::patternTable` compiles the project's patterns for the audio thread and the
+display alike.
+
+## Still to do
+
+The signature track's click pattern controls (pp. 163-164, 322: the Click Pattern Editor on a signature event, in the
+Inspector and on the info line, and copying, pasting and resetting patterns, [signature-track.md](signature-track.md)),
+and grid line emphasis in the key and drum editors' rulers (p. 320), which come with those editors' rulers.
 
 ## Checks
 
@@ -213,6 +230,13 @@ preserving remote edits to other signatures. Transport pattern tests run at 1024
 following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
 sounds/history/transport, project replacement and the panel editor. Optional-section centring is checked with Click
 Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
+
+A transport pattern test edits a signature event's own pattern in one undo step, leaving the project-wide patterns,
+and closes the editor when the cursor reaches an event without one. `tests/eventediting_tests.cpp` checks grid line
+emphasis with the default pattern, a project pattern with a muted click on the beat and quantize grids, a signature
+event's own pattern and turning it off; `tests/uiapp_tests.cpp` the ruler context menu's item, also following another
+client, without an undo step; `tests/snap_tests.cpp` the setting saved with the project and refused when it isn't a
+boolean.
 
 Default-pattern tests cover project and transport isolation, snapshotting all signatures, existing project files and
 templates, initial projects after restart, concurrent library changes, invalid selections, rename, replacement, removal

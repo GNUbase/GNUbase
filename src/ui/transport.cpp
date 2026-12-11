@@ -470,17 +470,41 @@ namespace gnubase::ui
 		return accents;
 	}
 
+	std::optional<std::pair<int64_t, std::vector<int>>> TransportControls::clickEvent() const
+	{
+		const time::Ticks at = m_time.tempo.toTicks(static_cast<double>(m_position) / m_time.sampleRate);
+		const std::vector<time::SignatureChange> changes = m_time.signatures.changes();
+		const time::SignatureChange* inForce = nullptr;
+		for (const time::SignatureChange& change : changes)
+			if (m_time.signatures.barStart(change.bar) <= at)
+				inForce = &change;
+		if (inForce == nullptr || inForce->clickPattern.empty())
+			return std::nullopt;
+		return std::pair{inForce->bar, std::vector<int>(inForce->clickPattern.begin(), inForce->clickPattern.end())};
+	}
+
+	std::vector<int> TransportControls::cursorAccents() const
+	{
+		if (auto event = clickEvent())
+			return std::move(event->second);
+		return clickAccents(clickSignature());
+	}
+
 	bool TransportControls::showClickPattern()
 	{
 		const auto signature = clickSignature();
-		if (m_clickDialog && !(signature == m_clickSignature))
+		// Another signature, or another event's own pattern, at the cursor closes the editor (reference manual p. 322).
+		const auto event = clickEvent();
+		if (m_clickDialog &&
+			(!(signature == m_clickSignature) ||
+				(event ? std::optional<int64_t>(event->first) : std::nullopt) != m_clickEventBar))
 			closeClickPattern();
 		bool changed = false;
 		for (Rml::Element* element : all("[field=clickPattern]"))
 		{
 			changed = setText(*element,
 						  std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator) + ": " +
-							  std::to_string(clickAccents(signature).size())) ||
+							  std::to_string(event ? event->second.size() : clickAccents(signature).size())) ||
 				changed;
 			if (signature.numerator > 64)
 				element->SetAttribute("disabled", "");
@@ -504,7 +528,9 @@ namespace gnubase::ui
 		if (dialog == nullptr)
 			return;
 		m_clickDialog = dialog->GetObserverPtr();
-		m_clickAccents = clickAccents(m_clickSignature);
+		const auto event = clickEvent();
+		m_clickEventBar = event ? std::optional<int64_t>(event->first) : std::nullopt;
+		m_clickAccents = cursorAccents();
 		m_clickPresets = Json::array();
 		m_clickGridSize = 0;
 		for (const auto id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown})
@@ -559,7 +585,8 @@ namespace gnubase::ui
 		m_fillingClick = true;
 		setText(*m_clickDialog->GetElementById("click-pattern-heading"),
 			"Click Pattern Editor: " + std::to_string(m_clickSignature.numerator) + "/" +
-				std::to_string(m_clickSignature.denominator));
+				std::to_string(m_clickSignature.denominator) +
+				(m_clickEventBar ? ", bar " + std::to_string(*m_clickEventBar + 1) : std::string()));
 		m_clickDialog->GetElementById("click-pattern-count")
 			->SetAttribute("value", std::to_string(m_clickAccents.size()));
 		widgets::Options options{{"", "User Pattern"}};
@@ -605,16 +632,22 @@ namespace gnubase::ui
 	void TransportControls::setClickPattern(std::vector<int> accents)
 	{
 		m_clickAccents = std::move(accents);
-		sendClickEdit("metronome.setPattern",
-			{{"numerator", m_clickSignature.numerator}, {"denominator", m_clickSignature.denominator},
-				{"accents", m_clickAccents}});
+		// A signature event's own pattern changes in one undo step, as the signature track changes it (p. 322); the
+		// signature's pattern for the whole project makes none.
+		if (m_clickEventBar)
+			sendClickEdit(
+				"signature.set", {{"events", {{{"bar", *m_clickEventBar}, {"clickPattern", m_clickAccents}}}}});
+		else
+			sendClickEdit("metronome.setPattern",
+				{{"numerator", m_clickSignature.numerator}, {"denominator", m_clickSignature.denominator},
+					{"accents", m_clickAccents}});
 		showClickEditor();
 	}
 
 	void TransportControls::sendClickEdit(const std::string& command, const Json& parameters)
 	{
 		m_binding.send(command, parameters,
-			[this, alive = std::weak_ptr<bool>(m_alive), dialog = m_clickDialog,
+			[this, alive = std::weak_ptr<bool>(m_alive), dialog = m_clickDialog, command,
 				name = parameters.value("name", std::string())](const engine::Result& result)
 			{
 				if (alive.expired() || !dialog || dialog.get() != m_clickDialog.get())
@@ -627,6 +660,8 @@ namespace gnubase::ui
 				}
 				setText(*dialog->GetElementById("click-pattern-error"), result.error);
 				requestMetronome();
+				if (command == "signature.set")
+					requestProject(); // the event's pattern as it is, such as while the signature track is locked
 			});
 	}
 

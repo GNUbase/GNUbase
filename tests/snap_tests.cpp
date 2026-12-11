@@ -300,9 +300,11 @@ TEST_CASE("snap.get and snap.set keep the project's settings, saved with it but 
 		{"userFrames", "frame"}};
 	CHECK(f.call("snap.get") ==
 		Json{{"on", false}, {"type", "grid"}, {"format", "barsBeats"}, {"grid", "bar"}, {"grids", grids},
-			{"zeroCrossing", false}});
+			{"zeroCrossing", false}, {"clickPatternEmphasis", false}});
 	f.track("midi"); // an undo step
-	const Json set = {{"on", true}, {"type", "eventsGridCursor"}, {"grid", "beat"}, {"zeroCrossing", true}};
+	// Grid line emphasis from the click pattern is the project window ruler's (reference manual p. 320).
+	const Json set = {{"on", true}, {"type", "eventsGridCursor"}, {"grid", "beat"}, {"zeroCrossing", true},
+		{"clickPatternEmphasis", true}};
 	Json beat = set;
 	beat["format"] = "barsBeats";
 	beat["grids"] = grids;
@@ -582,10 +584,13 @@ TEST_CASE("grid types of a newer build are kept and written back until this buil
 	CHECK(engine::toJson(odd, true) == engine::toJson(engine::SnapSettings()));
 	CHECK(engine::snapSettingsFrom({{"grids", "frame"}, {"type", 3}}, engine::SnapSettings(), true) ==
 		engine::SnapSettings());
-	const Json numbers = {{"on", 1}, {"zeroCrossing", "yes"}, {"format", "seconds"}};
+	const Json numbers = {{"on", 1}, {"zeroCrossing", "yes"}, {"clickPatternEmphasis", 1}, {"format", "seconds"}};
 	CHECK(engine::snapSettingsFrom(numbers, engine::SnapSettings(), true).format == engine::GridFormat::Seconds);
 	CHECK(!engine::snapSettingsFrom(numbers, engine::SnapSettings(), true).on);
+	CHECK(!engine::snapSettingsFrom(numbers, engine::SnapSettings(), true).clickPatternEmphasis);
 	CHECK_THROWS_AS(engine::snapSettingsFrom(numbers, engine::SnapSettings()), std::invalid_argument);
+	CHECK_THROWS_AS(
+		engine::snapSettingsFrom({{"clickPatternEmphasis", "on"}}, engine::SnapSettings()), std::invalid_argument);
 	CHECK(engine::snapSettingsFrom(Json(5), engine::SnapSettings(), true) == engine::SnapSettings());
 }
 

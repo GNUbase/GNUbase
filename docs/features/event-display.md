@@ -24,6 +24,7 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
     ruler.timeline-ruler        the ruler, in the chosen time format
     .event-area
       event-lanes.grid-lines    the grid's lines, behind everything (snap.md)
+      event-lanes.grid-accents  four, .accent-1 to .accent-4: the grid lines on metronome clicks (snap.md)
       event-lanes.events        a lane per track
       event-lanes.muted-events  muted events again, over them (parts-and-events.md)
       event-lanes.selected-events  selected events again, over those
@@ -120,7 +121,9 @@ project keeps it ([snap.md](snap.md)). `ui::rulerScale` puts labels at least the
 
 **Time format menu** (`#ruler-format-menu`): the arrow button at the ruler's right end (`.ruler-format`, in the
 document) and a right click anywhere in the ruler open it, with Bars+Beats, Seconds, Timecode, Samples and fps (User);
-the ruler's format is checked. The ruler's time formats follow the reference's (p. 69). The ruler's format is the
+the ruler's format is checked, and below them Use Metronome Click Pattern Level for Grid Line Emphasis, checked while
+the snap setting `clickPatternEmphasis` is on (p. 320, [snap.md](snap.md)). The ruler's time formats follow the
+reference's (p. 69). The ruler's format is the
 snap settings' `format`, which the project keeps, so a project opens with it ([snap.md](snap.md)); when the project
 setup's time format changes, the engine makes it the snap format and the ruler follows, and the menu picks one of
 the ruler's own meanwhile. A format picked with Ctrl (Cmd on macOS) held is the primary time format too

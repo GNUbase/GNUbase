@@ -1663,7 +1663,7 @@ TEST_CASE("snap settings saved before #413 load with the time format of their gr
 			{"grids",
 				{{"barsBeats", "bar"}, {"seconds", "100ms"}, {"timecode", "frame"}, {"samples", "10samples"},
 					{"userFrames", "frame"}}},
-			{"zeroCrossing", true}});
+			{"zeroCrossing", true}, {"clickPatternEmphasis", false}});
 
 	// Older builds read the grid type in use.
 	run(client, "snap.set", {{"format", "seconds"}});
