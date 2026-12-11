@@ -17,8 +17,10 @@
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/midi/articulationmaps.h"
+#include "engine/processors/builtin.h"
 #include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
+#include "platform/files.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1186,6 +1188,40 @@ namespace gnubase::engine
 			return engine.settingsDirectory() / "Instrument Presets" / fs::u8path(name + g_extension);
 		}
 
+		// An existing preset's file, for the commands that change the library.
+		fs::path existingPresetFile(const Engine& engine, const std::string& name)
+		{
+			fs::path file = instrumentPresetFile(engine, name);
+			std::error_code error;
+			require(fs::is_regular_file(file, error), "there is no instrument preset " + name);
+			return file;
+		}
+
+		// The default presets (reference manual p. 988): each instrument's preset name, in a JSON object next to the
+		// presets. Empty without a settings folder or a readable file.
+		fs::path defaultPresetsFile(const Engine& engine)
+		{
+			return engine.settingsDirectory() / "Instrument Presets" / "Default Presets.json";
+		}
+
+		Json defaultPresets(const Engine& engine)
+		{
+			if (engine.settingsDirectory().empty())
+				return Json::object();
+			const std::optional<std::string> text = files::readFile(defaultPresetsFile(engine));
+			Json defaults = text ? Json::parse(*text, nullptr, false) : Json::object();
+			if (!defaults.is_object())
+				return Json::object();
+			for (auto entry = defaults.begin(); entry != defaults.end();)
+				entry = entry.value().is_string() ? std::next(entry) : defaults.erase(entry);
+			return defaults;
+		}
+
+		void setDefaultPresets(const Engine& engine, const Json& defaults)
+		{
+			files::writeAtomically(defaultPresetsFile(engine), defaults.dump(1, '\t'));
+		}
+
 		const Channel& presetInstrument(const Project& preset)
 		{
 			require(preset.tracks.size() == 1, "not a single instrument preset");
@@ -1194,6 +1230,142 @@ namespace gnubase::engine
 			const Channel& channel = preset.channels.at(track.channel);
 			require(!channel.instrument.empty(), "preset has no instrument");
 			return channel;
+		}
+
+		// Loads the sound of the preset file into the channel's instrument, which must be the preset's: parameter
+		// values, sample and pads, with their media imported into the pool.
+		void applySound(Project& project, ObjectId channelId, const fs::path& file, CommandContext& context)
+		{
+			const Project preset = load(file);
+			const Channel& sound = presetInstrument(preset);
+			Channel& channel = project.channels.at(channelId);
+			require(channel.instrument == sound.instrument, "preset belongs to another instrument");
+			TrackCopier copier(preset, project, {}, 0, nullptr);
+			channel.instrumentParameters = sound.instrumentParameters;
+			channel.sample = copier.clip(sound.sample, samplerPoolFolder);
+			channel.pads = sound.pads;
+			for (auto& [pad, drum] : channel.pads)
+				drum.sample = copier.clip(drum.sample, drumPoolFolder);
+			if (channel.instrument == "drumMachine")
+				syncDrumLanes(project, channel, context);
+		}
+
+		// The instrument a preset file holds; empty if it isn't a readable instrument preset.
+		std::string presetInstrumentName(const fs::path& file)
+		{
+			try
+			{
+				return presetInstrument(load(file, false)).instrument;
+			}
+			catch (const std::exception&)
+			{
+				return {};
+			}
+		}
+
+		void registerPresetLibrary(ProjectModel& model, Engine& engine)
+		{
+			const Json string = {{"type", "string"}};
+			engine.registerCommand(
+				{"instrument.renamePreset", 1,
+					"Renames the user sound preset name to newName, which no other preset may have (Preset "
+					"Management, reference manual p. 983). A default preset stays the default under its new name. "
+					"Changes no project or history. Announces instrument.presetsChanged with newName as name.",
+					objectSchema({{"name", string}, {"newName", string}}, {"name", "newName"}),
+					objectSchema(Json::object()), false},
+				[&engine](CommandContext& context)
+				{
+					const auto name = context.parameters().at("name").get<std::string>();
+					const auto newName = context.parameters().at("newName").get<std::string>();
+					const fs::path file = existingPresetFile(engine, name);
+					const fs::path renamed = instrumentPresetFile(engine, newName);
+					std::error_code error;
+					require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
+						"there already is an instrument preset " + newName);
+					fs::rename(file, renamed);
+					Json defaults = defaultPresets(engine);
+					bool changed = false;
+					for (Json& preset : defaults) // each instrument's default preset name
+						if (preset == name)
+						{
+							preset = newName;
+							changed = true;
+						}
+					if (changed)
+						setDefaultPresets(engine, defaults);
+					context.emit("instrument.presetsChanged", {{"name", newName}});
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"instrument.removePreset", 1,
+					"Removes the user sound preset name from the library (Preset Management, reference manual p. "
+					"983); an instrument whose default preset it was has none any more. Changes no project or "
+					"history. Announces instrument.presetsChanged with name.",
+					objectSchema({{"name", string}}, {"name"}), objectSchema(Json::object()), false},
+				[&engine](CommandContext& context)
+				{
+					const auto name = context.parameters().at("name").get<std::string>();
+					fs::remove(existingPresetFile(engine, name));
+					Json defaults = defaultPresets(engine);
+					const auto size = defaults.size();
+					for (auto entry = defaults.begin(); entry != defaults.end();)
+						entry = entry.value() == name ? defaults.erase(entry) : std::next(entry);
+					if (defaults.size() != size)
+						setDefaultPresets(engine, defaults);
+					context.emit("instrument.presetsChanged", {{"name", name}});
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"instrument.setDefaultPreset", 1,
+					"Makes the user sound preset name the default preset of the built-in instrument (Default "
+					"Preset, reference manual p. 988), or clears it with an empty name. track.add, "
+					"instrument.createRack and channel.set load the default preset's sound into each new instance "
+					"of that instrument, in the same undo step; a missing or unreadable preset leaves the "
+					"instrument's defaults. Changes no project or history. Announces instrument.presetsChanged.",
+					objectSchema({{"instrument", string}, {"name", string}}, {"instrument", "name"}),
+					objectSchema(Json::object()), false},
+				[&engine](CommandContext& context)
+				{
+					const auto instrument = context.parameters().at("instrument").get<std::string>();
+					const auto name = context.parameters().at("name").get<std::string>();
+					const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
+					require(info != nullptr && info->instrument, "no built-in instrument " + instrument);
+					require(!engine.settingsDirectory().empty(),
+						"there is no settings folder to keep instrument presets in");
+					Json defaults = defaultPresets(engine);
+					if (name.empty())
+					{
+						defaults.erase(instrument);
+					}
+					else
+					{
+						require(presetInstrumentName(existingPresetFile(engine, name)) == instrument,
+							"preset belongs to another instrument");
+						defaults[instrument] = name;
+					}
+					setDefaultPresets(engine, defaults);
+					context.emit("instrument.presetsChanged", {{"name", name}});
+					return Json::object();
+				});
+			model.setInstrumentLoaded(
+				[&model, &engine](Project& project, ObjectId channel, CommandContext& context)
+				{
+					const Json defaults = defaultPresets(engine);
+					const auto preset = defaults.find(project.channels.at(channel).instrument);
+					if (preset == defaults.end())
+						return;
+					try
+					{
+						Project loaded = project;
+						applySound(loaded, channel, instrumentPresetFile(engine, preset->get<std::string>()), context);
+						model.announceChange(project, loaded, context);
+						project = std::move(loaded);
+					}
+					catch (const std::exception&)
+					{
+						return; // a missing or unreadable default leaves the instrument at its defaults
+					}
+				});
 		}
 
 		// Instrument presets use the same embedded-media format and clip copying as track presets, but carry only
@@ -1243,7 +1415,8 @@ namespace gnubase::engine
 				});
 			engine.registerCommand(
 				{"instrument.presets", 1,
-					"Lists readable user instrument sound presets by name with file and instrument. Optional channel "
+					"Lists readable user instrument sound presets by name with file, instrument and default (the "
+					"instrument's default preset, instrument.setDefaultPreset). Optional channel "
 					"filters to that loaded instrument and returns its track and instrument; without it track is 0 "
 					"and instrument empty. Unreadable files are skipped. readOnly is true without a settings folder.",
 					objectSchema({{"channel", id}}),
@@ -1265,6 +1438,7 @@ namespace gnubase::engine
 							if (entry.path().extension() == g_extension && entry.is_regular_file(error))
 								files.push_back(entry.path());
 					std::sort(files.begin(), files.end());
+					const Json defaults = defaultPresets(engine);
 					Json presets = Json::array();
 					for (const fs::path& file : files)
 						try
@@ -1272,8 +1446,12 @@ namespace gnubase::engine
 							const Project preset = load(file, false);
 							const Channel& sound = presetInstrument(preset);
 							if (instrument.empty() || sound.instrument == instrument)
-								presets.push_back({{"name", file.stem().u8string()}, {"file", file.u8string()},
-									{"instrument", sound.instrument}});
+							{
+								const std::string name = file.stem().u8string();
+								presets.push_back(
+									{{"name", name}, {"file", file.u8string()}, {"instrument", sound.instrument},
+										{"default", defaults.value(sound.instrument, std::string()) == name}});
+							}
 						}
 						catch (const std::exception&)
 						{
@@ -1299,19 +1477,8 @@ namespace gnubase::engine
 					const fs::path file = instrumentPresetFile(engine, name);
 					std::error_code error;
 					require(fs::is_regular_file(file, error), "there is no instrument preset " + name);
-					const Project preset = load(file);
-					const Channel& sound = presetInstrument(preset);
-					Channel& channel = project.channels.at(channelId);
-					require(channel.instrument == sound.instrument, "preset belongs to another instrument");
 					const Project before = project;
-					TrackCopier copier(preset, project, {}, 0, nullptr);
-					channel.instrumentParameters = sound.instrumentParameters;
-					channel.sample = copier.clip(sound.sample, samplerPoolFolder);
-					channel.pads = sound.pads;
-					for (auto& [pad, drum] : channel.pads)
-						drum.sample = copier.clip(drum.sample, drumPoolFolder);
-					if (channel.instrument == "drumMachine")
-						syncDrumLanes(project, channel, context);
+					applySound(project, channelId, file, context);
 					model.announceChange(before, project, context);
 					return Json{{"channel", channelId}};
 				});
@@ -1322,6 +1489,7 @@ namespace gnubase::engine
 	void registerTrackPresetCommands(ProjectModel& model, Engine& engine)
 	{
 		registerInstrumentPresets(model, engine);
+		registerPresetLibrary(model, engine);
 		const Json idSchema = {{"type", "integer"}};
 		const Json idsSchema = {{"type", "array"}, {"items", idSchema}, {"minItems", 1}};
 		const Json stringSchema = {{"type", "string"}};
@@ -1410,7 +1578,7 @@ namespace gnubase::engine
 				"The track presets (track.savePreset), sorted by name: each a name, its file and the types of its "
 				"tracks from top to bottom, which the tracks it goes to must have; keeps of a preset saved with keep: "
 				"channel or patch, which of the two it gives MIDI tracks.",
-				objectSchema({}),
+				objectSchema(Json::object()),
 				objectSchema(
 					{{"presets",
 						{{"type", "array"},

@@ -4847,6 +4847,25 @@ namespace gnubase::engine
 				return result;
 			};
 		}
+		if (info.name == "track.add" || info.name == "channel.set" || info.name == "instrument.createRack")
+		{
+			handler = [this, edit = std::move(handler)](Project& project, CommandContext& context)
+			{
+				std::map<ObjectId, std::string> instruments;
+				for (const auto& [id, channel] : project.channels)
+					instruments[id] = channel.instrument;
+				Json result = edit(project, context);
+				std::vector<ObjectId> loaded;
+				for (const auto& [id, channel] : project.channels)
+					if (const auto old = instruments.find(id);
+						!channel.instrument.empty() && (old == instruments.end() || old->second != channel.instrument))
+						loaded.push_back(id);
+				if (m_instrumentLoaded)
+					for (const ObjectId id : loaded)
+						m_instrumentLoaded(project, id, context);
+				return result;
+			};
+		}
 
 		if (!action.empty())
 			m_edits[info.name] = {info, handler};

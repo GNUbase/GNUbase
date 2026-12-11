@@ -1122,3 +1122,112 @@ TEST_CASE("the instrument panel saves and loads user instrument sound presets", 
 {
 	soundPresetUi(2, GENERATE(600, 684));
 }
+
+TEST_CASE("the instrument panel loads the previous and next factory program", "[ui]")
+{
+	test::UiApp app({1024, GENERATE(600, 684)});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	std::vector<std::string> programs;
+	const Json processors = app.call("processor.list");
+	for (const Json& processor : processors.at("processors"))
+		if (processor.at("id") == "testSynth")
+			for (const Json& program : processor.at("programs"))
+				programs.push_back(program.at("name").get<std::string>());
+	REQUIRE(programs.size() >= 2);
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-program", window).size() == 3; }));
+	const auto shows = [&](const std::string& program)
+	{ return app.waitUntil([&] { return elements(app, "#instrument-program", window)[0].at("value") == program; }); };
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, "#instrument-program-next", window);
+	REQUIRE(shows(programs.front()));
+	click(app, "#instrument-program-next", window);
+	REQUIRE(shows(programs.at(1)));
+	click(app, "#instrument-program-previous", window);
+	REQUIRE(shows(programs.front()));
+	click(app, "#instrument-program-previous", window);
+	REQUIRE(shows(programs.back())); // wraps around
+	CHECK(app.call("history.get").at("position").get<int>() == position + 4);
+	app.call("history.undo");
+	REQUIRE(shows(programs.front()));
+	app.call("parameter.set",
+		{{"channel", synth.at("channel").at("id")}, {"target", {{"type", "instrument"}, {"parameter", 0}}},
+			{"value", 0.123}});
+	REQUIRE(shows(""));
+	click(app, "#instrument-program-previous", window);
+	REQUIRE(shows(programs.back())); // from No Program, previous is the last one
+}
+
+namespace
+{
+	std::vector<Json> userPresets(test::UiApp& app)
+	{
+		const Json presets = app.call("instrument.presets").at("presets");
+		return {presets.begin(), presets.end()};
+	}
+
+	void presetLibraryUi(bool panel)
+	{
+		test::UiApp app({1024, GENERATE(600, 684)});
+		const Json synth = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+		const Json channel = synth.at("channel").at("id");
+		app.call("instrument.savePreset", {{"channel", channel}, {"name", "Alpha"}});
+		app.call("instrument.savePreset", {{"channel", channel}, {"name", "Beta"}});
+		open(app);
+		std::optional<ui::WindowId> window;
+		if (panel)
+		{
+			window = edit(app, synth);
+			click(app, "#instrument-functions", window);
+			click(app, "#instrument-preset-menu-default", window);
+		}
+		else
+		{
+			REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-presets").size() == 1; }));
+			click(app, row(synth) + " .instrument-presets");
+		}
+		REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).size() == 1; }));
+		const Json history = app.call("history.get");
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-preset-list", window).size() == 2; }));
+		click(app, "#instrument-preset-list", window);
+		app.ui().key(window, "Down");
+		click(app, "#instrument-preset-list", window);
+		REQUIRE(
+			app.waitUntil([&] { return elements(app, "#instrument-preset-list", window)[0].at("value") == "Beta"; }));
+		click(app, "#instrument-preset-name", window);
+		app.ui().text(window, "Bright & wide");
+		click(app, "#instrument-preset-rename", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).back().at("name") == "Bright & wide"; }));
+		REQUIRE(app.waitUntil(
+			[&] { return elements(app, "#instrument-preset-list", window)[0].at("value") == "Bright & wide"; }));
+		click(app, "#instrument-preset-default", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).back().at("default") == true; }));
+		REQUIRE(app.waitUntil([&]
+			{ return elements(app, "#instrument-preset-default", window)[0].at("attributes").contains("checked"); }));
+		CHECK(userPresets(app).front().at("default") == false);
+		click(app, "#instrument-preset-default", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).back().at("default") == false; }));
+		click(app, "#instrument-preset-default", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).back().at("default") == true; }));
+		click(app, "#instrument-preset-remove", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).size() == 1; }));
+		CHECK(userPresets(app).front().at("name") == "Alpha");
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-preset-list", window).size() == 1; }));
+		click(app, "#instrument-preset-remove", window);
+		REQUIRE(app.waitUntil([&] { return userPresets(app).empty(); }));
+		REQUIRE(app.waitUntil([&]
+			{ return elements(app, "#instrument-preset-remove", window)[0].at("attributes").contains("disabled"); }));
+		CHECK(app.call("history.get") == history);
+	}
+}
+
+TEST_CASE("the rack's preset browser renames removes and sets default instrument presets", "[ui]")
+{
+	presetLibraryUi(false);
+}
+
+TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui]")
+{
+	presetLibraryUi(true);
+}
