@@ -64,6 +64,8 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
+		// The project the rows show, as show() last had it.
+		const engine::Json& project() const { return m_project; }
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows

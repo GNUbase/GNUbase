@@ -2347,10 +2347,11 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-nudge-commands button[list-nudge]").size() == 6; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-show", "checked"); }));
 	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits go through the
-	// project the UI has processed (the event display's), so that the next nudge reads the rows as they are now.
+	// project the list editor shows, so that the next nudge reads the rows as they are now: the event display in
+	// the project window reads the project on its own and can have it before the list editor.
 	const auto shown = [&](uint64_t id, const char* key)
 	{
-		for (const Json& part : f.display.project().at("midiParts"))
+		for (const Json& part : f.app.appUi().editorWindow()->listEditor()->project().at("midiParts"))
 			for (const Json& item : part.at(key))
 				if (item.at("id") == id)
 					return item;
