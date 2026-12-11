@@ -66,6 +66,7 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 |---|---|---|
 | `lanes` | From the top, each `{type, number}`: `velocity`, `offVelocity`, `probability`, `velocityVariance`, or controller events: `controller` (number: the controller), `pitchBend`, `channelPressure`, `polyPressure` (number: the pitch), `program`; or `articulations`, the Articulations lane ([articulation-maps.md](articulation-maps.md)). Default: a velocity lane | pp. 1157-1163 |
 | `showLanes` | Whether the controller display shows the lanes (Show/Hide Controller Lanes) | p. 1162 |
+| `lanesHeight` | The lane list's height in dp that a drag of the divider between the note display and the lanes set, 0-4000; 0, the default, for the stylesheet's | p. 1158 |
 | `soundSlotsLane`, `collapsedGroups` | The Articulations lane's: whether it shows its sound slots lane, and the groups of its map, by index, collapsed into one row each ([articulation-maps.md](articulation-maps.md)) | pp. 1287-1288 |
 | `autoSelectControllers` | Selecting notes selects the controller events from their start to their end | p. 1188 |
 | `controllerSelection` | The selected controller events, each `{part, controller}`, of the editable parts; removed ones leave it, closing the editor clears it | p. 1188 |
@@ -117,6 +118,7 @@ track, the lanes keep their height.
 
 ```
 .controller-lanes                     .lanes-hidden while showLanes is off
+  .controller-lanes-divider           a drag sizes the lane list (lanesHeight); not in the in-place editor
   .controller-lane-list               scrolls, like the note display, so that their time axes line up
     .controller-lane[lane][lane-kind]
       .controller-lane-header         a right click below the name opens #controller-lane-context-menu: the lanes
@@ -124,6 +126,7 @@ track, the lanes keep their height.
         button.controller-lane-type   the lane's name, opens #controller-lane-menu (the lane's type, Select All
                                       Events on Lane, Remove This Lane, Apply and Reset MIDI Play Probability and
                                       Velocity Variance); as wide as the header inside its frame (#1774)
+        .controller-lane-value        the lane's value at the project cursor
       .controller-lane-area[lane]     .controller-bar[part][note] per note (note lanes), .controller-step[part]
                                       [controller] per event, as wide as until the next one; .selected, .inactive
   .controller-lanes-footer            in an in-place editor a double click on the strip, not on its buttons,
@@ -162,6 +165,17 @@ part, or else channel 0.
   follows it. The grid is a visual help: changing it doesn't change
   the events' values, and Snap Pitchbend Events makes the tools' edits snap to it, which the engine does in
   `controller.add`, `controller.set` and `controller.line`.
+- **The lane menus' rhombus** (pp. 1161-1162): in the lane, Create Controller Lane and context menus, a controller
+  that has events in the parts shown has a rhombus before its name (`menuitem.has-events > svg.lane-events`), and so
+  do the submenus' items that hold one, such as Continuous Controllers and its group of sixteen. Poly Pressure has it
+  for events of any pitch.
+- **The value at the project cursor** (p. 1166) shows below each lane's menu: that of the last note or event of the
+  lane at or before the cursor, in the part there, none outside the parts, in the info line's units: velocities and
+  programs 0-127, play probability and velocity variance in percent, pitchbend -8192 to 8191, registered and
+  assignable controllers 0-16383, the others 0-127. It follows the project cursor (`transport.changed`).
+- **The divider** between the note display and the lanes (p. 1158) is a drag element: a drag up makes the lane list
+  higher, down lower, and on release `editor.set` keeps the height as the view's `lanesHeight`, which the list then
+  has. In a low editor the lanes still give way before the note display.
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from
@@ -208,8 +222,7 @@ Ramps and curves between controller events and Type of New Controller Events (pp
 lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable
 controller events, MIDI file import turning parameter number and data entry sequences into them, and the rule editor
 and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180);
-the rhombus for controllers with automation and the value at the project cursor (pp. 1161, 1166); the divider between
-the note display and the lanes (p. 1158); a channel per lane; a velocity variance and play probability chosen anew on
+a channel per lane; a velocity variance and play probability chosen anew on
 each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's use in
 the note display.
 The drum editor
@@ -237,7 +250,7 @@ editor's lanes.
   smart controls over a range's events, on a program change lane, one undo step, and their refusals;
   `controller.transform` over two adjacent parts with the whole range per part, one center given, and a named event
   outside the range refused; `note.apply` in a shared copy;
-  the views' lanes, `showLanes`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
+  the views' lanes, `showLanes`, `lanesHeight`, `controllerSelection` and Auto Select Controllers; `soundSlotsLane` and
   `collapsedGroups`; the track's `pitchbendGrid` through `track.set` (the defaults, Link mirroring a range given alone,
   activating `snap` also activating `show`, and the refusals, a Down of 0 or 1 too), saved and loaded with the
   project; Snap Pitchbend Events snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values
@@ -275,7 +288,9 @@ editor's lanes.
   Search, Cancel and OK; the pitchbend lane's semitone grid lines with their labels and heights, the lane's Snap
   Pitchbend Events and Set up Grid buttons, the Grid Settings pane filled from the track and its OK sending
   `track.set`, also a Down changed with Link on, and the draw tool's events on the lane snapping to the grid with Snap
-  on and staying where painted with it off. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
+  on and staying where painted with it off; the lane menus' rhombus for the controllers with events and their
+  submenus, each lane's value at the project cursor as it moves, and a drag of the divider sizing the lanes, kept as
+  `lanesHeight`. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
   `tests/uithemes_tests.cpp`:
   every theme draws play probability and velocity variance bars dashed. `tests/theme_tests.cpp`: every theme draws
   the pitchbend lane's middle semitone line stronger than the others.

@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -132,11 +133,12 @@ namespace gnubase::ui
 		enum class Gesture : uint8_t
 		{
 			None,
-			Value, // drags the values of the pressed item, and of the selected ones with it
-			Paint, // paints values or events
-			Line,  // draws a line in the line tool's mode
-			Range, // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
-			Smart, // drags one of the controller event editor's smart controls (p. 1187)
+			Value,   // drags the values of the pressed item, and of the selected ones with it
+			Paint,   // paints values or events
+			Line,    // draws a line in the line tool's mode
+			Range,   // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
+			Smart,   // drags one of the controller event editor's smart controls (p. 1187)
+			Divider, // drags the divider between the note display and the lanes (p. 1158), which sizes the lanes
 		};
 
 		// A rectangle on a lane: positions in project ticks and values from 0 to 1, the lane's bottom to its top. The
@@ -179,6 +181,17 @@ namespace gnubase::ui
 		void openGridDialog();
 
 		void render();
+		// The lane menus' rhombus (pp. 1161-1162): .has-events on the items of the controllers that have events in the
+		// shown parts, and on the submenus' items that hold one.
+		void markEvents();
+		// Each lane's value at the project cursor under its name (p. 1166), as the info line shows values: the last
+		// event or note at or before the cursor in the part there, none outside the parts.
+		void showValues();
+		std::string valueAt(size_t lane, int64_t cursor) const;
+		// The lane list's height that the divider set (p. 1158), dp: the view's lanesHeight, 0 for the stylesheet's.
+		void placeDivider(int height);
+		// The lane list's height, dp, for a drag of the divider that is at the event's mouse now.
+		int dividerHeight(const Rml::Event& event) const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -286,6 +299,10 @@ namespace gnubase::ui
 		engine::Json m_parameterControllers = engine::Json::object(); // ui.parameterControllers
 		bool m_parametersKnown = false;
 		std::vector<Subscription> m_subscriptions;
+		TimeContext m_time;   // the project's, for the project cursor
+		int64_t m_cursor = 0; // the project cursor, samples (transport.changed)
+		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
+		std::pair<float, float> m_dividerFrom;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened
 		// The direction whose event pop-up menu opened on the Articulations lane: its part and id.

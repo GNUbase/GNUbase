@@ -150,8 +150,8 @@ namespace gnubase::ui
 
 		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
 		// headers' presses and menus are the lanes' too.
-		constexpr std::array<Rml::EventId, 5> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Blur};
+		constexpr std::array<Rml::EventId, 6> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Blur, Rml::EventId::Drag};
 
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
@@ -165,10 +165,12 @@ namespace gnubase::ui
 		std::string typeItems(const std::bitset<128>& hidden, const Json& parameters)
 		{
 			std::string rml;
-			const auto item = [](const std::string& type, int number, const std::string& text)
+			// The rhombus before an item's name shows while the controller has events (markEvents, p. 1161).
+			const std::string mark = R"(<svg class="icon lane-events" src="../icons/general-rhombus.svg"/>)";
+			const auto item = [&mark](const std::string& type, int number, const std::string& text)
 			{
 				return R"(<menuitem lane-type=")" + type + R"(" lane-number=")" + std::to_string(number) + R"(">)" +
-					Rml::StringUtilities::EncodeRml(text) + "</menuitem>";
+					mark + Rml::StringUtilities::EncodeRml(text) + "</menuitem>";
 			};
 			for (const auto& [type, name] : g_types)
 				rml += item(type, 0, name);
@@ -178,7 +180,7 @@ namespace gnubase::ui
 					rml += item("controller", number, laneName("controller", number));
 			if (!hidden.all())
 			{
-				rml += "<menuitem>Continuous Controllers<menu>";
+				rml += "<menuitem>" + mark + "Continuous Controllers<menu>";
 				for (int group = 0; group < 128; group += 16)
 				{
 					std::string items;
@@ -186,8 +188,15 @@ namespace gnubase::ui
 						if (!hidden.test(static_cast<size_t>(number)))
 							items += item("controller", number, laneName("controller", number));
 					if (!items.empty())
-						rml += "<menuitem>CC " + std::to_string(group) + "-" + std::to_string(group + 15) + "<menu>" +
-							items + "</menu></menuitem>";
+						rml.append("<menuitem>")
+							.append(mark)
+							.append("CC ")
+							.append(std::to_string(group))
+							.append("-")
+							.append(std::to_string(group + 15))
+							.append("<menu>")
+							.append(items)
+							.append("</menu></menuitem>");
 				}
 				rml += "</menu></menuitem>";
 			}
@@ -197,8 +206,14 @@ namespace gnubase::ui
 				for (const Json& number : parameters.value(type, Json::array()))
 					items += item(type, number.get<int>(), laneName(type, number.get<int>()));
 				if (!items.empty())
-					rml += std::string(R"(<menuitem lane-kinds=")") + type + R"(">)" + title + "<menu>" + items +
-						"</menu></menuitem>";
+					rml.append(R"(<menuitem lane-kinds=")")
+						.append(type)
+						.append(R"(">)")
+						.append(mark)
+						.append(title)
+						.append("<menu>")
+						.append(items)
+						.append("</menu></menuitem>");
 			}
 			return rml;
 		}
@@ -303,7 +318,8 @@ namespace gnubase::ui
 	ControllerLanes::ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view)
 		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
 	{
-		root.SetInnerRML(R"(<div class="controller-lane-list"/><div class="controller-lanes-footer">)"
+		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
+						 R"(<div class="controller-lanes-footer">)"
 						 R"(<button id="controller-lane-create" menu="controller-create-menu)" +
 			m_menuSuffix +
 			R"(" title="Create Controller Lane">+</button>)"
@@ -338,6 +354,20 @@ namespace gnubase::ui
 				m_parametersKnown = m_parametersKnown || values.contains("ui.parameterControllers");
 				setControllers(values);
 			}));
+		// The lanes' values at the project cursor (p. 1166) follow it.
+		const auto follow = [this](const Json& status)
+		{
+			m_cursor = status.at("position").get<int64_t>();
+			showValues();
+		};
+		m_subscriptions.push_back(
+			m_binding.on("transport.changed", [follow](const engine::Event& event) { follow(event.data); }));
+		m_binding.send("transport.get", Json::object(),
+			[follow, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					follow(result.value);
+			});
 		m_binding.send("settings.get", {{"key", "ui.controllerLanePresets"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -522,7 +552,8 @@ namespace gnubase::ui
 		if (midiParts != project.end() && m_view.contains("parts"))
 		{
 			// Indexed once here, not for every lane on every render.
-			const TimeContext time = projectTime(project);
+			m_time = projectTime(project);
+			const TimeContext& time = m_time;
 			std::map<uint64_t, const Json*> tracks;
 			for (const Json& track : project.at("tracks"))
 				tracks[track.at("id").get<uint64_t>()] = &track;
@@ -697,6 +728,9 @@ namespace gnubase::ui
 			header += R"(">)";
 			header += Rml::StringUtilities::EncodeRml(laneName(lane.type, lane.number));
 			header += "</button>";
+			// The value at the project cursor below the menu (p. 1166), which showValues fills.
+			if (lane.type != "articulations")
+				header += R"(<div class="controller-lane-value"/>)";
 			// The pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid.
 			if (lane.type == "pitchBend")
 			{
@@ -815,6 +849,10 @@ namespace gnubase::ui
 			}
 		placeItems();
 		showKeyLane();
+		showValues();
+		markEvents();
+		if (m_gesture != Gesture::Divider)
+			placeDivider(m_view.value("lanesHeight", 0));
 
 		// The setup menu: the presets, Add Preset, Organize Presets, and a submenu that removes one.
 		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
@@ -848,6 +886,100 @@ namespace gnubase::ui
 		}
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void ControllerLanes::markEvents()
+	{
+		// A poly pressure item stands for every pitch's lane (menuItem), the others for one number.
+		std::set<std::pair<std::string, int>> used;
+		for (const Part& part : m_parts)
+			for (const Json& event : part.json.at("controllers"))
+			{
+				const std::string type = event.at("type").get<std::string>();
+				used.emplace(type, lanePerNumber(type) && type != "polyPressure" ? event.value("number", 0) : 0);
+			}
+		// Whether an item of the menu has events, marking it and the submenus' items on the way.
+		const std::function<bool(Rml::Element&)> mark = [&](Rml::Element& menu)
+		{
+			bool any = false;
+			for (int i = 0; i < menu.GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu.GetChild(i);
+				if (item->GetTagName() != "menuitem")
+					continue;
+				bool has = false;
+				if (item->HasAttribute("lane-type"))
+					has = used.count({attribute(*item, "lane-type"), std::stoi(attribute(*item, "lane-number"))}) != 0;
+				else
+					for (int j = 0; j < item->GetNumChildren(); ++j)
+						if (Rml::Element* submenu = item->GetChild(j); submenu->GetTagName() == "menu")
+							has = mark(*submenu);
+				setClass(item, "has-events", has);
+				any = any || has;
+			}
+			return any;
+		};
+		for (const size_t index : {size_t{0}, size_t{1}, size_t{3}})
+			if (Rml::Element* menu = index < m_menus.size() ? m_menus[index].get() : nullptr)
+				mark(*menu);
+	}
+
+	std::string ControllerLanes::valueAt(size_t lane, int64_t cursor) const
+	{
+		const Item* found = nullptr;
+		for (const Item& item : m_items.at(lane))
+		{
+			const Part& part = m_parts.at(m_partIndex.at(item.part));
+			if (part.start <= cursor && cursor < part.end && item.start <= cursor &&
+				(found == nullptr || item.start >= found->start))
+				found = &item;
+		}
+		if (found == nullptr)
+			return {};
+		const std::string& type = m_lanes.at(lane).type;
+		const double value = found->value;
+		if (type == "probability" || type == "velocityVariance")
+			return std::to_string(std::lround(fieldValue(type, value) * 100.0)) + "%";
+		if (type == "velocity" || type == "offVelocity" || type == "program")
+			return std::to_string(std::lround(value * 127.0));
+		if (type == "pitchBend")
+			return std::to_string(pitchBendValueMidi1(value));
+		if (type == "registered" || type == "assignable")
+			return std::to_string(parameterValueMidi1(value));
+		return std::to_string(controllerValueMidi1(value));
+	}
+
+	void ControllerLanes::showValues()
+	{
+		const int64_t cursor = m_time.tempo.toTicks(m_cursor, m_time.sampleRate);
+		for (Rml::Element* holder : {m_root.get(), m_headerHost.get()})
+		{
+			if (holder == nullptr)
+				continue;
+			Rml::ElementList values;
+			holder->QuerySelectorAll(values, ".controller-lane-value");
+			for (Rml::Element* shown : values)
+			{
+				const size_t lane = idAttribute(*shown->GetParentNode(), "lane");
+				const std::string text = lane < m_lanes.size() && lane < m_items.size() ? valueAt(lane, cursor) : "";
+				if (shown->GetInnerRML() != text)
+					shown->SetInnerRML(text);
+			}
+		}
+	}
+
+	void ControllerLanes::placeDivider(int height)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* list = root != nullptr ? root->QuerySelector(".controller-lane-list") : nullptr;
+		if (list == nullptr)
+			return;
+		// .sized lifts the stylesheet's maximum height.
+		setClass(list, "sized", height > 0);
+		if (height > 0)
+			list->SetProperty(Rml::PropertyId::Height, dp(height));
+		else
+			list->RemoveProperty(Rml::PropertyId::Height);
 	}
 
 	void ControllerLanes::setRange(int64_t from, int64_t to, const time::TempoMap* tempo)
@@ -1171,7 +1303,7 @@ namespace gnubase::ui
 			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
 			// mousemove reaches them; only the line tool's modifier keys read them, and the same point twice, as
 			// within the lanes, changes nothing.
-			if (m_gesture == Gesture::Line)
+			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider)
 				drag(event);
 			break;
 		case Rml::EventId::Mouseup:
@@ -1547,6 +1679,8 @@ namespace gnubase::ui
 			m_range.reset();
 			placeItems(); // hides the selection rectangle
 		}
+		if (m_gesture == Gesture::Divider)
+			placeDivider(m_view.value("lanesHeight", 0)); // back to the height the view has
 		m_gesture = Gesture::None;
 	}
 
@@ -1573,6 +1707,20 @@ namespace gnubase::ui
 
 	void ControllerLanes::begin(Rml::Event& event)
 	{
+		// A drag of the divider (p. 1158), a drag element, sizes the lane list, wherever the mouse goes.
+		if (const Rml::Element* target = event.GetTargetElement();
+			target != nullptr && target->IsClassSet("controller-lanes-divider"))
+		{
+			Rml::Element* list = m_root.get()->QuerySelector(".controller-lane-list");
+			const Rml::Context* context = m_root.get()->GetContext();
+			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+			if (list == nullptr)
+				return;
+			m_dividerFrom = {
+				event.GetParameter("mouse_y", 0.0F), list->GetBox().GetSize(Rml::BoxArea::Border).y / ratio};
+			m_gesture = Gesture::Divider;
+			return;
+		}
 		const std::optional<size_t> lane = laneAt(event.GetTargetElement());
 		if (!lane)
 			return;
@@ -1675,9 +1823,22 @@ namespace gnubase::ui
 		}
 	}
 
+	int ControllerLanes::dividerHeight(const Rml::Event& event) const
+	{
+		const Rml::Context* context = m_root.get() != nullptr ? m_root.get()->GetContext() : nullptr;
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		// Up makes the lanes higher; at least a dp, since 0 is the stylesheet's height.
+		const float moved = (m_dividerFrom.first - event.GetParameter("mouse_y", 0.0F)) / ratio;
+		return std::max(1, static_cast<int>(std::lround(m_dividerFrom.second + moved)));
+	}
+
 	void ControllerLanes::drag(Rml::Event& event)
 	{
-		if (m_gesture == Gesture::Value && m_pressed)
+		if (m_gesture == Gesture::Divider)
+		{
+			placeDivider(dividerHeight(event));
+		}
+		else if (m_gesture == Gesture::Value && m_pressed)
 		{
 			feedback(m_pressed, m_pressed->value + at(event, m_lane).second - m_pressedAt.second);
 		}
@@ -1806,6 +1967,11 @@ namespace gnubase::ui
 		listen(false);
 		endFeedback();
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
+		if (gesture == Gesture::Divider)
+		{
+			setView({{"lanesHeight", dividerHeight(event)}});
+			return;
+		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())
 			return;
 		const std::pair<double, double> end = at(event, m_lane);

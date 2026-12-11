@@ -9,10 +9,32 @@
    (#1775). */
 .controller-lanes
 {
+	position: relative;
 	flex: 0 100 auto;
 	min-height: 22dp; /* the footer's height */
 	display: flex;
 	flex-direction: column;
+}
+
+/* The divider between the note display and the lanes (#737, reference manual p. 1158): a drag element along the note
+   display's lower edge, over it, so that it takes no room from either; its drag sizes the lane list, whose height code
+   sets from the view's lanesHeight. Not while the lanes are hidden, and not in the in-place editor, whose lanes keep
+   their height in their track's lane. */
+.controller-lanes-divider
+{
+	position: absolute;
+	z-index: 1;
+	left: 0;
+	right: 0;
+	top: -5dp; /* a dp above the lanes: hit tests take an element's lower edge in */
+	height: 4dp;
+	cursor: ns-resize;
+	drag: drag;
+}
+
+.controller-lanes.lanes-hidden .controller-lanes-divider, .in-place-editor .controller-lanes-divider
+{
+	display: none;
 }
 
 .controller-lane-list
@@ -21,6 +43,12 @@
 	min-height: 0;
 	overflow-y: scroll;
 	max-height: 200dp;
+}
+
+/* The height a drag of the divider set (lanesHeight), which code sets, takes the place of the maximum. */
+.controller-lane-list.sized
+{
+	max-height: none;
 }
 
 .controller-lanes.lanes-hidden .controller-lane-list
@@ -58,6 +86,30 @@
 	padding: 2dp;
 	font-size: 8dp;
 	white-space: normal;
+}
+
+/* The rhombus before a controller's name in the lane menus while it has events in the parts shown, and before the
+   names of the submenus that hold one (#737, reference manual pp. 1161-1162); code sets .has-events. */
+menuitem svg.lane-events
+{
+	display: inline-block;
+	visibility: hidden;
+	width: 8dp;
+	height: 8dp;
+	margin-right: 4dp;
+}
+
+menuitem.has-events > svg.lane-events
+{
+	visibility: visible;
+}
+
+/* A lane's value at the project cursor, below its menu (#737, p. 1166). */
+.controller-lane-value
+{
+	padding: 1dp 4dp;
+	font-size: 8dp;
+	white-space: nowrap;
 }
 
 .controller-lane-area

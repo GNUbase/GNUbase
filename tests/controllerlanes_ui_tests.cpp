@@ -2169,3 +2169,82 @@ TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitch
 	for (const Json& event : f.controllers())
 		CHECK(event.at("value").get<double>() == Approx(0.7).margin(0.03));
 }
+
+TEST_CASE(
+	"the lane menus mark the controllers with events, and each lane shows its value at the project cursor", "[ui]")
+{
+	Fixture f;
+	f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", g_sixteenth}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_sixteenth}, {"pitch", 62}, {"velocity", 1.0}}}}});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 1.0}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.0}},
+					{{"position", 0}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.5}}}}});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"lanes", {{{"type", "velocity"}}, {{"type", "controller"}, {"number", 7}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step").size() == 2; }));
+
+	// A rhombus before the controllers that have events, and before the submenus that hold one (pp. 1161-1162).
+	const auto marked = [&f](const std::string& item)
+	{
+		const Json found = f.elements(item);
+		REQUIRE(!found.empty());
+		const Json classes = found.at(0).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "has-events") != classes.end();
+	};
+	for (const std::string menu : {"#controller-create-menu", "#controller-lane-menu", "#controller-lane-context-menu"})
+	{
+		INFO(menu);
+		CHECK(marked(menu + R"( menuitem[lane-type=controller][lane-number="7"])"));
+		CHECK(marked(menu + " menuitem[lane-type=polyPressure]")); // events of any pitch
+		CHECK(!marked(menu + R"( menuitem[lane-type=controller][lane-number="1"])"));
+		CHECK(!marked(menu + " menuitem[lane-type=pitchBend]"));
+		CHECK(!marked(menu + " menuitem[lane-type=velocity]")); // notes aren't controller events
+	}
+	// Volume (CC 7) by name and in Continuous Controllers > CC 0-15, and Poly Pressure.
+	CHECK(f.elements("#controller-create-menu menuitem.has-events").size() == 5);
+	f.app.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 0}, {"type", "pitchBend"}, {"value", 1.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return marked("#controller-create-menu menuitem[lane-type=pitchBend]"); }));
+
+	// Each lane's value at the project cursor below its menu (p. 1166), in the info line's units.
+	const auto value = [&f](int lane)
+	{
+		const Json found =
+			f.elements(R"(.controller-lane-header[lane=")" + std::to_string(lane) + R"("] .controller-lane-value)");
+		return found.empty() ? std::string("none") : found.at(0).value("text", std::string());
+	};
+	REQUIRE(f.app.waitUntil([&] { return value(0) == "64" && value(1) == "127"; }));
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	REQUIRE(f.app.waitUntil([&] { return value(0) == "127" && value(1) == "0"; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "probability"}}, {{"type", "pitchBend"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return value(0) == "100%" && value(1) == "8191"; }));
+	f.app.call("transport.locate", {{"position", 2 * 4 * 24000}}); // past the part
+	REQUIRE(f.app.waitUntil([&] { return value(0).empty() && value(1).empty(); }));
+}
+
+TEST_CASE("a drag of the divider between the note display and the lanes sizes the lanes", "[ui]")
+{
+	Fixture f;
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto height = [&f] { return f.box(".controller-lane-list").at("height").get<double>(); };
+	const double before = height();
+	const Json divider = f.box(".controller-lanes-divider");
+	const int x = divider.at("x").get<int>() + (divider.at("width").get<int>() / 2);
+	const int y = divider.at("y").get<int>() + (divider.at("height").get<int>() / 2);
+	// Up makes the lanes higher (p. 1158), and the view keeps their height.
+	f.drag({"", 0, ui::Point{x, y}}, {"", 0, ui::Point{x, y - 100}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("lanesHeight").get<int>() > 0; }));
+	CHECK(f.view().at("lanesHeight").get<double>() == Approx(before + 100).margin(2));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - (before + 100)) <= 2; }));
+	// The view's height is what the lanes have, also from editor.set.
+	f.app.call("editor.set", {{"editor", "window"}, {"lanesHeight", 120}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - 120) <= 0.5; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"lanesHeight", 0}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - before) <= 0.5; }));
+}
