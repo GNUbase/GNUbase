@@ -2346,8 +2346,8 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	f.click(of("#list-nudge-show"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-nudge-commands button[list-nudge]").size() == 6; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-show", "checked"); }));
-	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits go through the
-	// project the UI has processed (the event display's), so that the next nudge reads the rows as they are now.
+	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. What the main window's event
+	// display shows: the list editor's rows only follow after reads of their own.
 	const auto shown = [&](uint64_t id, const char* key)
 	{
 		for (const Json& part : f.display.project().at("midiParts"))
@@ -2359,7 +2359,11 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	f.app.call("snap.set", {{"grid", "beat"}});
 	f.app.call("nudge.set", {{"linkToGrid", true}});
 	f.settle(f.low); // the note at the start, a quarter long
+	// Nudges in a row each go a step on, also before the rows show the one before.
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("position") == 2 * g_quarter; }));
+	f.click(of("#list-nudge-commands button[list-nudge=left]"));
 	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("position") == g_quarter; }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
 	REQUIRE(f.app.waitUntil(

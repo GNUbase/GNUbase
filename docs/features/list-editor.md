@@ -210,9 +210,10 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   step of the nudge grid, in one undo step as `note.set` and `controller.set` move and resize them: Move Left and
   Move Right move every selected event, Nudge Start Left and Right move a note's start but keep its end, so that the
   length follows and the start stays within the part and a tick before the end, and Nudge End Left and Right move
-  its end; a controller event has no start or end to nudge, so only the moves reach it. The settings come with
-  `nudge.changed` and `snap.changed`, so a change from anywhere shows in the menu; a project read before the last of
-  them, which a later view can come with, doesn't take them back.
+  its end; a controller event has no start or end to nudge, so only the moves reach it. A nudge goes on from where
+  the ones before it put the events, also before the rows show them, so that quick clicks in a row lose none. The
+  settings come with `nudge.changed` and `snap.changed`, so a change from anywhere shows in the menu; a project read
+  before the last of them, which a later view can come with, doesn't take them back.
 - **Snap** (p. 1247, #719). Snap On/Off and the Snap Type menu change the project's snap settings (`snap.set`), which
   the project window's toolbar shows too. While snap is on, the event display's mouse snaps as the project window's
   does (`engine::snap`): to the grid of the snap format in use, or to the other events' edges and the project cursor

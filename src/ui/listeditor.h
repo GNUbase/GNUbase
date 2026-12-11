@@ -244,7 +244,8 @@ namespace gnubase::ui
 		// show: whether the rows show the selection at once, or when editor.changed confirms it.
 		void select(std::set<std::pair<uint64_t, uint64_t>> rows, bool show = true);
 		void setView(engine::Json parameters);
-		void edit(std::map<std::pair<uint64_t, std::string>, engine::Json> changes);
+		void edit(std::map<std::pair<uint64_t, std::string>, engine::Json> changes,
+			std::function<void(const engine::Result&)> done = {});
 		void editField(const Row& edited, const std::string& field, const std::string& typed);
 		void editBank(const Row& edited, const std::string& typed);
 		void add(int64_t start, int64_t length);
@@ -268,6 +269,11 @@ namespace gnubase::ui
 		engine::NudgeSettings m_nudge; // the project's, from project.get's nudge or nudge.changed
 		uint64_t m_snapHanded = 0;     // EngineBinding::handed() when the last snap.changed came
 		uint64_t m_nudgeHanded = 0;    // and the last nudge.changed
+		// The start and length that the nudges sent gave each event, by id, until the rows show them: the next nudge
+		// goes on from there, also while the rows still show the event as it was.
+		std::map<uint64_t, std::pair<int64_t, int64_t>> m_nudged;
+		int m_nudgesOut = 0;          // nudges sent and not answered
+		uint64_t m_nudgeAnswered = 0; // EngineBinding::handed() when the last one answered
 		bool m_nudgeButtonsShown = false;
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section (#list-quantize)
 		engine::Json m_presets = engine::Json::array(); // the user's rule editor presets, midiRules.presets
