@@ -336,9 +336,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Mute:
 				return "mute";
 			case AutomationTargetType::Strip:
-				if (isPreSection(target.parameter))
-					return nullptr;
-				return target.parameter < StripParameter::GateOn ? "eq" : "strip";
+				return isPreSection(target.parameter) ? nullptr : stripKey(target.parameter);
 			default:
 				return nullptr;
 			}
@@ -965,7 +963,8 @@ namespace gnubase::engine
 				"parameters likewise (a switch as it is now), unless linked "
 				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
 				"as it moved, when the group links the inserts; all in the same undo step. While playback runs, a "
-				"change of a parameter whose automation lane has write on is written as a point of the lane's write "
+				"change of a parameter whose automation lane has write on, or whose track writes automation "
+				"(track.set's writeAutomation, which adds the lane), is written as a point of the lane's write "
 				"pass (see automationLane.set and automation.set). With released (default false) and no value or "
 				"text, the command only says that the control was released (the mouse button up): a lane that a "
 				"locate or a cycle jump punched out while its control was held writes again from the next touch, "
@@ -989,10 +988,7 @@ namespace gnubase::engine
 					// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
 					// parameters too.
 					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
-					const bool writes = !m_automationPasses.empty() ||
-						std::any_of(project.automation.begin(), project.automation.end(),
-							[](const auto& lane) { return lane.second.write; });
-					if (writes && project.trackById.count(channel.track) != 0)
+					if (writesAutomation(project) && project.trackById.count(channel.track) != 0)
 						writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
 							result.at("parameter").at("value").get<double>(), context.call("transport.get"));
 				}

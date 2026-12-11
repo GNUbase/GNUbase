@@ -58,8 +58,14 @@ instrument.
   `write` flag (`automationLane.add` and `automationLane.set`, saved with the project) is its write enable: with it on,
   a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) or `parameter.set`
   (any parameter of `parameter.list`: also those of the instrument, the plugins, the channel strip and the MIDI
-  effects; `channel.set`'s pre, eq and strip keys don't write yet) while the transport plays is written as a point of the lane's write pass at the project cursor, in the track's time base; the points join
-  that command's undo step. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
+  effects) while the transport plays is written as a point of the lane's write pass at the project cursor, in the
+  track's time base; the points join that command's undo step. `channel.set`'s pre, eq and strip keys write the
+  section parameters whose values they change, and with `released` let go of the lanes of their sections' parameters.
+  A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every parameter of its
+  channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its first write while
+  playback runs (no volume lane in trim mode, which changes only existing curves); turning it off punches out the
+  passes of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off
+  while the track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
   `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
   created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch
@@ -150,10 +156,16 @@ parameter. Reading `project.xml` takes them back, mute's points as steps (also `
 panner's, the instruments', the plugins', the MIDI effects' and the channel strip's lanes stay in GNUbase's entry.
 
 ## Checks
+- `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
+  `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
+  taking the lanes away, the flag saved with the project; `channel.set`'s eq and strip keys writing only the section
+  parameters they change, into write-enabled lanes or, on a write-enabled track, a new lane with a step for a switch,
+  and `released` with the eq key punching out only the eq's lanes in touch mode.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at
-  the pass's first write, and a mute lane always latches whatever the mode), a lane without write recording nothing, turning write off or suspending the writing
+  the pass's first write, and a mute lane always latches whatever the mode), a lane without write recording nothing,
+  turning write off or suspending the writing
   punching a running pass out, stopping playback punching it out, a pass that ends in a gap ending with a terminator
   point with virgin territory, the fill options to punch, to start, to end (overwriting the old curve from the punch out
   to the project end, in latch and in touch mode), loop and gaps, a suspended lane not reading, and the lane's flags

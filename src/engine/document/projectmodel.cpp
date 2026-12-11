@@ -1878,6 +1878,11 @@ namespace gnubase::engine
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
+			if (parameters.contains("writeAutomation"))
+			{
+				require(track.channel != 0, "only tracks with a channel write automation");
+				track.writeAutomation = parameters.at("writeAutomation").get<bool>();
+			}
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
 			if (track.type == TrackType::Folder && parameters.contains("color"))
@@ -4252,16 +4257,19 @@ namespace gnubase::engine
 	// the lane is blocked until the control is released (channel.set's or parameter.set's released) or playback
 	// stops, unless Continue Writing on Transport Jump is on (p. 894).
 
-	void ProjectModel::writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters)
+	bool ProjectModel::writesAutomation(const Project& project) const
 	{
-		bool anyWrite = false;
-		for (const auto& [id, lane] : project.automation)
-			if (lane.write)
-			{
-				anyWrite = true;
-				break;
-			}
-		if (!anyWrite && m_automationPasses.empty())
+		return !m_automationPasses.empty() ||
+			std::any_of(project.automation.begin(), project.automation.end(),
+				[](const auto& lane) { return lane.second.write; }) ||
+			std::any_of(project.trackById.begin(), project.trackById.end(),
+				[](const auto& track) { return track.second.writeAutomation; });
+	}
+
+	void ProjectModel::writeChangedChannelAutomation(
+		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+	{
+		if (!writesAutomation(project))
 			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
@@ -4312,6 +4320,12 @@ namespace gnubase::engine
 					writeAutomationPoint(project, context, track->first,
 						{AutomationTargetType::SendLevel, 0, number, 0, 0}, after.sends[number - 1].level, transport);
 				}
+		// The pre, eq and strip keys: the section parameters whose values they changed (sections is how they were).
+		if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
+			for (const processors::ParameterInfo& info : stripParameters())
+				if (const double value = stripValue(after.sections, info.id); value != stripValue(sections, info.id))
+					writeAutomationPoint(project, context, track->first,
+						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
 	}
 
 	void ProjectModel::releaseChangedChannelAutomation(
@@ -4347,6 +4361,14 @@ namespace gnubase::engine
 					releaseAutomationLane(
 						project, context, track->first, {AutomationTargetType::SendLevel, 0, number, 0, 0});
 				}
+		// The pre, eq and strip keys release the lanes of their sections' parameters.
+		for (const auto& [id, lane] : project.automation)
+			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
+				parameters.contains(stripKey(lane.target.parameter)))
+			{
+				any = true;
+				releaseAutomationLane(project, context, track->first, lane.target);
+			}
 		if (!any) // no parameter named: every control of the channel was released
 			for (const auto& [id, lane] : project.automation)
 				if (lane.track == track->first)
@@ -4385,11 +4407,23 @@ namespace gnubase::engine
 		const AutomationTarget& target, double value, const Json& transport)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
-		if (lane == nullptr || !lane->write || lane->suspendWrite)
-			return;
 		const Track& track = project.trackById.at(trackId);
-		const int64_t at = cursorInBase(project, track, transport);
 		const bool playing = transport.at("playing").get<bool>();
+		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
+		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
+		if (lane == nullptr && track.writeAutomation && playing &&
+			!(m_automationSettings.trim && target.type == AutomationTargetType::Volume))
+		{
+			AutomationLane added;
+			added.id = project.newId();
+			added.track = trackId;
+			added.target = target;
+			lane = &(project.automation[added.id] = std::move(added));
+			context.emit("automationLane.added", {{"lane", toJson(*lane)}});
+		}
+		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
+			return;
+		const int64_t at = cursorInBase(project, track, transport);
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
 		// control is still held writes nothing more until the control is released (p. 894); with it, or with the
@@ -5893,7 +5927,12 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused.",
+				"while it is on, signature.add, signature.set and signature.remove are refused. writeAutomation, for "
+				"a track with a channel, is its Write Automation (W, reference manual pp. 870-871), saved with the "
+				"project: while it is on, every parameter of the channel writes while playback runs as its lane's "
+				"write does (automationLane.set), and a parameter without a lane gets one, reading, at its first "
+				"write; turning it off punches out the running write passes of the lanes that don't write "
+				"themselves.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
@@ -5905,10 +5944,20 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}},
+						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}},
 					{"track"}),
 				resultSchema({"track"}), false},
-			setTrack);
+			[this](Project& project, CommandContext& context)
+			{
+				Json result = setTrack(project, context);
+				// Write turned off punches out the passes it wrote (reference manual p. 885).
+				const Track& track = project.trackById.at(result.at("track").at("id").get<ObjectId>());
+				if (!track.writeAutomation)
+					for (const auto& [id, lane] : project.automation)
+						if (lane.track == track.id && !lane.write)
+							endPassOfLane(project, context, id);
+				return result;
+			});
 		add(engine,
 			{"track.move", 1,
 				"Moves a track, with what it contains, into a folder (parent, 0 for the top level) at index among its "
@@ -6067,8 +6116,11 @@ namespace gnubase::engine
 				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
 				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
 				"destination and the inputs of the tracks that recorded from it. A send's level "
-				"and on glide over one audio block. Level edits record sendLevel automation (number 1-8) while the "
-				"corresponding lane is write-enabled and playback runs. A VCA track's channel has volume, mute, solo, "
+				"and on glide over one audio block. While playback runs, a change of volume, pan, panLeft, panRight, "
+				"mute, a send's level (sendLevel, number 1-8) or a section parameter that pre, eq or strip changes "
+				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
+				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
+				"volume, mute, solo, "
 				"soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
@@ -6113,6 +6165,9 @@ namespace gnubase::engine
 				resultSchema({"channel"}), false},
 			[this](Project& project, CommandContext& context)
 			{
+				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
+				const ChannelSections sections =
+					before != project.channels.end() ? before->second.sections : ChannelSections{};
 				Json result = setChannel(project, context);
 				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
 				// fader, pan knob and mute button send them. Recorded without announcing: channel.set already
@@ -6129,7 +6184,7 @@ namespace gnubase::engine
 								project, channel, {{"type", "sendLevel"}, {"number", send.at("send")}});
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
-				writeChangedChannelAutomation(project, context, parameters);
+				writeChangedChannelAutomation(project, context, parameters, sections);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -6516,8 +6571,8 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const AutomationLane& lane =
 					find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
-				const bool punchesOut =
-					(parameters.contains("write") && !parameters.at("write").get<bool>() && lane.write) ||
+				const bool punchesOut = (parameters.contains("write") && !parameters.at("write").get<bool>() &&
+											lane.write && !project.trackById.at(lane.track).writeAutomation) ||
 					(parameters.contains("suspendWrite") && parameters.at("suspendWrite").get<bool>() &&
 						!lane.suspendWrite);
 				Json result = setAutomationLane(project, context);

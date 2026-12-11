@@ -492,8 +492,12 @@ namespace gnubase::engine
 			bool blocked = false;
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;
-		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write.
-		void writeChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
+		bool writesAutomation(const Project& project) const;
+		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;
+		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
+		void writeChangedChannelAutomation(
+			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
 		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
 		// released): a lane that a jump punched out while its control was held writes again from the next touch,
 		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
