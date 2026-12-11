@@ -19,10 +19,10 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 | Page | Settings | `track.add` parameters |
 |---|---|---|
 | Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
-| Instrument | Instrument (the built-in instruments of `processor.list`), Output Routing, Name, Count | `instrument`, `output`, `name` |
-| Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `name` |
-| Drum | Output Routing, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `name` |
-| MIDI | Output Routing (the instrument tracks' channels), Name, Count | `output`, `name` |
+| Instrument | Instrument (the built-in instruments of `processor.list`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
+| Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Event Type, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `eventType`, `name` |
+| Drum | Output Routing, Event Type, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `eventType`, `name` |
+| MIDI | Output Routing (the instrument tracks' channels), Event Type, Name, Count (p. 149) | `output`, `eventType`, `name` |
 | Group, Effect | Configuration, Output Routing, Add to Project 'Group' / 'FX' Folder, Name, Count | `format`, `output`, `projectFolder`, `name` |
 | Folder | Group Channel, Configuration and Output Routing (for the group channel only), Name, Count | `groupChannel`, `format`, `output`, `name` |
 | Marker | Name, Count | `name` |
@@ -32,7 +32,8 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   group channels of group tracks and folders and the effect channels (and No Bus), the instrument channels for MIDI tracks (and Not
   Connected), the formats and time formats of `track.add`'s schema (`engine.commands`) and the instruments of
   `processor.list`. Each starts at the engine's default: the first input bus, the main output, stereo, no instrument,
-  bars and beats. An empty name takes the engine's default name ("Audio 01", "Audio 02" and so on).
+  bars and beats, MIDI Part. Event Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts
+  drawn on the track are MIDI parts or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio 01", "Audio 02" and so on).
 - **Add Track** adds Count tracks (1 to 100, as in the reference) with the page's settings, all with the same
   parameters, in one `history.transaction` named "Add Track", so one undo removes them. New tracks go below the selected
   track (p. 198), the lowest one if several are, in its folder and in the order they were added, as `track.add`'s
@@ -94,8 +95,8 @@ them).
 The track color (the default color until the color picker joins the dialog), the reference's other track types
 (the video track with its ticket; the arranger, transpose and chord tracks are there, once
 per project, [arranger.md](arranger.md), [transpose.md](transpose.md), [chord-track.md](chord-track.md)), an
-instrument or effect plugin chosen on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, the
-event type (pattern events), and track presets.
+instrument or effect plugin chosen on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, and
+track presets.
 
 ## Checks
 

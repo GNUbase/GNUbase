@@ -127,8 +127,8 @@ Noise), the sample layer's fades, pre-filter, pitch and filter envelopes, filter
 the delay's Cross mode and L/R offsets, the reverb's chorusing, shape, density and band times, Delay and Reverb presets,
 the drum machine's own undo history, MIDI Reset, MIDI Follow, the triggered pad's highlight, Hot Swap Preview, the media
 browser's Find Samples and Find Instruments, layer and pad presets, the toolbar's Read/Write Automation (p. 939), the
-automation parameters with their quick controls, Learn CC and ranges (pp. 978-980), and the Add Track dialog's Event
-Type (pattern event or MIDI part) and Input Routing. A track preset has the whole file of a sample that a pad or a
+automation parameters with their quick controls, Learn CC and ranges (pp. 978-980), and the Add Track dialog's Input
+Routing. A track preset has the whole file of a sample that a pad or a
 sampler plays a section of; `project.backup`'s `minimize` cuts such files down for backups. The numbered files that
 loading presets and projects leaves in `Track Presets/<name> media` and in media folders (`2-kick.wav`) stay until
 `media.cleanup` removes them, also from Media > Clean Up Media Folders ([pool.md](pool.md), #1827).

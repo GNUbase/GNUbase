@@ -37,6 +37,7 @@ instrument track, whose pattern management lists it.
 | `pattern.export` | Save Preset: the track's patterns as a pattern preset file (`.patternpreset`, JSON) | p. 932 |
 | `pattern.import` | Load Preset: a preset's patterns become new patterns of the track | p. 933 |
 | `midiPart.add pattern`, `midiPart.set pattern` | Makes a MIDI part a pattern event of that pattern, 0 an ordinary part | pp. 934-935 |
+| `track.set eventType`, `midiPart.add byEventType` | A MIDI or instrument track's Event Type, `midiPart` (the default) or `pattern` (also `track.add`'s, `sampler.create`'s and `drum.create`'s, saved with the project); with `byEventType` a part added without `pattern` on a track of pattern events is a pattern event of the track's first pattern, or of a new one when it has none, in the same undo step (#1122) | pp. 142-149, 251, 934 |
 
 They emit `pattern.added`, `pattern.changed` and `pattern.removed` with the pattern (its id for removed).
 
@@ -85,6 +86,10 @@ MCP tools and the Lua API reference include these descriptions.
 The pattern editor is `ui::PatternEditor` (`src/ui/patterneditor.h`): `ui::MidiEditor` makes it while the view's
 content is `pattern`, which a closed editor opens with when its first part is a pattern event. It shows the active
 part's pattern.
+
+In the project window, the parts that the draw tool draws and a double click adds on a track whose Event Type is
+Pattern Event are pattern events (`midiPart.add byEventType`, p. 251); the Add Track dialog's Instrument, Sampler, Drum
+and MIDI pages set the Event Type ([add-track.md](add-track.md)).
 
 ```
 .pattern-editor
@@ -157,8 +162,8 @@ part's pattern.
 
 Play with Project and patterns without pattern events; overlapping pattern events playing only the topmost (p. 935); the
 mode-switching rules and the drum lanes matched from top to bottom for pattern events copied to a track whose pattern
-events are in another mode (p. 937); the pattern events' menu in the event display, drawing them with the project
-window's draw tool and Drag Pattern to Project; the Event Type of the Add Track dialog; the Inspector's generators
+events are in another mode (p. 937); the pattern events' menu in the event display and Drag Pattern to Project; the
+Inspector's Event Type (pp. 173-178); the Inspector's generators
 (Euclidean, Randomization, Add Every Nth Step, Shapes, Variation, Density, Voices) and Nudge; the scale, pitch range and
 chord lane sections of melodic mode; step input and Acoustic Feedback; Legato; ties drawn by dragging a step's end and
 cut with scissors; moving and copying steps by dragging, cut, copy, paste and duplicate; the step lane context menu
