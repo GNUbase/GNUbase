@@ -29,13 +29,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="files.deleteTemplate">
 	<dialog id="delete-template-dialog">
-		<div class="dialog-titlebar">Delete Template</div>
-		<div class="row" id="delete-template-message">Delete the template? Its file is deleted.</div>
+		<div class="dialog-titlebar" data-i18n="files.deleteTemplate"/>
+		<div class="row" id="delete-template-message" data-i18n="files.deleteTemplateQuestion"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="delete-template-confirm" class="primary" result="ok">Delete</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="delete-template-confirm" class="primary" result="ok" data-i18n="common.delete"/>
 		</div>
 	</dialog>
 </body>

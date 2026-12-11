@@ -29,13 +29,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="files.replaceTitle">
 	<dialog id="replace-file-dialog">
-		<div class="dialog-titlebar">Replace File</div>
-		<div class="row" id="replace-file-message">The file already exists. Replace it?</div>
+		<div class="dialog-titlebar" data-i18n="files.replaceTitle"/>
+		<div class="row" id="replace-file-message" data-i18n="files.replaceQuestion"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="replace-file" class="primary" result="ok">Replace</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="replace-file" class="primary" result="ok" data-i18n="common.replace"/>
 		</div>
 	</dialog>
 </body>

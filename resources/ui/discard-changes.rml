@@ -28,13 +28,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="files.unsavedTitle">
 	<dialog id="discard-changes-dialog">
-		<div class="dialog-titlebar">Unsaved Changes</div>
-		<div class="row">The project has changes that aren't saved. Discard them?</div>
+		<div class="dialog-titlebar" data-i18n="files.unsavedTitle"/>
+		<div class="row" data-i18n="files.unsavedQuestion"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="discard-changes" class="primary" result="ok">Discard</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="discard-changes" class="primary" result="ok" data-i18n="common.discard"/>
 		</div>
 	</dialog>
 </body>

@@ -91,11 +91,23 @@ namespace gnubase::ui
 			return text.str();
 		}
 
-		std::string megabytes(uint64_t bytes)
+		// A size in megabytes without the unit, e.g. "1.50".
+		std::string megabyteNumber(uint64_t bytes)
 		{
 			std::ostringstream text;
-			text << std::fixed << std::setprecision(2) << static_cast<double>(bytes) / (1024.0 * 1024.0) << " MB";
+			text << std::fixed << std::setprecision(2) << static_cast<double>(bytes) / (1024.0 * 1024.0);
 			return text.str();
+		}
+
+		std::string megabytes(uint64_t bytes)
+		{
+			return megabyteNumber(bytes) + " MB";
+		}
+
+		// The same in a dialog's words (pool.megabytes).
+		std::string megabytes(const StringTable& strings, uint64_t bytes)
+		{
+			return strings.text("pool.megabytes", {{"size", megabyteNumber(bytes)}});
 		}
 
 		// The value of the row an element is in, or empty.
@@ -151,9 +163,10 @@ namespace gnubase::ui
 		}
 	}
 
-	PoolPanel::PoolPanel(EngineBinding& binding, Rml::Element& element, Run run, std::function<bool()> shown)
-		: m_binding(binding), m_run(std::move(run)), m_shown(std::move(shown)), m_closeEvent(g_dialogCloseEvent),
-		  m_treeEvent(g_treeToggleEvent),
+	PoolPanel::PoolPanel(
+		EngineBinding& binding, const StringTable& strings, Rml::Element& element, Run run, std::function<bool()> shown)
+		: m_binding(binding), m_strings(strings), m_run(std::move(run)), m_shown(std::move(shown)),
+		  m_closeEvent(g_dialogCloseEvent), m_treeEvent(g_treeToggleEvent),
 		  // Not after a step that changed only channels' levels and sends, such as a fader drag's (#1881): the Used
 		  // column counts the clips of sampler tracks and drum pads, which other channel-only steps change, e.g. Reset
 		  // Pad.
@@ -307,14 +320,15 @@ namespace gnubase::ui
 		if (dialog == nullptr)
 			return;
 		if (Rml::Element* message = dialog->GetElementById("prepare-archive-message"))
-			message->SetInnerRML(counted(static_cast<size_t>(external), "file") +
-				(external == 1 ? " of the project is outside the project folder."
-							   : " of the project are outside the project folder.") +
-				(missing == 0 ? ""
-							  : " " + std::to_string(missing) +
-							(missing == 1 ? " more is missing and can't be copied."
-										  : " more are missing and can't be copied.")) +
-				(external == 1 ? " Copy it into its Audio folder?" : " Copy them into its Audio folder?"));
+		{
+			// Whole sentences, each counted by itself.
+			const auto count = static_cast<uint64_t>(external);
+			std::string text = m_strings.plural("pool.archiveExternal", count);
+			if (missing != 0)
+				text += " " + m_strings.plural("pool.archiveMissing", static_cast<uint64_t>(missing));
+			text += " " + m_strings.plural("pool.archiveCopy", count);
+			message->SetInnerRML(encode(text));
+		}
 	}
 
 	void PoolPanel::cleanup()
@@ -348,17 +362,15 @@ namespace gnubase::ui
 					});
 				if (dialog == nullptr)
 					return;
-				const bool one = files.size() == 1;
 				if (Rml::Element* message = dialog->GetElementById("cleanup-message"))
-					message->SetInnerRML(encode(counted(files.size(), "file") + " in the media folders, " +
-						megabytes(listed.value.at("size").get<uint64_t>()) + (one ? ", isn't" : " in all, aren't") +
-						" used by the project, its undo history or a template. Remove " + (one ? "it" : "them") +
-						" from the disk? This can't be undone."));
+					message->SetInnerRML(encode(m_strings.plural("pool.cleanupQuestion", files.size(),
+						{{"size", megabytes(m_strings, listed.value.at("size").get<uint64_t>())}})));
 				std::string rml;
 				const Json& sizes = listed.value.at("sizes");
 				for (size_t i = 0; i < files.size(); ++i)
-					rml += R"(<div class="cleanup-file"><span class="path">)" + encode(files[i].get<std::string>()) +
-						R"(</span><span class="size">)" + megabytes(sizes[i].get<uint64_t>()) + "</span></div>";
+					rml += R"(<div class="cleanup-file"><span class="path" data-i18n-user="">)" +
+						encode(files[i].get<std::string>()) + R"(</span><span class="size">)" +
+						encode(megabytes(m_strings, sizes[i].get<uint64_t>())) + "</span></div>";
 				if (Rml::Element* list = dialog->GetElementById("cleanup-files"))
 					list->SetInnerRML(rml);
 			});

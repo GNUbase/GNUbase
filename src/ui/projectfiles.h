@@ -5,6 +5,7 @@
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -44,12 +45,13 @@ namespace gnubase::ui
 	// question or an error, waits for it instead of being dropped; an error, and the question before Save As replaces a
 	// file, whose window went while it waited shows in the main window. A backup shows its progress, which Cancel
 	// stops, and whether it couldn't read files or open the backup. Quitting asks however it is asked for: File > Quit,
-	// the main window's close button or the OS (Shell::onQuitRequest). Use it on the UI thread; the key commands, the
-	// binding and the shell must outlive it.
+	// the main window's close button or the OS (Shell::onQuitRequest). The dialogs' text that it writes comes from the
+	// string table. Use it on the UI thread; the key commands, the binding, the shell and the strings must outlive it.
 	class ProjectFiles final : private Rml::EventListener
 	{
 	public:
-		ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, std::filesystem::path folder);
+		ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, const StringTable& strings,
+			std::filesystem::path folder);
 		~ProjectFiles() override;
 		ProjectFiles(const ProjectFiles&) = delete;
 		ProjectFiles& operator=(const ProjectFiles&) = delete;
@@ -219,19 +221,20 @@ namespace gnubase::ui
 		// The start screen's context menus (reference manual pp. 122-123) close it and act on the row it selected:
 		// askRename asks for the new name of a template or a project file (save-template.rml under the title, its field
 		// under the label, starting with name) and sends command with the parameters and the new name as nameKey;
-		// askDelete asks whether to delete it (delete-template.rml under the title, with the message) and sends command
-		// with the parameters. Afterwards, also after Cancel or a failure, reopenStartScreen opens the start screen in
-		// the window again, unless quitting closed the dialog or the window went. thenStartScreen is a command's done
-		// that shows its error (reportFailure) and then reopens the start screen.
-		void askRename(Window& window, const char* title, const char* label, const std::string& name,
+		// askDelete asks whether to delete it (delete-template.rml under the title, with the message, RML) and sends
+		// command with the parameters. Afterwards, also after Cancel or a failure, reopenStartScreen opens the start
+		// screen in the window again, unless quitting closed the dialog or the window went. thenStartScreen is a
+		// command's done that shows its error (reportFailure) and then reopens the start screen.
+		void askRename(Window& window, const std::string& title, const std::string& label, const std::string& name,
 			const char* command, engine::Json parameters, const char* nameKey);
-		void askDelete(Window& window, const char* title, const std::string& message, const char* command,
+		void askDelete(Window& window, const std::string& title, const std::string& message, const char* command,
 			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;
 		Shell& m_shell;
+		const StringTable& m_strings;
 		std::filesystem::path m_folder;
 		std::string m_file; // the project's file (project.location), empty for none
 		// For a project opened from an auto save, the project file it was made of, which Save proposes (#635).

@@ -6,6 +6,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/poolpanel.h"
+#include "ui/stringtable.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -578,7 +579,9 @@ TEST_CASE("the pool panel says which files Clean Up Media Folders couldn't remov
 	test::UiApp app({640, 480});
 	ui::EngineBinding binding{app.engine()};
 	Rml::ElementDocument& document = app.show("other.rml");
-	ui::PoolPanel panel(binding, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::PoolPanel panel(
+		binding, strings, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
 	panel.report("media.cleanup",
 		{0,
 			{{"files", Json::array({"a.wav", "b.wav"})}, {"sizes", Json::array({1048576, 524288})}, {"size", 1572864},
@@ -595,7 +598,9 @@ TEST_CASE(
 	test::UiApp app({640, 480});
 	ui::EngineBinding binding{app.engine()};
 	Rml::ElementDocument& document = app.show("other.rml");
-	ui::PoolPanel panel(binding, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::PoolPanel panel(
+		binding, strings, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
 	panel.report("media.prepareArchive",
 		{0,
 			{{"copied", Json::array({1})}, {"missing", Json::array()}, {"changed", Json::array({2, 3})},
@@ -707,7 +712,9 @@ TEST_CASE("the pool panel asks how a job ended that ended before its command's r
 	test::UiApp app({640, 480});
 	ui::EngineBinding binding{app.engine()};
 	Rml::ElementDocument& document = app.show("other.rml");
-	ui::PoolPanel panel(binding, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::PoolPanel panel(
+		binding, strings, *document.GetElementById("box"), [](const std::string&) {}, [] { return true; });
 	const auto line = [&document] { return document.GetElementById("pool-message")->GetInnerRML(); };
 	const auto running = [&document]
 	{ return document.GetElementById("pool-stop")->GetParentNode()->IsClassSet("running"); };

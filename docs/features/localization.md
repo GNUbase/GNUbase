@@ -3,14 +3,15 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to
-RML, Lua and C++; the script console is the first migrated surface. The rest of the UI follows in later slices of #52.
+RML, Lua and C++; the script console, the tempo, signature and bar dialogs and the project file and pool dialogs are
+migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
-  messages and a counted track selection message. It is a nonempty JSON object with stable ids such as `common.save`.
-  A value is either a string or an object with exactly two string members, `one` and `other`. No other languages or
-  plural rules are included. `ui::StringTable` reads and validates the whole catalog at construction. Missing files,
-  malformed JSON, duplicate keys, empty ids and invalid entries are errors that name the catalog; entry validation
-  also names the message id.
+  messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
+  stable ids such as `common.save`. A value is either a string or an object with exactly two string members, `one` and
+  `other`. No other languages or plural rules are included. `ui::StringTable` reads and validates the whole catalog at
+  construction. Missing files, malformed JSON, duplicate keys, empty ids and invalid entries are errors that name the
+  catalog; entry validation also names the message id.
 - **Lookup.** `strings.text("common.save")` returns plain UTF-8 text. Callers must encode it when inserting it into
   RML, as they must with any user text; the table contains text, never markup. An unknown id returns that id unchanged,
   including in pseudo mode, and logs one warning per id for the lifetime of the table, shared between plain and plural
@@ -44,24 +45,39 @@ RML, Lua and C++; the script console is the first migrated surface. The rest of 
 - **Lua and C++.** `gnubase.ui.translate{id="common.save"}` returns a string; its optional `arguments` table supplies
   named strings. Supplying a nonnegative integer `count` selects plural lookup, for example
   `gnubase.ui.translate{id="selection.tracks", count=2}`. Dynamic RML must escape the returned text as any other text.
-  C++ uses the app's table directly, including for native window titles. The table outlives RmlUi's plugin and the Lua
-  callbacks that reference it. Select the language at startup; runtime language switching and view refresh are not
+  C++ uses the app's table directly, including for native window titles; UI classes that write a dialog's text, such
+  as `ui::ProjectFiles` and `ui::PoolPanel`, take the table in their constructor. `ui::localizedRml` (`localization.h`)
+  turns a message whose arguments are user data, such as a file or template name, into RML: the message encoded and
+  each argument in a span marked `data-i18n-user`. The table outlives RmlUi's plugin and the Lua callbacks that
+  reference it. Select the language at startup; runtime language switching and view refresh are not
   implemented in this slice.
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
-  diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit. Other menus,
-  windows, dialogs and engine error presentation still need migration, so the ticket's acceptance criterion, a
-  pseudo-localized UI without hard-coded text, remains open.
-- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
-  Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
-  pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing
-  and unused arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that
-  unknown ids remain visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp`
-  scans literal `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature
-  documentation against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file
-  checks safe RML text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the
-  console in pseudo mode through UI automation at 1024 by 600, before and after Reload and with an empty script list.
-  The audit rejects untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked
-  user data; negative tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and
-  help. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp`
-  and `tests/lua/ui/scripts.lua`.
+  diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
+- **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
+  MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
+  progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
+  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation and
+  Unsaved Changes take their titles, labels, buttons and drop-down options from the table (`tempo.*`, `signature.*`,
+  `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and `common.*`). Their Lua messages for
+  text that isn't a tempo or a signature, the start screen's rename and delete titles and messages, Save As's replace
+  question and the pool's counted questions come from it in Lua and C++. File names, template names, the backup's
+  current file and the files Clean Up lists are user data. The confirmation's caller still supplies its own title,
+  message and OK text; those migrate with the caller's document. Engine errors shown in these dialogs stay as the engine
+  words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
+  acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
+- **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
+  and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
+  plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
+  arguments, reserved counts, catalog validation and the shipped English catalog. It also checks that unknown ids remain
+  visible and warn once across both lookup kinds and mode changes. `tests/localization_tests.cpp` scans literal
+  `text`/`plural` calls, Lua `translate` calls and RML localization attributes in UI sources and feature documentation
+  against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
+  text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo
+  mode through UI automation at 1024 by 600, before and after Reload and with an empty script list. The audit rejects
+  untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked user data; negative
+  tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
+  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file and pool dialog in
+  pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and drop-down options with
+  the same checks (`tests/testutils/pseudoaudit.h`). Existing font tests remain in `tests/fonts_tests.cpp`, and console
+  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

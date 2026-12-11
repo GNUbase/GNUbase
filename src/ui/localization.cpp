@@ -5,8 +5,12 @@
 #include "ui/stringtable.h"
 
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Plugin.h>
+#include <RmlUi/Core/StringUtilities.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -27,6 +31,17 @@ namespace gnubase::ui
 						m_strings.text(document->GetAttribute<std::string>("data-i18n-document-title", "")));
 				Rml::ElementList elements;
 				document->QuerySelectorAll(elements, "[data-i18n], [data-i18n-title]");
+				// A drop-down list's options aren't DOM children once the list took them in, which it may do while the
+				// document loads, so the query doesn't find them: they come through the list.
+				Rml::ElementList selects;
+				document->GetElementsByTagName(selects, "select");
+				for (Rml::Element* select : selects)
+					if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
+						for (int i = 0; i < list->GetNumOptions(); ++i)
+							if (Rml::Element* option = list->GetOption(i); option != nullptr &&
+								option->HasAttribute("data-i18n") &&
+								std::find(elements.begin(), elements.end(), option) == elements.end())
+								elements.push_back(option);
 				// Replacing a parent's contents removes its children, so handle descendants first.
 				for (auto it = elements.rbegin(); it != elements.rend(); ++it)
 				{
@@ -51,5 +66,27 @@ namespace gnubase::ui
 	void registerLocalization(RmlUi& rmlui, const StringTable& strings)
 	{
 		rmlui.registerPlugin(std::make_unique<Localization>(strings));
+	}
+
+	std::string localizedRml(const StringTable& strings, std::string_view id, const StringTable::Arguments& arguments)
+	{
+		// Each argument goes in as a marker that neither the message nor encoding contains, and is then replaced with
+		// its span: substitution takes one pass, so an argument's own text is never taken for a marker.
+		const auto marker = [](size_t index) { return "\x1F" + std::to_string(index) + "\x1F"; };
+		StringTable::Arguments markers;
+		size_t index = 0;
+		for (const auto& argument : arguments)
+			markers.emplace(argument.first, marker(index++));
+		std::string rml = Rml::StringUtilities::EncodeRml(strings.text(id, markers));
+		index = 0;
+		for (const auto& argument : arguments)
+		{
+			const std::string span =
+				"<span data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(argument.second) + "</span>";
+			const std::string found = marker(index++);
+			for (size_t at = rml.find(found); at != std::string::npos; at = rml.find(found, at + span.size()))
+				rml.replace(at, found.size(), span);
+		}
+		return rml;
 	}
 }

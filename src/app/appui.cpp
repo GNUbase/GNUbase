@@ -677,7 +677,7 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
-		  m_files(m_keys, m_binding, m_shell, resources / "ui")
+		  m_files(m_keys, m_binding, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		ui::registerLocalization(m_rmlui, m_strings);
@@ -1768,7 +1768,7 @@ namespace gnubase::app
 		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
 			{
 				auto pool = std::make_shared<ui::PoolPanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](const std::string& command)
 					{
 						ui::Window* window = m_docking.windowOf("pool");
