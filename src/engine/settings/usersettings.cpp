@@ -1444,7 +1444,8 @@ namespace gnubase::engine::settings
 					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
 					"record, monitor "
 					"(audio, instrument "
-					"and MIDI tracks), read (automation), timeBase, midiChannel (MIDI tracks: their channel.set "
+					"and MIDI tracks), read and write (automation), timeBase, midiChannel (MIDI tracks: their "
+					"channel.set "
 					"midiChannel, Any or "
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
@@ -1475,15 +1476,16 @@ namespace gnubase::engine::settings
 								{"items",
 									{{"type", "string"},
 										{"enum",
-											{"mute", "solo", "record", "monitor", "read", "timeBase", "midiChannel",
-												"output", "tempoTrack", "currentTempo", "tempoType", "timeFormat",
-												"timeOffsetOn", "timeOffset", "setTimeOffset", "transposeMute",
-												"keepInOctave", "transposeLock", "chordRecord", "chordMute",
-												"chordAudition", "showScales", "addPositionMarker", "addCycleMarker",
-												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
-												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
-												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "program", "channelConfiguration"}}}}}}},
+											{"mute", "solo", "record", "monitor", "read", "write", "timeBase",
+												"midiChannel", "output", "tempoTrack", "currentTempo", "tempoType",
+												"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset",
+												"transposeMute", "keepInOctave", "transposeLock", "chordRecord",
+												"chordMute", "chordAudition", "showScales", "addPositionMarker",
+												"addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+												"markerZoom", "groupEditing", "signatureLock", "signatureOptions",
+												"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
+												"arrangerEditor", "editInPlace", "program",
+												"channelConfiguration"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "channelConfiguration"}},
 						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read"}},

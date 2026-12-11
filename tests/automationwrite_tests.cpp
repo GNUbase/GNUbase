@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace gnubase::engine;
 
@@ -31,6 +33,16 @@ namespace
 		Client client{engine};
 		ObjectId track = 0;
 		ObjectId channel = 0;
+		std::mutex mutex;
+		std::vector<Json> announced; // automation.writing's writingLanes, in order
+		Listener listener{engine, [this](const Event& event)
+			{
+				if (event.name == "automation.writing")
+				{
+					const std::scoped_lock lock(mutex);
+					announced.push_back(event.data.at("writingLanes"));
+				}
+			}};
 
 		Offline()
 		{
@@ -65,10 +77,25 @@ namespace
 		}
 	};
 
-	const Json g_volume = {{"type", "volume"}};
-	const Json g_preGain = {{"type", "strip"}, {"parameter", 0}};
-	const Json g_band2Gain = {{"type", "strip"}, {"parameter", 24}};
-	const Json g_compressorOn = {{"type", "strip"}, {"parameter", 60}};
+	Json volumeTarget()
+	{
+		return {{"type", "volume"}};
+	}
+
+	Json preGainTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 0}};
+	}
+
+	Json band2GainTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 24}};
+	}
+
+	Json compressorOnTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 60}};
+	}
 }
 
 TEST_CASE("a write-enabled track writes its parameters into lanes it creates on demand", "[unit]")
@@ -92,9 +119,10 @@ TEST_CASE("a write-enabled track writes its parameters into lanes it creates on 
 		CHECK(offline.lanes().empty());
 		offline.play(4800);
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
-		run(offline.client, "parameter.set", {{"channel", offline.channel}, {"target", g_preGain}, {"value", 4.0}});
-		const Json volume = offline.lane(g_volume);
-		const Json gain = offline.lane(g_preGain);
+		run(offline.client, "parameter.set",
+			{{"channel", offline.channel}, {"target", preGainTarget()}, {"value", 4.0}});
+		const Json volume = offline.lane(volumeTarget());
+		const Json gain = offline.lane(preGainTarget());
 		REQUIRE(volume != nullptr);
 		REQUIRE(gain != nullptr);
 		CHECK(volume.at("read") == true);
@@ -105,14 +133,24 @@ TEST_CASE("a write-enabled track writes its parameters into lanes it creates on 
 		CHECK(gain.at("points").at(0).at("value") == 4.0);
 		CHECK(offline.writing(volume));
 		CHECK(offline.writing(gain));
+		{
+			// automation.writing announces each change of the lanes that write, for the W buttons.
+			const std::scoped_lock lock(offline.mutex);
+			CHECK(offline.announced ==
+				std::vector<Json>{Json::array({volume.at("id")}), Json::array({volume.at("id"), gain.at("id")})});
+		}
 
 		SECTION("turning it off punches the passes out")
 		{
 			run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", false}});
 			CHECK(!offline.writing(volume));
 			CHECK(!offline.writing(gain));
+			{
+				const std::scoped_lock lock(offline.mutex);
+				CHECK(offline.announced.back() == Json::array());
+			}
 			run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -9.0}});
-			CHECK(offline.lane(g_volume).at("points").back().at("value") != -9.0);
+			CHECK(offline.lane(volumeTarget()).at("points").back().at("value") != -9.0);
 		}
 
 		SECTION("undo takes the new lanes away with their points")
@@ -138,30 +176,30 @@ TEST_CASE("a write-enabled track writes its parameters into lanes it creates on 
 TEST_CASE("channel.set's pre, eq and strip keys write the section parameters they change", "[unit]")
 {
 	Offline offline;
-	const ObjectId lane =
-		run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", g_band2Gain}, {"write", true}})
-			.at("lane")
-			.at("id")
-			.get<ObjectId>();
+	const ObjectId lane = run(offline.client, "automationLane.add",
+		{{"track", offline.track}, {"target", band2GainTarget()}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
 	offline.play(4800);
 	run(offline.client, "channel.set",
 		{{"channel", offline.channel}, {"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}});
-	CHECK(offline.lane(g_band2Gain).at("points").at(0).at("value") == 5.0);
+	CHECK(offline.lane(band2GainTarget()).at("points").at(0).at("value") == 5.0);
 	CHECK(offline.writing(Json{{"id", lane}}));
 	// A lane that doesn't write, and parameters that didn't change, get nothing.
-	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", g_preGain}});
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", preGainTarget()}});
 	run(offline.client, "channel.set", {{"channel", offline.channel}, {"pre", {{"gain", 2.0}}}});
-	CHECK(offline.lane(g_preGain).at("points").empty());
-	CHECK(offline.lane(g_compressorOn) == nullptr);
+	CHECK(offline.lane(preGainTarget()).at("points").empty());
+	CHECK(offline.lane(compressorOnTarget()) == nullptr);
 
 	// With the track write-enabled, a changed switch gets a lane with a step.
 	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
 	run(offline.client, "channel.set", {{"channel", offline.channel}, {"strip", {{"compressor", {{"on", true}}}}}});
-	const Json compressor = offline.lane(g_compressorOn);
+	const Json compressor = offline.lane(compressorOnTarget());
 	REQUIRE(compressor != nullptr);
 	CHECK(compressor.at("points").at(0).at("value") == 1.0);
 	CHECK(compressor.at("points").at(0).at("shape") == "step");
-	CHECK(offline.lane(g_band2Gain).at("points").size() == 1); // unchanged, not written again
+	CHECK(offline.lane(band2GainTarget()).at("points").size() == 1); // unchanged, not written again
 
 	// released lets go of the section's lanes: in touch mode that is the punch out.
 	run(offline.client, "automation.set", {{"writeMode", "touch"}});

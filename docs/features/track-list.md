@@ -161,7 +161,10 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   line and the ruler, by style sheet, also without the overview line. The wheel over the list scrolls the display.
 - **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their order:
   `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
-  (every automation lane of the track reads, or with a click none does; disabled without lanes), `timeBase` (musical or
+  (every automation lane of the track reads, or with a click none does; disabled without lanes), `write` (Write
+  Automation, W, not shown by default: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a
+  write pass runs on one of the track's lanes, as `automation.writing` announces; the themes show enabled in the record
+  color and writing in the mute's, p. 871; [automation.md](automation.md)), `timeBase` (musical or
   linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1
   to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing,
   pp. 349, 1113), a chooser of instruments, visible connected MIDI output ports and installed devices

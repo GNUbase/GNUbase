@@ -4412,7 +4412,7 @@ namespace gnubase::engine
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
 		if (lane == nullptr && track.writeAutomation && playing &&
-			!(m_automationSettings.trim && target.type == AutomationTargetType::Volume))
+			(!m_automationSettings.trim || target.type != AutomationTargetType::Volume))
 		{
 			AutomationLane added;
 			added.id = project.newId();
@@ -4831,6 +4831,19 @@ namespace gnubase::engine
 			record("Punch out automation write", old, std::nullopt, context);
 			publish();
 		}
+		announceWriting(context);
+	}
+
+	void ProjectModel::announceWriting(CommandContext& context)
+	{
+		std::vector<ObjectId> writing;
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active)
+				writing.push_back(id);
+		if (writing == m_announcedWriting)
+			return;
+		m_announcedWriting = writing;
+		context.emit("automation.writing", {{"writingLanes", std::move(writing)}});
 	}
 
 	namespace
@@ -4949,6 +4962,7 @@ namespace gnubase::engine
 					record(
 						finishesRender ? renderAction(m_applyingRender) : action, before, std::move(change), context);
 				publish();
+				announceWriting(context);
 				if (m_changeFollower)
 					m_changeFollower(context);
 				if (m_applyingRender != 0)
@@ -5137,6 +5151,7 @@ namespace gnubase::engine
 
 		const std::string timeFormat = m_project.setup.timeFormat;
 		m_automationPasses.clear(); // a write pass belongs to the points it wrote, which undo and redo move
+		announceWriting(context);
 		// Only what announceWarpedEvents reads: a copy of the whole project made undo slow in large projects (#1266).
 		Project before;
 		before.sampleRate = m_project.sampleRate;
@@ -6712,7 +6727,8 @@ namespace gnubase::engine
 				"counts as an unwanted spike, which punching out removes; freezeTrim (default "
 				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve. "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
-				"write status a W button shows (off, enabled, writing). Of the Settings page's options, "
+				"write status a W button shows (off, enabled, writing); the event automation.writing announces the "
+				"list, as writingLanes, whenever it changes. Of the Settings page's options, "
 				"showDataOnTracks, revealOnWrite and freezeTrim have no effect yet: they are stored until the behavior "
 				"they belong to exists.",
 				objectSchema({}), settingsResult, true},

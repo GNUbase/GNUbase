@@ -492,6 +492,10 @@ namespace gnubase::engine
 			bool blocked = false;
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;
+		// Announces automation.writing with automation.get's writingLanes when the lanes a write pass runs on changed
+		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
+		void announceWriting(CommandContext& context);
+		std::vector<ObjectId> m_announcedWriting;
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;

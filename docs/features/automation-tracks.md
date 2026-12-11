@@ -37,6 +37,7 @@ the project or its undo history.
     .automation-row[lane=<id>]
       button.automation-parameter      opens the parameter selector #automation-parameter-menu
       button.toggle.automation-read    Read, .checked
+      button.toggle.automation-write   Write, .checked while the lane writes, .writing while a pass runs on it
       button.automation-append         Append Automation Track
 ```
 
@@ -62,8 +63,8 @@ the project or its undo history.
   points' with the same merge key. Pasting onto it adds the lane in the paste's own undo step, through
   `automation.paste`'s targets, only where the paste pastes ([copy-automation.md](copy-automation.md)). A lane that
   goes while its automation track shows, as when that step is undone, leaves the track showing its parameter unadded,
-  and a lane that comes for an unadded lane's parameter, as on redo, takes its place. Read does nothing on an unadded
-  lane, and copying selected automation tracks leaves them out.
+  and a lane that comes for an unadded lane's parameter, as on redo, takes its place. Read and Write do nothing on an
+  unadded lane, and copying selected automation tracks leaves them out.
 - **Parameter selector** (p. 880): the parameter's name opens a menu with a search field, which narrows the track's
   parameters to those whose name (not its RML, where `&`, `<` and `>` are entities) has the text in any case; Remove
   Parameter (`automationLane.remove`, p. 878), Remove Unused Parameters (the track's lanes without points, p. 880), and

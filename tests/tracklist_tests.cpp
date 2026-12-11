@@ -2858,3 +2858,48 @@ TEST_CASE("the track list keeps quick MIDI output choices while the engine is he
 	CHECK(binding.waiting("project.get") == 0);
 	CHECK(binding.waiting("midi.ports") == 0);
 }
+
+// #122: the W buttons of a track and of its automation tracks show off, enabled and writing (reference manual p. 871).
+TEST_CASE("Write Automation on tracks and automation tracks shows whether it is enabled and writing", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["audio"] = {"read", "write"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string write = row(audio) + " button.write";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, write).size() == 1; }));
+
+	// The track's W is track.set's writeAutomation.
+	tracks.click(write);
+	REQUIRE(app.waitUntil([&] { return tracks.track(audio).at("writeAutomation") == true; }));
+	CHECK(has(write, "checked"));
+	CHECK(!has(write, "writing"));
+	// Writing while a pass runs on one of the track's lanes: a fader move during playback, which adds the volume lane.
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil([&] { return has(write, "writing"); }));
+
+	// The automation track's W is its lane's own write; it shows the pass too.
+	tracks.click(row(audio) + " .automation-toggle");
+	const std::string laneWrite = row(audio) + " .automation-write";
+	REQUIRE(app.waitUntil([&] { return has(laneWrite, "writing"); }));
+	CHECK(!has(laneWrite, "checked"));
+	tracks.click(laneWrite);
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("write") == true; }));
+	CHECK(has(laneWrite, "checked"));
+
+	// Stopping ends the pass: enabled again.
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(write, "writing") && !has(laneWrite, "writing"); }));
+	CHECK(has(write, "checked"));
+	CHECK(has(laneWrite, "checked"));
+}

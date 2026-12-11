@@ -118,7 +118,8 @@ namespace gnubase::ui
 		// left corner, and below its own row a .automation-row[lane] per automation track the event display shows:
 		// its parameter (.automation-parameter), which opens the parameter selector #automation-parameter-menu of the
 		// document with a search field, Remove Parameter, Remove Unused Parameters, Show Only Automation Tracks of a
-		// plugin and the track's parameters; Read (.automation-read) and Append Automation Track (.automation-append).
+		// plugin and the track's parameters; Read (.automation-read), Write (.automation-write: .checked while the lane
+		// writes, .writing while a write pass runs on it) and Append Automation Track (.automation-append).
 		const std::map<std::string, std::function<void()>>& actions() const { return m_actions; }
 		// A marker track's controls (reference manual pp. 422-423): Add Position Marker (addPositionMarker) at the
 		// cursor, Add Cycle Marker (addCycleMarker) at the locators, Activate Track (activateMarkerTrack, .checked on
@@ -317,6 +318,8 @@ namespace gnubase::ui
 		Rml::Element* m_versionsMenu = nullptr;  // the document's #track-versions-menu
 		std::set<uint64_t> m_selectedLanes;      // the selected automation tracks' lanes
 		bool m_automationCopied = false;
+		std::set<uint64_t>
+			m_writing;             // the automation lanes write passes run on (automation.writing), for the W buttons
 		std::vector<Row> m_tracks; // every track in the project's order
 		std::map<uint64_t, size_t> m_index;
 		std::set<uint64_t> m_folded;

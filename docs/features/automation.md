@@ -66,7 +66,8 @@ instrument.
   playback runs (no volume lane in trim mode, which changes only existing curves); turning it off punches out the
   passes of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off
   while the track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
-  `write` is the write status a W button shows: off, enabled, or writing. The pass starts where the control is first
+  `write` is the write status a W button shows: off, enabled, or writing; the event `automation.writing` announces
+  the list whenever it changes, so that the track list's W buttons follow it ([track-list.md](track-list.md)). The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
   created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch
   mode (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch
@@ -158,7 +159,8 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
 ## Checks
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
-  taking the lanes away, the flag saved with the project; `channel.set`'s eq and strip keys writing only the section
+  taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
+  write; `channel.set`'s eq and strip keys writing only the section
   parameters they change, into write-enabled lanes or, on a write-enabled track, a new lane with a step for a switch,
   and `released` with the eq key punching out only the eq's lanes in touch mode.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
