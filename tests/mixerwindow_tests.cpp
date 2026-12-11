@@ -3888,7 +3888,47 @@ TEST_CASE("a strip's Freeze Channel while a render dialog is open leaves nothing
 	REQUIRE(inProject("#render-settings-dialog"));
 }
 
+// #542: the zoom palette's Set Number of Channels (reference manual p. 448).
+TEST_CASE("Set Number of Channels fits that many strips into the fader section", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	addTrack(app, "audio", "B");
+	addTrack(app, "audio", "C");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const std::string field = ".mixer-toolbar #mixer-channel-count";
+	const auto width = [&](const std::string& selector)
+	{ return element(app, window, selector).at("box").at("width").get<double>(); };
+	const auto shown = [&] { return std::stoi(element(app, window, field).at("attributes").value("value", "0")); };
+	const auto fits = [&](int count)
+	{ return std::abs(width(strip(a.channel)) - (width(".mixer-channels") / count)) < 1.5; };
+	const auto view = [&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("channelCount").get<int>(); };
+
+	// Without a number set, the field shows how many strips of the width's step fit.
+	REQUIRE(app.waitUntil([&] { return shown() > 2; }));
+	CHECK(std::abs(shown() - (width(".mixer-channels") / width(strip(a.channel)))) < 1.0);
+
+	// A number typed into it shares the section's width out among that many strips.
+	app.ui().click(window, {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "2");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&] { return view() == 2; }));
+	REQUIRE(app.waitUntil([&] { return fits(2); }));
+	CHECK(shown() == 2);
+
+	// The engine's mixer.set shows at once; a width step takes its place again.
+	app.call("mixer.set", {{"mixer", "window1"}, {"channelCount", 4}});
+	REQUIRE(app.waitUntil([&] { return fits(4) && shown() == 4; }));
+	click(app, window, ".mixer-toolbar button[zoom=width+]");
+	REQUIRE(app.waitUntil([&] { return view() == 0; }));
+	REQUIRE(app.waitUntil([&] { return !fits(4) && shown() != 4; }));
+}
+
 // #542: the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462) of the mixer windows.
+
 TEST_CASE(
 	"the zoom palette and the Functions menu zoom the strips and copy the first selected channel's settings", "[ui]")
 {

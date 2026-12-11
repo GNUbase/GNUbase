@@ -29,6 +29,7 @@
 #include <optional>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace gnubase::ui
@@ -687,11 +688,14 @@ namespace gnubase::ui
 				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		else // the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462)
 			rml += R"(<button zoom="width-" title="Reduce Channel Width">W-</button>)"
-				   R"(<button zoom="width+" title="Increase Channel Width">W+</button>)"
-				   R"(<button zoom="height-" title="Reduce Section Height">H-</button>)"
-				   R"(<button zoom="height+" title="Increase Section Height">H+</button>)"
-				   R"(<button id="mixer-functions" menu="mixer-functions-menu" class="icon-only" )"
-				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
+				   R"(<valuefield id="mixer-channel-count" min="1" max=")" +
+				std::to_string(engine::g_mixerMaxChannelCount) +
+				R"(" step="1" decimals="0" title="Set Number of Channels"/>)"
+				R"(<button zoom="width+" title="Increase Channel Width">W+</button>)"
+				R"(<button zoom="height-" title="Reduce Section Height">H-</button>)"
+				R"(<button zoom="height+" title="Increase Section Height">H+</button>)"
+				R"(<button id="mixer-functions" menu="mixer-functions-menu" class="icon-only" )"
+				R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		if (m_kind == MixerKind::Window)
 			rml += R"(<button id="mixer-left-zone" type="toggle" toggle="left" class="icon-only" )"
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
@@ -957,6 +961,19 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.watch<std::vector<std::vector<std::string>>>(
 			m_root.get(), [this] { return readMeters(); },
 			[this](const std::vector<std::vector<std::string>>& shown) { showMeters(shown); }));
+		// The strips fit the fader section again when it, the strips or their number change (Set Number of Channels).
+		m_subscriptions.push_back(m_binding.watch<std::tuple<float, float, int>>(
+			m_root.get(),
+			[this]
+			{
+				Rml::Element* strips = m_strips.get();
+				Rml::Element* first = strips != nullptr ? strips->QuerySelector(".mixer-channel") : nullptr;
+				return std::tuple{strips != nullptr ? strips->GetClientWidth() : 0.0F,
+					first != nullptr ? first->GetBox().GetSize(Rml::BoxArea::Border).x : 0.0F,
+					strips != nullptr ? strips->GetNumChildren() : 0};
+			},
+			[this](const std::tuple<float, float, int>&) { fitStrips(); }));
+
 		if (!settings)
 		{
 			requestView();
@@ -1323,6 +1340,7 @@ namespace gnubase::ui
 		m_hiddenTypes = view.at("hiddenTypes").get<std::set<std::string>>();
 		m_channelWidth = view.at("channelWidth").get<int>();
 		m_sectionHeight = view.at("sectionHeight").get<int>();
+		m_channelCount = view.at("channelCount").get<int>();
 		m_lockedLeft = view.at("lockedLeft").get<std::set<uint64_t>>();
 		m_lockedRight = view.at("lockedRight").get<std::set<uint64_t>>();
 		showZoom();
@@ -1337,6 +1355,8 @@ namespace gnubase::ui
 		if (next < 1 || next > engine::g_mixerZoomSteps)
 			return;
 		level = next;
+		if (width)
+			m_channelCount = 0; // the engine likewise
 		showZoom();
 		sendView({{width ? "channelWidth" : "sectionHeight", next}});
 	}
@@ -1368,6 +1388,33 @@ namespace gnubase::ui
 			const int level = step.rfind("width", 0) == 0 ? m_channelWidth : m_sectionHeight;
 			setEnabled(*item, step.back() == '+' ? level < engine::g_mixerZoomSteps : level > 1);
 		}
+		fitStrips();
+	}
+
+	void Mixer::fitStrips()
+	{
+		Rml::Element* strips = m_strips.get();
+		if (strips == nullptr || m_kind == MixerKind::ChannelSettings)
+			return;
+		const float width = strips->GetClientWidth();
+		Rml::Element* first = nullptr;
+		for (int i = 0; i < strips->GetNumChildren(); ++i)
+			if (Rml::Element* strip = strips->GetChild(i); strip->IsClassSet("mixer-channel"))
+			{
+				first = first != nullptr ? first : strip;
+				if (m_channelCount > 0)
+					strip->SetProperty(Rml::PropertyId::Width,
+						Rml::Property(std::floor(width / static_cast<float>(m_channelCount)), Rml::Unit::PX));
+				else
+					strip->RemoveProperty(Rml::PropertyId::Width);
+			}
+		int count = m_channelCount;
+		if (const float each = first != nullptr ? first->GetBox().GetSize(Rml::BoxArea::Border).x : 0.0F;
+			count == 0 && each > 0.0F)
+			count = static_cast<int>(width / each);
+		if (Rml::Element* field = m_root ? m_root->QuerySelector("#mixer-channel-count") : nullptr;
+			field != nullptr && field->GetAttribute<int>("value", -1) != count)
+			field->SetAttribute("value", count);
 	}
 
 	Rml::Element* Mixer::menu(const std::string& id) const
@@ -3037,7 +3084,18 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->HasAttribute("channel-type"))
+			if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
+			{
+				const int count = std::clamp(static_cast<int>(std::lround(event.GetParameter("value", 0.0F))), 1,
+					engine::g_mixerMaxChannelCount);
+				if (count != m_channelCount)
+				{
+					m_channelCount = count;
+					fitStrips();
+					sendView({{"channelCount", count}});
+				}
+			}
+			else if (target->HasAttribute("channel-type"))
 			{
 				setTypeHidden(attribute(*target, "channel-type"), !event.GetParameter("value", true));
 			}

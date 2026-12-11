@@ -229,6 +229,9 @@ namespace gnubase::ui
 		// disables the palette's buttons and the Functions menu's Zoom items at the ends.
 		void zoom(const std::string& step);
 		void showZoom();
+		// Set Number of Channels (p. 448): with a number set, the scrolled strips share the fader section's width
+		// (geometry from data, which code sets); the field shows the number, or else how many strips fit.
+		void fitStrips();
 		Rml::Element* menu(const std::string& id) const; // one of m_menus
 		// A send slot's menu (reference manual pp. 554, 556), pinned to its row and named pre/post position.
 		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
@@ -362,6 +365,8 @@ namespace gnubase::ui
 		std::set<std::string> m_hiddenTypes;
 		int m_channelWidth = engine::g_mixerZoomDefault; // the zoom palette's steps
 		int m_sectionHeight = engine::g_mixerZoomDefault;
+		int m_channelCount = 0; // Set Number of Channels, 0 for none
+
 		std::set<uint64_t> m_lockedLeft; // the Zones tab's locks (reference manual pp. 436-437, 443)
 		std::set<uint64_t> m_lockedRight;
 		std::vector<uint64_t> m_shown;

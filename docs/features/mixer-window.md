@@ -22,8 +22,10 @@ and panners' engine side is in [mixer.md](mixer.md).
   Visibility Change neither counts nor takes them back.
 - **Zoom** (p. 448, #542): a view also has the zoom palette's `channelWidth` and `sectionHeight`, steps from 1 (the
   narrowest strips, the lowest sections) to 5 (`g_mixerZoomSteps`), 2 by default, which `mixer.set` changes and
-  `mixer.changed` brings like the rest. They aren't visibility changes: Undo Visibility Change neither counts nor
-  takes them back.
+  `mixer.changed` brings like the rest. Its `channelCount` is Set Number of Channels: the strips the fader section
+  fits (1 to 64, `g_mixerMaxChannelCount`), in place of the width's step, 0 (the default) for none; `channelWidth`
+  given without it sets it to 0. They aren't visibility changes: Undo Visibility Change neither counts nor takes them
+  back.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
   project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
@@ -77,6 +79,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
     #mixer-save-snapshot     Save Mixer Snapshot, and #mixer-snapshot-functions with its menu #mixer-snapshot-menu
                              (mixer-snapshots.md)
     button[zoom]             the zoom palette: width-, width+, height-, height+, disabled at the ends
+    #mixer-channel-count     Set Number of Channels, a value field between width- and width+
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
@@ -143,8 +146,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
 - **Zoom palette** (p. 448): Reduce and Increase Channel Width and Reduce and Increase Section Height step the
   view's `channelWidth` and `sectionHeight` with `mixer.set`; the mixer gives the fader section the steps as its
   `channel-width` and `section-height` attributes, and the style sheet (`resources/styles/mixer.rcss`) sizes the strips
-  (56 to 160dp wide) and the picture and notepad sections by them. A button is disabled at its end. The channel
-  settings window has no zoom.
+  (56 to 160dp wide) and the picture and notepad sections by them. A button is disabled at its end. Set Number of
+  Channels (`#mixer-channel-count`) sends `channelCount`: the scrolled strips then each take the fader section's
+  width divided by it, which the mixer sets as geometry from data, again whenever the section, the strips or their
+  number change; without a number, the field shows how many strips of the width's step fit. A width step turns it off
+  again. The channel settings window has no zoom.
 - **Zones tab** (pp. 436-437, 443): in a window, the left zone's Zones tab (`Mixer::showZones`) lists every channel of
   the project, each a row (`.mixer-zone-item`) with a dot on each side (`.mixer-zone-dot[zone-lock=left|right]
   [zone-channel=<id>]`, `.checked` while the channel is locked to that side). A click on a dot sends `mixer.set`
@@ -281,7 +287,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The right zone; the channel overview, the
 meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
-([link-groups.md](link-groups.md) links channels), the zoom palette's Set Number of Channels and the transport buttons
+([link-groups.md](link-groups.md) links channels), the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct
 Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition, Global Meter Settings (a right click on a meter
@@ -293,6 +299,7 @@ has them) and Link Mixers. The windows' places are kept in `ui.layout` and works
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
   loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's
+  number of channels, turned off by a width step unless given with it, refused outside 0 to 64 and saved; each mixer's
   Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while hidden,
   kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last
   ten visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the
@@ -342,7 +349,9 @@ has them) and Link Mixers. The windows' places are kept in `ui.layout` and works
   are disabled, and making the notepad taller and lower, as `mixer.set` from the engine does; the Functions menu's
   Zoom items, Copy First Selected Channel's Settings and Paste Settings to Selected Channels (disabled without a
   selection, leaving out a selected MIDI channel), Constrain Delay Compensation following the user setting both ways,
-  and Open Audio Connections in the mixer's window.
+  and Open Audio Connections in the mixer's window; Set Number of Channels showing how many strips fit, a number typed
+  into it and one from `mixer.set` sharing the section's width out among that many strips, and a width step turning it
+  off.
 - `tests/mixerfunctions_tests.cpp` and `tests/mixerfunctions_ui_tests.cpp`: `mixer.resetChannels` resets the given
   channels and busses, or all of them without any, in one undo step, and refuses unknown ids; `mixer.saveChannels` and
   `mixer.loadChannels` keep the channels' settings in a file and apply them to the given channels in the order given,

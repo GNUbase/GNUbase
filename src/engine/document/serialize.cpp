@@ -1301,7 +1301,8 @@ namespace gnubase::engine
 	Json toJson(const MixerView& view)
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
-			{"sectionHeight", view.sectionHeight}, {"lockedLeft", view.lockedLeft}, {"lockedRight", view.lockedRight}};
+			{"sectionHeight", view.sectionHeight}, {"channelCount", view.channelCount}, {"lockedLeft", view.lockedLeft},
+			{"lockedRight", view.lockedRight}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -3325,8 +3326,9 @@ namespace gnubase::engine
 		for (const auto& [name, view] : mixers.items())
 			project.mixers[name] = {view.value("hidden", std::vector<ObjectId>()),
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
-				zoom(view, "sectionHeight"), lockedIdsFromJson(view, "lockedLeft"),
-				lockedIdsFromJson(view, "lockedRight")};
+				zoom(view, "sectionHeight"),
+				std::clamp(view.value("channelCount", 0), 0, g_mixerMaxChannelCount), // before #542: none
+				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight")};
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
