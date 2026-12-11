@@ -143,7 +143,7 @@ namespace gnubase::engine
 		}
 
 		// New crossfades are the default crossfade (the user setting editing.defaultCrossfade, reference manual p.
-		// 391).
+		// 391), with its points as crossfade.set has them: equal gain mirrors the fade in's, equal power has none.
 		Crossfade defaultCrossfade(CommandContext& context)
 		{
 			const Json made = context.call("settings.get", {{"key", "editing.defaultCrossfade"}}).at("value");
@@ -151,6 +151,30 @@ namespace gnubase::engine
 			fresh.mode = crossfadeModeFromName(made.at("mode").get<std::string>()).value_or(fresh.mode);
 			fresh.shape = fadeShapeFromName(made.at("shape").get<std::string>()).value_or(fresh.shape);
 			fresh.outShape = fadeShapeFromName(made.at("outShape").get<std::string>()).value_or(fresh.outShape);
+			if (fresh.mode == CrossfadeMode::EqualPower)
+				return fresh;
+			const auto curveOf = [&made](const char* points, const char* interpolation)
+			{
+				Json fade = Json::object();
+				if (made.contains(points))
+					fade["points"] = made.at(points);
+				if (made.contains(interpolation))
+					fade["interpolation"] = made.at(interpolation);
+				try
+				{
+					return fadeFromJson(fade);
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(std::string("editing.defaultCrossfade: ") + error.what());
+				}
+			};
+			const Fade in = curveOf("points", "interpolation");
+			const Fade out = fresh.mode == CrossfadeMode::Custom ? curveOf("outPoints", "outInterpolation") : Fade();
+			fresh.points = in.points;
+			fresh.interpolation = in.interpolation;
+			fresh.outPoints = fresh.mode == CrossfadeMode::Custom ? out.points : mirroredPoints(in.points);
+			fresh.outInterpolation = fresh.mode == CrossfadeMode::Custom ? out.interpolation : in.interpolation;
 			return fresh;
 		}
 
@@ -954,7 +978,9 @@ namespace gnubase::engine
 			"Remove Fades", removeEventFades);
 
 		const Json seconds = {{"type", "number"}, {"minimum", 0}};
-		const Json presetFade = object({{"shape", shapes}, {"length", seconds}}, {"shape", "length"});
+		const Json presetFade =
+			object({{"shape", shapes}, {"length", seconds}, {"points", points}, {"interpolation", interpolation}},
+				{"shape", "length"});
 		const auto presetFormat = [](const char* name, const char* key, const char* description)
 		{ return settings::Format{name, 1, {{key, description, Json{{"type", "array"}}, Json::array()}}, {}}; };
 		static const settings::Format fadePresets =
@@ -963,12 +989,14 @@ namespace gnubase::engine
 			presetFormat("crossfade-presets", "crossfade.presets", "The user's crossfade presets.");
 		registerPresets(engine, fadePresets, "fade", "fade preset", "fades",
 			object({{"fadeIn", presetFade}, {"fadeOut", presetFade}}, {"fadeIn", "fadeOut"}),
-			"the fade dialog's fade in and fade out, each a shape and a length in seconds, as the user settings "
-			"editing.defaultFadeIn and editing.defaultFadeOut have them.");
+			"the fade dialog's fade in and fade out, each a shape or points with their interpolation and a length in "
+			"seconds, as the user settings editing.defaultFadeIn and editing.defaultFadeOut have them.");
 		registerPresets(engine, crossfadePresets, "crossfade", "crossfade preset", "crossfade",
-			object({{"mode", modes}, {"shape", shapes}, {"outShape", shapes}, {"length", seconds}},
+			object({{"mode", modes}, {"shape", shapes}, {"outShape", shapes}, {"points", points},
+					   {"interpolation", interpolation}, {"outPoints", points}, {"outInterpolation", interpolation},
+					   {"length", seconds}},
 				{"mode", "shape", "outShape", "length"}),
-			"the crossfade editor's mode, the shapes of its fade in and fade out, and its length in seconds, as the "
-			"user setting editing.defaultCrossfade has them.");
+			"the crossfade editor's mode, the curves of its fade in and fade out (shapes, or points with their "
+			"interpolation), and its length in seconds, as the user setting editing.defaultCrossfade has them.");
 	}
 }

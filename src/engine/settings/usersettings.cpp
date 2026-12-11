@@ -527,10 +527,18 @@ namespace gnubase::engine::settings
 	{
 		static const Format format = []
 		{
+			// A curve drawn with points, as audioEvent.setFades takes it.
+			const Json fadePoints = {{"type", "array"}, {"maxItems", g_maxFadePoints},
+				{"items",
+					{{"type", "object"},
+						{"properties", {{"position", {{"type", "number"}}}, {"gain", {{"type", "number"}}}}},
+						{"required", {"position", "gain"}}, {"additionalProperties", false}}}};
+			const Json interpolation = {{"type", "string"}, {"enum", fadeInterpolationNames()}};
 			const Json defaultFade = {{"type", "object"},
 				{"properties",
 					{{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-						{"length", {{"type", "number"}, {"minimum", 0}}}}},
+						{"length", {{"type", "number"}, {"minimum", 0}}}, {"points", fadePoints},
+						{"interpolation", interpolation}}},
 				{"required", {"shape", "length"}}, {"additionalProperties", false}};
 			const Json gridMatchColors = defaultGridMatch();
 			const Json voiceColors = defaultVoice();
@@ -685,24 +693,29 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "color"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"editing.defaultCrossfade",
-					"The default crossfade (reference manual pp. 388, 391): its mode and the shapes of its fade in and "
-					"fade out, which new crossfades get (event.crossfade, and crossfade.set without a mode, as audio "
-					"quantize and closing gaps use it), and its length in seconds, by which event.crossfade makes "
-					"events overlap whose clips overlap; the crossfade editor's As Default sets it.",
+					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
+					"fade out, shapes or points with their interpolation as crossfade.set takes them (equal gain "
+					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
+					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
+					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
+					"editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-								{"length", {{"type", "number"}, {"minimum", 0}}}}},
+								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}, {"points", fadePoints},
+								{"interpolation", interpolation}, {"outPoints", fadePoints},
+								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
-					"The default fade in (reference manual p. 385): its shape and length in seconds, which Apply "
+					"The default fade in (reference manual p. 385): its shape, or points and interpolation as "
+					"audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade In gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeOut",
-					"The default fade out (reference manual p. 385): its shape and length in seconds, which Apply "
+					"The default fade out (reference manual p. 385): its shape, or points and interpolation as "
+					"audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade Out gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultTimeBase",
