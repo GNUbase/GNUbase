@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -385,6 +386,23 @@ TEST_CASE("a Ctrl+click on a quick control slot assigns another track's paramete
 	window.app.ui().click(std::nullopt, {slot0, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	window.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-targets", "open"); }));
+	const auto parameters = [&](uint64_t track)
+	{ return window.call("parameter.list", {{"channel", window.channel(track).at("id")}}).at("parameters"); };
+	// One of Keys's own parameters comes before the Mixer folder.
+	const Json own = parameters(keys).at(0).at("target");
+	const Json items = elements(window.app, menu + "menuitem");
+	const auto at = [&](const auto& matches)
+	{ return std::find_if(items.begin(), items.end(), matches) - items.begin(); };
+	const auto ownAt = at(
+		[&](const Json& item)
+		{
+			const std::string target = item.at("attributes").value("qc-target", std::string());
+			return !target.empty() && Json::parse(target) == own;
+		});
+	const auto mixerAt =
+		at([](const Json& item) { return item.at("attributes").value("submenu", std::string()) == "mixer"; });
+	CHECK(ownAt < mixerAt);
+	CHECK(mixerAt < static_cast<std::ptrdiff_t>(items.size()));
 	const std::string bassItem = menu + "menuitem[qc-track=\"" + std::to_string(bass) + "\"]";
 	for (const std::string& item : {menu + "menuitem[submenu=mixer]", bassItem})
 	{
@@ -392,9 +410,9 @@ TEST_CASE("a Ctrl+click on a quick control slot assigns another track's paramete
 		window.app.ui().move(std::nullopt, {item, 0, std::nullopt});
 		window.app.shell().step(std::chrono::milliseconds(0));
 	}
-	// The first of Bass's parameters, as parameter.list lists them.
-	const Json parameter =
-		window.call("parameter.list", {{"channel", window.channel(bass).at("id")}}).at("parameters").at(0);
+	// The first of Bass's parameters, as parameter.list lists them: its volume.
+	const Json parameter = parameters(bass).at(0);
+	REQUIRE(parameter.at("target") == Json{{"type", "volume"}});
 	const std::string first = bassItem + " menuitem[qc-target]";
 	REQUIRE(window.app.waitUntil([&] { return visible(first); }));
 	window.click(first);
@@ -415,6 +433,12 @@ TEST_CASE("a Ctrl+click on a quick control slot assigns another track's paramete
 					return option.at("text") == label;
 			return false;
 		}));
+	const std::string value0 = section() + "valuefield[control=quickControl-0-value]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, value0).size() == 1; }));
+	const Json keysBefore = parameters(keys);
+	window.type(value0, "-6");
+	REQUIRE(window.app.waitUntil([&] { return parameters(bass).at(0).at("value") == -6.0; }));
+	CHECK(parameters(keys) == keysBefore);
 
 	// No Parameter at the top of the selector clears the slot.
 	window.app.ui().click(std::nullopt, {slot0, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});

@@ -115,13 +115,14 @@ namespace gnubase::ui
 		void showQuickControls();
 		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
 		// The Presets submenu of the section header's context menu (pp. 1011, 244): the user's presets
-		// (quickControl.presets) to load, Save Preset and Rename, which ask for the name in quick-control-preset.rml
-		// (renaming the preset named renaming, or saving the track's assignments when it is empty), and Remove.
+		// (quickControl.presets) to load, Save Preset, Rename and Remove.
 		void readQuickPresets();
 		// A Ctrl+click on a slot's assignment list opens the selector of all automatable parameters instead (p. 1012):
 		// No Parameter, the track's channel's, and the Mixer folder with every other track's, which their
 		// parameter.list answers fill; a click on one assigns it to the slot (quickControl.assign, target.track).
 		void openQuickTargets(int slot, Rml::Element& list);
+		// Save Preset and Rename ask for the name in quick-control-preset.rml: renaming the preset named renaming, or
+		// saving the track's assignments when it is empty.
 		void openQuickPresetDialog(const std::string& renaming);
 		void closedQuickPresetDialog(Rml::Event& event);
 		// Input without the controllers of ui.hiddenControllers (#2120).
