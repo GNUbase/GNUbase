@@ -6574,9 +6574,9 @@ namespace gnubase::engine
 				false},
 			removeAutomationPoints);
 
-		// The automation settings the user keeps across projects (automation.get and automation.set), with the
-		// project's virginTerritory: the write mode and fill options of the Operations page (#122, reference manual
-		// pp. 884-891) and the Settings page's options (pp. 893-894).
+		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
+		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
+		// projects; virginTerritory and the Settings page's options (pp. 893-894) are the project's.
 		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
 		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
 			{"writeMode", writeModeSchema}, {"trim", booleanSchema}, {"fillToPunch", booleanSchema},
@@ -6667,7 +6667,7 @@ namespace gnubase::engine
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
 			"Changes the automation settings (see automation.get). The user's settings (followsEvents, the write "
-			"mode and the fill options) stay when a new project starts; virginTerritory and the Settings page's "
+			"mode, trim and the fill options) stay when a new project starts; virginTerritory and the Settings page's "
 			"options are saved with the project. None is an undo step, and run on its own only a change of the "
 			"project's changes the project (project.revision); in a transaction, the transaction counts as a "
 			"change.",

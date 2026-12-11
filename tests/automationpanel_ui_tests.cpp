@@ -377,5 +377,27 @@ TEST_CASE("Show at Top moves the last touched parameter's automation track to th
 			return shown.size() == 2 && shown.at(0).value("text", "") == "Pan" &&
 				shown.at(1).value("text", "") == "Volume";
 		}));
-	f.app.call("automation.set", {{"lastTouchedParameter", "off"}});
+
+	// The setting is the project's (reference manual p. 893): a new project starts with Off, and touching pan there
+	// leaves its automation track where it is.
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").empty(); })); // the old project's
+	f.track = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}});
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(f.track) + " .automation-toggle").size() == 1; }));
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
+	click(f.app, ".automation-row .automation-append");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+	f.app.call("parameter.set", {{"channel", f.channel()}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
+	// The app hands events over in order when the shell steps: once the panel shows this setting, the display has
+	// had the touch too.
+	f.app.call("automation.set", {{"showDataOnTracks", false}});
+	REQUIRE(f.app.waitUntil([&] { return !checked(f.app, "input[setting=\"showDataOnTracks\"]"); }));
+	const Json shown = elements(f.app, ".automation-parameter");
+	REQUIRE(shown.size() == 2);
+	CHECK(shown.at(0).value("text", "") == "Volume");
+	CHECK(shown.at(1).value("text", "") == "Pan");
 }

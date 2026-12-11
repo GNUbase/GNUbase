@@ -62,10 +62,10 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
 
 The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
 the panel follows `automation.changed`, whichever client changed a setting, and `project.reset`, when another project
-brings its own, and shows a refused value as the setting is again. Of them, only Use Virgin Territory (`virginTerritory`, saved with the project) and Last Touched Parameter
-(`lastTouchedParameter`) have an effect in the panel so far — the rest are only stored until the panel's Operations
-page shows them. (The write mode and fill options of pp. 884–891, which `automation.get` and `automation.set` carry
-too, act in the engine since #122.)
+brings its own, and shows a refused value as the setting is again. Of them, only Use Virgin Territory
+(`virginTerritory`) and Last Touched Parameter (`lastTouchedParameter`) have an effect in the panel so far — the rest
+are only stored until the panel's Operations page shows them. (The write mode and fill options of pp. 884–891,
+which `automation.get` and `automation.set` carry too, act in the engine since #122.)
 
 - Show Data on Tracks, Use Virgin Territory (`virginTerritory`), Continue Writing on Transport
   Jump, Reveal Parameter on Write: checkboxes.
@@ -77,7 +77,7 @@ too, act in the engine since #122.)
 They are the project's ("general automation adjustments for your project", p. 893): saved with it (in GNUbase's
 entry of the file, as `automationSettings`; a file from before has the defaults), a new project starts with the
 defaults, and a change modifies the project (`project.revision`) without being an undo step. `followsEvents`, the write
-mode and the fill options stay the user's ([automation.md](automation.md)).
+mode, `trim` and the fill options stay the user's ([automation.md](automation.md)).
 
 ## Last touched parameters
 
