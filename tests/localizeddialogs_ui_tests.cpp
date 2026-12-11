@@ -30,16 +30,21 @@ namespace fs = std::filesystem;
 
 namespace
 {
-	// The window that shows the document resources/ui/<name>.rml, visible, and its title; nullopt while none does.
-	std::optional<std::pair<ui::WindowId, std::string>> shownDocument(test::UiApp& app, const std::string& name)
+	// The window that shows the document resources/ui/<name>.rml, visible, and its title; window 0 while none does.
+	std::pair<ui::WindowId, std::string> shownDocument(test::UiApp& app, const std::string& name)
 	{
 		const Json windows = app.ui().windows().at("windows");
 		for (const Json& window : windows)
 			for (const Json& document : window.at("documents"))
 				if (document.at("visible").get<bool>() &&
 					fs::u8path(document.at("source").get<std::string>()).filename().u8string() == name + ".rml")
-					return std::pair{window.at("id").get<ui::WindowId>(), document.at("title").get<std::string>()};
-		return std::nullopt;
+					return {window.at("id").get<ui::WindowId>(), document.at("title").get<std::string>()};
+		return {0, {}};
+	}
+
+	bool shown(test::UiApp& app, const std::string& name)
+	{
+		return shownDocument(app, name).first != 0;
 	}
 
 	// Waits for the dialog resources/ui/<name>.rml and checks that its title and the text of #<name>-dialog, its
@@ -47,10 +52,9 @@ namespace
 	ui::WindowId audit(test::UiApp& app, const std::string& name)
 	{
 		INFO(name);
-		std::optional<std::pair<ui::WindowId, std::string>> shown;
-		REQUIRE(app.waitUntil([&app, &name, &shown] { return (shown = shownDocument(app, name)).has_value(); }));
-		const auto [window, title] = shown.value();
+		REQUIRE(app.waitUntil([&app, &name] { return shown(app, name); }));
 		app.shell().step(std::chrono::milliseconds(0));
+		const auto [window, title] = shownDocument(app, name);
 		CHECK(test::translated(title));
 		const Json elements = app.ui().dom(window, "#" + name + "-dialog", 32).at("elements");
 		REQUIRE(elements.size() == 1);
@@ -70,7 +74,7 @@ namespace
 	{
 		const ui::WindowId window = audit(app, name);
 		click(app, window, "#" + name + "-dialog button[result=cancel]");
-		REQUIRE(app.waitUntil([&app, &name] { return !shownDocument(app, name).has_value(); }));
+		REQUIRE(app.waitUntil([&app, &name] { return !shown(app, name); }));
 	}
 
 	void run(test::UiApp& app, const std::string& command)
@@ -203,10 +207,10 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 		app.appUi().openStartScreen();
 		startScreenMenu(app, list, item);
 		auditAndCancel(app, dialog);
-		REQUIRE(app.waitUntil([&app] { return shownDocument(app, "start-screen").has_value(); }));
+		REQUIRE(app.waitUntil([&app] { return shown(app, "start-screen"); }));
 		app.ui().click(
 			std::nullopt, {"#start-screen button[result=cancel]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil([&app] { return !shownDocument(app, "start-screen").has_value(); }));
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "start-screen"); }));
 	}
 
 	// Back up Project's options, and its progress, held at its first progress so that it shows.
