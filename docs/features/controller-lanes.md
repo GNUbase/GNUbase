@@ -172,7 +172,8 @@ part, or else channel 0.
 - **The value at the project cursor** (p. 1166) shows below each lane's menu: that of the last note or event of the
   lane at or before the cursor, in the part there, none outside the parts, in the info line's units: velocities and
   programs 0-127, play probability and velocity variance in percent, pitchbend -8192 to 8191, registered and
-  assignable controllers 0-16383, the others 0-127. It follows the project cursor (`transport.changed`).
+  assignable controllers 0-16383, the others 0-127. It follows the project cursor (`transport.changed`), and while
+  playing the playback position, in the editor window, the lower zone and the in-place editor.
 - **The divider** between the note display and the lanes (p. 1158) is a drag element: a drag up makes the lane list
   higher, down lower, and on release `editor.set` keeps the height as the view's `lanesHeight`, which the list then
   has. In a low editor the lanes still give way before the note display.
