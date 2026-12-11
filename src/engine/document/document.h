@@ -1758,6 +1758,7 @@ namespace gnubase::engine
 
 	// The steps of a mixer's zoom palette (reference manual p. 448), from 1, and the default step.
 	inline constexpr int g_mixerZoomSteps = 5;
+	inline constexpr int g_mixerMaxChannelCount = 64; // Set Number of Channels' largest (reference manual p. 448)
 	inline constexpr int g_mixerZoomDefault = 2;
 
 	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types; and its
@@ -1768,6 +1769,9 @@ namespace gnubase::engine
 		std::vector<std::string> hiddenTypes; // from g_mixerChannelTypes
 		int channelWidth = g_mixerZoomDefault;
 		int sectionHeight = g_mixerZoomDefault;
+		// Set Number of Channels (reference manual p. 448): the strips the fader section fits, each its width divided
+		// by the number, in place of channelWidth's step; 0 for none.
+		int channelCount = 0;
 		// The Zones tab's channels locked to the left or right of the fader section (reference manual pp. 436-437,
 		// 443): always shown, and left out of the scrolling.
 		std::vector<ObjectId> lockedLeft;

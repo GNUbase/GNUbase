@@ -29,6 +29,7 @@
 #include <optional>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace gnubase::ui
@@ -37,6 +38,16 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// The channel meters' Global Meter Settings (reference manual p. 467), in a meter's context menu and the
+		// Functions menu (p. 462).
+		constexpr const char* g_meterItems =
+			R"(<menuitem type="toggle" meter="holdPeaks" checked="">Meter Peak - Hold Peaks</menuitem>)"
+			R"(<menuitem type="toggle" meter="holdForever">Meter Peak - Hold Forever</menuitem><menuseparator/>)"
+			R"(<menuitem meter-position="input">Meter Position - Input</menuitem>)"
+			R"(<menuitem meter-position="postFader">Meter Position - Post-Fader</menuitem>)"
+			R"(<menuitem meter-position="postPanner" checked="">Meter Position - Post-Panner</menuitem>)"
+			R"(<menuseparator/><menuitem meter="reset">Reset Meters</menuitem>)";
+
 		// The channel type filter's types (reference manual p. 454), as mixer.set names them, and their labels.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_types = {{
 			{"input", "Input Channels"},
@@ -673,7 +684,11 @@ namespace gnubase::ui
 				   R"(<button id="mixer-link-settings" link-selected="settings" disabled="" )"
 				   R"(title="Edit Link Group Settings">Edit</button>)"
 				   R"(<button id="mixer-link-suspend" class="toggle" link-selected="suspend" )"
-				   R"(title="Suspend Group Linking">Sus</button>)";
+				   R"(title="Suspend Group Linking">Sus</button>)"
+				   R"(<button id="mixer-link-absolute" class="toggle" link-selected="absolute" )"
+				   R"(title="Absolute Mode">Abs</button>)"
+				   R"(<button id="mixer-link-quick" class="toggle" link-selected="quick" )"
+				   R"(title="Temporary Link Mode">Q-Link</button>)";
 			// The snapshots (reference manual pp. 444, 451-454).
 			rml += MixerSnapshots::toolbarRml();
 		}
@@ -683,11 +698,14 @@ namespace gnubase::ui
 				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		else // the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462)
 			rml += R"(<button zoom="width-" title="Reduce Channel Width">W-</button>)"
-				   R"(<button zoom="width+" title="Increase Channel Width">W+</button>)"
-				   R"(<button zoom="height-" title="Reduce Section Height">H-</button>)"
-				   R"(<button zoom="height+" title="Increase Section Height">H+</button>)"
-				   R"(<button id="mixer-functions" menu="mixer-functions-menu" class="icon-only" )"
-				   R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
+				   R"(<valuefield id="mixer-channel-count" min="1" max=")" +
+				std::to_string(engine::g_mixerMaxChannelCount) +
+				R"(" step="1" decimals="0" title="Set Number of Channels"/>)"
+				R"(<button zoom="width+" title="Increase Channel Width">W+</button>)"
+				R"(<button zoom="height-" title="Reduce Section Height">H-</button>)"
+				R"(<button zoom="height+" title="Increase Section Height">H+</button>)"
+				R"(<button id="mixer-functions" menu="mixer-functions-menu" class="icon-only" )"
+				R"(title="Functions Menu"><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		if (m_kind == MixerKind::Window)
 			rml += R"(<button id="mixer-left-zone" type="toggle" toggle="left" class="icon-only" )"
 				   R"(title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
@@ -754,7 +772,7 @@ namespace gnubase::ui
 				// Linking them (pp. 459, 517).
 				R"(<menuitem link-selected="new">Link Selected Channels</menuitem>)"
 				R"(<menuitem link-selected="vca">Add VCA Track to Selected Tracks</menuitem>)"},
-			// The Functions menu (reference manual pp. 461-462).
+			// The Functions menu (reference manual pp. 461-462), with the meters' Global Meter Settings too.
 			{R"(<menu id="mixer-functions-menu">)",
 				R"(<menuitem type="toggle" function="scrollToSelected">Scroll to Selected Channel</menuitem>)"
 				R"(<menuitem function="copy">Copy First Selected Channel's Settings</menuitem>)"
@@ -772,6 +790,9 @@ namespace gnubase::ui
 					R"(<menuseparator/>)"
 					R"(<menuitem function="saveChannels">Save Selected Channels</menuitem>)"
 					R"(<menuitem function="loadChannels">Load Selected Channels</menuitem>)"
+					R"(<menuitem submenu="meters">Global Meter Settings<menu>)" +
+					g_meterItems +
+					"</menu></menuitem>"
 					R"(<menuitem function="resetChannels">Reset Mixer Channels</menuitem>)"},
 		};
 		if (settings)
@@ -784,14 +805,7 @@ namespace gnubase::ui
 		menus.emplace_back(R"(<menu id="mixer-send-slot-menu">)",
 			R"(<menuitem id="mixer-send-position">Move to Pre-Fader</menuitem>)"
 			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
-		// The channel meters' Global Meter Settings (reference manual p. 467).
-		menus.emplace_back(R"(<menu id="mixer-meter-menu">)",
-			R"(<menuitem type="toggle" meter="holdPeaks" checked="">Meter Peak - Hold Peaks</menuitem>)"
-			R"(<menuitem type="toggle" meter="holdForever">Meter Peak - Hold Forever</menuitem><menuseparator/>)"
-			R"(<menuitem meter-position="input">Meter Position - Input</menuitem>)"
-			R"(<menuitem meter-position="postFader">Meter Position - Post-Fader</menuitem>)"
-			R"(<menuitem meter-position="postPanner" checked="">Meter Position - Post-Panner</menuitem>)"
-			R"(<menuseparator/><menuitem meter="reset">Reset Meters</menuitem>)");
+		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
 		for (const auto& [open, items] : menus)
 		{
@@ -953,6 +967,19 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.watch<std::vector<std::vector<std::string>>>(
 			m_root.get(), [this] { return readMeters(); },
 			[this](const std::vector<std::vector<std::string>>& shown) { showMeters(shown); }));
+		// The strips fit the fader section again when it, the strips or their number change (Set Number of Channels).
+		m_subscriptions.push_back(m_binding.watch<std::tuple<float, float, int>>(
+			m_root.get(),
+			[this]
+			{
+				Rml::Element* strips = m_strips.get();
+				Rml::Element* first = strips != nullptr ? strips->QuerySelector(".mixer-channel") : nullptr;
+				return std::tuple{strips != nullptr ? strips->GetClientWidth() : 0.0F,
+					first != nullptr ? first->GetBox().GetSize(Rml::BoxArea::Border).x : 0.0F,
+					strips != nullptr ? strips->GetNumChildren() : 0};
+			},
+			[this](const std::tuple<float, float, int>&) { fitStrips(); }));
+
 		if (!settings)
 		{
 			requestView();
@@ -1319,6 +1346,7 @@ namespace gnubase::ui
 		m_hiddenTypes = view.at("hiddenTypes").get<std::set<std::string>>();
 		m_channelWidth = view.at("channelWidth").get<int>();
 		m_sectionHeight = view.at("sectionHeight").get<int>();
+		m_channelCount = view.at("channelCount").get<int>();
 		m_lockedLeft = view.at("lockedLeft").get<std::set<uint64_t>>();
 		m_lockedRight = view.at("lockedRight").get<std::set<uint64_t>>();
 		showZoom();
@@ -1333,6 +1361,8 @@ namespace gnubase::ui
 		if (next < 1 || next > engine::g_mixerZoomSteps)
 			return;
 		level = next;
+		if (width)
+			m_channelCount = 0; // the engine likewise
 		showZoom();
 		sendView({{width ? "channelWidth" : "sectionHeight", next}});
 	}
@@ -1364,6 +1394,33 @@ namespace gnubase::ui
 			const int level = step.rfind("width", 0) == 0 ? m_channelWidth : m_sectionHeight;
 			setEnabled(*item, step.back() == '+' ? level < engine::g_mixerZoomSteps : level > 1);
 		}
+		fitStrips();
+	}
+
+	void Mixer::fitStrips()
+	{
+		Rml::Element* strips = m_strips.get();
+		if (strips == nullptr || m_kind == MixerKind::ChannelSettings)
+			return;
+		const float width = strips->GetClientWidth();
+		Rml::Element* first = nullptr;
+		for (int i = 0; i < strips->GetNumChildren(); ++i)
+			if (Rml::Element* strip = strips->GetChild(i); strip->IsClassSet("mixer-channel"))
+			{
+				first = first != nullptr ? first : strip;
+				if (m_channelCount > 0)
+					strip->SetProperty(Rml::PropertyId::Width,
+						Rml::Property(std::floor(width / static_cast<float>(m_channelCount)), Rml::Unit::PX));
+				else
+					strip->RemoveProperty(Rml::PropertyId::Width);
+			}
+		int count = m_channelCount;
+		if (const float each = first != nullptr ? first->GetBox().GetSize(Rml::BoxArea::Border).x : 0.0F;
+			count == 0 && each > 0.0F)
+			count = static_cast<int>(width / each);
+		if (Rml::Element* field = m_root ? m_root->QuerySelector("#mixer-channel-count") : nullptr;
+			field != nullptr && field->GetAttribute<int>("value", -1) != count)
+			field->SetAttribute("value", count);
 	}
 
 	Rml::Element* Mixer::menu(const std::string& id) const
@@ -1751,11 +1808,8 @@ namespace gnubase::ui
 		}
 		if (key == "meter.position")
 		{
-			// The engine measures there (meter.get): the menu only shows where.
-			Rml::ElementList items;
-			if (m_meterMenu)
-				m_meterMenu->QuerySelectorAll(items, "[meter-position]");
-			for (Rml::Element* item : items)
+			// The engine measures there (meter.get): the menus only show where.
+			for (Rml::Element* item : meterItems("[meter-position]"))
 				setChecked(*item, attribute(*item, "meter-position") == value.get<std::string>());
 			return;
 		}
@@ -1805,9 +1859,21 @@ namespace gnubase::ui
 		else
 			return;
 		for (const auto& [item, on] : {std::pair{"holdPeaks", m_holdPeaks}, std::pair{"holdForever", m_holdForever}})
-			if (Rml::Element* toggle =
-					m_meterMenu ? m_meterMenu->QuerySelector(std::string("[meter=") + item + "]") : nullptr)
+			for (Rml::Element* toggle : meterItems(std::string("[meter=") + item + "]"))
 				setChecked(*toggle, on);
+	}
+
+	Rml::ElementList Mixer::meterItems(const std::string& selector) const
+	{
+		Rml::ElementList items;
+		for (Rml::Element* each : {m_meterMenu.get(), menu("mixer-functions-menu")})
+			if (each != nullptr)
+			{
+				Rml::ElementList found;
+				each->QuerySelectorAll(found, selector);
+				items.insert(items.end(), found.begin(), found.end());
+			}
+		return items;
 	}
 
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
@@ -2140,7 +2206,7 @@ namespace gnubase::ui
 		{
 			Json parameters = {
 				{"channel", channel->id}, {"sends", {{{"send", m_sendNumber}, {"preFader", m_sendPre}}}}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters);
 			m_binding.send("channel.set", std::move(parameters));
 		}
 		m_sendSource.reset();
@@ -2225,15 +2291,17 @@ namespace gnubase::ui
 			tintStrip(*strip);
 		}
 		// The toolbar's link group options: Link while channels are selected, Edit Link Group Settings while one of
-		// them is in a group or controls one, Sus lit while on.
+		// them is in a group or controls one, Sus, Abs and Q-Link lit while on.
 		if (Rml::Element* root = m_root.get())
 		{
 			if (Rml::Element* button = root->QuerySelector("#mixer-link-channels"))
 				setEnabled(*button, !selectedChannels().empty());
 			if (Rml::Element* button = root->QuerySelector("#mixer-link-settings"))
 				setEnabled(*button, selectedGroup(true) != nullptr);
-			if (Rml::Element* button = root->QuerySelector("#mixer-link-suspend"))
-				button->SetClass("checked", m_suspended);
+			for (const auto& [id, on] : {std::pair{"#mixer-link-suspend", m_suspended},
+					 std::pair{"#mixer-link-absolute", m_absolute}, std::pair{"#mixer-link-quick", m_quickLink}})
+				if (Rml::Element* button = root->QuerySelector(id))
+					button->SetClass("checked", on);
 		}
 	}
 
@@ -2261,9 +2329,11 @@ namespace gnubase::ui
 
 	void Mixer::linkSelected(const std::string& command)
 	{
-		if (command == "suspend")
+		const std::map<std::string, bool*> modes = {
+			{"suspend", &m_suspended}, {"absolute", &m_absolute}, {"quick", &m_quickLink}};
+		if (const auto mode = modes.find(command); mode != modes.end())
 		{
-			m_suspended = !m_suspended;
+			*mode->second = !*mode->second;
 			showSelection();
 			return;
 		}
@@ -2293,10 +2363,20 @@ namespace gnubase::ui
 		}
 	}
 
-	void Mixer::suspendLinks(Json& parameters) const
+	void Mixer::applyLinkModes(Json& parameters, bool quick) const
 	{
-		if (m_suspended)
+		// Alt held suspends the linking too (p. 460), but for an Alt-click's solo defeat (p. 466).
+		if (m_suspended || (m_altHeld && !parameters.contains("soloDefeat")))
 			parameters["linked"] = false;
+		if (m_absolute)
+			parameters["absolute"] = true;
+		const uint64_t id = parameters.value("channel", uint64_t{0});
+		if (!quick || (!m_quickLink && !m_routeAll) || m_selected.count(id) == 0)
+			return;
+		std::vector<uint64_t> others = selectedChannels();
+		others.erase(std::remove(others.begin(), others.end(), id), others.end());
+		if (!others.empty())
+			parameters["quickLink"] = std::move(others);
 	}
 
 	void Mixer::tintStrip(Rml::Element& strip) const
@@ -2328,7 +2408,7 @@ namespace gnubase::ui
 		if ((!m_routeAll && !m_routeIncrement) || m_selected.count(source.id) == 0)
 		{
 			Json parameters = {{"channel", source.id}, {param, destination}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters);
 			m_binding.send("channel.set", std::move(parameters), answered);
 			return;
 		}
@@ -2364,7 +2444,7 @@ namespace gnubase::ui
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
 			Json parameters = {{"channel", channel.id}, {param, std::stoull(value)}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters, false); // the selection takes its routes from here, not from Q-Link
 			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
 		if (!commands.empty())
@@ -2643,8 +2723,9 @@ namespace gnubase::ui
 		std::string rml;
 		if (vca) // the group the VCA fader controls, which the strip's drop-down list picks
 		{
-			rml = std::string(group != nullptr ? "<menuitem" : R"(<menuitem disabled="")") +
-				R"( link="settings">Edit Link Group Settings</menuitem>)";
+			const std::string open = group != nullptr ? "<menuitem" : R"(<menuitem disabled="")";
+			rml = open + R"( link="settings">Edit Link Group Settings</menuitem>)" + open +
+				R"( link="combine">Combine Automation of VCA and Linked Channels</menuitem>)";
 		}
 		else
 		{
@@ -2679,12 +2760,15 @@ namespace gnubase::ui
 	void Mixer::link(const std::string& item)
 	{
 		const Json* group = linkGroup(m_project, m_linkChannel, m_linkVca ? "vca" : "channels").first;
-		if (item == "settings")
+		if (item == "settings" || item == "combine")
 		{
-			if (group != nullptr)
+			if (group != nullptr && item == "settings")
 				openLinkSettings(group->at("id").get<uint64_t>());
+			else if (group != nullptr) // Combine Automation of VCA and Linked Channels (p. 516)
+				m_binding.send("linkGroup.combineAutomation", {{"group", group->at("id")}});
 			return;
 		}
+
 		if (item == "unlink" || item == "0")
 		{
 			if (group == nullptr)
@@ -2995,6 +3079,7 @@ namespace gnubase::ui
 		{
 			m_routeAll = held(event, "shift_key") && held(event, "alt_key");
 			m_routeIncrement = held(event, "shift_key") && !held(event, "alt_key");
+			m_altHeld = held(event, "alt_key") && !held(event, "shift_key");
 		}
 		if (event.GetId() == Rml::EventId::Click && event.GetPhase() == Rml::EventPhase::Capture)
 		{
@@ -3015,7 +3100,18 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->HasAttribute("channel-type"))
+			if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
+			{
+				const int count = std::clamp(static_cast<int>(std::lround(event.GetParameter("value", 0.0F))), 1,
+					engine::g_mixerMaxChannelCount);
+				if (count != m_channelCount)
+				{
+					m_channelCount = count;
+					fitStrips();
+					sendView({{"channelCount", count}});
+				}
+			}
+			else if (target->HasAttribute("channel-type"))
 			{
 				setTypeHidden(attribute(*target, "channel-type"), !event.GetParameter("value", true));
 			}
@@ -3097,7 +3193,7 @@ namespace gnubase::ui
 					Json parameters = bus ? Json{{"bus", channel->id}, {"volume", volume}}
 										  : Json{{"channel", channel->id}, {"volume", volume}};
 					if (!bus)
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Volume",
 						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}}}),
 						whenAnswered(what, channel->id));
@@ -3141,7 +3237,7 @@ namespace gnubase::ui
 						Json parameters = paramChange(param, std::move(value));
 						parameters[bus ? "bus" : "channel"] = channel->id;
 						if (!bus)
-							suspendLinks(parameters);
+							applyLinkModes(parameters);
 						m_binding.send(command, std::move(parameters));
 						break;
 					}
@@ -3151,7 +3247,7 @@ namespace gnubase::ui
 						param == "midiPan" ? Json(std::lround(given->Get<double>())) : Json(given->Get<double>()));
 					parameters[bus ? "bus" : "channel"] = channel->id;
 					if (!bus)
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 					const std::string what = stepKey(m_stepOwner, channel->id, param);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change " + attribute(*target, "title"),
 						Json::array({Json{{"command", command}, {"parameters", std::move(parameters)}}}),
@@ -3321,7 +3417,7 @@ namespace gnubase::ui
 								  held(event, "alt_key") || m_soloHold.held(*target))
 							: Json{{control, !channel->channel->at(control).get<bool>()}};
 						parameters["channel"] = channel->id;
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 						m_binding.send("channel.set", std::move(parameters));
 					}
 				}
@@ -3367,7 +3463,16 @@ namespace gnubase::ui
 					select(channel->id, false, false);
 				break;
 			}
-			if (const Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
+			const Rml::Element* strip = closest(target, "mixer-channel", m_root.get());
+			// With Q-Link on or Shift+Alt held (p. 461), pressing a selected channel's controls keeps the selection
+			// that their changes go on to.
+			if (strip != nullptr && (m_quickLink || m_routeAll) &&
+				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
+				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
+			{
+				m_pressed = 0;
+			}
+			else if (strip != nullptr)
 			{
 				// A click selects the channel, Ctrl/Cmd-click toggles it, Shift-click the range from the anchor; a
 				// right click on one that isn't selected selects it alone, for the context menu (pp. 219, 496). A

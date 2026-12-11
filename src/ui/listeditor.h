@@ -64,8 +64,6 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
-		// The project the rows show, as show() last had it.
-		const engine::Json& project() const { return m_project; }
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -88,7 +86,7 @@ namespace gnubase::ui
 			std::vector<int> data;                  // SysEx
 			std::string articulation;               // a direction's name (#1112)
 			bool reset = false;                     // a direction that is a reset
-			bool muted = false;                     // a note or a direction that doesn't play (p. 1255)
+			bool muted = false;                     // an event that doesn't play (p. 1255)
 			std::vector<std::string> articulations; // a note's attributes
 			bool unknown = false; // attributes or a direction that the track's articulation map doesn't have (#1580)
 			bool editable = false;
@@ -251,8 +249,7 @@ namespace gnubase::ui
 		void editBank(const Row& edited, const std::string& typed);
 		void add(int64_t start, int64_t length);
 		void erase(const Row& row);
-		// The mute tool (p. 1255): mutes the rows' notes and directions, or unmutes the muted ones, in one undo step.
-		// Other events have no mute.
+		// The mute tool (p. 1255): mutes the rows' events, or unmutes the muted ones, in one undo step.
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
 		// The row's event as the project has it.
 		engine::Json eventJson(const Row& row) const;
