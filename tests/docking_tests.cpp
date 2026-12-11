@@ -1835,6 +1835,22 @@ TEST_CASE("a menu that opens in a floating strip's window of one row gets the ro
 		closes();
 		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
 	}
+	SECTION("on a monitor of scale 2, the window grows by the menu's pixels over the scale")
+	{
+		ui::Display right = rightMonitor();
+		right.scale = 2.0F;
+		f.ui.windows.setDisplays({leftMonitor(), right});
+		const ui::Rect row{2100, 500, 600, 20};
+		f.ui.shell.setBounds(window, row);
+		REQUIRE(f.waitUntil([&] { return static_cast<int>(context.GetDimensions().y) == 2 * row.height; }));
+		REQUIRE(opensWhole(row));
+		const ui::Rect grown = f.ui.shell.bounds(window);
+		const float needed = opens + menu->GetBox().GetSize(Rml::BoxArea::Border).y; // in pixels
+		CHECK(grown.y == row.y);
+		CHECK(grown.height == static_cast<int>(std::ceil(needed / 2.0F)));
+		closes();
+		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
+	}
 	SECTION("on a window system that sizes windows later, the menu moves where it opened once the window grew")
 	{
 		const ui::Rect row{100, 500, 600, 20};
