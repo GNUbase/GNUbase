@@ -367,8 +367,7 @@ namespace gnubase::ui
 		std::set<std::string> m_hiddenTypes;
 		int m_channelWidth = engine::g_mixerZoomDefault; // the zoom palette's steps
 		int m_sectionHeight = engine::g_mixerZoomDefault;
-		int m_channelCount = 0; // Set Number of Channels, 0 for none
-
+		int m_channelCount = 0;          // Set Number of Channels, 0 for none
 		std::set<uint64_t> m_lockedLeft; // the Zones tab's locks (reference manual pp. 436-437, 443)
 		std::set<uint64_t> m_lockedRight;
 		std::vector<uint64_t> m_shown;
@@ -446,7 +445,6 @@ namespace gnubase::ui
 		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change
 		bool m_routeIncrement = false; // Shift without Alt at that input event
 		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
-
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 	};

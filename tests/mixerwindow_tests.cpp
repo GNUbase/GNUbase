@@ -2532,7 +2532,6 @@ TEST_CASE("the VCA fader's pop-up menu edits the settings of the group it contro
 }
 
 TEST_CASE("a right click in the mixer's fader section adds a VCA track", "[ui]")
-
 {
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
@@ -2951,10 +2950,11 @@ TEST_CASE("Alt held suspends linking, Abs passes values on as given and Q-Link l
 	REQUIRE(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
 	click(app, window, "#mixer-link-quick");
 	CHECK(has(element(app, window, "#mixer-link-quick"), "checked"));
-	// Pressing a selected channel's control keeps the selection.
+	// Pressing a selected channel's control keeps the selection; Guitar's group takes Bass along (p. 460).
 	clickMute(keys, {});
 	REQUIRE(app.waitUntil([&] { return muted(keys); }));
 	CHECK(muted(guitar));
+	CHECK(muted(bass));
 	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
 	click(app, window, "#mixer-link-quick");
 	CHECK(!has(element(app, window, "#mixer-link-quick"), "checked"));
@@ -2962,6 +2962,7 @@ TEST_CASE("Alt held suspends linking, Abs passes values on as given and Q-Link l
 	clickMute(guitar, {"shift", "alt"});
 	REQUIRE(app.waitUntil([&] { return !muted(guitar); }));
 	CHECK(!muted(keys));
+	CHECK(!muted(bass));
 	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
 	// Without either, the change stays on the channel (and its group).
 	clickMute(keys, {});
@@ -2971,7 +2972,6 @@ TEST_CASE("Alt held suspends linking, Abs passes values on as given and Q-Link l
 
 TEST_CASE(
 	"Edit Link Group Settings for a selected VCA fader opens the group it controls, also when it is in another", "[ui]")
-
 {
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
@@ -3922,6 +3922,11 @@ TEST_CASE("Set Number of Channels fits that many strips into the fader section",
 	// The engine's mixer.set shows at once; a width step takes its place again.
 	app.call("mixer.set", {{"mixer", "window1"}, {"channelCount", 4}});
 	REQUIRE(app.waitUntil([&] { return fits(4) && shown() == 4; }));
+	// A new strip is fitted too.
+	const Added d = addTrack(app, "audio", "D");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	REQUIRE(app.waitUntil(
+		[&] { return std::abs(width(strip(d.channel)) - (width(".mixer-channels") / 4)) < 1.5 && fits(4); }));
 	click(app, window, ".mixer-toolbar button[zoom=width+]");
 	REQUIRE(app.waitUntil([&] { return view() == 0; }));
 	REQUIRE(app.waitUntil([&] { return !fits(4) && shown() != 4; }));
@@ -3958,7 +3963,6 @@ TEST_CASE("the Functions menu has the meters' Global Meter Settings, which follo
 }
 
 // #542: the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462) of the mixer windows.
-
 TEST_CASE(
 	"the zoom palette and the Functions menu zoom the strips and copy the first selected channel's settings", "[ui]")
 {

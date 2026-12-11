@@ -935,6 +935,61 @@ TEST_CASE(
 	CHECK(channelJson(client, a).at("volume") == -2.0);
 }
 
+TEST_CASE("quickLink also passes on the pre section, the combined panner and the MIDI pan, and reaches the groups of "
+		  "the channels given (Q-Link, p. 461)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId c = add(client, "audio");
+	run(client, "channel.set",
+		{{"channel", b}, {"pre", {{"gain", 2.0}, {"lowCut", {{"frequency", 100.0}}}}}, {"panLeft", -0.5}});
+
+	// Values by as much as they moved, switches as they are.
+	run(client, "channel.set",
+		{{"channel", a}, {"pre", {{"gain", 3.0}, {"phase", true}, {"lowCut", {{"on", true}, {"frequency", 50.0}}}}},
+			{"panLeft", -0.25}, {"panRight", 0.5}, {"panBypass", true}, {"quickLink", {b}}});
+	Json other = channelJson(client, b);
+	CHECK(other.at("pre").at("gain") == 5.0);
+	CHECK(other.at("pre").at("phase") == true);
+	CHECK(other.at("pre").at("lowCut").at("on") == true);
+	CHECK(other.at("pre").at("lowCut").at("frequency") == 130.0);
+	CHECK(other.at("panLeft") == 0.25); // a's moved from -1 by 0.75
+	CHECK(other.at("panRight") == 0.5);
+	CHECK(other.at("panBypass") == true);
+	// A group doesn't link them.
+	run(client, "linkGroup.add", {{"channels", {a, c}}, {"pan", true}, {"eq", true}});
+	run(client, "channel.set", {{"channel", a}, {"pre", {{"gain", 4.0}}}, {"panLeft", 0.0}});
+	CHECK(channelJson(client, c).at("pre").at("gain") == 0.0);
+	CHECK(channelJson(client, c).at("panLeft") == -1.0);
+
+	// With absolute, as given.
+	run(client, "channel.set",
+		{{"channel", a}, {"pre", {{"gain", -6.0}}}, {"panRight", 0.25}, {"quickLink", {b}}, {"absolute", true}});
+	other = channelJson(client, b);
+	CHECK(other.at("pre").at("gain") == -6.0);
+	CHECK(other.at("panRight") == 0.25);
+
+	// A MIDI channel's pan.
+	const ObjectId m = add(client, "midi");
+	const ObjectId n = add(client, "midi");
+	run(client, "channel.set", {{"channel", m}, {"midiPan", 64}});
+	run(client, "channel.set", {{"channel", n}, {"midiPan", 64}, {"quickLink", {m}}});
+	run(client, "channel.set", {{"channel", m}, {"midiPan", 40}});
+	run(client, "channel.set", {{"channel", n}, {"midiPan", 74}, {"quickLink", {m}}});
+	CHECK(channelJson(client, m).at("midiPan") == 50);
+
+	// The channels given take their own groups along: d is linked to c on mute.
+	const ObjectId d = add(client, "audio");
+	run(client, "linkGroup.add", {{"channels", {c, d}}, {"mute", true}}); // takes c from a's group
+	run(client, "channel.set", {{"channel", a}, {"mute", true}, {"quickLink", {c}}});
+	CHECK(channelJson(client, c).at("mute") == true);
+	CHECK(channelJson(client, d).at("mute") == true);
+	CHECK(channelJson(client, b).at("mute") == false);
+}
+
 TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")
 {
 	Engine engine;

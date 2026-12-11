@@ -44,8 +44,11 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   channel, slot or lane; with `linked` false they change only the channel, as the mixer's Sus does (p. 460). Exclusive
   solo leaves the channels the solo went to soloed. `channel.set` with `absolute` (the mixer's Abs, p. 460) passes
   the fader, the pan, the equalizer's and dynamics' values and the send levels on as they are now instead of by as
-  much as they moved; its `quickLink` (Q-Link, p. 461) lists channels that take its changes too, as if one group
-  linked everything, also while `linked` is false.
+  much as they moved; its `quickLink` (Q-Link, p. 461) lists channels that take its changes too, with the channels
+  linked to them, as if one group linked everything, also while `linked` is false. They also take the changes no group
+  links: the pre section's values by as much as they moved and its switches as they are, the combined panner's
+  `panLeft` and `panRight` by as much as they moved and its `panBypass`, and a MIDI channel's `midiPan` by as much as
+  it moved; with `absolute` every value as it is now.
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
   stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
   volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA
@@ -108,8 +111,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   with `linked` false (an Alt-click on Solo stays solo defeat, p. 466); Abs (`#mixer-link-absolute`) sends them with
   `absolute`; and Q-Link (`#mixer-link-quick`, p. 461), or Shift+Alt held at the press, sends a selected channel's
   changes with the other selected channels as `quickLink`, and pressing a selected channel's controls then keeps the
-  selection. Shift+Alt on a routing list routes the selection itself (routing.md), without `quickLink`. A strip's context menu has Link Selected Channels, which opens the dialog for a new group of the
-  selected channels, and Add VCA Track to Selected Tracks (p. 517), `track.add` `vca` with their `tracks`.
+  selection. Shift+Alt on a routing list routes the selection itself (routing.md), without `quickLink`. A strip's
+  context menu has Link Selected Channels, which opens the dialog for a new group of the selected channels, and Add
+  VCA Track to Selected Tracks (p. 517), `track.add` `vca` with their `tracks`.
 - Selecting a channel in the mixer selects the channels of its group too, and taking it out of the selection takes
   them out, while the group links the `selection` (p. 460); a Shift-click range takes along the groups of every
   channel in it.
@@ -136,52 +140,54 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 ## Not yet
 
 Creating a new VCA fader from the Link Group Settings dialog (p. 517); Abs and Q-Link for the changes that go out as
-`parameter.set` (plugin parameters, quick controls); keeping the combined automation when a VCA fader or a channel leaves a group (pp. 461, 515, 518), and the channels' automation tracks
-showing the combined curve (p. 519); VCA mute automation.
+`parameter.set` (plugin parameters, quick controls); keeping the combined automation when a VCA fader or a channel
+leaves a group (pp. 461, 515, 518), and the channels' automation tracks showing the combined curve (p. 519); VCA mute
+automation.
 
 ## Checks
 
 - `tests/linkgroups_tests.cpp`: linked channels pass the fader and the pan on relatively and the buttons as they are,
-  `linked` false, exclusive solo, one undo step; with `absolute` the fader, the pan, an equalizer gain and a send
-  level as given; `quickLink` channels outside any group taking a change relatively, or as given with `absolute` and
-  also with `linked` false, in one undo step, and refused for an unknown channel; `parameter.set` passing on what the group links and not what it
-  doesn't; a channel moving between groups, removing tracks and unlinking; refusals. The group's JSON with the links
-  that are on by default (`volume`, `sends`, `routing` and `selection`, p. 458); the routing passing the output on as it
-  is given and the input on to every source an audio track can record, a MIDI channel keeping its own, a linked
-  channel whose input or output would close a loop keeping its own while the others take the change, `linked` false;
-  the inserts at the slot level: one slot's bypass and active
+  `linked` false, exclusive solo, one undo step; with `absolute` the fader, the pan, an equalizer gain and a send level
+  as given; `quickLink` channels outside any group taking a change relatively, or as given with `absolute` and also with
+  `linked` false, in one undo step, and refused for an unknown channel; `quickLink` channels taking the pre section, the
+  combined panner and the MIDI pan, which a group doesn't pass on, and taking their own group mates along;
+  `parameter.set` passing on what the group links and not what it doesn't; a channel moving between groups, removing
+  tracks and unlinking; refusals. The group's JSON with the links that are on by default (`volume`, `sends`, `routing`
+  and `selection`, p. 458); the routing passing the output on as it is given and the input on to every source an audio
+  track can record, a MIDI channel keeping its own, a linked channel whose input or output would close a loop keeping
+  its own while the others take the change, `linked` false; the inserts at the slot level: one slot's bypass and active
   going on to the same slot of the others, only the switch the command was given, other slots unaffected, and a plugin
   parameter going on by as much as it moved with its end, a different plugin's slot keeping its parameter; the
-  automation read/write going on to the linked channels' lanes for the same target; the
-  equalizer's, the dynamics' and the send levels' changes going on by as much as they moved, stopping at their ends,
-  switches as they are now, the pre section not linked; a group with a VCA fader linking only the sends and the
-  routing, refusing the other links given while it has one, and the volume link coming back when it loses the fader. VCA
-  tracks' channels and their
-  parameter; a VCA fader turns off the volume link, passes its buttons on through a nested VCA fader in one undo step,
-  refuses loops, leaves the group it controlled for another one; removing a VCA track turns the volume link back on;
-  groups without channels go, also when a folder's group channel goes or `track.removeEmpty` removes their tracks;
-  default names stay unique; a VCA track for tracks controlling a new group of their
-  channels, in the project's VCA folder, in one undo step; saving and loading, the new flags too. Rendered through the
-  dummy device: the reference manual's nested example (-3, -10 and +4 dB play at -9 dB), a VCA ramp over a static
-  channel fader exactly, and a VCA ramp over the channel's own ramp within 0.001, each also after Combine Automation
-  of VCA and Linked Channels, which writes the combined curve and resets the VCA fader in one undo step, moves a
-  channel's own curve by a static VCA fader and leaves a silent channel silent; a VCA fader's meter 6 dB above its two
-  equal channels', also through a nested VCA fader, and none for a VCA fader without channels.
+  automation read/write going on to the linked channels' lanes for the same target; the equalizer's, the dynamics' and
+  the send levels' changes going on by as much as they moved, stopping at their ends, switches as they are now, the pre
+  section not linked; a group with a VCA fader linking only the sends and the routing, refusing the other links given
+  while it has one, and the volume link coming back when it loses the fader. VCA tracks' channels and their parameter; a
+  VCA fader turns off the volume link, passes its buttons on through a nested VCA fader in one undo step, refuses loops,
+  leaves the group it controlled for another one; removing a VCA track turns the volume link back on; groups without
+  channels go, also when a folder's group channel goes or `track.removeEmpty` removes their tracks; default names stay
+  unique; a VCA track for tracks controlling a new group of their channels, in the project's VCA folder, in one undo
+  step; saving and loading, the new flags too. Rendered through the dummy device: the reference manual's nested example
+  (-3, -10 and +4 dB play at -9 dB), a VCA ramp over a static channel fader exactly, and a VCA ramp over the channel's
+  own ramp within 0.001, each also after Combine Automation of VCA and Linked Channels, which writes the combined curve
+  and resets the VCA fader in one undo step, moves a channel's own curve by a static VCA fader and leaves a silent
+  channel silent; a VCA fader's meter 6 dB above its two equal channels', also through a nested VCA fader, and none for
+  a VCA fader without channels.
 - `tests/mixerwindow_tests.cpp`: a VCA strip's fader, meter and buttons, its group drop-down list and the display line;
   the display line's menu moving a channel into another group, out of its group and into one again, its own group
   checked and picking it again sending nothing, Linked Channels and Unlink Selected Channels, renaming a group by a
   double click, and no display line without a group; the Link Group Settings dialog from the menu and from a double
-  click with Ctrl, showing the group's settings including Inserts, Automation Read/Write, Routing and Selection, Use
-  VCA Fader turning the links but the sends and the routing off, OK sending the settings and Cancel
-  nothing; the VCA fader's pop-up menu with Edit Link Group Settings and Combine Automation off without a group, and
-  with one Linked Channels, the group's dialog and Combine Automation passing the VCA fader's volume on; Add VCA Track in the fader section's context menu; the toolbar's Link opening the dialog for
-  the selected channels with the default links and OK linking them, Edit Link Group Settings for their group and Link
-  again unlinking it; selecting a channel selecting its group while the group links the selection, also out of it;
-  a Shift-click range keeping a group mate of a channel in it; a strip's context menu's Link Selected Channels and
-  Add VCA Track to Selected Tracks; Sus keeping the fader, the mute and Shift-Alt routing of the selection to their
-  channels; an Alt-click changing the channel alone, Abs passing a fader drag on as given, Q-Link and Shift+Alt
-  passing a selected channel's mute on to the other selected channel, outside its group, and keeping the selection;
-  Edit Link Group Settings for a selected nested VCA fader opening the group it controls.
+  click with Ctrl, showing the group's settings including Inserts, Automation Read/Write, Routing and Selection, Use VCA
+  Fader turning the links but the sends and the routing off, OK sending the settings and Cancel nothing; the VCA fader's
+  pop-up menu with Edit Link Group Settings and Combine Automation off without a group, and with one Linked Channels,
+  the group's dialog and Combine Automation passing the VCA fader's volume on; Add VCA Track in the fader section's
+  context menu; the toolbar's Link opening the dialog for the selected channels with the default links and OK linking
+  them, Edit Link Group Settings for their group and Link again unlinking it; selecting a channel selecting its group
+  while the group links the selection, also out of it; a Shift-click range keeping a group mate of a channel in it; a
+  strip's context menu's Link Selected Channels and Add VCA Track to Selected Tracks; Sus keeping the fader, the mute
+  and Shift-Alt routing of the selection to their channels; an Alt-click changing the channel alone, Abs passing a fader
+  drag on as given, Q-Link and Shift+Alt passing a selected channel's mute on to the other selected channel, outside its
+  group, and on to that channel's group mate, and keeping the selection; Edit Link Group Settings for a selected nested
+  VCA fader opening the group it controls.
 - `tests/dawproject_tests.cpp`: VCA fader loops in a file are left out; groups whose VCA fader is an audio channel, a
   channel that isn't there or one that controls an earlier group lose it and link the volume again; another
   application's VCA channel loses its pan, sends and destination, and one in a hand-edited GNUbase entry its audio

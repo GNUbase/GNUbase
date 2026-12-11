@@ -170,8 +170,6 @@ TEST_CASE(
 	CHECK(view.at("sectionHeight") == 1);
 }
 
-// The Zones tab (reference manual pp. 436-437, 443): each mixer locks channels to the left or right of its fader
-// section, always shown there and left out of the scrolling.
 // Set Number of Channels (reference manual p. 448): the strips the fader section fits, in place of the width's step.
 TEST_CASE("each mixer keeps the number of channels its fader section fits, saved with the project", "[unit]")
 {
@@ -199,6 +197,8 @@ TEST_CASE("each mixer keeps the number of channels its fader section fits, saved
 	CHECK(f.view("window1").at("channelCount") == 12);
 }
 
+// The Zones tab (reference manual pp. 436-437, 443): each mixer locks channels to the left or right of its fader
+// section, always shown there and left out of the scrolling.
 TEST_CASE("each mixer locks channels to the left or right of its fader section, saved with the project", "[unit]")
 {
 	Fixture f;

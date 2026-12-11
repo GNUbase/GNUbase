@@ -292,8 +292,8 @@ meter bridge and the inserts section (#113); channel visibility configurations, 
 ([link-groups.md](link-groups.md) links channels), the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct
-Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link Mixers. The windows' places are kept in `ui.layout` and workspaces
-([workspaces.md](workspaces.md)).
+Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link Mixers. The windows' places are kept in
+`ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 

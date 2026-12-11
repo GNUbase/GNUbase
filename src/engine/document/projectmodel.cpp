@@ -2293,15 +2293,20 @@ namespace gnubase::engine
 			}
 		}
 
-		// A linked channel's sections: the equalizer's or the strip's changes go on by as much as they moved on the
-		// channel (p. 460, without Abs), stopping at the parameters' ends; a switch, or with absolute every value, goes
-		// on as it is now.
-		void moveSectionOn(
-			const ChannelSections& before, const ChannelSections& after, ChannelSections& to, bool eq, bool absolute)
+		// A linked channel's sections: the pre section's, the equalizer's or the strip's changes go on by as much as
+		// they moved on the channel (p. 460, without Abs), stopping at the parameters' ends; a switch, or with absolute
+		// every value, goes on as it is now.
+		void moveSectionOn(const ChannelSections& before, const ChannelSections& after, ChannelSections& to,
+			const std::string& section, bool absolute)
 		{
 			for (const processors::ParameterInfo& info : stripParameters())
 			{
-				if (isPreSection(info.id) || (info.id < StripParameter::GateOn) != eq)
+				std::string of = "strip";
+				if (isPreSection(info.id))
+					of = "pre";
+				else if (info.id < StripParameter::GateOn)
+					of = "eq";
+				if (section != of)
 					continue;
 				const double moved = stripValue(after, info.id) - stripValue(before, info.id);
 				if (moved == 0.0)
@@ -2350,20 +2355,33 @@ namespace gnubase::engine
 		// by as much as they moved, stopping at their ends, the buttons as they are now; its eq, strip and sends by as
 		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
 		// that can take them. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
-		// (Q-Link, p. 461) take every change as if a group linked them all. Returns the channels the solo went on to.
+		// (Q-Link, p. 461) take every change as if a group linked them all, with the channels linked to them, and also
+		// the pre section, the combined panner and the MIDI pan, which no group links. Returns the channels the solo
+		// went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
 			const Channel& channel = project.channels.at(id);
 			const bool linked = parameters.value("linked", true);
 			const bool absolute = parameters.value("absolute", false);
-			const auto quick = parameters.value("quickLink", std::vector<ObjectId>{});
+			std::vector<ObjectId> quick;
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				if (other != id && std::find(quick.begin(), quick.end(), other) == quick.end())
+					quick.push_back(other);
 			const auto targets = [&](const std::string& key)
 			{
 				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
-				for (const ObjectId other : quick)
+				const auto add = [&](ObjectId other)
+				{
 					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
 						result.push_back(other);
+				};
+				for (const ObjectId other : quick)
+				{
+					add(other);
+					for (const ObjectId mate : linkedTo(project, other, key, linked))
+						add(mate);
+				}
 				return result;
 			};
 			std::map<ObjectId, Channel> changed;
@@ -2384,11 +2402,38 @@ namespace gnubase::engine
 						followLinkedMove(project, to, key, absolute ? channel.*member - to.*member : moved);
 					}
 			}
-			for (const char* key : {"eq", "strip", "sends"})
+			// The combined panner's sides, by as much as they moved, and its bypass as it is now: Q-Link only.
+			for (const auto& [key, member] :
+				{std::pair{"panLeft", &Channel::panLeft}, std::pair{"panRight", &Channel::panRight}})
+			{
+				const double moved = channel.*member - before.*member;
+				if (parameters.contains(key) && moved != 0.0)
+					for (const ObjectId other : quick)
+						if (Channel& to = follower(other); to.format != ChannelFormat::None)
+							to.*member = absolute ? channel.*member : std::clamp(to.*member + moved, -1.0, 1.0);
+			}
+			if (parameters.contains("panBypass"))
+				for (const ObjectId other : quick)
+					if (Channel& to = follower(other); to.format != ChannelFormat::None)
+						to.panBypass = channel.panBypass;
+			// A MIDI channel's pan: by as much as it moved while both have one, else as it is now.
+			if (parameters.contains("midiPan") && channel.midiPan != before.midiPan)
+				for (const ObjectId other : quick)
+				{
+					Channel& to = follower(other);
+					if (typeOf(to) != TrackType::Midi)
+						continue;
+					if (absolute || !channel.midiPan || !before.midiPan || !to.midiPan)
+						to.midiPan = channel.midiPan;
+					else
+						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
+				}
+			for (const char* key : {"pre", "eq", "strip", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				for (const ObjectId other : targets(key))
+				const bool pre = std::string(key) == "pre";
+				for (const ObjectId other : pre ? quick : targets(key))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -2400,7 +2445,7 @@ namespace gnubase::engine
 						if (std::string(key) == "sends")
 							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
 						else
-							moveSectionOn(before.sections, channel.sections, trial.sections, key[0] == 'e', absolute);
+							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}
 					catch (const std::exception&)
 					{
@@ -6094,8 +6139,11 @@ namespace gnubase::engine
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
 				"step. With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
 				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
-				"p. 461): channel ids that take the change too, as if a group linked them all, also while linked is "
-				"false. With released (default false) the command also says that the control of the parameters it "
+				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
+				"them "
+				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
+				"midiPan, which no group links. With released (default false) the command also says that the control "
+				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
 				"a running pass (reference manual p. 894).",
