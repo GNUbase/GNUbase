@@ -1777,7 +1777,7 @@ namespace gnubase::ui
 				continue;
 			if (row.isNote())
 				changes[{row.part, "note.set"}].push_back({{"id", row.id}, {"mute", !row.muted}});
-			else if (row.type == "articulation")
+			else
 				changes[{row.part, "controller.set"}].push_back({{"id", row.id}, {"muted", !row.muted}});
 		}
 		edit(std::move(changes));

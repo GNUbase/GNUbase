@@ -1756,10 +1756,10 @@ TEST_CASE("the selection rectangle in the event display selects the events it en
 	CHECK(f.steps() == before);
 }
 
-TEST_CASE("the mute tool mutes and unmutes notes and directions in the event display, one or a rectangle's", "[ui]")
+TEST_CASE("the mute tool mutes and unmutes events in the event display, one or a rectangle's", "[ui]")
 {
 	Fixture f;
-	// A direction a quarter in, after the high note (#719, p. 1255): with notes the events that have a mute.
+	// A direction a quarter in, after the high note (#719, p. 1255).
 	const auto direction =
 		f.app
 			.call("controller.add",
@@ -1778,6 +1778,7 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	const std::string volume = row("controller", f.events[0]);
 	const auto noteMuted = [&](uint64_t id) { return f.event("notes", id).value("mute", false); };
 	const auto directionMuted = [&] { return f.event("controllers", direction).value("muted", false); };
+	const auto volumeMuted = [&] { return f.event("controllers", f.events[0]).value("muted", false); };
 	// The Event Colors color of a row's event, empty in the style sheets' look.
 	const auto color = [&](const std::string& selector)
 	{ return f.elements(selector + " .list-event").at(0).value("attributes", Json::object()).value("color", ""); };
@@ -1800,15 +1801,15 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	CHECK(color(low) == velocityColor);
 	f.click(of(staccato + " .list-event"));
 	REQUIRE(f.app.waitUntil([&] { return directionMuted() && f.has(staccato, "muted"); }));
-	// A controller event has no mute: a click on it changes nothing.
+	// Controller events of other types have a mute too.
 	f.click(of(volume + " .list-event"));
-	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
-	CHECK(f.steps() == before + 3);
+	REQUIRE(f.app.waitUntil([&] { return volumeMuted() && f.has(volume, "muted"); }));
+	CHECK(f.steps() == before + 4);
 	CHECK(f.view().at("selection").empty());
 	CHECK(f.view().at("controllerSelection").empty());
 
 	// A rectangle from off the events toggles the mute of each event it encloses, in one undo step: the notes are
-	// muted, the muted direction is unmuted, and the volume event at the start, outside its time range, stays.
+	// muted, the muted direction is unmuted, and the volume event at the start, outside its time range, stays muted.
 	f.press(f.xAt(staccato + " .list-event-lane", 0.6), f.middle(staccato + " .list-event-lane"));
 	f.moveTo(f.xAt(low + " .list-event-lane", 0.05), f.middle(low + " .list-event-lane"));
 	CHECK(f.has(".list-editor-rows .tool-rectangle", "shown"));
@@ -1818,7 +1819,8 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	CHECK(noteMuted(f.low));
 	CHECK(noteMuted(f.high));
 	CHECK(!directionMuted());
-	CHECK(f.steps() == before + 4);
+	CHECK(volumeMuted());
+	CHECK(f.steps() == before + 5);
 	CHECK(f.view().at("selection").empty());
 
 	// A click without a rectangle on a row's empty lane toggles its event, in the empty rest of the display nothing.
@@ -1826,7 +1828,7 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	REQUIRE(f.app.waitUntil([&] { return !noteMuted(f.high) && !f.has(high, "muted"); }));
 	f.click(f.at(".list-filler .list-event-lane", 0.5));
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
-	CHECK(f.steps() == before + 5);
+	CHECK(f.steps() == before + 6);
 	CHECK(noteMuted(f.low));
 }
 
