@@ -1503,6 +1503,16 @@ namespace gnubase::engine
 			addLinkGroup(project, inner);
 		}
 
+		// A MIDI or instrument track's Event Type (track.add and track.set eventType, #1122).
+		void setEventType(Track& track, const Json& parameters)
+		{
+			if (!parameters.contains("eventType"))
+				return;
+			track.patternEvents = parameters.at("eventType").get<std::string>() == "pattern";
+			require(!track.patternEvents || track.type == TrackType::Midi || track.type == TrackType::Instrument,
+				"only MIDI and instrument tracks have pattern events as their event type");
+		}
+
 		Json addTrack(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1582,6 +1592,7 @@ namespace gnubase::engine
 				? timeBaseFromName(parameters.at("timeBase").get<std::string>())
 				: defaultTimeBase(project, type, context);
 			track.parent = parent;
+			setEventType(track, parameters);
 			if (type == TrackType::Ruler)
 			{
 				track.timeFormat = parameters.value("timeFormat", g_rulerTimeFormats[0]);
@@ -1878,6 +1889,7 @@ namespace gnubase::engine
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
+			setEventType(track, parameters);
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
 			if (track.type == TrackType::Folder && parameters.contains("color"))
@@ -5443,6 +5455,7 @@ namespace gnubase::engine
 		const Json trackTypes = enumSchema({"audio", "instrument", "rackInstrument", "midi", "folder", "group",
 			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
 		const Json timeBases = enumSchema({"musical", "linear"});
+		const Json eventTypes = enumSchema({"midiPart", "pattern"}); // a track's Event Type (#1122)
 		const Json timeFormats =
 			enumSchema(std::vector<std::string>(g_rulerTimeFormats.begin(), g_rulerTimeFormats.end()));
 		const Json formats = enumSchema(formatNames());
@@ -5905,14 +5918,15 @@ namespace gnubase::engine
 				"most, without a channel, at the top level. "
 
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
-				"that controls a link group (linkGroup.add).",
-				objectSchema(
-					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-						{"output", idSchema}, {"instrument", stringSchema}, {"timeFormat", timeFormats},
-						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema}},
+				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
+				"(see track.set).",
+				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+								 {"output", idSchema}, {"instrument", stringSchema}, {"timeFormat", timeFormats},
+								 {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
+								 {"tracks", arraySchema(idSchema)}, {"send", integerSchema},
+								 {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
@@ -5955,7 +5969,9 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused.",
+				"while it is on, signature.add, signature.set and signature.remove are refused. eventType is a MIDI or "
+				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
+				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType).",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
@@ -5967,7 +5983,7 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}},
+						{"lock", booleanSchema}, {"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			setTrack);
@@ -6367,12 +6383,33 @@ namespace gnubase::engine
 				"longest project's end (see audioEvent.add). lane puts it on that lane of the track, from 0 (default), "
 				"as event.set does. pattern makes it a pattern event (#181), which plays that pattern (pattern.add) "
 				"from its start over and over instead of its notes; a pattern of another track plays as its copy on "
-				"the part's track (pattern.add), which the result names.",
+				"the part's track (pattern.add), which the result names. byEventType makes it the part the track's "
+				"Event Type draws (track.set eventType, reference manual p. 251), as the event display does: without "
+				"pattern, on a track whose eventType is pattern, a pattern event of the track's first pattern, or "
+				"of a new one (pattern.add) if it has none.",
 				objectSchema({{"track", idSchema}, {"position", integerSchema}, {"length", integerSchema},
-								 {"name", stringSchema}, {"lane", laneSchema}, {"pattern", idSchema}},
+								 {"name", stringSchema}, {"lane", laneSchema}, {"pattern", idSchema},
+								 {"byEventType", booleanSchema}},
 					{"track", "position", "length"}),
 				resultSchema({"part"}), false},
-			addMidiPart);
+			[this](Project& project, CommandContext& context)
+			{
+				Json result = addMidiPart(project, context);
+				const Json& parameters = context.parameters();
+				const ObjectId track = result.at("part").at("track").get<ObjectId>();
+				if (!parameters.value("byEventType", false) || parameters.contains("pattern") ||
+					!project.trackById.at(track).patternEvents)
+					return result;
+				// The track's first pattern (ids grow), else a new one (reference manual p. 934).
+				const ObjectId part = result.at("part").at("id").get<ObjectId>();
+				const auto first = std::find_if(project.patterns.begin(), project.patterns.end(),
+					[track](const auto& entry) { return entry.second.track == track; });
+				if (first == project.patterns.end())
+					runEdit("pattern.add", project, {{"part", part}}, context);
+				else
+					runEdit("midiPart.set", project, {{"part", part}, {"pattern", first->first}}, context);
+				return Json{{"part", toJson(project.midiParts.at(part))}};
+			});
 		add(engine,
 			{"midiPart.set", 1,
 				"Changes a MIDI part's name, position or length (each at most the longest project's end, see "

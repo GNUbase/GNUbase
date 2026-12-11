@@ -670,7 +670,8 @@ namespace gnubase::engine
 			{"pitchbendGrid",
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
-			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
+			{"groupEditing", track.groupEditing}, {"lock", track.lock},
+			{"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -2695,6 +2696,8 @@ namespace gnubase::engine
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
