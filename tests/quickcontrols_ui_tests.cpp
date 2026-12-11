@@ -313,7 +313,8 @@ TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, ren
 		for (const std::string& opened : {std::string("presets"), submenu})
 			if (!opened.empty())
 			{
-				const std::string selector = menu + "menuitem[submenu=" + opened + "]";
+				std::string selector = menu + "menuitem[submenu=";
+				selector += opened + "]";
 				REQUIRE(window.app.waitUntil([&] { return visible(selector); }));
 				window.app.ui().move(std::nullopt, {selector, 0, std::nullopt});
 				window.app.shell().step(std::chrono::milliseconds(0));
