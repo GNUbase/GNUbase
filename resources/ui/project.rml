@@ -824,7 +824,7 @@
 		<menuitem format="samples">Samples</menuitem>
 		<menuitem format="userFrames">fps (User)</menuitem>
 		<menuseparator/>
-		<menuitem type="toggle" click-emphasis="">Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>
+		<menuitem click-emphasis="">Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>
 	</menu>
 	<!-- The presets come before Zoom Full, the project's cycle markers after it. -->
 	<menu id="zoom-presets-menu">

@@ -794,17 +794,18 @@ TEST_CASE("the ruler's context menu turns grid line emphasis from the metronome 
 	CHECK(!hasClass(app, checked, "checked"));
 	click(app, menuItem(app, "#ruler-format-menu", item));
 	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("clickPatternEmphasis") == true; }));
+	// The item shows the engine's setting.
+	REQUIRE(app.waitUntil([&app, checked] { return hasClass(app, checked, "checked"); }));
 	click(app, selector(".ruler-format"));
-	CHECK(hasClass(app, checked, "checked"));
+	REQUIRE(visible(app, "#ruler-format-menu"));
 	CHECK(window.display.rulerFormat() == ui::TimeFormat::BarsBeats); // the format stays
 	click(app, menuItem(app, "#ruler-format-menu", item));
 	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("clickPatternEmphasis") == false; }));
 
 	// Another client's change shows in the menu.
+	REQUIRE(app.waitUntil([&app, checked] { return !hasClass(app, checked, "checked"); }));
 	app.call("snap.set", {{"clickPatternEmphasis", true}});
-	app.shell().step(std::chrono::milliseconds(0));
-	click(app, selector(".ruler-format"));
-	CHECK(hasClass(app, checked, "checked"));
+	REQUIRE(app.waitUntil([&app, checked] { return hasClass(app, checked, "checked"); }));
 	CHECK(app.call("history.get").at("steps").size() == undoSteps);
 }
 
