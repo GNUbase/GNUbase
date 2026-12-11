@@ -222,7 +222,8 @@ TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitp
 
 	// Doing so, the message goes once that detection succeeds. Edit Hitpoints detects for a clip the editor shows no
 	// hitpoints of, so the clicks wait until it shows none: the engine has them removed before the editor's project
-	// does.
+	// does. It shows the inserted one first, or showing none could still be its copy from before the insertion.
+	f.shown(1);
 	f.click(of("#se-remove-hitpoints"));
 	f.shown(0);
 	f.click(of("#se-edit-hitpoints"));
