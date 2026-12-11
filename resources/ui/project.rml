@@ -10,7 +10,9 @@
      #grid-type-menu (which the display fills with the ruler format's grid types) and #snap-zero-crossing
      (docs/features/snap.md), the Nudge Settings #nudge-settings with their menu #nudge-settings-menu, which gives the
      nudges a grid of their own, and the points #nudge-show-buttons that show the Nudge section's buttons, and the
-     Project Root Key #root-key with #root-key-menu (docs/features/transpose.md). Its
+     Project Root Key #root-key with #root-key-menu (docs/features/transpose.md), and Automation Follows Events
+     #automation-follows-events and the Global Automation Mode #global-automation-mode with #automation-mode-menu
+     (docs/features/automation-panel.md). Its
      dialogs are zoom-preset.rml, zoom-presets.rml and repeat-events.rml, next to this
      file. ui::TrackList fills #track-list under its global track controls (docs/features/track-list.md): #add-track
      opens the add track dialog (add-track.rml), #track-controls-settings the track controls settings dialog
@@ -120,9 +122,13 @@
 			<button tool="timeWarp" tool-menu="time-warp-toolbar-menu" class="icon-only" title="Time Warp"><svg class="icon" src="../icons/tool-timewarp.svg"/></button>
 			<button tool="color" class="icon-only" title="Color"><svg class="icon" src="../icons/tool-color.svg"/><span class="tool-color"/></button>
 		</div>
-		<!-- The Automation Mode section (reference manual p. 59): Open Automation Panel (p. 882) runs window.automation, as
-		     F6 does (docs/features/automation-panel.md). -->
+		<!-- The Automation Mode section (reference manual p. 59): Automation Follows Events and the Global Automation Mode
+		     pop-up menu #automation-mode-menu (p. 885), which ui::EventDisplay sets with automation.set and shows from
+		     automation.changed, and Open Automation Panel (p. 882), which runs window.automation, as F6 does
+		     (docs/features/automation-panel.md). -->
 		<div class="toolbar-section" section="automationMode" label="Automation Mode" default="hidden">
+			<button id="automation-follows-events" type="toggle" class="icon-only" title="Automation Follows Events"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
+			<button id="global-automation-mode" menu="automation-mode-menu" title="Global Automation Mode">Auto-Latch</button>
 			<button id="open-automation-panel" class="icon-only" title="Open Automation Panel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
 		<div class="toolbar-section" section="autoScroll" label="Auto-Scroll">
@@ -833,6 +839,12 @@
 		<menuseparator/>
 		<menuitem id="zoom-preset-add">Add...</menuitem>
 		<menuitem id="zoom-presets-organize">Organize...</menuitem>
+	</menu>
+	<!-- The Global Automation Mode pop-up menu (reference manual p. 885): the write mode of automation.set -->
+	<menu id="automation-mode-menu">
+		<menuitem write-mode="touch">Touch</menuitem>
+		<menuitem write-mode="latch">Auto-Latch</menuitem>
+		<menuitem write-mode="crossover">Cross-Over</menuitem>
 	</menu>
 	<menu id="root-key-menu">
 		<menuitem root-key="">-</menuitem>

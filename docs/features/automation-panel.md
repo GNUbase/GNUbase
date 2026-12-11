@@ -14,6 +14,13 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   `window.automation` too: it is in the toolbar's Automation Mode section (p. 59), which is hidden by default and
   shown with the toolbar's setup pane, like the Nudge section. The tab menu's Open in Separate Window and Dock move it
   between the zone and a window of its own.
+- **Automation Mode section** (p. 59): beside Open Automation Panel, the toolbar's section has Automation Follows
+  Events (`#automation-follows-events`), a toggle for `automation.set`'s `followsEvents` (automation follows moved
+  events and parts, [automation.md](automation.md)), and the Global Automation Mode (`#global-automation-mode`), whose
+  pop-up menu `#automation-mode-menu` sets the write mode (`writeMode`: Touch, Auto-Latch or Cross-Over, p. 885) and
+  checks the current one, which the button shows. `ui::EventDisplay` sends `automation.set` and shows both from
+  `automation.get` and `automation.changed`, whichever client changed them; they are the user's settings, not the
+  project's.
 - **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
   their controls out in rows, and the vertical one (the state class `.vertical` on `.automation-panel`), where they
   lay them out in a column. The user setting `ui.automationPanel` keeps the view and the shown page (`view`
@@ -93,8 +100,7 @@ project window reads the list anew with every project read. In the project windo
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
 the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
 Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim items in the Automation Functions menu
-(p. 889), which need a trim curve that stays until it is frozen (#122), and the toolbar's Automation Follows Events and
-Global Automation Mode controls (p. 59; #2394).
+(p. 889), which need a trim curve that stays until it is frozen (#122).
 
 ## Checks
 
@@ -112,7 +118,9 @@ Global Automation Mode controls (p. 59; #2394).
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
-  Automation Mode section hidden by default, open the panel in the right zone; the horizontal and vertical views and the
+  Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
+  toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
+  client; the horizontal and vertical views and the
   two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings, a refused value shown as
   the setting is again, an engine change and a new project's settings showing in the panel; the Automation Functions
   menu deleting all automation in one undo step, undone and redone, and filling the selected tracks' gaps with the

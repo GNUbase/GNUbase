@@ -143,6 +143,41 @@ TEST_CASE("the toolbar's Open Automation Panel button opens the automation panel
 	REQUIRE(app.waitUntil([&] { return visible(app, "#right-zone .automation-panel"); }));
 }
 
+TEST_CASE(
+	"the toolbar's Automation Mode section shows and changes Automation Follows Events and the write mode", "[ui]")
+{
+	// Reference manual pp. 59, 885: Automation Follows Events and the Global Automation Mode pop-up menu.
+	test::UiApp app{ui::Size{1200, 700}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
+	const auto mode = [&] { return elements(app, "#global-automation-mode").at(0).value("text", ""); };
+	const auto on = [&](const std::string& selector) { return hasClass(elements(app, selector).at(0), "checked"); };
+	REQUIRE(app.waitUntil([&] { return visible(app, "#automation-follows-events") && mode() == "Auto-Latch"; }));
+	CHECK(!on("#automation-follows-events"));
+
+	// The toggle sets followsEvents.
+	click(app, "#automation-follows-events");
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("followsEvents") == true; }));
+	REQUIRE(app.waitUntil([&] { return on("#automation-follows-events"); }));
+
+	// The pop-up menu sets the write mode, which the button shows and the menu checks.
+	click(app, "#global-automation-mode");
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, "#automation-mode-menu").at(0), "open"); }));
+	CHECK(elements(app, "#automation-mode-menu menuitem").size() == 3);
+	click(app, "#automation-mode-menu menuitem[write-mode=\"touch\"]");
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writeMode") == "touch"; }));
+	REQUIRE(app.waitUntil([&] { return mode() == "Touch"; }));
+	CHECK(on("#automation-mode-menu menuitem[write-mode=\"touch\"]"));
+	CHECK(!on("#automation-mode-menu menuitem[write-mode=\"latch\"]"));
+
+	// A change from another client (MCP, Lua) shows too.
+	app.call("automation.set", {{"followsEvents", false}, {"writeMode", "crossover"}});
+	REQUIRE(app.waitUntil([&] { return !on("#automation-follows-events") && mode() == "Cross-Over"; }));
+	app.call("automation.set", {{"writeMode", "latch"}});
+}
+
 TEST_CASE("the automation panel's Settings page shows and changes the automation settings", "[ui]")
 {
 	Panel f;

@@ -159,6 +159,9 @@ namespace gnubase::ui
 		controls.nudgeButtonsRow = document.GetElementById("nudge-commands");
 		controls.rootKeyButton = document.GetElementById("root-key");
 		controls.rootKeyMenu = document.GetElementById("root-key-menu");
+		controls.followsEventsButton = document.GetElementById("automation-follows-events");
+		controls.automationModeButton = document.GetElementById("global-automation-mode");
+		controls.automationModeMenu = document.GetElementById("automation-mode-menu");
 		Rml::ElementList buttons;
 		document.QuerySelectorAll(buttons, "button[tool], menuitem[tool]");
 		controls.toolButtons.assign(buttons.begin(), buttons.end());
@@ -191,6 +194,7 @@ namespace gnubase::ui
 		showFormat();
 		showPresets();
 		showAutoScroll();
+		showAutomationMode();
 		if (m_project.is_object())
 			showRootKey(m_project);
 	}
@@ -378,6 +382,10 @@ namespace gnubase::ui
 		else if (menuId == "root-key-menu")
 		{
 			m_binding.send("project.set", {{"rootKey", item->GetAttribute<Rml::String>("root-key", "")}});
+		}
+		else if (menuId == "automation-mode-menu")
+		{
+			m_binding.send("automation.set", {{"writeMode", item->GetAttribute<Rml::String>("write-mode", "")}});
 		}
 		else if (menuId == "snap-type-menu")
 		{
@@ -655,6 +663,25 @@ namespace gnubase::ui
 			}
 	}
 
+	void EventDisplay::showAutomationMode()
+	{
+		for (const ToolbarControls* controls : toolbars())
+		{
+			if (controls->followsEventsButton != nullptr)
+				check(*controls->followsEventsButton, m_followsEvents);
+			for (int i = 0;
+				controls->automationModeMenu != nullptr && i < controls->automationModeMenu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = controls->automationModeMenu->GetChild(i);
+				const bool chosen = item->GetAttribute<Rml::String>("write-mode", "") == m_writeMode;
+				check(*item, chosen);
+				if (chosen && controls->automationModeButton != nullptr &&
+					controls->automationModeButton->GetInnerRML() != item->GetInnerRML())
+					controls->automationModeButton->SetInnerRML(item->GetInnerRML());
+			}
+		}
+	}
+
 	// The toolbar's state buttons light up while any channel has their state, as the mixer's do.
 	void EventDisplay::showStates(const Json& project)
 	{
@@ -866,5 +893,7 @@ namespace gnubase::ui
 			setSnap({{"zeroCrossing", on}});
 		else if (target == controls->combineButton)
 			setCombineSelectionTools(on);
+		else if (target == controls->followsEventsButton)
+			m_binding.send("automation.set", {{"followsEvents", on}});
 	}
 }
