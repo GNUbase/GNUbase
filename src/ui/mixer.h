@@ -267,11 +267,13 @@ namespace gnubase::ui
 		const engine::Json* selectedGroup(bool controlled) const;
 		// The link group options for the selected channels (reference manual pp. 459-460, 517): link (the toolbar's
 		// Link: unlinks the group of a selected channel, or opens the Link Group Settings dialog for a new group of
-		// them), new (Link Selected Channels: that dialog), settings (Edit Link Group Settings), suspend (Sus) and vca
-		// (Add VCA Track to Selected Tracks).
+		// them), new (Link Selected Channels: that dialog), settings (Edit Link Group Settings), the modes suspend
+		// (Sus), absolute (Abs) and quick (Q-Link), and vca (Add VCA Track to Selected Tracks).
 		void linkSelected(const std::string& command);
-		// channel.set's parameters change the channel alone (linked false) while Sus is on (p. 460).
-		void suspendLinks(engine::Json& parameters) const;
+		// The link modes on channel.set's parameters (pp. 460-461): the channel alone (linked false) while Sus is on or
+		// Alt held, absolute while Abs is on, and with quick, the other selected channels as quickLink while Q-Link is
+		// on or Shift+Alt held, when the channel is selected.
+		void applyLinkModes(engine::Json& parameters, bool quick = true) const;
 		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
 		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
 		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
@@ -398,6 +400,8 @@ namespace gnubase::ui
 		uint64_t m_linkDialogGroup = 0;              // the group it is for, 0 for a new one
 		std::vector<uint64_t> m_linkDialogChannels;  // the new group's channels
 		bool m_suspended = false;                    // Sus on the toolbar
+		bool m_absolute = false;                     // Abs on the toolbar
+		bool m_quickLink = false;                    // Q-Link on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
 		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
@@ -434,6 +438,8 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		bool m_routeAll = false;       // Shift+Alt at the input event, before a routing drop-down emits its change
 		bool m_routeIncrement = false; // Shift without Alt at that input event
+		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
+
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 	};

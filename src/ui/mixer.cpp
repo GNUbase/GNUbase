@@ -673,7 +673,11 @@ namespace gnubase::ui
 				   R"(<button id="mixer-link-settings" link-selected="settings" disabled="" )"
 				   R"(title="Edit Link Group Settings">Edit</button>)"
 				   R"(<button id="mixer-link-suspend" class="toggle" link-selected="suspend" )"
-				   R"(title="Suspend Group Linking">Sus</button>)";
+				   R"(title="Suspend Group Linking">Sus</button>)"
+				   R"(<button id="mixer-link-absolute" class="toggle" link-selected="absolute" )"
+				   R"(title="Absolute Mode">Abs</button>)"
+				   R"(<button id="mixer-link-quick" class="toggle" link-selected="quick" )"
+				   R"(title="Temporary Link Mode">Q-Link</button>)";
 			// The snapshots (reference manual pp. 444, 451-454).
 			rml += MixerSnapshots::toolbarRml();
 		}
@@ -2140,7 +2144,7 @@ namespace gnubase::ui
 		{
 			Json parameters = {
 				{"channel", channel->id}, {"sends", {{{"send", m_sendNumber}, {"preFader", m_sendPre}}}}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters);
 			m_binding.send("channel.set", std::move(parameters));
 		}
 		m_sendSource.reset();
@@ -2225,15 +2229,17 @@ namespace gnubase::ui
 			tintStrip(*strip);
 		}
 		// The toolbar's link group options: Link while channels are selected, Edit Link Group Settings while one of
-		// them is in a group or controls one, Sus lit while on.
+		// them is in a group or controls one, Sus, Abs and Q-Link lit while on.
 		if (Rml::Element* root = m_root.get())
 		{
 			if (Rml::Element* button = root->QuerySelector("#mixer-link-channels"))
 				setEnabled(*button, !selectedChannels().empty());
 			if (Rml::Element* button = root->QuerySelector("#mixer-link-settings"))
 				setEnabled(*button, selectedGroup(true) != nullptr);
-			if (Rml::Element* button = root->QuerySelector("#mixer-link-suspend"))
-				button->SetClass("checked", m_suspended);
+			for (const auto& [id, on] : {std::pair{"#mixer-link-suspend", m_suspended},
+					 std::pair{"#mixer-link-absolute", m_absolute}, std::pair{"#mixer-link-quick", m_quickLink}})
+				if (Rml::Element* button = root->QuerySelector(id))
+					button->SetClass("checked", on);
 		}
 	}
 
@@ -2261,9 +2267,10 @@ namespace gnubase::ui
 
 	void Mixer::linkSelected(const std::string& command)
 	{
-		if (command == "suspend")
+		if (command == "suspend" || command == "absolute" || command == "quick")
 		{
-			m_suspended = !m_suspended;
+			bool& mode = command == "suspend" ? m_suspended : command == "absolute" ? m_absolute : m_quickLink;
+			mode = !mode;
 			showSelection();
 			return;
 		}
@@ -2293,10 +2300,20 @@ namespace gnubase::ui
 		}
 	}
 
-	void Mixer::suspendLinks(Json& parameters) const
+	void Mixer::applyLinkModes(Json& parameters, bool quick) const
 	{
-		if (m_suspended)
+		// Alt held suspends the linking too (p. 460), but for an Alt-click's solo defeat (p. 466).
+		if (m_suspended || (m_altHeld && !parameters.contains("soloDefeat")))
 			parameters["linked"] = false;
+		if (m_absolute)
+			parameters["absolute"] = true;
+		const uint64_t id = parameters.value("channel", uint64_t{0});
+		if (!quick || (!m_quickLink && !m_routeAll) || m_selected.count(id) == 0)
+			return;
+		std::vector<uint64_t> others = selectedChannels();
+		others.erase(std::remove(others.begin(), others.end(), id), others.end());
+		if (!others.empty())
+			parameters["quickLink"] = std::move(others);
 	}
 
 	void Mixer::tintStrip(Rml::Element& strip) const
@@ -2328,7 +2345,7 @@ namespace gnubase::ui
 		if ((!m_routeAll && !m_routeIncrement) || m_selected.count(source.id) == 0)
 		{
 			Json parameters = {{"channel", source.id}, {param, destination}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters);
 			m_binding.send("channel.set", std::move(parameters), answered);
 			return;
 		}
@@ -2364,7 +2381,7 @@ namespace gnubase::ui
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
 			Json parameters = {{"channel", channel.id}, {param, std::stoull(value)}};
-			suspendLinks(parameters);
+			applyLinkModes(parameters, false); // the selection takes its routes from here, not from Q-Link
 			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
 		if (!commands.empty())
@@ -2643,8 +2660,9 @@ namespace gnubase::ui
 		std::string rml;
 		if (vca) // the group the VCA fader controls, which the strip's drop-down list picks
 		{
-			rml = std::string(group != nullptr ? "<menuitem" : R"(<menuitem disabled="")") +
-				R"( link="settings">Edit Link Group Settings</menuitem>)";
+			const std::string open = group != nullptr ? "<menuitem" : R"(<menuitem disabled="")";
+			rml = open + R"( link="settings">Edit Link Group Settings</menuitem>)" + open +
+				R"( link="combine">Combine Automation of VCA and Linked Channels</menuitem>)";
 		}
 		else
 		{
@@ -2679,12 +2697,15 @@ namespace gnubase::ui
 	void Mixer::link(const std::string& item)
 	{
 		const Json* group = linkGroup(m_project, m_linkChannel, m_linkVca ? "vca" : "channels").first;
-		if (item == "settings")
+		if (item == "settings" || item == "combine")
 		{
-			if (group != nullptr)
+			if (group != nullptr && item == "settings")
 				openLinkSettings(group->at("id").get<uint64_t>());
+			else if (group != nullptr) // Combine Automation of VCA and Linked Channels (p. 516)
+				m_binding.send("linkGroup.combineAutomation", {{"group", group->at("id")}});
 			return;
 		}
+
 		if (item == "unlink" || item == "0")
 		{
 			if (group == nullptr)
@@ -2995,6 +3016,7 @@ namespace gnubase::ui
 		{
 			m_routeAll = held(event, "shift_key") && held(event, "alt_key");
 			m_routeIncrement = held(event, "shift_key") && !held(event, "alt_key");
+			m_altHeld = held(event, "alt_key") && !held(event, "shift_key");
 		}
 		if (event.GetId() == Rml::EventId::Click && event.GetPhase() == Rml::EventPhase::Capture)
 		{
@@ -3097,7 +3119,7 @@ namespace gnubase::ui
 					Json parameters = bus ? Json{{"bus", channel->id}, {"volume", volume}}
 										  : Json{{"channel", channel->id}, {"volume", volume}};
 					if (!bus)
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Volume",
 						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}}}),
 						whenAnswered(what, channel->id));
@@ -3141,7 +3163,7 @@ namespace gnubase::ui
 						Json parameters = paramChange(param, std::move(value));
 						parameters[bus ? "bus" : "channel"] = channel->id;
 						if (!bus)
-							suspendLinks(parameters);
+							applyLinkModes(parameters);
 						m_binding.send(command, std::move(parameters));
 						break;
 					}
@@ -3151,7 +3173,7 @@ namespace gnubase::ui
 						param == "midiPan" ? Json(std::lround(given->Get<double>())) : Json(given->Get<double>()));
 					parameters[bus ? "bus" : "channel"] = channel->id;
 					if (!bus)
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 					const std::string what = stepKey(m_stepOwner, channel->id, param);
 					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change " + attribute(*target, "title"),
 						Json::array({Json{{"command", command}, {"parameters", std::move(parameters)}}}),
@@ -3321,7 +3343,7 @@ namespace gnubase::ui
 								  held(event, "alt_key") || m_soloHold.held(*target))
 							: Json{{control, !channel->channel->at(control).get<bool>()}};
 						parameters["channel"] = channel->id;
-						suspendLinks(parameters);
+						applyLinkModes(parameters);
 						m_binding.send("channel.set", std::move(parameters));
 					}
 				}
@@ -3367,7 +3389,16 @@ namespace gnubase::ui
 					select(channel->id, false, false);
 				break;
 			}
-			if (const Rml::Element* strip = closest(target, "mixer-channel", m_root.get()))
+			const Rml::Element* strip = closest(target, "mixer-channel", m_root.get());
+			// With Q-Link on or Shift+Alt held (p. 461), pressing a selected channel's controls keeps the selection
+			// that their changes go on to.
+			if (strip != nullptr && (m_quickLink || m_routeAll) &&
+				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
+				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
+			{
+				m_pressed = 0;
+			}
+			else if (strip != nullptr)
 			{
 				// A click selects the channel, Ctrl/Cmd-click toggles it, Shift-click the range from the anchor; a
 				// right click on one that isn't selected selects it alone, for the context menu (pp. 219, 496). A

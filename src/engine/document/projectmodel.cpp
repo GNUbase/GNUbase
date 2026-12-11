@@ -2294,8 +2294,10 @@ namespace gnubase::engine
 		}
 
 		// A linked channel's sections: the equalizer's or the strip's changes go on by as much as they moved on the
-		// channel (p. 460, without Abs), stopping at the parameters' ends; a switch goes on as it is now.
-		void moveSectionOn(const ChannelSections& before, const ChannelSections& after, ChannelSections& to, bool eq)
+		// channel (p. 460, without Abs), stopping at the parameters' ends; a switch, or with absolute every value, goes
+		// on as it is now.
+		void moveSectionOn(
+			const ChannelSections& before, const ChannelSections& after, ChannelSections& to, bool eq, bool absolute)
 		{
 			for (const processors::ParameterInfo& info : stripParameters())
 			{
@@ -2304,7 +2306,7 @@ namespace gnubase::engine
 				const double moved = stripValue(after, info.id) - stripValue(before, info.id);
 				if (moved == 0.0)
 					continue;
-				if (info.stepped)
+				if (info.stepped || absolute)
 					setStripValue(to, info.id, stripValue(after, info.id));
 				else
 					// By as much as it moved, stopping at the parameter's ends.
@@ -2313,9 +2315,9 @@ namespace gnubase::engine
 		}
 
 		// A linked channel's sends: the same changes as the channel's, its levels by as much as the channel's moved,
-		// stopping at their ends.
-		void setLinkedSends(
-			const Project& project, const Channel& before, const Channel& after, const Json& sends, Channel& to)
+		// stopping at their ends, or with absolute as the channel's are now.
+		void setLinkedSends(const Project& project, const Channel& before, const Channel& after, const Json& sends,
+			Channel& to, bool absolute)
 		{
 			require(to.format != ChannelFormat::None, "a MIDI channel has no sends");
 			for (const Json& item : sends)
@@ -2337,7 +2339,8 @@ namespace gnubase::engine
 					const auto index = static_cast<size_t>(number - 1);
 					const double moved = after.sends[index].level - before.sends[index].level;
 					// Like the fader, the level stops at its ends.
-					send.level = std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
+					send.level = absolute ? after.sends[index].level
+										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
 				}
 				send.preFader = item.value("preFader", send.preFader);
 			}
@@ -2346,12 +2349,23 @@ namespace gnubase::engine
 		// Passes channel.set's fader, pan and buttons on to the channels linked to the channel: the fader and the pan
 		// by as much as they moved, stopping at their ends, the buttons as they are now; its eq, strip and sends by as
 		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
-		// that can take them. Returns the channels the solo went on to.
+		// that can take them. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
+		// (Q-Link, p. 461) take every change as if a group linked them all. Returns the channels the solo went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
 			const Channel& channel = project.channels.at(id);
 			const bool linked = parameters.value("linked", true);
+			const bool absolute = parameters.value("absolute", false);
+			const auto quick = parameters.value("quickLink", std::vector<ObjectId>{});
+			const auto targets = [&](const std::string& key)
+			{
+				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
+				for (const ObjectId other : quick)
+					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
+						result.push_back(other);
+				return result;
+			};
 			std::map<ObjectId, Channel> changed;
 			const auto follower = [&](ObjectId other) -> Channel&
 			{
@@ -2364,14 +2378,17 @@ namespace gnubase::engine
 			{
 				const double moved = channel.*member - before.*member;
 				if (parameters.contains(key) && moved != 0.0)
-					for (const ObjectId other : linkedTo(project, id, key, linked))
-						followLinkedMove(project, follower(other), key, moved);
+					for (const ObjectId other : targets(key))
+					{
+						Channel& to = follower(other);
+						followLinkedMove(project, to, key, absolute ? channel.*member - to.*member : moved);
+					}
 			}
 			for (const char* key : {"eq", "strip", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				for (const ObjectId other : linkedTo(project, id, key, linked))
+				for (const ObjectId other : targets(key))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -2381,9 +2398,9 @@ namespace gnubase::engine
 					try
 					{
 						if (std::string(key) == "sends")
-							setLinkedSends(project, before, channel, parameters.at(key), trial);
+							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
 						else
-							moveSectionOn(before.sections, channel.sections, trial.sections, key[0] == 'e');
+							moveSectionOn(before.sections, channel.sections, trial.sections, key[0] == 'e', absolute);
 					}
 					catch (const std::exception&)
 					{
@@ -2397,7 +2414,7 @@ namespace gnubase::engine
 			{
 				if (!parameters.contains(key))
 					continue;
-				for (const ObjectId other : linkedTo(project, id, "routing", linked))
+				for (const ObjectId other : targets("routing"))
 				{
 					Channel& to = follower(other);
 					if (typeOf(to) == TrackType::Vca)
@@ -2444,7 +2461,7 @@ namespace gnubase::engine
 				if (!parameters.contains(key))
 					continue;
 				const std::string name = key;
-				for (const ObjectId other : linkedTo(project, id, name, linked))
+				for (const ObjectId other : targets(name))
 				{
 					Channel& to = follower(other);
 					const TrackType type = typeOf(to);
@@ -2476,6 +2493,8 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			Channel& channel = find(project.channels, parameters.at("channel").get<ObjectId>(), "channel");
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				require(project.channels.count(other) != 0, "no channel " + idText(other) + " in the project");
 			const TrackType type = project.trackById.at(channel.track).type;
 			Channel changed = channel;
 			if (parameters.contains("channels") || parameters.contains("format"))
@@ -6073,7 +6092,10 @@ namespace gnubase::engine
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
-				"step. With released (default false) the command also says that the control of the parameters it "
+				"step. With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
+				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
+				"p. 461): channel ids that take the change too, as if a group linked them all, also while linked is "
+				"false. With released (default false) the command also says that the control of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
 				"a running pass (reference manual p. 894).",
@@ -6089,9 +6111,9 @@ namespace gnubase::engine
 						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
 						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
-						{"linked", booleanSchema}, {"released", booleanSchema}, {"pre", sections[0]},
-						{"eq", sections[1]}, {"strip", sections[2]}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"linked", booleanSchema}, {"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)},
+						{"released", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",

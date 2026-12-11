@@ -876,6 +876,65 @@ TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they 
 	CHECK(gainOf(b) == 8.0);
 }
 
+TEST_CASE("with absolute, linked channels take the values as given (Abs, p. 460)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	run(client, "channel.set",
+		{{"channel", b}, {"volume", -10.0}, {"pan", 0.5},
+			{"eq", {{"bands", Json::array({Json{{"band", 1}, {"gain", 2.0}}})}}},
+			{"sends", Json::array({Json{{"send", 1}, {"level", -6.0}}})}});
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"pan", true}, {"eq", true}});
+	const Json bands = Json::array({Json{{"band", 1}, {"gain", 5.0}}});
+	const Json sends = Json::array({Json{{"send", 1}, {"level", -3.0}}});
+	run(client, "channel.set",
+		{{"channel", a}, {"volume", -4.0}, {"pan", -0.25}, {"eq", {{"bands", bands}}}, {"sends", sends},
+			{"absolute", true}});
+	const Json linked = channelJson(client, b);
+	CHECK(linked.at("volume") == -4.0);
+	CHECK(linked.at("pan") == -0.25);
+	CHECK(linked.at("eq").at("bands").at(0).at("gain") == 5.0);
+	CHECK(linked.at("sends").at(0).at("level") == -3.0);
+	// Without it, by as much as they moved again.
+	run(client, "channel.set", {{"channel", a}, {"volume", -6.0}});
+	CHECK(channelJson(client, b).at("volume") == -6.0);
+	run(client, "channel.set", {{"channel", b}, {"volume", -12.0}, {"linked", false}});
+	run(client, "channel.set", {{"channel", a}, {"volume", -5.0}});
+	CHECK(channelJson(client, b).at("volume") == -11.0);
+}
+
+TEST_CASE(
+	"quickLink passes a change on to the channels given, as a group that links everything (Q-Link, p. 461)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId c = add(client, "audio");
+	run(client, "channel.set", {{"channel", b}, {"volume", -10.0}});
+
+	// By as much as it moved, the buttons as they are, in one undo step; channels not given stay.
+	run(client, "channel.set", {{"channel", a}, {"volume", -4.0}, {"mute", true}, {"quickLink", {a, b}}});
+	CHECK(channelJson(client, b).at("volume") == -14.0);
+	CHECK(channelJson(client, b).at("mute") == true);
+	CHECK(channelJson(client, c).at("volume") == 0.0);
+	run(client, "history.undo");
+	CHECK(channelJson(client, a).at("volume") == 0.0);
+	CHECK(channelJson(client, b).at("volume") == -10.0);
+	CHECK(channelJson(client, b).at("mute") == false);
+
+	// With absolute, as given; also while linked is false (Sus only suspends the groups).
+	run(client, "channel.set",
+		{{"channel", a}, {"volume", -2.0}, {"quickLink", {b}}, {"absolute", true}, {"linked", false}});
+	CHECK(channelJson(client, b).at("volume") == -2.0);
+
+	CHECK_THAT(reject(client, "channel.set", {{"channel", a}, {"volume", -1.0}, {"quickLink", {999}}}),
+		ContainsSubstring("no channel 999"));
+	CHECK(channelJson(client, a).at("volume") == -2.0);
+}
+
 TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")
 {
 	Engine engine;
