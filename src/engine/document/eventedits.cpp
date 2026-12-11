@@ -4164,6 +4164,18 @@ namespace gnubase::engine
 		registerRangeEditCommands(engine);
 	}
 
+	Json ProjectModel::setRangeClipboard(RangeClipboard clipboard, CommandContext& context)
+	{
+		// The project cursor when the clipboard was copied, for range.paste relative.
+		clipboard.cursor = context.call("transport.get").at("position").get<time::Samples>();
+		Json result = clipboardInfo(clipboard);
+		m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
+		// The notes it copied are what a paste on a controller lane makes modulation of (#737, p. 1180).
+		m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
+		context.emit("rangeClipboard.changed", result);
+		return result;
+	}
+
 	void ProjectModel::registerRangeEditCommands(Engine& engine)
 	{
 		const std::string range = "the range from start to end (project samples, default the locators; an end past "
@@ -4183,10 +4195,6 @@ namespace gnubase::engine
 			" With events (ids) instead of a range it takes those audio events and parts and MIDI "
 			"parts whole, as a range from the first one's start to the last one's end on their "
 			"tracks would, but without the other events there and without automation.";
-		// The project cursor when the clipboard was copied, for range.paste relative.
-		const auto cursorOf = [](CommandContext& context)
-		{ return context.call("transport.get").at("position").get<time::Samples>(); };
-
 		addEdit(engine,
 			{"range.split", 1,
 				"Splits the audio events and MIDI parts on " + range +
@@ -4338,18 +4346,12 @@ namespace gnubase::engine
 					" Changes nothing in the project. Returns how many events and parts and automation lanes it "
 					"copied, which rangeClipboard.changed announces.",
 				schema(copyParameters, {}), copiedResult, false},
-			[this, cursorOf](CommandContext& context)
+			[this](CommandContext& context)
 			{
-				RangeClipboard clipboard = context.parameters().contains("events")
-					? clipboardOf(m_project, namedEvents(m_project, context, false))
-					: copyRange(m_project, rangeFrom(m_project, context, true), true);
-				clipboard.cursor = cursorOf(context);
-				Json result = clipboardInfo(clipboard);
-				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
-				// The notes it copied are what a paste on a controller lane makes modulation of (#737, p. 1180).
-				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
-				context.emit("rangeClipboard.changed", result);
-				return result;
+				return setRangeClipboard(context.parameters().contains("events")
+						? clipboardOf(m_project, namedEvents(m_project, context, false))
+						: copyRange(m_project, rangeFrom(m_project, context, true), true),
+					context);
 			});
 
 		addEdit(engine,
@@ -4364,36 +4366,24 @@ namespace gnubase::engine
 					"parts and automation lanes it copied, which rangeClipboard.changed announces.",
 				schema(cutParameters, {}), copiedResult, false},
 			"Cut",
-			[this, cursorOf](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				if (context.parameters().contains("events"))
 				{
 					const std::vector<Item> items = namedEvents(project, context, true);
 					RangeClipboard clipboard = clipboardOf(project, items);
-					clipboard.cursor = cursorOf(context);
 					for (const Item& item : items)
 						removeItem(project, item, 0, context);
-					Json result = clipboardInfo(clipboard);
-					m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
-					// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
-					m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
-					context.emit("rangeClipboard.changed", result);
-					return result;
+					return setRangeClipboard(std::move(clipboard), context);
 				}
 				const Range cut = rangeFrom(project, context, true);
 				const bool closes = context.parameters().value("time", false);
 				// Locked events stay where they are, so they aren't cut: a paste would add them again.
 				RangeClipboard clipboard = copyRange(project, cut, false);
-				clipboard.cursor = cursorOf(context);
 				deleteRange(project, cut, closes, context);
 				if (!closes)
 					cutMarkers(project, cut, context);
-				Json result = clipboardInfo(clipboard);
-				m_clipboard = std::make_shared<const RangeClipboard>(std::move(clipboard));
-				// The notes it cut are what a paste on a controller lane makes modulation of (#737, p. 1180).
-				m_laneClipboard = std::make_shared<const LaneClipboard>(LaneClipboard{{}, m_clipboard->midiParts});
-				context.emit("rangeClipboard.changed", result);
-				return result;
+				return setRangeClipboard(std::move(clipboard), context);
 			});
 
 		addEdit(engine,
