@@ -2490,10 +2490,12 @@ TEST_CASE("the VCA fader's pop-up menu edits the settings of the group it contro
 		REQUIRE(app.waitUntil([&] { return has(element(app, window, menu), "open"); }));
 	};
 
-	// With no group, Edit Link Group Settings is off and no channels are linked (reference manual p. 516).
+	// With no group, Edit Link Group Settings and Combine Automation are off and no channels are linked (reference
+	// manual p. 516).
 	openMenu();
-	REQUIRE(elements(app, window, menu + " > menuitem").size() == 1);
+	REQUIRE(elements(app, window, menu + " > menuitem").size() == 2);
 	CHECK(element(app, window, menu + " > menuitem[link=settings]").at("attributes").contains("disabled"));
+	CHECK(element(app, window, menu + " > menuitem[link=combine]").at("attributes").contains("disabled"));
 	app.ui().key(window, "Escape");
 
 	// Linked Channels shows the channels of the group it controls, Edit Link Group Settings opens that group's dialog.
@@ -2521,6 +2523,14 @@ TEST_CASE("the VCA fader's pop-up menu edits the settings of the group it contro
 	CHECK(element(app, window, dialog + " [link=vca]").at("attributes").contains("checked"));
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+
+	// Combine Automation of VCA and Linked Channels passes the VCA fader's volume on to the channels.
+	app.call("channel.set", {{"channel", vca.channel}, {"volume", -6.0}});
+	openMenu();
+	click(app, window, menu + " > menuitem[link=combine]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, vca.channel).at("volume") == 0.0; }));
+	CHECK(channelJson(app, guitar.channel).at("volume") == -6.0);
+	CHECK(channelJson(app, bass.channel).at("volume") == -6.0);
 }
 
 TEST_CASE("a right click in the mixer's fader section adds a VCA track", "[ui]")
@@ -2885,6 +2895,81 @@ TEST_CASE("Sus keeps routing the selection to the selected channels", "[ui]")
 	CHECK(channelJson(app, guitar.channel).at("output") == destination);
 	CHECK(channelJson(app, keys.channel).at("output") == destination);
 	CHECK(channelJson(app, bass.channel).at("output") == output);
+}
+
+TEST_CASE("Alt held suspends linking, Abs passes values on as given and Q-Link links the selected channels", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added keys = addTrack(app, "audio", "Keys");
+	app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"mute", true}, {"selection", false}});
+	app.call("channel.set", {{"channel", bass.channel}, {"volume", -10.0}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	// As the strips show it, which is what the next click toggles.
+	const auto muted = [&](const Added& track)
+	{ return has(element(app, window, strip(track.channel) + " button[control=mute]"), "checked"); };
+	const auto clickMute = [&](const Added& track, const std::vector<std::string>& modifiers)
+	{
+		app.ui().click(window, {strip(track.channel) + " button[control=mute]", 0, std::nullopt}, ui::MouseButton::Left,
+			1, modifiers);
+	};
+
+	// Alt held changes the channel alone, as Sus does (reference manual p. 460).
+	clickMute(guitar, {"alt"});
+	REQUIRE(app.waitUntil([&] { return muted(guitar); }));
+	CHECK(!muted(bass));
+	app.call("channel.set", {{"channel", guitar.channel}, {"mute", false}});
+	REQUIRE(app.waitUntil([&] { return !muted(guitar); }));
+
+	// Abs: the linked fader takes the value as given instead of moving by as much (p. 460).
+	click(app, window, "#mixer-link-absolute");
+	CHECK(has(element(app, window, "#mixer-link-absolute"), "checked"));
+	app.ui().drag(window, {strip(guitar.channel) + " .fader-cap", 0, std::nullopt},
+		{strip(guitar.channel) + " .mixer-volume", 0, std::nullopt});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			const auto volume = [&](uint64_t id)
+			{
+				for (const Json& channel : project.at("channels"))
+					if (channel.at("id") == id)
+						return channel.at("volume").get<double>();
+				return 0.0;
+			};
+			return volume(guitar.channel) < -30.0 && volume(bass.channel) == volume(guitar.channel);
+		}));
+	click(app, window, "#mixer-link-absolute");
+	CHECK(!has(element(app, window, "#mixer-link-absolute"), "checked"));
+
+	// Q-Link: a change of a selected channel goes on to the other selected ones, also without a group (p. 461).
+	click(app, window, strip(keys.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(guitar.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
+	click(app, window, "#mixer-link-quick");
+	CHECK(has(element(app, window, "#mixer-link-quick"), "checked"));
+	// Pressing a selected channel's control keeps the selection; Guitar's group takes Bass along (p. 460).
+	clickMute(keys, {});
+	REQUIRE(app.waitUntil([&] { return muted(keys); }));
+	CHECK(muted(guitar));
+	CHECK(muted(bass));
+	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
+	click(app, window, "#mixer-link-quick");
+	CHECK(!has(element(app, window, "#mixer-link-quick"), "checked"));
+	// Shift+Alt held links them for as long as it is held.
+	clickMute(guitar, {"shift", "alt"});
+	REQUIRE(app.waitUntil([&] { return !muted(guitar); }));
+	CHECK(!muted(keys));
+	CHECK(!muted(bass));
+	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
+	// Without either, the change stays on the channel (and its group).
+	clickMute(keys, {});
+	REQUIRE(app.waitUntil([&] { return muted(keys); }));
+	CHECK(!muted(guitar));
 }
 
 TEST_CASE(
@@ -3803,6 +3888,80 @@ TEST_CASE("a strip's Freeze Channel while a render dialog is open leaves nothing
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#render-settings-dialog").empty(); }));
 	renderSettings();
 	REQUIRE(inProject("#render-settings-dialog"));
+}
+
+// #542: the zoom palette's Set Number of Channels (reference manual p. 448).
+TEST_CASE("Set Number of Channels fits that many strips into the fader section", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	addTrack(app, "audio", "B");
+	addTrack(app, "audio", "C");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	const std::string field = ".mixer-toolbar #mixer-channel-count";
+	const auto width = [&](const std::string& selector)
+	{ return element(app, window, selector).at("box").at("width").get<double>(); };
+	const auto shown = [&] { return std::stoi(element(app, window, field).at("attributes").value("value", "0")); };
+	const auto fits = [&](int count)
+	{ return std::abs(width(strip(a.channel)) - (width(".mixer-channels") / count)) < 1.5; };
+	const auto view = [&] { return app.call("mixer.get", {{"mixer", "window1"}}).at("channelCount").get<int>(); };
+
+	// Without a number set, the field shows how many strips of the width's step fit.
+	REQUIRE(app.waitUntil([&] { return shown() > 2; }));
+	CHECK(std::abs(shown() - (width(".mixer-channels") / width(strip(a.channel)))) < 1.0);
+
+	// A number typed into it shares the section's width out among that many strips.
+	app.ui().click(window, {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "2");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&] { return view() == 2; }));
+	REQUIRE(app.waitUntil([&] { return fits(2); }));
+	CHECK(shown() == 2);
+
+	// The engine's mixer.set shows at once; a width step takes its place again.
+	app.call("mixer.set", {{"mixer", "window1"}, {"channelCount", 4}});
+	REQUIRE(app.waitUntil([&] { return fits(4) && shown() == 4; }));
+	// A new strip is fitted too.
+	const Added d = addTrack(app, "audio", "D");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	REQUIRE(app.waitUntil(
+		[&] { return std::abs(width(strip(d.channel)) - (width(".mixer-channels") / 4)) < 1.5 && fits(4); }));
+	click(app, window, ".mixer-toolbar button[zoom=width+]");
+	REQUIRE(app.waitUntil([&] { return view() == 0; }));
+	REQUIRE(app.waitUntil([&] { return !fits(4) && shown() != 4; }));
+}
+
+// #542: the Functions menu's Global Meter Settings (reference manual pp. 462, 467).
+TEST_CASE("the Functions menu has the meters' Global Meter Settings, which follow the settings", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string items = "#mixer-functions-menu menuitem[submenu=meters] ";
+	const auto checked = [&](const std::string& selector)
+	{ return element(app, window, selector).at("attributes").contains("checked"); };
+	const auto openMeterMenu = [&]
+	{
+		click(app, window, "#mixer-functions");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+		app.ui().move(window, {"#mixer-functions-menu menuitem[submenu=meters]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	openMeterMenu();
+	click(app, window, items + "menuitem[meter=holdForever]");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("settings.get", {{"key", "meter.holdForever"}}).at("value") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[meter=holdForever]"); }));
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "input"}});
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[meter-position=input]"); }));
+	CHECK(!checked(items + "menuitem[meter-position=postPanner]"));
+	app.call("settings.set", {{"key", "meter.holdForever"}, {"value", false}});
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "postPanner"}});
 }
 
 // #542: the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462) of the mixer windows.

@@ -565,6 +565,65 @@ TEST_CASE("crossfade.set makes a new crossfade without a mode the default crossf
 			  .at("mode") == "equalGain");
 }
 
+TEST_CASE("the default crossfade keeps curves drawn with points", "[unit]")
+{
+	// Reference manual pp. 390-391: As Default keeps the crossfade editor's curves, those drawn with points too.
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 20000, one));
+	const ObjectId a = session.addEvent(track, clip, 0, 3000);
+	const ObjectId b = session.addEvent(track, clip, 2000, 3000);
+	const ObjectId c = session.addEvent(track, clip, 4000, 3000);
+	const ObjectId d = session.addEvent(track, clip, 6000, 3000);
+	const Json points = {{{"position", 0.25}, {"gain", 0.5}}, {{"position", 0.5}, {"gain", 0.75}}};
+	const Json mirrored = {{{"position", 0.5}, {"gain", 0.25}}, {{"position", 0.75}, {"gain", 0.5}}};
+	const auto setDefault = [&client](Json value)
+	{ run(client, "settings.set", {{"key", "editing.defaultCrossfade"}, {"value", std::move(value)}}); };
+
+	// Custom: each fade's own points and interpolation.
+	setDefault({{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"points", points},
+		{"interpolation", "linear"}, {"outPoints", mirrored}, {"length", 0.01}});
+	CHECK(run(client, "crossfade.set", {{"from", a}, {"to", b}}).at("event").at("crossfade") ==
+		Json{{"from", a}, {"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0},
+			{"outLength", 0}, {"points", points}, {"interpolation", "linear"}, {"outPoints", mirrored},
+			{"outInterpolation", "spline"}});
+
+	// Equal gain: the fade out mirrors the fade in's points, whatever the setting has for it; a shape given drops
+	// them.
+	setDefault({{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"points", points},
+		{"interpolation", "dampedSpline"}, {"outPoints", points}});
+	run(client, "event.crossfade", {{"events", {b, c}}});
+	const Json crossfade = run(client, "project.get").at("audioEvents")[2].at("crossfade");
+	CHECK(crossfade.at("points") == points);
+	CHECK(crossfade.at("outPoints") == mirrored);
+	CHECK(crossfade.at("outInterpolation") == "dampedSpline");
+	CHECK_FALSE(run(client, "crossfade.set", {{"from", c}, {"to", d}, {"shape", "sCurve"}})
+			.at("event")
+			.at("crossfade")
+			.contains("points"));
+
+	// Equal power has none.
+	run(client, "crossfade.remove", {{"event", d}});
+	setDefault({{"mode", "equalPower"}, {"shape", "linear"}, {"outShape", "linear"}, {"points", points}});
+	CHECK_FALSE(run(client, "crossfade.set", {{"from", c}, {"to", d}}).at("event").at("crossfade").contains("points"));
+
+	// Points that aren't a curve are refused where the crossfade would get them.
+	run(client, "crossfade.remove", {{"event", d}});
+	setDefault({{"mode", "custom"}, {"shape", "linear"}, {"outShape", "linear"},
+		{"points", {{{"position", 0.5}, {"gain", 2.0}}}}});
+	CHECK_THAT(
+		reject(client, "crossfade.set", {{"from", c}, {"to", d}}), ContainsSubstring("editing.defaultCrossfade"));
+	CHECK_THAT(reject(client, "settings.set",
+				   {{"key", "editing.defaultFadeIn"},
+					   {"value", {{"shape", "linear"}, {"length", 0.01}, {"interpolation", "wobbly"}}}}),
+		ContainsSubstring("interpolation"));
+	run(client, "settings.set",
+		{{"key", "editing.defaultFadeIn"},
+			{"value", {{"shape", "linear"}, {"length", 0.01}, {"points", points}, {"interpolation", "linear"}}}});
+}
+
 TEST_CASE("auto fade settings belong to the project or to an audio track", "[unit]")
 {
 	Session session;
@@ -1657,9 +1716,12 @@ TEST_CASE("fade and crossfade presets are the user's, kept in the settings folde
 {
 	// Reference manual pp. 386 and 391: the fade dialog's and the crossfade editor's Presets pop-up menus.
 	const gnubase::test::TempDir dir;
-	const Json fades = {
-		{"fadeIn", {{"shape", "sCurve"}, {"length", 0.1}}}, {"fadeOut", {{"shape", "linear"}, {"length", 0.25}}}};
-	const Json crossfade = {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0.05}};
+	// Curves drawn with points too.
+	const Json points = {{{"position", 0.5}, {"gain", 0.25}}};
+	const Json fades = {{"fadeIn", {{"shape", "sCurve"}, {"length", 0.1}}},
+		{"fadeOut", {{"shape", "linear"}, {"length", 0.25}, {"points", points}, {"interpolation", "linear"}}}};
+	const Json crossfade = {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "sCurve"}, {"length", 0.05},
+		{"points", points}, {"interpolation", "dampedSpline"}, {"outPoints", points}};
 	{
 		Engine engine(gnubase::audio::makeBackends(), dir.path());
 		Client client{engine};

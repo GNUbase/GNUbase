@@ -6,13 +6,13 @@
      of audioEvent.setFades): a length left as shown is the first event's exactly, not rounded to the 0.1 ms shown.
      Cancel drops them. Apply gives them as OK does and leaves the dialog open; Restore (p. 386) shows what it showed
      when it opened again, and gives the events back the fades they had then if Apply changed them, as one undo step.
-     As Default (p. 387) makes the shapes and lengths shown the default fades (the user settings
+     As Default (p. 387) makes the curves and lengths shown the default fades (the user settings
      editing.defaultFadeIn and editing.defaultFadeOut) that Apply Standard Fade In and Out give, and leaves the dialog
      open. The Presets menu (p. 386) shows a preset's fades when it is chosen; Save Preset saves the fades shown as a
      preset of the name typed (fade.savePreset), Remove Preset removes the one chosen (fade.removePreset). Each fade's
      display (pp. 386, 390) shows its curve: a click adds a point, a drag moves it, a drag out of the display removes it,
-     and the Curve Type (spline, damped spline, linear) says how the curve goes through them; a shape, chosen or from a
-     preset, drops them. The events get the points shown. -->
+     and the Curve Type (spline, damped spline, linear) says how the curve goes through them; a shape chosen drops
+     them. The events get the points shown, and so do the default fades and the presets; a preset shows its own. -->
 <rml>
 <head>
 	<title>Fades</title>
@@ -200,6 +200,9 @@
 
 		-- The shape or Curve Type field changed: another shape is that shape, without points.
 		function dialog.chooseCurve(document, prefix)
+			if dialog.choosing then -- the fields showing a preset's curve, which is there already
+				return
+			end
 			local curve = dialog.curves[prefix]
 			local shape = valueOf(document, prefix .. "-shape")
 			if shape ~= curve.shape then
@@ -236,15 +239,29 @@
 			document:GetElementById("fade-editor-message").inner_rml = escape(text)
 		end
 
-		-- The fades shown as the default fades and presets have them, lengths in seconds; nil if a length isn't one.
+		-- The curve shown: its shape, with its points and interpolation if it has points.
+		local function curve(prefix)
+			local shown = dialog.curves[prefix]
+			local fade = {shape = shown.shape}
+			if shown.points ~= nil then
+				fade.points = shown.points
+				fade.interpolation = shown.interpolation
+			end
+			return fade
+		end
+
+		-- The fades shown as the default fades and presets have them, their curves with lengths in seconds; nil if a
+		-- length isn't one.
 		local function shownFades(document)
 			local inMs, outMs = lengths(document)
 			if inMs == nil or outMs == nil then
 				problem(document, "Lengths must be milliseconds, 0 or more")
 				return nil
 			end
-			return {fadeIn = {shape = valueOf(document, "fade-in-shape"), length = inMs / 1000},
-				fadeOut = {shape = valueOf(document, "fade-out-shape"), length = outMs / 1000}}
+			local fadeIn, fadeOut = curve("fade-in"), curve("fade-out")
+			fadeIn.length = inMs / 1000
+			fadeOut.length = outMs / 1000
+			return {fadeIn = fadeIn, fadeOut = fadeOut}
 		end
 
 		function dialog.asDefault(document)
@@ -269,7 +286,8 @@
 				dropDown("fade-preset", choices, chosen, "FadeEditor.choosePreset(document)")
 		end
 
-		-- Shows the fades of the preset chosen, each length standing for the preset's exact one while it shows it.
+		-- Shows the fades of the preset chosen, their curves with their points, each length standing for the preset's
+		-- exact one while it shows it.
 		function dialog.choosePreset(document)
 			local fades = dialog.presets[valueOf(document, "fade-preset")]
 			if fades == nil then
@@ -277,9 +295,13 @@
 			end
 			for prefix, fade in pairs({["fade-in"] = fades.fadeIn, ["fade-out"] = fades.fadeOut}) do
 				local ms = fade.length * 1000
-				dialog.curves[prefix].shape = fade.shape
-				dialog.curves[prefix].points = nil
+				dialog.curves[prefix] = {shape = fade.shape, points = fade.points,
+					interpolation = fade.interpolation or "spline"}
+				dialog.choosing = true
 				document:GetElementById(prefix .. "-shape"):SetAttribute("value", fade.shape)
+				document:GetElementById(prefix .. "-interpolation"):SetAttribute("value",
+					dialog.curves[prefix].interpolation)
+				dialog.choosing = false
 				document:GetElementById(prefix .. "-length"):SetAttribute("value", string.format("%.1f", ms))
 				dialog.shown[prefix .. "-length"] = {string.format("%.1f", ms), ms}
 				dialog.showCurve(document, prefix)
@@ -305,17 +327,6 @@
 				dialog.showPresets(document, "")
 			end
 			problem(document, ok and "" or tostring(failure))
-		end
-
-		-- The curve shown: its shape, with its points and interpolation if it has points.
-		local function curve(prefix)
-			local shown = dialog.curves[prefix]
-			local fade = {shape = shown.shape}
-			if shown.points ~= nil then
-				fade.points = shown.points
-				fade.interpolation = shown.interpolation
-			end
-			return fade
 		end
 
 		-- Gives every event the fades shown, as one undo step; whether it could.

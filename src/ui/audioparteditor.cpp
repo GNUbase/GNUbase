@@ -203,6 +203,7 @@ namespace gnubase::ui
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
 				{
+					m_gridHanded.at(static_cast<size_t>(nudge)) = m_binding.handed();
 					if (m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0)
 						takeGridSettings(nudge, event.data);
 				}));
@@ -278,7 +279,7 @@ namespace gnubase::ui
 		root->SetAttribute("tool", audioPartToolName(tool));
 	}
 
-	void AudioPartEditor::show(const Json& project, const Json& view)
+	void AudioPartEditor::show(const Json& project, const Json& view, uint64_t read)
 	{
 		if (project != m_project)
 		{
@@ -296,10 +297,15 @@ namespace gnubase::ui
 		m_project = project;
 		if (paletteChanged && m_colorMenu)
 			m_colorMenu->fill();
-		if (!m_nudge)
-			m_nudge = engine::nudgeSettingsFrom(project.value("nudge", Json::object()), {});
-		if (!m_nudgeSnap)
-			m_nudgeSnap = engine::snapSettingsFrom(project.value("snap", Json::object()), {});
+		// The project's nudge and snap settings on the first show and from every project read after the last
+		// nudge.changed or snap.changed: an editor made after those events comes with the project read before them,
+		// and the window reads it again. Its own nudge.set or snap.set keeps its choice until answered.
+		if (m_gridSettingsPending.at(1) == 0 && (!m_nudge || read > m_gridHanded.at(1)))
+			m_nudge = engine::nudgeSettingsFrom(
+				project.value("nudge", Json::object()), m_nudge.value_or(engine::NudgeSettings{}));
+		if (m_gridSettingsPending.at(0) == 0 && (!m_nudgeSnap || read > m_gridHanded.at(0)))
+			m_nudgeSnap = engine::snapSettingsFrom(
+				project.value("snap", Json::object()), m_nudgeSnap.value_or(engine::SnapSettings{}));
 		m_view = view;
 		m_events.clear();
 		m_parts.clear();
