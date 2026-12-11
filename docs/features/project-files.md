@@ -66,19 +66,30 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   pool first). The project itself, its file and whether it is saved don't change. A template name must be a file name on
   every platform, as a backup's name must ([backup.md](backup.md)): not ending in a dot or a space and not a name that
   Windows keeps for a device (`NUL`, `com1.mix`). Opening a template doesn't refuse such a name, so that one saved
-  before they were refused still opens. `project.renameTemplate` renames a template to another file name that no other
+  before they were refused still opens. `project.saveTemplate` takes the template's `description` and `category`
+  (`recording`, `production`, `scoring`, `mastering` or `more`), the Save as Template dialog's Content Summary and
+  Template Category attributes (reference manual p. 127), and `project.templates` lists them, empty for none. The
+  description is the Comment of the file's `metadata.xml`, which other DAWproject applications read too, and the
+  category goes into `gnubase.json`; both stay with the file when it is renamed or copied. The manual doesn't name the
+  categories, so these are a first choice. `project.renameTemplate` renames a template to another file name that no other
   template has (one that differs only in case is the same template where the file system folds case), and
   `project.deleteTemplate` deletes its file; both find templates as `project.new` does.
 - **User locations.** The user setting `hub.userLocations` lists the folders where the user keeps projects (reference
   manual pp. 123-124). `project.inLocations` lists their projects: the `.dawproject` files in each location and in the
   folders directly in it, since each project has a folder of its own, by location in the setting's order and then by
-  file, each with the name `project.recent` gives it and its location. Deeper folders aren't searched, and a location
+  file, each with the name `project.recent` gives it, its location and `modified`, when the file was last written in
+  seconds since 1970 (UTC), which `project.templates` gives too. Deeper folders aren't searched, and a location
   that isn't there has none. On the Projects page, each user location is a list of its own, headed by its path.
 - **The Projects page's lists.** The user setting `hub.projectsPageOrder` gives the order the Projects page (the start
   screen) shows its lists in: `templates` (the templates), `recent` (the recent projects) and each user location of
   `hub.userLocations` by its path (reference manual pp. 124-125: the Hub Settings' Move Up and Move Down reorder the
   lists themselves, not the projects in a list, whose order is what each list's Sorting Options set). Lists that aren't
   in the setting show after those that are, the two fixed ones first, then the user locations in `hub.userLocations`.
+  The user setting `hub.sorting` holds each list's Sorting Options (pp. 122-123) by the same keys: `name` sorts a list
+  by name, ignoring case, `date` the recent projects by when they were opened, as `project.recent` lists them, and the
+  others by `modified`, the newest first each; without an entry the recent projects go by date and the others by name.
+  `hub.templateCategory` is the category the templates are filtered for, empty for all. The manual doesn't say which
+  orders the Sorting Options offer.
 - **Renaming and deleting project files.** `project.renameFile` renames a `.dawproject` file in its folder to another
   file name that no file there has (one that differs only in case is the same file where the file system folds case),
   and `project.deleteFile` deletes one; the recent projects that name it follow, to the new file or out of the list.
@@ -199,9 +210,16 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   in it, `Song/Song.dawproject`. A project made otherwise, such as with `project.new` through MCP or Lua, has no folder
   until it is saved, and Save proposes `Untitled.dawproject` as before. Scripts save it where they want with
   `project.save`'s `path`.
+- **Sorting Options and templates.** Each list of the start screen has its Sorting Options select at its foot, after
+  its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
+  Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
+  category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's name in
+  place of the reference's icon. Save as Template (`save-template.rml`) asks for the template's Description and
+  Category besides its name; the start screen's Rename... hides them.
 - **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
   (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
-  Folder Name, Display File Paths (`hub.showFilePaths`: the recent projects show their file under their name) and Show
+  Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
+  templates their description under their name) and Show
   Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
   fields too, and what they hold becomes the settings as it closes, before it creates the project), and under Projects
   and User Locations the lists of the Projects page in one list: Recent Projects, Project Templates and each user
@@ -264,8 +282,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-its audio driver and control panel (the audio settings' stereo output, test signal with its output meter, sorting,
-project previews, web content); templates' descriptions and categories; Recent Projects in the File menu;
+sorting, template descriptions and categories, and its audio driver and control panel (the audio settings' stereo
+output, test signal with its output meter, project previews, web content); category icons; Recent Projects in the File
+menu;
 asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
@@ -303,7 +322,10 @@ screen's Project Location fields, hidden until Show Project Location is on, sett
 Settings' user locations added, moved and removed and their projects opened, renamed and deleted from the start screen
 (with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the
 lists of the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own),
-the start screen's Audio Driver select choosing the device of `audio.setDevice` and remembering it and its Control
+Save as Template's description and category, the start screen's Sorting Options and template category filter sorting
+and filtering its lists and keeping them in `hub.sorting` and `hub.templateCategory`, the templates' descriptions under
+Display File Paths and Template Descriptions (with `project.templates`' `description`, `category` and `modified` on
+their own), the start screen's Audio Driver select choosing the device of `audio.setDevice` and remembering it and its Control
 Panel button being disabled for a driver without one, Show in File Explorer in the lists' menus showing the row's
 file, its context
 menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and

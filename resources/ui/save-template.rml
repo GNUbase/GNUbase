@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Saves the project as a template (docs/features/project-files.md, reference manual pp. 126-127): ui::ProjectFiles
      opens it with File > Save as Template and, when it closes with OK, saves the template under the name in
-     #template-name (project.saveTemplate). The start screen's Rename... opens it too, with the name of the template or
+     #template-name (project.saveTemplate), with the description in #template-description and the category of
+     #template-category (the Content Summary and Template Category attributes, p. 127). The start screen's Rename... opens it too, with the name of the template or
      project file in #template-name: titled Rename Template, with #template-name-label Template Name, it renames the
      template to the name on OK (project.renameTemplate); titled Rename Project, with #template-name-label Project
-     Name, the project file (project.renameFile). -->
+     Name, the project file (project.renameFile); #template-attributes, the description and category, hides then. -->
 <rml>
 <head>
 	<title>Save as Template</title>
@@ -26,9 +27,14 @@
 			margin-right: 8dp;
 		}
 
-		#template-name
+		#template-name, #template-description, #template-category
 		{
 			flex: 1;
+		}
+
+		#template-attributes.hidden
+		{
+			display: none;
 		}
 
 		.buttons
@@ -48,6 +54,16 @@
 		<div class="row">
 			<label for="template-name" id="template-name-label">Template Name</label>
 			<input type="text" id="template-name" autofocus="autofocus"/>
+		</div>
+		<div id="template-attributes">
+			<div class="row">
+				<label for="template-description">Description</label>
+				<input type="text" id="template-description"/>
+			</div>
+			<div class="row">
+				<label for="template-category">Category</label>
+				<select id="template-category"><!-- the categories of project.saveTemplate --></select>
+			</div>
 		</div>
 		<div class="row buttons">
 			<button result="cancel">Cancel</button>
