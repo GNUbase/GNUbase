@@ -770,6 +770,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                       {"decorator": skin(f"toggle-{kind}"), "color": label}))
         rules.append((f"button.toggle.write.{state} svg.icon, button.toggle.automation-write.{state} svg.icon",
                       {"image-color": label}))
+    # Writing only plugin parameters: the writing color inverted, on the off fill
+    rules.append(("button.toggle.write.writing-plugin", {"decorator": skin("toggle-off"), "color": c["warning"]}))
+    rules.append(("button.toggle.write.writing-plugin svg.icon", {"image-color": c["warning"]}))
     rules += [
         # Text fields
         ("input.text, input.password, textarea", {"decorator": skin("field-normal"), "color": c["text"]}),

@@ -163,8 +163,10 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
   (every automation lane of the track reads, or with a click none does; disabled without lanes), `write` (Write
   Automation, W, not shown by default: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a
-  write pass runs on one of the track's lanes, as `automation.writing` announces; the themes show enabled in the record
-  color and writing in the mute's, p. 871; [automation.md](automation.md)), `timeBase` (musical or
+  write pass runs on one of the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of
+  those lanes are plugin parameters; the themes show enabled in the record color, writing in the mute's and plugin
+  parameters' writing inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track,
+  which leaves it enabled, pp. 872, 885; [automation.md](automation.md)), `timeBase` (musical or
   linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1
   to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing,
   pp. 349, 1113), a chooser of instruments, visible connected MIDI output ports and installed devices
@@ -289,13 +291,13 @@ Width (`#track-name-width`, global), held at the setting's limits. OK saves ever
 
 ## Not yet
 
-The Show Lanes control and the lanes' headers ([comping.md](comping.md)), write automation (#122), dividing the track
-list, track visibility agents and the track type filter, track presets, track pictures, the lock control, edit channel
-settings, volume and pan in the track list, the settings dialog's groups, controls area preview, presets, Reset All and
-the MIDI tracks' Output Group and Channel Width (p. 191), the programs and presets of instrument plugins for Programs
-(#73, #72), the track height presets menu, snap track heights, the preferences dialog's page for
-`ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move Selected
-Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
+The Show Lanes control and the lanes' headers ([comping.md](comping.md)), W in the default controls and the mixer's W
+and R (#122), dividing the track list, track visibility agents and the track type filter, track presets, track pictures,
+the lock control, edit channel settings, volume and pan in the track list, the settings dialog's groups, controls area
+preview, presets, Reset All and the MIDI tracks' Output Group and Channel Width (p. 191), the programs and presets of
+instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the preferences dialog's
+page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group channels, data blocks and Move
+Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md).
 
 The optional MIDI Output Routing control uses cached port names and the shared project state. An unavailable selected
 port or missing device remains listed. A device choice updates Programs to its patches; Not Connected clears the direct
@@ -369,7 +371,8 @@ events refresh the choices, without adding project reads on level changes. The c
   meanwhile, and one that stays at the limit sending nothing; a drag whose release never came ending with the next
   press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and
   folded folders again; a folded folder that undo brings back being folded in the list, also when the list took the
-  engine's layout meanwhile; and the default theme's rows in their tracks' colors (the golden image `track-list-rows`),
-  at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar
-  when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's look again
-  after switching back.
+  engine's layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only
+  plugin parameters, and a click while it writes punching out and keeping write on (#122); and the default theme's
+  rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list
+  open over the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and
+  the 4 dp strip in the other themes and the default theme's look again after switching back.

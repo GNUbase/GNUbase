@@ -4361,14 +4361,13 @@ namespace gnubase::engine
 					releaseAutomationLane(
 						project, context, track->first, {AutomationTargetType::SendLevel, 0, number, 0, 0});
 				}
-		// The pre, eq and strip keys release the lanes of their sections' parameters.
+		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
+		// without lanes, so they never release every control of the channel.
+		any = any || parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip");
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
-			{
-				any = true;
 				releaseAutomationLane(project, context, track->first, lane.target);
-			}
 		if (!any) // no parameter named: every control of the channel was released
 			for (const auto& [id, lane] : project.automation)
 				if (lane.track == track->first)
@@ -4836,6 +4835,9 @@ namespace gnubase::engine
 
 	void ProjectModel::announceWriting(CommandContext& context)
 	{
+		// A lane removed while its pass ran (automationLane.remove, track.remove) takes its pass with it.
+		for (auto pass = m_automationPasses.begin(); pass != m_automationPasses.end();)
+			pass = m_project.automation.count(pass->first) != 0 ? std::next(pass) : m_automationPasses.erase(pass);
 		std::vector<ObjectId> writing;
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)

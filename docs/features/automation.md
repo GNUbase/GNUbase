@@ -162,7 +162,9 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
   write; `channel.set`'s eq and strip keys writing only the section
   parameters they change, into write-enabled lanes or, on a write-enabled track, a new lane with a step for a switch,
-  and `released` with the eq key punching out only the eq's lanes in touch mode.
+  and `released` with the eq key punching out only the eq's lanes in touch mode, and the pre, eq and strip keys released
+  on a track without their lanes keeping a held fader's pass; a lane removed while it writes (`automationLane.remove`,
+  `track.remove`) taking its pass with it, and a project reset ending the announced passes.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at

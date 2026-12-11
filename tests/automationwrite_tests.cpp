@@ -209,3 +209,74 @@ TEST_CASE("channel.set's pre, eq and strip keys write the section parameters the
 	CHECK(!offline.writing(Json{{"id", lane}}));
 	CHECK(offline.writing(compressor)); // the strip key's lanes still write
 }
+
+TEST_CASE("a lane removed while it writes takes its write pass with it", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(volume != nullptr);
+	REQUIRE(offline.writing(volume));
+
+	SECTION("automationLane.remove")
+	{
+		run(offline.client, "automationLane.remove", {{"lane", volume.at("id")}});
+	}
+	SECTION("track.remove")
+	{
+		run(offline.client, "track.remove", {{"track", offline.track}});
+	}
+	CHECK(run(offline.client, "automation.get").at("writingLanes").empty());
+	{
+		const std::scoped_lock lock(offline.mutex);
+		CHECK(offline.announced.back() == Json::array());
+	}
+	run(offline.client, "transport.stop"); // nothing left to punch out
+}
+
+TEST_CASE("a project reset ends the announced write passes", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(volume != nullptr);
+	REQUIRE(offline.writing(volume));
+	run(offline.client, "project.new");
+	CHECK(run(offline.client, "automation.get").at("writingLanes").empty());
+	// The new project's lane can have the old one's id: its pass is announced all the same.
+	const Json added = run(offline.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	offline.track = added.at("id").get<ObjectId>();
+	offline.channel = added.at("channel").get<ObjectId>();
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json lane = offline.lane(volumeTarget());
+	REQUIRE(lane != nullptr);
+	const std::scoped_lock lock(offline.mutex);
+	CHECK(offline.announced.back() == Json::array({lane.at("id")}));
+}
+
+TEST_CASE("channel.set's section keys released without lanes don't release the channel's other controls", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "automation.set", {{"writeMode", "touch"}});
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(offline.writing(volume));
+	const std::pair<const char*, Json> sections[] = {{"pre", {{"gain", 2.0}}},
+		{"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}, {"strip", {{"compressor", {{"on", true}}}}}};
+	for (const auto& [key, value] : sections)
+	{
+		Json parameters = {{"channel", offline.channel}, {"released", true}};
+		parameters[key] = value;
+		run(offline.client, "channel.set", parameters);
+		INFO(key);
+		CHECK(offline.writing(volume)); // the held fader's touch pass goes on
+	}
+}

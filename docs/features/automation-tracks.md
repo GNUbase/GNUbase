@@ -37,7 +37,8 @@ the project or its undo history.
     .automation-row[lane=<id>]
       button.automation-parameter      opens the parameter selector #automation-parameter-menu
       button.toggle.automation-read    Read, .checked
-      button.toggle.automation-write   Write, .checked while the lane writes, .writing while a pass runs on it
+      button.toggle.automation-write   Write, .checked while the lane writes, .writing while a pass runs on it;
+                                       a click while it writes punches the lane out (automation.punchOut)
       button.automation-append         Append Automation Track
 ```
 
@@ -114,12 +115,12 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 ## Not yet
 
-Write automation (#122), automation track heights of their own, the automation panel's write modes, fill and suspend
-options (#122, [automation-panel.md](automation-panel.md)), bézier handles and quick vertical scaling of one segment
-(pp. 874, 877), the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with
-its added points, Alt with the object selection tool to draw, a selection with unselected points in it that can't move
-past other points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel
-strip's sections (#658).
+The automation track's color and delta indicator while it writes (#2461), automation track heights of their own, the
+automation panel's write modes, fill and suspend options (#122, [automation-panel.md](automation-panel.md)), bézier
+handles and quick vertical scaling of one segment (pp. 874, 877), the editor's compress, relative and absolute centre
+scaling, Range Selection on automation tracks with its added points, Alt with the object selection tool to draw, a
+selection with unselected points in it that can't move past other points (p. 878), Shift to set the line tool's period,
+Open Plugin Editor, and automation of the channel strip's sections (#658).
 
 ## Checks
 

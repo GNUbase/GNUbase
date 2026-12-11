@@ -2883,15 +2883,30 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	CHECK(has(write, "checked"));
 	CHECK(!has(write, "writing"));
 	// Writing while a pass runs on one of the track's lanes: a fader move during playback, which adds the volume lane.
+	const auto channel = tracks.channel(audio).at("id");
 	app.call("transport.play");
-	app.call("channel.set", {{"channel", tracks.channel(audio).at("id")}, {"volume", -6.0}});
+	app.call("channel.set", {{"channel", channel}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil([&] { return has(write, "writing"); }));
+	CHECK(!has(write, "writing-plugin")); // the inverted color is for plugin parameters only
+
+	// A click while it writes is the punch out (reference manual pp. 872, 885): the track stays write-enabled, and the
+	// next fader move starts a new pass.
+	tracks.click(write);
+	REQUIRE(app.waitUntil([&] { return !has(write, "writing"); }));
+	CHECK(has(write, "checked"));
+	CHECK(tracks.track(audio).at("writeAutomation") == true);
+	app.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
 	REQUIRE(app.waitUntil([&] { return has(write, "writing"); }));
 
-	// The automation track's W is its lane's own write; it shows the pass too.
+	// The automation track's W is its lane's own write; it shows the pass too, and a click on it punches the lane out.
 	tracks.click(row(audio) + " .automation-toggle");
 	const std::string laneWrite = row(audio) + " .automation-write";
 	REQUIRE(app.waitUntil([&] { return has(laneWrite, "writing"); }));
 	CHECK(!has(laneWrite, "checked"));
+	tracks.click(laneWrite);
+	REQUIRE(app.waitUntil([&] { return !has(laneWrite, "writing") && !has(write, "writing"); }));
+	CHECK(app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("write") == false);
+	// Not writing, a click turns the lane's write on.
 	tracks.click(laneWrite);
 	REQUIRE(app.waitUntil(
 		[&] { return app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("write") == true; }));
@@ -2902,4 +2917,38 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing") && !has(laneWrite, "writing"); }));
 	CHECK(has(write, "checked"));
 	CHECK(has(laneWrite, "checked"));
+}
+
+// #122: W in the writing color inverted while only plugin parameters are written (reference manual p. 871).
+TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["audio"] = {"write"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string write = row(audio) + " button.write";
+	const auto has = [&app](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, selector);
+		return found.size() == 1 && hasClass(found.at(0), state);
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, write).size() == 1; }));
+	const auto channel = tracks.channel(audio).at("id");
+	const Json slot =
+		app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	app.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	app.call("transport.play");
+	app.call("parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"value", -3.0}});
+	REQUIRE(app.waitUntil([&] { return has(write, "writing-plugin"); }));
+	CHECK(has(write, "writing"));
+	// A channel parameter written too: the plain writing color.
+	app.call("channel.set", {{"channel", channel}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil([&] { return !has(write, "writing-plugin"); }));
+	CHECK(has(write, "writing"));
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !has(write, "writing"); }));
 }

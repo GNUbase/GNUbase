@@ -1034,6 +1034,7 @@ namespace gnubase::ui
 				m_selectedLanes.clear();
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_clicked.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
+				m_writing.clear(); // and the lanes its write passes ran on
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -1664,14 +1665,21 @@ namespace gnubase::ui
 				setClass(*button, "checked", on);
 				if (name == "solo")
 					setClass(*button, "defeated", defeated);
-				if (name == "write") // writing while a pass runs on one of the track's lanes (reference manual p. 871)
-					setClass(*button, "writing",
-						std::any_of(project.at("automation").begin(), project.at("automation").end(),
-							[&](const Json& lane)
-							{
-								return lane.at("track") == row.id &&
-									m_writing.count(lane.at("id").get<uint64_t>()) != 0;
-							}));
+				if (name == "write")
+				{
+					// Writing while a pass runs on one of the track's lanes, inverted while all of them are plugin
+					// parameters (reference manual p. 871).
+					bool writing = false;
+					bool plugins = true;
+					for (const Json& lane : project.at("automation"))
+						if (lane.at("track") == row.id && m_writing.count(lane.at("id").get<uint64_t>()) != 0)
+						{
+							writing = true;
+							plugins = plugins && lane.at("target").at("type") == "plugin";
+						}
+					setClass(*button, "writing", writing);
+					setClass(*button, "writing-plugin", writing && plugins);
+				}
 				// Read needs automation lanes to read.
 				const bool disabled = name == "read" && lanes.empty();
 				if (disabled != button->HasAttribute("disabled"))
@@ -2286,8 +2294,14 @@ namespace gnubase::ui
 				if (const Json* lane = laneOf(automationLane(button));
 					lane != nullptr && m_display.unaddedLane(automationLane(button)) == nullptr)
 				{
-					const bool write = !button->IsClassSet("checked");
 					const auto id = lane->at("id").get<uint64_t>();
+					// While it writes, a click is the punch out, and write stays on (reference manual p. 885).
+					if (button->IsClassSet("writing"))
+					{
+						m_binding.send("automation.punchOut", {{"lane", id}});
+						return;
+					}
+					const bool write = !button->IsClassSet("checked");
 					m_binding.send("automationLane.set", {{"lane", id}, {"write", write}},
 						clicked(*button, id, "laneWrite", write));
 				}
@@ -2519,6 +2533,13 @@ namespace gnubase::ui
 		}
 		if (name == "write")
 		{
+			// While it writes, a click is the punch out, and the track stays write-enabled (reference manual pp.
+			// 872, 885).
+			if (button.IsClassSet("writing"))
+			{
+				m_binding.send("automation.punchOut", {{"track", row.id}});
+				return;
+			}
 			m_binding.send(
 				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, clicked(button, row.id, name, !on));
 			return;
