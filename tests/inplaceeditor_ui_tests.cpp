@@ -1623,3 +1623,30 @@ TEST_CASE("the in-place editor's toolbar and info line have setup panes", "[ui]"
 	CHECK(f.app.waitUntil(colorsHidden));
 	CHECK(f.has(f.editor() + " .info-field[section=velocity]", "hidden"));
 }
+
+TEST_CASE("the in-place editor's lane values in the track's row follow the playback position", "[ui]")
+{
+	Fixture f;
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 1.0}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.0}}}}});
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(f.editor()).empty(); }));
+	f.app.call("editor.set",
+		{{"editor", "inPlace:" + std::to_string(f.track)}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	const auto value = [&f]
+	{
+		const Json found = f.elements(f.laneHeaders() + R"( .controller-lane-header[lane="0"] .controller-lane-value)");
+		return found.empty() ? std::string("none") : found.at(0).value("text", std::string());
+	};
+	f.app.call("transport.locate", {{"position", 4 * 24000}}); // the part's start, a bar at 120 BPM and 48000 Hz
+	REQUIRE(f.app.waitUntil([&] { return value() == "127"; }));
+	// Playing past the second event on the dummy device, offline: no transport.changed comes as the position moves.
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}});
+	f.app.call("transport.play");
+	f.app.call("audio.render", {{"frames", 30000}}); // a quarter is 24000 frames
+	REQUIRE(f.app.waitUntil([&] { return value() == "0"; }));
+	f.app.call("transport.stop");
+}

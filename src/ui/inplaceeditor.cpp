@@ -60,8 +60,10 @@ namespace gnubase::ui
 		}
 	}
 
-	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks)
-		: m_display(display), m_binding(binding), m_tracks(std::move(tracks))
+	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks,
+		std::function<int64_t()> playbackPosition)
+		: m_display(display), m_binding(binding), m_tracks(std::move(tracks)),
+		  m_playbackPosition(std::move(playbackPosition))
 	{
 		Rml::Element& area = display.eventArea();
 		Rml::ElementPtr element = area.GetOwnerDocument()->CreateElement("div");
@@ -172,6 +174,7 @@ namespace gnubase::ui
 			Rml::Element* added = area->AppendChild(std::move(element));
 			editor.element = added->GetObserverPtr();
 			editor.keys = std::make_unique<KeyEditor>(m_binding, *added->GetFirstChild(), name);
+			editor.keys->setPlaybackPosition(m_playbackPosition);
 			addPartControls(track, editor);
 			m_display.setInPlaceTracks(tracks());
 		}

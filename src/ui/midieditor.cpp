@@ -420,7 +420,15 @@ namespace gnubase::ui
 			added->SetClass("key-editor", true);
 			m_keys = std::make_unique<KeyEditor>(m_binding, *added, m_name, shown == "drum");
 			m_keys->setDrumMapSetup(m_drumMapSetup);
+			m_keys->setPlaybackPosition(m_playbackPosition);
 		}
+	}
+
+	void MidiEditor::setPlaybackPosition(std::function<int64_t()> read)
+	{
+		m_playbackPosition = std::move(read);
+		if (m_keys)
+			m_keys->setPlaybackPosition(m_playbackPosition);
 	}
 
 	void MidiEditor::setDrumMapSetup(std::function<void()> open)
