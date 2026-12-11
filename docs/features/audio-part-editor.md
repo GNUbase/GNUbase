@@ -135,7 +135,9 @@ than it, leaves that selection as it is.
   Nudge End Left and Right. They move or resize the selected editable events by one step, with snap on or off, in one
   undo step. Musical steps stay in ticks across tempo changes, and Move Left stops the selection at the project start.
   The buttons are disabled without an editable selection. Settings follow changes from MCP, Lua or the other editor and
-  add no undo step; successive local choices stay shown while their commands are unanswered.
+  add no undo step; successive local choices stay shown while their commands are unanswered. An editor that the window
+  switches to after a `nudge.set` or `snap.set` takes the settings from the project the window reads again then; a
+  project read before the last `nudge.changed` or `snap.changed` doesn't take them back.
 - **Mouse resizing** (p. 699, reference manual p. 265): the Object Selection tool resizes an editable event from either
   lower corner. Its upper edge and centre still move it. A click on the active tool opens Normal Sizing and Sizing Moves
   Contents; the window and lower-zone editor keep separate choices. The selected editable events resize together, or a
@@ -234,7 +236,8 @@ press's time in the clip don't follow the warp yet (#1293).
 - `tests/audioparteditor_ui_tests.cpp` also checks revealing the six nudge buttons, disabling them without an editable
   selection, each button with snap off and undo, independent sample steps, settings changed through the engine, both
   links and changing the linked snap grid, musical steps across a tempo change and a left move stopping at the project
-  start, and successive settings choices while the engine is held.
+  start, successive settings choices while the engine is held, and the nudge and snap settings changed while the
+  window showed the key editor.
 
 - `tests/audioparteditor_ui_tests.cpp` checks mouse resizing at 1024 by 600 and 1024 by 684, both edges and sizing
   modes, live previews without undo steps, snap off, multi-selection and clip limits, undo, Escape and lost-release
