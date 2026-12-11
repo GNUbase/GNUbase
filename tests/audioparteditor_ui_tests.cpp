@@ -1634,6 +1634,34 @@ TEST_CASE("audio part editor nudge settings keep the latest choice while the eng
 	CHECK(f.app.call("nudge.get").at("grids").at("samples") == "1sample");
 }
 
+TEST_CASE(
+	"the audio part editor shows the nudge and snap settings changed while the window showed another editor", "[ui]")
+{
+	const bool snap = GENERATE(false, true);
+	CAPTURE(snap);
+	Fixture f;
+	f.open();
+	const uint64_t midi = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t notes =
+		f.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("editor.set", {{"editor", "window"}, {"parts", {notes}}, {"content", "key"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor").size() == 1; }));
+	// nudge.set and snap.set make no project update, and the audio part editor comes after them with the project the
+	// window read before: the window reads it again, and the new editor takes the settings from that read.
+	if (snap)
+		f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}});
+	else
+		f.app.call("nudge.set", {{"linkToGrid", false}, {"format", "samples"}, {"grid", "100samples"}});
+	f.app.call("editor.set", {{"editor", "window"}, {"parts", {f.part}}, {"content", "audioPart"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.has(std::string("menuitem[ape-nudge-grid=") + (snap ? "100ms" : "100samples") + "]", "checked"));
+	CHECK(f.has("menuitem[ape-nudge-link=grid]", "checked") == snap);
+}
+
 TEST_CASE("an open audio part editor follows the audio parts selected in the project window", "[ui]")
 {
 	Fixture f;
