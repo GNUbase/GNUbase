@@ -114,6 +114,12 @@ namespace gnubase::ui
 		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControl.set).
 		void showQuickControls();
 		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
+		// The Presets submenu of the section header's context menu (pp. 1011, 244): the user's presets
+		// (quickControl.presets) to load, Save Preset and Rename, which ask for the name in quick-control-preset.rml
+		// (renaming the preset named renaming, or saving the track's assignments when it is empty), and Remove.
+		void readQuickPresets();
+		void openQuickPresetDialog(const std::string& renaming);
+		void closedQuickPresetDialog(Rml::Event& event);
 		// Input without the controllers of ui.hiddenControllers (#2120).
 		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);
@@ -264,6 +270,8 @@ namespace gnubase::ui
 		uint64_t m_quickTrack = 0;                  // the track m_quickControls and m_quickParameters were asked for
 		uint64_t m_quickLoads = 0;                  // the project read they were asked at
 		Rml::ObserverPtr<Rml::Element> m_quickMenu; // the Quick Controls section header's context menu
+		Rml::ObserverPtr<Rml::Element> m_quickPresetDialog; // quick-control-preset.rml while it is open
+		std::string m_quickRenaming;                        // the preset it renames, empty when it saves one
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
 		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
 		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
@@ -276,7 +284,8 @@ namespace gnubase::ui
 		bool m_portsAsked = false;
 		// Shift+Alt held at the latest press or key, with which a MIDI input goes to all selected tracks (p. 348).
 		bool m_shiftAlt = false;
-		Subscription m_portsChanged; // midi.changed, for them
+		Subscription m_portsChanged;        // midi.changed, for them
+		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

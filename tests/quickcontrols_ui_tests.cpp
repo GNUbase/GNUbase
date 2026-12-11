@@ -286,3 +286,80 @@ TEST_CASE("the inspector's Quick Controls section's assignment lists are wide en
 		CHECK(width >= textWidth + 32);
 	}
 }
+
+TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, renames and removes presets", "[ui]")
+{
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "audio"}, {"name", "Keys"}});
+	const uint64_t bass = window.addTrack({{"type", "audio"}, {"name", "Bass"}});
+	const Json volume = {{"type", "volume"}};
+	const Json mute = {{"type", "mute"}};
+	window.call("quickControl.assign", {{"track", keys}, {"slot", 0}, {"target", volume}});
+	window.call("quickControl.assign", {{"track", keys}, {"slot", 1}, {"target", mute}});
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	const auto presets = [&] { return window.call("quickControl.presets").at("presets"); };
+	const std::string menu = "#inspector-quickcontrols-menu ";
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = elements(window.app, selector);
+		return found.size() == 1 && found.at(0).at("visible").get<bool>();
+	};
+	// Opens the section header's context menu and its Presets submenu (and the submenu in that), and clicks the item.
+	const auto choose = [&](const std::string& item, const std::string& submenu = "")
+	{
+		window.click(section() + ".section-header", ui::MouseButton::Right);
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-menu", "open"); }));
+		for (const std::string& opened : {std::string("presets"), submenu})
+			if (!opened.empty())
+			{
+				const std::string selector = menu + "menuitem[submenu=" + opened + "]";
+				REQUIRE(window.app.waitUntil([&] { return visible(selector); }));
+				window.app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+				window.app.shell().step(std::chrono::milliseconds(0));
+			}
+		REQUIRE(window.app.waitUntil([&] { return visible(menu + item); }));
+		window.click(menu + item);
+	};
+	// Types the name into the preset dialog, replacing what it shows, and closes it with OK (Enter).
+	const auto name = [&](const std::string& text)
+	{
+		window.app.ui().key(std::nullopt, "Mod+A");
+		window.app.ui().text(std::nullopt, text);
+		window.app.ui().key(std::nullopt, "Enter");
+		REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").empty(); }));
+	};
+
+	// Save Preset (p. 1011) asks for the name and saves the track's assignments under it.
+	choose(".quickcontrols-save-preset");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "value").empty());
+	name("Mix");
+	REQUIRE(window.app.waitUntil([&] { return presets().size() == 1; }));
+	CHECK(presets().at(0).at("name") == "Mix");
+	CHECK(presets().at(0).at("quickControls").at(0) == volume);
+	CHECK(presets().at(0).at("quickControls").at(1) == mute);
+
+	// The preset in the submenu loads the assignments onto another track, one undo step.
+	window.list.select({bass});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Bass"));
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, menu + "menuitem[qc-preset=Mix]").size() == 1; }));
+	const int64_t history = window.call("history.get").at("position").get<int64_t>();
+	choose("menuitem[qc-preset=Mix]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", bass).at("quickControls").at(1) == mute; }));
+	CHECK(window.find("tracks", bass).at("quickControls").at(0) == volume);
+	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
+
+	// Rename asks for the new name, starting with the old one (p. 244).
+	choose("menuitem[qc-rename-preset=Mix]", "rename");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "value") == "Mix");
+	name("Drums");
+	REQUIRE(window.app.waitUntil([&] { return presets().at(0).at("name") == "Drums"; }));
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, menu + "menuitem[qc-preset=Drums]").size() == 1; }));
+
+	// Remove takes it away, from the submenu too.
+	choose("menuitem[qc-remove-preset=Drums]", "remove");
+	REQUIRE(window.app.waitUntil([&] { return presets().empty(); }));
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, menu + "menuitem[qc-preset]").empty(); }));
+}
