@@ -14,10 +14,13 @@
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/themes.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Variant.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
@@ -25,6 +28,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -1766,6 +1770,97 @@ TEST_CASE("a floating strip whose content makes a context menu of its own keeps 
 	CHECK(!topItem->HasAttribute("checked"));
 }
 
+TEST_CASE("a menu that opens in a floating strip's window of one row gets the room it needs, and the window its bounds "
+		  "back (#2443)",
+	"[unit]")
+{
+	FakeStrips f(Json::object(), true); // the strip's own menu#status-menu
+	REQUIRE(f.laidOut);
+	// Menus that open and close, with their look, in the documents loaded from now on.
+	ui::registerWidgets(f.ui.rmlui);
+	const ui::Themes themes(std::filesystem::path(GNUBASE_RESOURCES_DIR));
+	f.docking.setStripPlace("test", "statusBar", "floating");
+	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
+	const ui::WindowId window = f.docking.stripWindow("statusBar")->id();
+	Rml::Context& context = f.docking.stripWindow("statusBar")->context();
+	Rml::ElementDocument* floating = f.stripDocument();
+	REQUIRE(floating != nullptr);
+	Rml::Element* menu = floating->GetElementById("status-menu");
+	REQUIRE(menu != nullptr);
+	const float opens = 10.0F; // where the menu opens, in the window's pixels, as under a button
+	// Opens the menu in a window of one row there and waits until it shows whole where it opened, without scrolling.
+	const auto opensWhole = [&](const ui::Rect& row)
+	{
+		f.ui.shell.setBounds(window, row);
+		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
+		REQUIRE(ui::openMenu(*menu, {10.0F, opens}));
+		return f.waitUntil(
+			[&]
+			{
+				const float top = menu->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+				const float height = menu->GetBox().GetSize(Rml::BoxArea::Border).y;
+				return menu->IsVisible(true) && !menu->IsClassSet("scrolls") && std::abs(top - opens) < 0.5F &&
+					opens + height > static_cast<float>(row.height) &&
+					top + height <= static_cast<float>(context.GetDimensions().y);
+			});
+	};
+	const auto closes = [&]
+	{
+		context.ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+		context.ProcessKeyUp(Rml::Input::KI_ESCAPE, 0);
+		f.docking.stripWindow("statusBar")->requestRender(); // as for the window system's input
+	};
+
+	SECTION("the window grows down, and ui.layout keeps the row")
+	{
+		const ui::Rect row{100, 500, 600, 20};
+		REQUIRE(opensWhole(row));
+		const ui::Rect grown = f.ui.shell.bounds(window);
+		CHECK(grown.x == row.x);
+		CHECK(grown.y == row.y);
+		CHECK(grown.width == row.width);
+		f.docking.saveWindows();
+		CHECK(f.docking.layout().at("windows").at("test").at("strips").at("statusBar").at("bounds").at("height") ==
+			row.height);
+		closes();
+		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
+	}
+	SECTION("at its monitor's bottom, the window grows up")
+	{
+		const ui::Rect row{100, 1020, 600, 20}; // the left monitor's usable area ends at 1040
+		REQUIRE(opensWhole(row));
+		const ui::Rect grown = f.ui.shell.bounds(window);
+		CHECK(grown.y < row.y);
+		CHECK(grown.y + grown.height == 1040);
+		closes();
+		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
+	}
+	SECTION("on a window system that sizes windows later, the menu moves where it opened once the window grew")
+	{
+		const ui::Rect row{100, 500, 600, 20};
+		f.ui.shell.setBounds(window, row);
+		REQUIRE(f.waitUntil([&] { return f.ui.shell.bounds(window) == row; }));
+		f.ui.windows.setBoundsLater(true);
+		REQUIRE(ui::openMenu(*menu, {10.0F, opens}));
+		f.ui.shell.step(std::chrono::milliseconds(0));
+		CHECK(menu->IsClassSet("scrolls")); // the row's height, until the window grows
+		f.ui.windows.applyBounds();
+		REQUIRE(f.waitUntil(
+			[&]
+			{
+				return !menu->IsClassSet("scrolls") &&
+					std::abs(menu->GetAbsoluteOffset(Rml::BoxArea::Border).y - opens) < 0.5F;
+			}));
+		closes();
+		REQUIRE(f.waitUntil(
+			[&]
+			{
+				f.ui.windows.applyBounds();
+				return f.ui.shell.bounds(window) == row;
+			}));
+	}
+}
+
 TEST_CASE("a floating strip whose content makes no context menu gets a copy of its docking window's one, or else the "
 		  "window's #strip-menu",
 	"[unit]")
@@ -2060,10 +2155,11 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 	CHECK(!shown(app, "#toolbar")); // the docked one hides
 	CHECK(element(app, "#strip", stripWindow).at("visible") == true);
 	CHECK(elements(app, "#strip #combine-selection-tools", stripWindow).size() == 1);
-	// As wide as its controls need, and as tall as its menus, which a window of the strip's own height would
-	// leave no room for, as a user makes it.
-	app.shell().setBounds(stripWindow, {40, 120, 1000, 560});
-	REQUIRE(app.waitUntil([&app, stripWindow] { return app.shell().bounds(stripWindow).height == 560; }));
+	// As wide as its controls need, as a user makes it, and as high as the strip: its menus get the room they need
+	// (#2443).
+	const ui::Rect row{40, 120, 1000, app.shell().bounds(stripWindow).height};
+	app.shell().setBounds(stripWindow, row);
+	REQUIRE(app.waitUntil([&app, stripWindow, &row] { return app.shell().bounds(stripWindow) == row; }));
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// A tool button there chooses its tool, and both toolbars show it.
@@ -2163,6 +2259,74 @@ TEST_CASE("the toolbar floats in a window of its own, where its controls work, a
 	CHECK(element(app, "#toolbar button[tool=erase]").at("attributes").contains("checked"));
 	app.ui().click(std::nullopt, at("#toolbar #show-left-zone"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#left-zone"); }));
+}
+
+TEST_CASE(
+	"the menus of the toolbar and the transport bar floating in windows of one row show whole there (#2443)", "[ui]")
+{
+	// The strips' windows lie inside CI's macOS window size, 1024x684.
+	test::UiApp app({1000, 680});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	// Opens the menu under the button in the strip's window, a row high, and checks that every item shows there,
+	// without scrolling, and that a click on the item works; the window gets its row back once the menu closed.
+	const auto showsWhole =
+		[&app](ui::WindowId window, const std::string& button, const std::string& menu, const std::string& item)
+	{
+		const ui::Rect row = app.shell().bounds(window);
+		app.ui().click(window, at("#strip " + button), ui::MouseButton::Left, 1, {});
+		const auto whole = [&app, window, &menu]
+		{
+			const Json found = elements(app, menu, window);
+			if (found.size() != 1 || !found[0].at("visible").get<bool>() || has(found[0], "scrolls"))
+				return false;
+			const int height = static_cast<int>(app.shell().find(window)->context().GetDimensions().y);
+			const Json items = elements(app, menu + " > menuitem", window);
+			return !items.empty() &&
+				std::all_of(items.begin(), items.end(),
+					[height](const Json& each)
+					{
+						const Json& box = each.at("box");
+						return each.at("visible").get<bool>() && box.at("height").get<int>() > 0 &&
+							box.at("y").get<int>() >= 0 &&
+							box.at("y").get<int>() + box.at("height").get<int>() <= height;
+					});
+		};
+		INFO(menu << " in the strip's window: " << elements(app, menu, window).dump());
+		REQUIRE(app.waitUntil(whole));
+		CHECK(app.shell().bounds(window).height > row.height);
+		app.ui().click(window, at(menu + " > " + item), ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&app, window, &row] { return app.shell().bounds(window) == row; }));
+	};
+
+	SECTION("the toolbar's snap type menu")
+	{
+		for (const std::string& section : docking.sections("project", "toolbar"))
+			docking.setSectionHidden("project", "toolbar", section, section != "snap");
+		docking.setStripPlace("project", "toolbar", "floating");
+		REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("toolbar") != nullptr; }));
+		const ui::WindowId window = docking.stripWindow("toolbar")->id();
+		const ui::Rect row{40, 120, 900, 40};
+		app.shell().setBounds(window, row);
+		REQUIRE(app.waitUntil([&app, window, &row] { return app.shell().bounds(window) == row; }));
+		showsWhole(window, "#snap-type", "#snap-type-menu", "menuitem[snap-type=eventsGridCursor]");
+		REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("type") == "eventsGridCursor"; }));
+	}
+	SECTION("the transport bar's primary time format menu")
+	{
+		docking.setVisible("project", "transportBar", true);
+		for (const char* section : {"locators", "locatorRange", "punchPoints"})
+			docking.setSectionHidden("project", "transport", section, true);
+		docking.setStripPlace("project", "transportBar", "floating");
+		REQUIRE(app.waitUntil([&docking] { return docking.stripWindow("transportBar") != nullptr; }));
+		const ui::WindowId window = docking.stripWindow("transportBar")->id();
+		const ui::Rect row{40, 120, 900, 40};
+		app.shell().setBounds(window, row);
+		REQUIRE(app.waitUntil([&app, window, &row] { return app.shell().bounds(window) == row; }));
+		showsWhole(window, "#primary-format", "#primary-format-menu", "menuitem[format=samples]");
+		REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("timeFormat") == "samples"; }));
+	}
 }
 
 TEST_CASE("the project window's info line and status line float in windows of their own and dock back", "[ui]")

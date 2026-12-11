@@ -109,7 +109,10 @@ attributes, through a data model or directly.
   `modifiercontextmenu` attribute names opens instead, if it has the attribute, as the event display's and the key
   editor's toolboxes do ([tools.md](tools.md)); an empty one opens none. It opens inside the window, moved left or up
   where it would stick out. A menu taller than the window gets the state class `.scrolls`: as tall as the window, it
-  scrolls its items, until they fit again (#1933). Code opens one at a point with `ui::openMenu` (`src/ui/widgets.h`),
+  scrolls its items, until they fit again (#1933). Before it moves inside the window, an opening menu sends
+  `menuopen` (`ui::g_menuOpenEvent`) with the parameter `bottom`, the height its window needs to show it whole where
+  it opens, so that a floating strip's window can grow for it ([docking.md](docking.md), #2443); when its window's size
+  changes while it is open, it goes back to where it opened, inside the window. Code opens one at a point with `ui::openMenu` (`src/ui/widgets.h`),
   as the Alt-click that opens the Choose Track Color pane does ([colors.md](colors.md)). Put menus straight into the
   body, so that no container clips them.
 - An open menu whose items come or go moves inside the window again (#1580, #1665). Until the next press, release or

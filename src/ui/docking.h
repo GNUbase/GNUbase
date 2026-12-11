@@ -271,6 +271,7 @@ namespace gnubase::ui
 			WindowId window = 0;                              // its window, if it has one
 			Rml::ObserverPtr<Rml::Element> document;          // that window's document
 			std::vector<Rml::ObserverPtr<Rml::Element>> fits; // its containers with fit="room"
+			std::optional<Rect> normal; // its bounds while a menu that opened in it has it grown (#2443)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -338,6 +339,10 @@ namespace gnubase::ui
 		// Makes the document the strip's window of its own: its title, its listeners, the strip's attributes on
 		// #strip and the strip's content in it. False if it has no #strip, and then shows nothing.
 		bool fillStripWindow(const Strip& strip, StripShown& shown, Rml::ElementDocument& document);
+		// A menu opened in a floating strip's window, which needs the window bottom pixels tall (g_menuOpenEvent).
+		void growStripWindow(const Rml::Element& menu, float bottom);
+		// Where a floating strip's window is when no menu has it grown.
+		Rect stripBounds(const StripShown& shown) const;
 		// The strip's place in the document of its window, "top" or "bottom".
 		std::string defaultStripPlace(const std::string& window, const std::string& name) const;
 		// Makes the document the panel's window of its own: its title, its listeners and the panel's content in its
@@ -364,6 +369,7 @@ namespace gnubase::ui
 			m_reloadEvent; // g_documentReloadEvent, made once: the destructor removes listeners without allocating
 		Rml::String m_closeEvent;            // g_dialogCloseEvent, made once, as m_reloadEvent
 		Rml::String m_sectionsEvent;         // g_sectionsAddedEvent, made once, as m_reloadEvent
+		Rml::String m_menuOpenEvent;         // g_menuOpenEvent, made once, as m_reloadEvent
 		std::set<engine::RequestId> m_saves; // layouts sent to the engine that it hasn't answered yet
 		bool m_unsaved = false;              // a fitted width that no save has sent yet
 		std::function<void(const std::string& window, const std::string& set)> m_reset;
