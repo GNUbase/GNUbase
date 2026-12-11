@@ -2346,38 +2346,24 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	f.click(of("#list-nudge-show"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-nudge-commands button[list-nudge]").size() == 6; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-show", "checked"); }));
-	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits go through the
-	// project the UI has processed (the event display's), so that the next nudge reads the rows as they are now.
-	const auto shown = [&](uint64_t id, const char* key)
-	{
-		for (const Json& part : f.display.project().at("midiParts"))
-			for (const Json& item : part.at(key))
-				if (item.at("id") == id)
-					return item;
-		return Json();
-	};
+	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits read the list editor's
+	// own rows, which the next nudge reads: the editor window reads the project by itself, after the event display may
+	// already have shown the change, so a wait on the event display let the next nudge read the rows of before.
+	const std::string low = row("note", f.low);
+	const auto shows = [&](const char* start, const char* length)
+	{ return f.cell(low, "start") == start && f.cell(low, "length") == length; };
 	f.app.call("snap.set", {{"grid", "beat"}});
 	f.app.call("nudge.set", {{"linkToGrid", true}});
 	f.settle(f.low); // the note at the start, a quarter long
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("position") == g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return shows("1.2.1.0", "0.1.0.0"); }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const Json note = shown(f.low, "notes");
-			return note.at("position") == 0 && note.at("length") == 2 * g_quarter;
-		}));
+	REQUIRE(f.app.waitUntil([&] { return shows("1.1.1.0", "0.2.0.0"); }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("length") == 3 * g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return shows("1.1.1.0", "0.3.0.0"); }));
 	// Nudge Start at the part's start keeps the start at 0 and the end where it is (p. 1246): only the start moves.
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const Json note = shown(f.low, "notes");
-			return note.at("position") == 0 && note.at("length") == 3 * g_quarter;
-		}));
+	REQUIRE(f.app.waitUntil([&] { return shows("1.1.1.0", "0.3.0.0"); }));
 	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
 	f.click(of(row("controller", f.events[0]) + " .list-type"));
 	REQUIRE(f.app.waitUntil(
@@ -2387,7 +2373,7 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 			return selection.size() == 1 && selection.at(0).value("controller", uint64_t{0}) == f.events[0];
 		}));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.events[0], "controllers").at("position") == g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("controller", f.events[0]), "start") == "1.2.1.0"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
 	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
 }
