@@ -694,7 +694,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"editing.defaultCrossfade",
 					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
-					"fade out, shapes or points with their interpolation as crossfade.set takes them (equal gain "
+					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
+					"crossfade.set takes them (equal gain "
 					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
 					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
 					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
@@ -709,13 +710,13 @@ namespace gnubase::engine::settings
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
-					"The default fade in (reference manual p. 385): its shape, or points and interpolation as "
-					"audioEvent.setFades takes them, and length in seconds, which Apply "
+					"The default fade in (reference manual p. 385): its shape, plus the points and interpolation of a "
+					"curve drawn with points as audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade In gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeOut",
-					"The default fade out (reference manual p. 385): its shape, or points and interpolation as "
-					"audioEvent.setFades takes them, and length in seconds, which Apply "
+					"The default fade out (reference manual p. 385): its shape, plus the points and interpolation of a "
+					"curve drawn with points as audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade Out gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultTimeBase",

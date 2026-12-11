@@ -989,14 +989,16 @@ namespace gnubase::engine
 			presetFormat("crossfade-presets", "crossfade.presets", "The user's crossfade presets.");
 		registerPresets(engine, fadePresets, "fade", "fade preset", "fades",
 			object({{"fadeIn", presetFade}, {"fadeOut", presetFade}}, {"fadeIn", "fadeOut"}),
-			"the fade dialog's fade in and fade out, each a shape or points with their interpolation and a length in "
+			"the fade dialog's fade in and fade out, each a shape, plus the points and interpolation of a curve drawn "
+			"with points, and a length in "
 			"seconds, as the user settings editing.defaultFadeIn and editing.defaultFadeOut have them.");
 		registerPresets(engine, crossfadePresets, "crossfade", "crossfade preset", "crossfade",
 			object({{"mode", modes}, {"shape", shapes}, {"outShape", shapes}, {"points", points},
 					   {"interpolation", interpolation}, {"outPoints", points}, {"outInterpolation", interpolation},
 					   {"length", seconds}},
 				{"mode", "shape", "outShape", "length"}),
-			"the crossfade editor's mode, the curves of its fade in and fade out (shapes, or points with their "
-			"interpolation), and its length in seconds, as the user setting editing.defaultCrossfade has them.");
+			"the crossfade editor's mode, the curves of its fade in and fade out (a shape each, plus the points and "
+			"interpolation of a curve drawn with points), and its length in seconds, as the user setting "
+			"editing.defaultCrossfade has them.");
 	}
 }
