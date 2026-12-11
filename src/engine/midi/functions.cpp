@@ -1597,7 +1597,8 @@ namespace gnubase::engine::midi
 			for (const auto& [controllerId, controller] : part.controllers)
 			{
 				const Ticks at = partFrom + controller.position;
-				if (at >= partTo)
+				// A muted event plays nothing; a muted direction is copied muted (#1799).
+				if (at >= partTo || (controller.muted && controller.type != ControllerType::Articulation))
 					continue;
 				Controller copy = controller;
 				copy.position = at;

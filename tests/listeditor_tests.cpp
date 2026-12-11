@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The list editor's side of the engine (#130, docs/features/list-editor.md): the editor views' content, key or list,
 // and the selected controller events. tests/listeditor_ui_tests.cpp drives the list editor in the app.
+#include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 
@@ -143,6 +144,48 @@ TEST_CASE(
 	CHECK(f.call("editor.set", {{"editor", "window"}, {"showFilters", true}}).at("showFilters") == true);
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"showValueDisplay", "on"}}),
 		ContainsSubstring("showValueDisplay"));
+}
+
+TEST_CASE("controller events of every type can be muted, and a muted one plays nothing", "[unit]")
+{
+	// The list editor's mute tool mutes any event (reference manual p. 1255), not only notes and directions.
+	Fixture f;
+	const auto played = [&f]
+	{
+		const engine::RenderSnapshot& snapshot = f.engine.renderSnapshots().acquire();
+		size_t count = 0;
+		for (const engine::RenderChannel& channel : snapshot.channels)
+			count += channel.controllers.size();
+		return count;
+	};
+	REQUIRE(played() == 2); // the volume and the SysEx message
+	const Json muted =
+		f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", f.volume}, {"muted", true}}}}});
+	CHECK(muted.at("controllers").at(0).at("muted") == true);
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", f.sysEx}, {"muted", true}}}}});
+	CHECK(played() == 0);
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", 960}, {"type", "pitchBend"}, {"value", 0.75}, {"muted", true}}}}});
+	CHECK(added.at("controllers").at(0).at("muted") == true);
+	CHECK(played() == 0);
+
+	// Another type keeps the mute; unmuted, the event plays again and saves without it.
+	const Json pitchBend =
+		f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", f.volume}, {"type", "pitchBend"}}}}});
+	CHECK(pitchBend.at("controllers").at(0).at("muted") == true);
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", f.volume}, {"muted", false}}}}});
+	CHECK(played() == 1);
+	const Json project = f.call("project.get");
+	CHECK_FALSE(project.at("midiParts").at(0).at("controllers").at(0).contains("muted"));
+	CHECK(project.at("midiParts").at(0).at("controllers").at(1).at("muted") == true);
+
+	// Merge MIDI in Loop takes what plays: the muted events stay behind, as muted notes do.
+	const Json merged = f.call("midi.merge", {{"start", 0}, {"end", 48000}});
+	const Json after = f.call("project.get");
+	for (const Json& part : after.at("midiParts"))
+		if (part.at("id") == merged.at("parts").at(0))
+			CHECK(part.at("controllers").size() == 1);
 }
 
 TEST_CASE("an editor's ruler time format is view state of its own, following the project's at first", "[unit]")

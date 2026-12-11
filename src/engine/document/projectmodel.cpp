@@ -3746,8 +3746,6 @@ namespace gnubase::engine
 			const bool parameter = type == ControllerType::Registered || type == ControllerType::Assignable;
 			requireRange(item.at("number").get<int64_t>(), 0, parameter ? g_maxParameterNumber : 127, name + ".number");
 		}
-		require(type == ControllerType::Articulation || !item.contains("muted"),
-			name + ".muted applies only to articulation events");
 		if (type == ControllerType::Articulation)
 		{
 			needs("articulation");
@@ -6382,13 +6380,13 @@ namespace gnubase::engine
 				"pitch) and value; program: number (the program) and optionally bank 0-16383; sysEx: data, the "
 				"message's bytes from 0xF0 to 0xF7; articulation: a direction of the track's articulation map "
 				"(articulationMap.add), articulation its name and reset (default false) whether it ends the "
-				"directions of its group instead, and muted (default false) whether the mute tool muted it: a muted "
-				"direction selects no sound slot. It plays nothing itself. registered and assignable: MIDI 2.0's "
-				"registered (RPN) and assignable (NRPN) controllers, number 0-16383 (bank * 128 + index) and value "
-				"0-1; they play as the MIDI 1.0 control changes of their parameter number and data entry. A pitchBend "
-				"event snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap "
-				"Pitchbend "
-				"Events on (reference manual pp. 1173-1176).",
+				"directions of its group instead; it plays nothing itself, and a muted one selects no sound slot. "
+				"registered and assignable: MIDI 2.0's registered (RPN) and assignable (NRPN) controllers, number "
+				"0-16383 (bank * 128 + index) and value 0-1; they play as the MIDI 1.0 control changes of their "
+				"parameter number and data entry. A pitchBend event snaps to its track's semitones grid (track.set "
+				"pitchbendGrid) while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). muted "
+				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
+				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
 				{{"type", "object"}, {"properties", {{"controllers", {{"type", "array"}}}}},
 					{"required", {"controllers"}}},
