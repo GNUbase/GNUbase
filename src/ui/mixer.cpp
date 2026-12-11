@@ -38,6 +38,16 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// The channel meters' Global Meter Settings (reference manual p. 467), in a meter's context menu and the
+		// Functions menu (p. 462).
+		constexpr const char* g_meterItems =
+			R"(<menuitem type="toggle" meter="holdPeaks" checked="">Meter Peak - Hold Peaks</menuitem>)"
+			R"(<menuitem type="toggle" meter="holdForever">Meter Peak - Hold Forever</menuitem><menuseparator/>)"
+			R"(<menuitem meter-position="input">Meter Position - Input</menuitem>)"
+			R"(<menuitem meter-position="postFader">Meter Position - Post-Fader</menuitem>)"
+			R"(<menuitem meter-position="postPanner" checked="">Meter Position - Post-Panner</menuitem>)"
+			R"(<menuseparator/><menuitem meter="reset">Reset Meters</menuitem>)";
+
 		// The channel type filter's types (reference manual p. 454), as mixer.set names them, and their labels.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_types = {{
 			{"input", "Input Channels"},
@@ -762,7 +772,7 @@ namespace gnubase::ui
 				// Linking them (pp. 459, 517).
 				R"(<menuitem link-selected="new">Link Selected Channels</menuitem>)"
 				R"(<menuitem link-selected="vca">Add VCA Track to Selected Tracks</menuitem>)"},
-			// The Functions menu (reference manual pp. 461-462).
+			// The Functions menu (reference manual pp. 461-462), with the meters' Global Meter Settings too.
 			{R"(<menu id="mixer-functions-menu">)",
 				R"(<menuitem type="toggle" function="scrollToSelected">Scroll to Selected Channel</menuitem>)"
 				R"(<menuitem function="copy">Copy First Selected Channel's Settings</menuitem>)"
@@ -780,6 +790,9 @@ namespace gnubase::ui
 					R"(<menuseparator/>)"
 					R"(<menuitem function="saveChannels">Save Selected Channels</menuitem>)"
 					R"(<menuitem function="loadChannels">Load Selected Channels</menuitem>)"
+					R"(<menuitem submenu="meters">Global Meter Settings<menu>)" +
+					g_meterItems +
+					"</menu></menuitem>"
 					R"(<menuitem function="resetChannels">Reset Mixer Channels</menuitem>)"},
 		};
 		if (settings)
@@ -792,14 +805,7 @@ namespace gnubase::ui
 		menus.emplace_back(R"(<menu id="mixer-send-slot-menu">)",
 			R"(<menuitem id="mixer-send-position">Move to Pre-Fader</menuitem>)"
 			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
-		// The channel meters' Global Meter Settings (reference manual p. 467).
-		menus.emplace_back(R"(<menu id="mixer-meter-menu">)",
-			R"(<menuitem type="toggle" meter="holdPeaks" checked="">Meter Peak - Hold Peaks</menuitem>)"
-			R"(<menuitem type="toggle" meter="holdForever">Meter Peak - Hold Forever</menuitem><menuseparator/>)"
-			R"(<menuitem meter-position="input">Meter Position - Input</menuitem>)"
-			R"(<menuitem meter-position="postFader">Meter Position - Post-Fader</menuitem>)"
-			R"(<menuitem meter-position="postPanner" checked="">Meter Position - Post-Panner</menuitem>)"
-			R"(<menuseparator/><menuitem meter="reset">Reset Meters</menuitem>)");
+		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
 		for (const auto& [open, items] : menus)
 		{
@@ -1802,11 +1808,8 @@ namespace gnubase::ui
 		}
 		if (key == "meter.position")
 		{
-			// The engine measures there (meter.get): the menu only shows where.
-			Rml::ElementList items;
-			if (m_meterMenu)
-				m_meterMenu->QuerySelectorAll(items, "[meter-position]");
-			for (Rml::Element* item : items)
+			// The engine measures there (meter.get): the menus only show where.
+			for (Rml::Element* item : meterItems("[meter-position]"))
 				setChecked(*item, attribute(*item, "meter-position") == value.get<std::string>());
 			return;
 		}
@@ -1856,9 +1859,21 @@ namespace gnubase::ui
 		else
 			return;
 		for (const auto& [item, on] : {std::pair{"holdPeaks", m_holdPeaks}, std::pair{"holdForever", m_holdForever}})
-			if (Rml::Element* toggle =
-					m_meterMenu ? m_meterMenu->QuerySelector(std::string("[meter=") + item + "]") : nullptr)
+			for (Rml::Element* toggle : meterItems(std::string("[meter=") + item + "]"))
 				setChecked(*toggle, on);
+	}
+
+	Rml::ElementList Mixer::meterItems(const std::string& selector) const
+	{
+		Rml::ElementList items;
+		for (Rml::Element* each : {m_meterMenu.get(), menu("mixer-functions-menu")})
+			if (each != nullptr)
+			{
+				Rml::ElementList found;
+				each->QuerySelectorAll(found, selector);
+				items.insert(items.end(), found.begin(), found.end());
+			}
+		return items;
 	}
 
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
@@ -2314,10 +2329,11 @@ namespace gnubase::ui
 
 	void Mixer::linkSelected(const std::string& command)
 	{
-		if (command == "suspend" || command == "absolute" || command == "quick")
+		const std::map<std::string, bool*> modes = {
+			{"suspend", &m_suspended}, {"absolute", &m_absolute}, {"quick", &m_quickLink}};
+		if (const auto mode = modes.find(command); mode != modes.end())
 		{
-			bool& mode = command == "suspend" ? m_suspended : command == "absolute" ? m_absolute : m_quickLink;
-			mode = !mode;
+			*mode->second = !*mode->second;
 			showSelection();
 			return;
 		}

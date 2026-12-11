@@ -233,6 +233,8 @@ namespace gnubase::ui
 		// (geometry from data, which code sets); the field shows the number, or else how many strips fit.
 		void fitStrips();
 		Rml::Element* menu(const std::string& id) const; // one of m_menus
+		// The Global Meter Settings items matching the selector, in a meter's context menu and the Functions menu.
+		Rml::ElementList meterItems(const std::string& selector) const;
 		// A send slot's menu (reference manual pp. 554, 556), pinned to its row and named pre/post position.
 		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
 		void showSendMenu(Rml::Element& row);

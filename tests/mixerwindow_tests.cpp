@@ -3927,6 +3927,36 @@ TEST_CASE("Set Number of Channels fits that many strips into the fader section",
 	REQUIRE(app.waitUntil([&] { return !fits(4) && shown() != 4; }));
 }
 
+// #542: the Functions menu's Global Meter Settings (reference manual pp. 462, 467).
+TEST_CASE("the Functions menu has the meters' Global Meter Settings, which follow the settings", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string items = "#mixer-functions-menu menuitem[submenu=meters] ";
+	const auto checked = [&](const std::string& selector)
+	{ return element(app, window, selector).at("attributes").contains("checked"); };
+	const auto openMeterMenu = [&]
+	{
+		click(app, window, "#mixer-functions");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+		app.ui().move(window, {"#mixer-functions-menu menuitem[submenu=meters]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	openMeterMenu();
+	click(app, window, items + "menuitem[meter=holdForever]");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("settings.get", {{"key", "meter.holdForever"}}).at("value") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[meter=holdForever]"); }));
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "input"}});
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[meter-position=input]"); }));
+	CHECK(!checked(items + "menuitem[meter-position=postPanner]"));
+	app.call("settings.set", {{"key", "meter.holdForever"}, {"value", false}});
+	app.call("settings.set", {{"key", "meter.position"}, {"value", "postPanner"}});
+}
+
 // #542: the zoom palette (reference manual p. 448) and the Functions menu (pp. 461-462) of the mixer windows.
 
 TEST_CASE(

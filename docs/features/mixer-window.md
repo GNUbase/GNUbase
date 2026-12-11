@@ -175,7 +175,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
   ([latency-and-monitoring.md](latency-and-monitoring.md)). Save Selected Channels and Load Selected Channels open the
   file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
   channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
-  `mixer.resetChannels` with the selected channels, or without any when none is selected.
+  `mixer.resetChannels` with the selected channels, or without any when none is selected. Global Meter Settings has
+  the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters, p. 467), which
+  follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Notepad and Fader, and reorders
   them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and hides the menu
@@ -290,8 +292,7 @@ meter bridge and the inserts section (#113); channel visibility configurations, 
 ([link-groups.md](link-groups.md) links channels), the transport buttons
 of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
 the Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct
-Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition, Global Meter Settings (a right click on a meter
-has them) and Link Mixers. The windows' places are kept in `ui.layout` and workspaces
+Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link Mixers. The windows' places are kept in `ui.layout` and workspaces
 ([workspaces.md](workspaces.md)).
 
 ## Checks
@@ -351,7 +352,7 @@ has them) and Link Mixers. The windows' places are kept in `ui.layout` and works
   selection, leaving out a selected MIDI channel), Constrain Delay Compensation following the user setting both ways,
   and Open Audio Connections in the mixer's window; Set Number of Channels showing how many strips fit, a number typed
   into it and one from `mixer.set` sharing the section's width out among that many strips, and a width step turning it
-  off.
+  off; the Functions menu's Global Meter Settings setting Hold Forever and following the meter settings.
 - `tests/mixerfunctions_tests.cpp` and `tests/mixerfunctions_ui_tests.cpp`: `mixer.resetChannels` resets the given
   channels and busses, or all of them without any, in one undo step, and refuses unknown ids; `mixer.saveChannels` and
   `mixer.loadChannels` keep the channels' settings in a file and apply them to the given channels in the order given,
