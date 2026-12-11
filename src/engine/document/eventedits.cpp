@@ -3181,6 +3181,13 @@ namespace gnubase::engine
 			const time::Samples at = to.at;
 			// Onto the tracks it came from, or from track (or selectedTrack, Paste) on down.
 			std::vector<ObjectId> tracks = clipboard.tracks;
+			// Track 0 is none: event.fromHitpoints with clipboard copies a part on no track (#753).
+			const auto gone = [](ObjectId id, const std::string& hint)
+			{
+				return id == 0
+					? std::string("the clipboard's part is on no track: paste onto a MIDI or instrument track")
+					: "track " + std::to_string(id) + " that the range was copied from is gone" + hint;
+			};
 			const bool selected = parameters.contains("selectedTrack");
 			require(!(selected && parameters.contains("track")), "give track or selectedTrack, not both");
 			if (parameters.contains("track") || selected)
@@ -3208,8 +3215,7 @@ namespace gnubase::engine
 						(!found ||
 							!takes(project, clipboard, tracks[i],
 								lanes[static_cast<size_t>(toLane)][static_cast<size_t>(toPlace)])))
-						require(project.trackById.count(tracks[i]) != 0,
-							"track " + std::to_string(tracks[i]) + " that the range was copied from is gone");
+						require(project.trackById.count(tracks[i]) != 0, gone(tracks[i], ""));
 					else
 						tracks[i] = landingTrack(lanes, toLane, toPlace, refused);
 				}
@@ -3217,8 +3223,7 @@ namespace gnubase::engine
 			else
 			{
 				for (const ObjectId id : tracks)
-					require(project.trackById.count(id) != 0,
-						"track " + std::to_string(id) + " that the range was copied from is gone: paste onto a track");
+					require(project.trackById.count(id) != 0, gone(id, ": paste onto a track"));
 			}
 			if (parameters.value("time", false))
 				insertSpace(project, tracks, at,

@@ -729,7 +729,11 @@ TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI not
 		CHECK(f.call("history.get") == history);
 
 		// Its track isn't in the project: it pastes onto a MIDI or instrument track only.
-		CHECK_THAT(f.fails("range.paste", Json::object()), ContainsSubstring("paste onto a track"));
+		const std::string noTrack = "the clipboard's part is on no track: paste onto a MIDI or instrument track";
+		CHECK_THAT(f.fails("range.paste", Json::object()), ContainsSubstring(noTrack));
+		CHECK_THAT(f.fails("range.paste", {{"origin", true}}), ContainsSubstring(noTrack));
+		// Paste with the audio track selected: the part can't go there, and it has no track of its own.
+		CHECK_THAT(f.fails("range.paste", {{"selectedTrack", f.track}}), ContainsSubstring(noTrack));
 		CHECK_THAT(f.fails("range.paste", {{"track", f.track}}), ContainsSubstring("MIDI"));
 		const Json track = f.call("track.add", {{"type", "midi"}}).at("track").at("id");
 		f.call("range.paste", {{"track", track}, {"origin", true}});
