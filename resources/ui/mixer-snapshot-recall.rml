@@ -1,8 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Mixer Snapshot Recall Settings dialog (reference manual pp. 453-454, docs/features/mixer-snapshots.md):
      ui::MixerSnapshots opens it from the Snapshot Functions menu and the Snapshots tab's context menu, checked as the
-     app's recall settings are. Each check box's recall attribute names what it recalls, as mixer.recallSnapshot
-     names it; selectedOnly recalls only the selected channels. OK keeps them for every mixer's next recall. -->
+     user setting mixer.snapshotRecall is. Each check box's recall attribute names what it recalls, as
+     mixer.recallSnapshot names it; selectedOnly recalls only the selected channels, and
+     warnBeforeDeletingPluginAutomation opens the warning when a recall goes to a channel with automation data
+     (p. 454). OK writes them to mixer.snapshotRecall, which every mixer of the app shares and which lasts across
+     projects and restarts. -->
 <rml>
 <head>
 	<title>Mixer Snapshot Recall Settings</title>
@@ -54,6 +57,8 @@
 			<input type="checkbox" id="snapshot-recall-volume" recall="volume"/></div>
 		<div class="row"><label for="snapshot-recall-selected">Selected Channels only</label>
 			<input type="checkbox" id="snapshot-recall-selected" recall="selectedOnly"/></div>
+		<div class="row"><label for="snapshot-recall-warn">Warn Before Deleting Plug-in Automation</label>
+			<input type="checkbox" id="snapshot-recall-warn" recall="warnBeforeDeletingPluginAutomation"/></div>
 		<div class="row buttons">
 			<button result="cancel">Cancel</button>
 			<button class="primary" result="ok">OK</button>

@@ -89,10 +89,10 @@ namespace gnubase::ui
 	}
 
 	MixerSnapshots::MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar,
-		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall)
+		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall, RecallSnapshot recallSnapshot)
 		: m_binding(binding), m_channels(std::move(selected)),
 		  m_recall(recall ? std::move(recall) : std::make_shared<Json>(Json::object())),
-		  m_toolbar(toolbar.GetObserverPtr())
+		  m_recallSnapshot(std::move(recallSnapshot)), m_toolbar(toolbar.GetObserverPtr())
 	{
 		m_menu = addMenu(*toolbar.GetOwnerDocument(), *this);
 		toolbar.AddEventListener(Rml::EventId::Click, this);
@@ -108,6 +108,12 @@ namespace gnubase::ui
 				finishRename(false);
 				m_selected = 0;
 				request();
+			}));
+		m_subscriptions.push_back(m_binding.on("mixer.snapshotRecalled",
+			[this](const engine::Event& event)
+			{
+				// A message informs that the snapshot is recalled (pp. 452-453).
+				notify("Recalled " + event.data.at("name").get<std::string>());
 			}));
 		request();
 	}
@@ -128,6 +134,10 @@ namespace gnubase::ui
 				tab->RemoveEventListener(id, this, id == Rml::EventId::Blur || id == Rml::EventId::Keydown);
 		removeMenu(m_menu, *this);
 		removeMenu(m_tabMenu, *this);
+		if (Rml::Element* message = m_message.get())
+			if (Rml::Element* parent = message->GetParentNode())
+				parent->RemoveChild(message);
+		m_message.reset();
 	}
 
 	std::string MixerSnapshots::toolbarRml()
@@ -238,14 +248,25 @@ namespace gnubase::ui
 		show();
 	}
 
-	void MixerSnapshots::recall(int number)
+	Json MixerSnapshots::recallParameters(const Json& settings, int number, const std::vector<uint64_t>& selected)
 	{
 		Json parameters = {{"snapshot", number}};
 		for (const char* what : g_recalled)
-			parameters[what] = m_recall->value(what, true);
-		if (m_recall->value("selectedOnly", false))
-			parameters["channels"] = m_channels ? m_channels() : std::vector<uint64_t>();
-		m_binding.send("mixer.recallSnapshot", std::move(parameters));
+			parameters[what] = settings.value(what, true);
+		if (settings.value("selectedOnly", false))
+			parameters["channels"] = selected;
+		return parameters;
+	}
+
+	void MixerSnapshots::recall(int number, const Rml::Element* from)
+	{
+		Json parameters = recallParameters(*m_recall, number, m_channels ? m_channels() : std::vector<uint64_t>());
+		if (from == nullptr)
+			from = m_toolbar.get();
+		if (m_recallSnapshot && from != nullptr)
+			m_recallSnapshot(*from, std::move(parameters));
+		else
+			m_binding.send("mixer.recallSnapshot", std::move(parameters));
 	}
 
 	void MixerSnapshots::openRecallSettings(const Rml::Element& from)
@@ -283,8 +304,30 @@ namespace gnubase::ui
 			return;
 		Rml::ElementList boxes;
 		dialog->QuerySelectorAll(boxes, "[recall]");
+		Json value = Json::object();
 		for (const Rml::Element* box : boxes)
-			(*m_recall)[text(*box, "recall")] = box->HasAttribute("checked");
+			value[text(*box, "recall")] = box->HasAttribute("checked");
+		*m_recall = value;
+		// The recall settings are the user setting mixer.snapshotRecall (pp. 453-454), which every mixer shares, so
+		// they last across projects and restarts.
+		m_binding.send("settings.set", {{"key", "mixer.snapshotRecall"}, {"value", value}});
+	}
+
+	void MixerSnapshots::notify(const std::string& text)
+	{
+		const Rml::Element* toolbar = m_toolbar.get();
+		Rml::Element* parent = toolbar != nullptr ? toolbar->GetParentNode() : nullptr;
+		if (parent == nullptr)
+			return;
+		if (m_message == nullptr)
+		{
+			// The notification goes next to the toolbar, over the mixer's top right corner.
+			const Rml::ElementPtr holder = parent->GetOwnerDocument()->CreateElement("div");
+			holder->SetInnerRML(R"(<notification class="mixer-message tooltip" duration="3"></notification>)");
+			m_message = parent->AppendChild(holder->RemoveChild(holder->GetFirstChild()))->GetObserverPtr();
+		}
+		if (Rml::Element* message = m_message.get())
+			message->SetAttribute("text", text);
 	}
 
 	void MixerSnapshots::rename(int number)
@@ -360,9 +403,9 @@ namespace gnubase::ui
 							select(result.value.at("snapshot").get<int>());
 					});
 			else if (target->GetId() == "mixer-snapshot-recall")
-				recall(m_selected);
+				recall(m_selected, target);
 			else if (target->HasAttribute("snapshot-recall"))
-				recall(number(*target, "snapshot-recall"));
+				recall(number(*target, "snapshot-recall"), target);
 			else if (text(*target, "snapshot-function") == "update" && m_selected != 0)
 				m_binding.send("mixer.updateSnapshot", {{"snapshot", m_selected}});
 			else if (text(*target, "snapshot-function") == "settings")

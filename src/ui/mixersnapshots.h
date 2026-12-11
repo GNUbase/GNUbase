@@ -27,14 +27,20 @@ namespace gnubase::ui
 	// per snapshot, its number in value, renamed with a double click, selected also with a right click, whose context
 	// menu is a copy of #mixer-snapshot-menu in a window of its own), Recall Snapshot x (#mixer-snapshot-recall) and
 	// the selected snapshot's notes (.mixer-snapshot-notes). The recall settings dialog
-	// (mixer-snapshot-recall.rml) changes recall, which every mixer of the app shares: pre, inserts, eq, strip, sends,
-	// pan and volume, true unless false, and selectedOnly, which recalls only the channels selected gives. Use it on
-	// the UI thread; the binding must outlive it.
+	// (mixer-snapshot-recall.rml) changes the user setting mixer.snapshotRecall, which every mixer of the app shares
+	// and which lasts across projects and restarts: pre, inserts, eq, strip, sends, pan and volume, true unless false,
+	// selectedOnly, which recalls only the channels selected gives, and warnBeforeDeletingPluginAutomation (p. 454).
+	// A recall goes to recallSnapshot with the element it was asked in and mixer.recallSnapshot's parameters, so that
+	// the app can warn before it might delete plug-in automation (p. 454); without one it is sent at once. A
+	// mixer.snapshotRecalled shows the message that the snapshot was recalled (pp. 452-453) in a notification over the
+	// mixer. Use it on the UI thread; the binding must outlive it.
 	class MixerSnapshots final : private Rml::EventListener
 	{
 	public:
+		using RecallSnapshot = std::function<void(const Rml::Element& from, engine::Json parameters)>;
+
 		MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar, std::function<std::vector<uint64_t>()> selected,
-			std::shared_ptr<engine::Json> recall);
+			std::shared_ptr<engine::Json> recall, RecallSnapshot recallSnapshot = {});
 		~MixerSnapshots() override;
 		MixerSnapshots(const MixerSnapshots&) = delete;
 		MixerSnapshots& operator=(const MixerSnapshots&) = delete;
@@ -45,28 +51,37 @@ namespace gnubase::ui
 		static std::string toolbarRml();
 		// Fills an element with the Snapshots tab. It shows nothing more once the element goes.
 		void showTab(Rml::Element& element);
+		// Recalls snapshot number with the recall settings, asked in from, else in the toolbar (a key command, p. 452).
+		void recall(int number, const Rml::Element* from = nullptr);
+		// mixer.recallSnapshot's parameters for snapshot number with the recall settings, selected for Selected
+		// Channels only.
+		static engine::Json recallParameters(
+			const engine::Json& settings, int number, const std::vector<uint64_t>& selected);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void request();
 		void show();
 		void select(int number);
-		void recall(int number);
 		void openRecallSettings(const Rml::Element& from);
 		void closeRecallSettings(const Rml::Event& event);
 		void rename(int number);
 		void finishRename(bool keep);
 		void endRename(bool keep); // with Enter or Escape: the list takes the focus back
 		void leaveNotes();
+		// The message that a snapshot was recalled (pp. 452-453), over the mixer's top right corner.
+		void notify(const std::string& text);
 
 		EngineBinding& m_binding;
 		std::function<std::vector<uint64_t>()> m_channels; // the selected channels
 		std::shared_ptr<engine::Json> m_recall;
+		RecallSnapshot m_recallSnapshot;
 		Rml::ObserverPtr<Rml::Element> m_toolbar;
 		Rml::ObserverPtr<Rml::Element> m_menu;    // in the toolbar's document's body
 		Rml::ObserverPtr<Rml::Element> m_tabMenu; // its copy in the tab's document, while that is another one
 		Rml::ObserverPtr<Rml::Element> m_tab;     // the Snapshots tab's element
 		Rml::ObserverPtr<Rml::Element> m_dialog;  // mixer-snapshot-recall.rml while open
+		Rml::ObserverPtr<Rml::Element> m_message; // the notification the recall message shows in
 		engine::Json m_snapshots = engine::Json::array();
 		int m_selected = 0; // the selected snapshot's number, or 0
 		int m_renaming = 0; // the snapshot whose name is being typed, or 0

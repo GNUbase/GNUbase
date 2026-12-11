@@ -41,6 +41,7 @@
 #include "ui/uisettings.h"
 #include "ui/workspacesmenu.h"
 
+#include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
 #include <array>
@@ -454,6 +455,11 @@ namespace gnubase::app
 		bool dropArrangerEvents(const std::string& events, float x, float y);
 		// The Auto Fades dialog (resources/ui/auto-fades.rml) for the project, or for a track (not 0).
 		void openAutoFades(ui::Window& window, uint64_t track);
+		// The UI's mixer snapshot recalls (the mixers' and Recall Snapshot 1 to 10), with mixer.recallSnapshot's
+		// parameters: while Warn Before Deleting Plug-in Automation is on and mixer.snapshotAutomation names a recalled
+		// channel, it first opens the warning (resources/ui/mixer-snapshot-warning.rml, reference manual p. 454) over
+		// the window, and recalls only for its Recall. MCP and Lua recall at once.
+		void recallSnapshot(ui::Window& window, engine::Json parameters);
 		// The articulation map setup (resources/ui/articulation-maps.rml, #175) for a MIDI or instrument track, or with
 		// 0 for the first one selected in the track list, if any; one at a time (openOnce).
 		void openArticulationMaps(ui::Window& window, uint64_t track);
@@ -598,9 +604,13 @@ namespace gnubase::app
 			std::unique_ptr<ui::Mixer> mixer;
 		};
 		std::array<MixerWindow, 4> m_mixers;
-		// The mixer snapshots' recall settings (reference manual p. 454), which every mixer shares.
+		// The mixer snapshots' recall settings (reference manual pp. 453-454), which every mixer shares: the user
+		// setting mixer.snapshotRecall, so they last across projects and restarts.
 		std::shared_ptr<engine::Json> m_snapshotRecall = std::make_shared<engine::Json>(engine::Json::object());
-		MixerWindow m_channelSettings;                    // the first channel settings window
+		std::vector<ui::Subscription> m_snapshotRecallChanged;         // settings.changed of mixer.snapshotRecall
+		Rml::ObserverPtr<Rml::Element> m_snapshotWarning;              // the automation warning's document
+		std::unique_ptr<Rml::EventListener> m_snapshotWarningListener; // its Recall
+		MixerWindow m_channelSettings;                                 // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
 		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there
 		struct EditorWindow
