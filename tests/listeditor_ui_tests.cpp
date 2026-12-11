@@ -1756,10 +1756,10 @@ TEST_CASE("the selection rectangle in the event display selects the events it en
 	CHECK(f.steps() == before);
 }
 
-TEST_CASE("the mute tool mutes and unmutes notes and directions in the event display, one or a rectangle's", "[ui]")
+TEST_CASE("the mute tool mutes and unmutes events in the event display, one or a rectangle's", "[ui]")
 {
 	Fixture f;
-	// A direction a quarter in, after the high note (#719, p. 1255): with notes the events that have a mute.
+	// A direction a quarter in, after the high note (#719, p. 1255).
 	const auto direction =
 		f.app
 			.call("controller.add",
@@ -1778,6 +1778,7 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	const std::string volume = row("controller", f.events[0]);
 	const auto noteMuted = [&](uint64_t id) { return f.event("notes", id).value("mute", false); };
 	const auto directionMuted = [&] { return f.event("controllers", direction).value("muted", false); };
+	const auto volumeMuted = [&] { return f.event("controllers", f.events[0]).value("muted", false); };
 	// The Event Colors color of a row's event, empty in the style sheets' look.
 	const auto color = [&](const std::string& selector)
 	{ return f.elements(selector + " .list-event").at(0).value("attributes", Json::object()).value("color", ""); };
@@ -1800,15 +1801,15 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	CHECK(color(low) == velocityColor);
 	f.click(of(staccato + " .list-event"));
 	REQUIRE(f.app.waitUntil([&] { return directionMuted() && f.has(staccato, "muted"); }));
-	// A controller event has no mute: a click on it changes nothing.
+	// Controller events of other types have a mute too.
 	f.click(of(volume + " .list-event"));
-	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
-	CHECK(f.steps() == before + 3);
+	REQUIRE(f.app.waitUntil([&] { return volumeMuted() && f.has(volume, "muted"); }));
+	CHECK(f.steps() == before + 4);
 	CHECK(f.view().at("selection").empty());
 	CHECK(f.view().at("controllerSelection").empty());
 
 	// A rectangle from off the events toggles the mute of each event it encloses, in one undo step: the notes are
-	// muted, the muted direction is unmuted, and the volume event at the start, outside its time range, stays.
+	// muted, the muted direction is unmuted, and the volume event at the start, outside its time range, stays muted.
 	f.press(f.xAt(staccato + " .list-event-lane", 0.6), f.middle(staccato + " .list-event-lane"));
 	f.moveTo(f.xAt(low + " .list-event-lane", 0.05), f.middle(low + " .list-event-lane"));
 	CHECK(f.has(".list-editor-rows .tool-rectangle", "shown"));
@@ -1818,7 +1819,8 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	CHECK(noteMuted(f.low));
 	CHECK(noteMuted(f.high));
 	CHECK(!directionMuted());
-	CHECK(f.steps() == before + 4);
+	CHECK(volumeMuted());
+	CHECK(f.steps() == before + 5);
 	CHECK(f.view().at("selection").empty());
 
 	// A click without a rectangle on a row's empty lane toggles its event, in the empty rest of the display nothing.
@@ -1826,7 +1828,7 @@ TEST_CASE("the mute tool mutes and unmutes notes and directions in the event dis
 	REQUIRE(f.app.waitUntil([&] { return !noteMuted(f.high) && !f.has(high, "muted"); }));
 	f.click(f.at(".list-filler .list-event-lane", 0.5));
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
-	CHECK(f.steps() == before + 5);
+	CHECK(f.steps() == before + 6);
 	CHECK(noteMuted(f.low));
 }
 
@@ -2346,40 +2348,26 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	f.click(of("#list-nudge-show"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-nudge-commands button[list-nudge]").size() == 6; }));
 	REQUIRE(f.app.waitUntil([&] { return f.has("#list-nudge-show", "checked"); }));
-	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits go through the
-	// project the UI has processed (the event display's), so that the next nudge reads the rows as they are now.
-	const auto shown = [&](uint64_t id, const char* key)
-	{
-		for (const Json& part : f.display.project().at("midiParts"))
-			for (const Json& item : part.at(key))
-				if (item.at("id") == id)
-					return item;
-		return Json();
-	};
+	// Linked to the grid again, with the snap grid on beats, a nudge moves by a beat. The waits read the list editor's
+	// own rows, which the next nudge starts from: the project window's event display reads the project on its own and
+	// can show a change before the editor window does.
+	const std::string low = row("note", f.low);
+	const std::string controller = row("controller", f.events[0]);
 	f.app.call("snap.set", {{"grid", "beat"}});
 	f.app.call("nudge.set", {{"linkToGrid", true}});
 	f.settle(f.low); // the note at the start, a quarter long
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("position") == g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.2.1.0"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const Json note = shown(f.low, "notes");
-			return note.at("position") == 0 && note.at("length") == 2 * g_quarter;
-		}));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.2.0.0"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.low, "notes").at("length") == 3 * g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "length") == "0.3.0.0"; }));
 	// Nudge Start at the part's start keeps the start at 0 and the end where it is (p. 1246): only the start moves.
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			const Json note = shown(f.low, "notes");
-			return note.at("position") == 0 && note.at("length") == 3 * g_quarter;
-		}));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.3.0.0"; }));
+	CHECK(f.event("notes", f.low).at("length") == 3 * g_quarter);
 	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
-	f.click(of(row("controller", f.events[0]) + " .list-type"));
+	f.click(of(controller + " .list-type"));
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
@@ -2387,7 +2375,7 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 			return selection.size() == 1 && selection.at(0).value("controller", uint64_t{0}) == f.events[0];
 		}));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return shown(f.events[0], "controllers").at("position") == g_quarter; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(controller, "start") == "1.2.1.0"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
 	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
 }

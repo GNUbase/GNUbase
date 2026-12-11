@@ -938,6 +938,8 @@ namespace gnubase::engine
 	{
 		Json json = {
 			{"id", controller.id}, {"position", controller.position}, {"type", controllerTypeName(controller.type)}};
+		if (controller.muted)
+			json["muted"] = true;
 		switch (controller.type)
 		{
 		case ControllerType::Control:
@@ -962,8 +964,6 @@ namespace gnubase::engine
 		case ControllerType::Articulation:
 			json["articulation"] = controller.articulation;
 			json["reset"] = controller.value != 0;
-			if (controller.muted)
-				json["muted"] = true;
 			return json;
 		}
 		json["channel"] = controller.channel;
@@ -977,6 +977,7 @@ namespace gnubase::engine
 			controllerTypeFromName(json.value("type", std::string("controller"))).value_or(ControllerType::Control);
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
+		controller.muted = json.value("muted", false);
 		if (hasNumber(type))
 			controller.number = json.value("number", uint16_t{0});
 		if (type != ControllerType::SysEx && type != ControllerType::Articulation)
@@ -985,7 +986,6 @@ namespace gnubase::engine
 		{
 			controller.articulation = json.value("articulation", std::string());
 			controller.value = json.value("reset", false) ? 1 : 0;
-			controller.muted = json.value("muted", false);
 		}
 		else if (type == ControllerType::Program)
 		{

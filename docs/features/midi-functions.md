@@ -3,9 +3,9 @@ Functions that edit MIDI parts as a whole (#133, #838).
 - **MIDI functions** (`src/engine/midi/functions.h`, #133) edit parts as a whole: `midi.transpose` (semitones, scale
   correction from one scale to another, keeping notes in a range), `midi.legato`, `midi.fixLengths`,
   `midi.fixVelocities`, `midi.velocity` (add, compress or expand, limit, fixed, variance; reference manual pp.
-  1126-1127), `midi.pedalToNoteLength`, `midi.deleteOverlaps` (mono and poly), `midi.deleteDoubles`,
-  `midi.deleteControllers`, `midi.deleteContinuousControllers`, `midi.deleteNotes`, `midi.restrictPolyphony`,
-  `midi.thinOut`, `midi.reverse`, `midi.invert` and `midi.strum` (#1856: spreads the notes of each chord of the
+  1126-1127), `midi.pedalToNoteLength` (a muted pedal event holds no note and stays), `midi.deleteOverlaps` (mono
+  and poly), `midi.deleteDoubles`, `midi.deleteControllers`, `midi.deleteContinuousControllers`, `midi.deleteNotes`,
+  `midi.restrictPolyphony`, `midi.thinOut`, `midi.reverse`, `midi.invert` and `midi.strum` (#1856: spreads the notes of each chord of the
   selection in time, so that a block chord sounds strummed — the notes' starts move by their rank in the chord times a
   spacing and their ends stay, so the chord still ends together) and `midi.stretch` (#1856: stretches the selected
   notes as a whole, their span from the first one's start to the last one's end in project ticks over several parts,
@@ -116,7 +116,7 @@ Functions that edit MIDI parts as a whole (#133, #838).
   pressure without such a note by the transposition (#2158). On a track whose MIDI inserts play its notes, merge plays
   the controllers in the range into the inserts with the notes, as the sequencer sends them, poly pressure on the key
   playback presses, and writes what the inserts play of them (#2186); SysEx and directions stay as stored.
-- **Extract MIDI Automation** (`midi.extractAutomation`, p. 1129) moves the continuous controllers of parts into controller automation lanes of their tracks (`automationLane.*`, [automation.md](automation.md)), one per controller and channel: a step point where each event plays, its value scaled to 0-1. An existing lane loses its points in the part's range first, except those an earlier part of the same call added, so overlapping parts keep each other's, and reads from then on, so that what was moved plays. The points play at the part's place only, so a shared copy leaves its copies, which keep their controllers; all its events get new ids, so the play probability, velocity variance and random MIDI modifier values of its notes, drawn from part and note ids, draw anew. Pitch bend, pressure, switches such as the sustain pedal, events past a part's end and muted parts stay, as on p. 1129.
+- **Extract MIDI Automation** (`midi.extractAutomation`, p. 1129) moves the continuous controllers of parts into controller automation lanes of their tracks (`automationLane.*`, [automation.md](automation.md)), one per controller and channel: a step point where each event plays, its value scaled to 0-1. An existing lane loses its points in the part's range first, except those an earlier part of the same call added, so overlapping parts keep each other's, and reads from then on, so that what was moved plays. The points play at the part's place only, so a shared copy leaves its copies, which keep their controllers; all its events get new ids, so the play probability, velocity variance and random MIDI modifier values of its notes, drawn from part and note ids, draw anew. Pitch bend, pressure, switches such as the sustain pedal, muted events, events past a part's end and muted parts stay, as on p. 1129: a muted event plays nothing.
 - **The MIDI menu** (`resources/ui/project.rml`, `src/app/appmidifunctions.cpp`, reference manual pp. 1118-1131) runs
   them in the app. As in the reference, they work on what the Edit menu's quantize commands take
   ([quantize.md](quantize.md)): in an editor, its selected notes, or every note it edits without a selection (the MIDI
