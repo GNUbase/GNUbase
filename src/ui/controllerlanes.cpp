@@ -354,11 +354,14 @@ namespace gnubase::ui
 				m_parametersKnown = m_parametersKnown || values.contains("ui.parameterControllers");
 				setControllers(values);
 			}));
-		// The lanes' values at the project cursor (p. 1166) follow it.
+		// The lanes' values at the project cursor (p. 1166) follow it, and while playing the playback position, which
+		// moves without transport.changed.
 		const auto follow = [this](const Json& status)
 		{
 			m_cursor = status.at("position").get<int64_t>();
+			m_playing = status.at("playing").get<bool>();
 			showValues();
+			followPlayback();
 		};
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [follow](const engine::Event& event) { follow(event.data); }));
@@ -418,6 +421,26 @@ namespace gnubase::ui
 		}};
 	}
 
+	void ControllerLanes::setPlaybackPosition(std::function<int64_t()> read)
+	{
+		m_playbackPosition = std::move(read);
+		m_position.reset();
+		followPlayback();
+	}
+
+	void ControllerLanes::followPlayback()
+	{
+		if (!m_playing || !m_playbackPosition)
+			m_position.reset();
+		else if (!m_position)
+			m_position = m_binding.watch<int64_t>(m_root.get(), m_playbackPosition,
+				[this](const int64_t& sample)
+				{
+					m_cursor = sample;
+					showValues();
+				});
+	}
+
 	void ControllerLanes::setControllers(const Json& values)
 	{
 		const auto hidden = values.find("ui.hiddenControllers");
@@ -437,6 +460,7 @@ namespace gnubase::ui
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
 			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2)
 				menu->SetInnerRML(items.at(i).second);
+		markEvents(); // the new items' rhombus
 	}
 
 	ControllerLanes::~ControllerLanes()
@@ -1827,9 +1851,10 @@ namespace gnubase::ui
 	{
 		const Rml::Context* context = m_root.get() != nullptr ? m_root.get()->GetContext() : nullptr;
 		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
-		// Up makes the lanes higher; at least a dp, since 0 is the stylesheet's height.
+		// Up makes the lanes higher; at least a dp, since 0 is the stylesheet's height, and at most what editor.set
+		// takes.
 		const float moved = (m_dividerFrom.first - event.GetParameter("mouse_y", 0.0F)) / ratio;
-		return std::max(1, static_cast<int>(std::lround(m_dividerFrom.second + moved)));
+		return std::clamp(static_cast<int>(std::lround(m_dividerFrom.second + moved)), 1, 4000);
 	}
 
 	void ControllerLanes::drag(Rml::Event& event)

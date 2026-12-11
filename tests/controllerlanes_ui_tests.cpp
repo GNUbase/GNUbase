@@ -2208,6 +2208,16 @@ TEST_CASE(
 	}
 	// Volume (CC 7) by name and in Continuous Controllers > CC 0-15, and Poly Pressure.
 	CHECK(f.elements("#controller-create-menu menuitem.has-events").size() == 5);
+	// The menus' new items when the MIDI Controller Setup hides a controller keep the marks.
+	f.app.call("settings.set", {{"key", "ui.hiddenControllers"}, {"value", {20}}});
+	REQUIRE(f.app.waitUntil([&]
+		{ return f.elements(R"(#controller-create-menu menuitem[lane-type=controller][lane-number="20"])").empty(); }));
+	for (const std::string menu : {"#controller-create-menu", "#controller-lane-menu", "#controller-lane-context-menu"})
+	{
+		INFO(menu);
+		CHECK(marked(menu + R"( menuitem[lane-type=controller][lane-number="7"])"));
+		CHECK(f.elements(menu + " menuitem.has-events").size() == 5);
+	}
 	f.app.call("controller.add",
 		{{"part", f.part}, {"controllers", {{{"position", 0}, {"type", "pitchBend"}, {"value", 1.0}}}}});
 	REQUIRE(f.app.waitUntil([&] { return marked("#controller-create-menu menuitem[lane-type=pitchBend]"); }));
@@ -2247,4 +2257,27 @@ TEST_CASE("a drag of the divider between the note display and the lanes sizes th
 	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - 120) <= 0.5; }));
 	f.app.call("editor.set", {{"editor", "window"}, {"lanesHeight", 0}});
 	REQUIRE(f.app.waitUntil([&] { return std::abs(height() - before) <= 0.5; }));
+}
+
+TEST_CASE("each lane's value at the project cursor follows the playback position", "[ui]")
+{
+	Fixture f;
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 1.0}},
+					{{"position", g_quarter}, {"number", 7}, {"value", 0.0}}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	const auto value = [&f]
+	{
+		const Json found = f.elements(R"(.controller-lane-header[lane="0"] .controller-lane-value)");
+		return found.empty() ? std::string("none") : found.at(0).value("text", std::string());
+	};
+	REQUIRE(f.app.waitUntil([&] { return value() == "127"; }));
+	// Playing past the second event on the dummy device, offline: no transport.changed comes as the position moves.
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}});
+	f.app.call("transport.play");
+	f.app.call("audio.render", {{"frames", 30000}}); // a quarter is 24000 frames at 120 BPM
+	REQUIRE(f.app.waitUntil([&] { return value() == "0"; }));
+	f.app.call("transport.stop");
 }

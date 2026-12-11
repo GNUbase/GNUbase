@@ -78,6 +78,8 @@ namespace gnubase::ui
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
+		// What the lanes' values at the project cursor follow while playing (Engine::playbackPosition, p. 1166).
+		void setPlaybackPosition(std::function<int64_t()> read);
 		// Acoustic Feedback for velocity edits (reference manual p. 1259): while the view has acousticFeedback on, a
 		// gesture on the velocity lane calls it with the pitch and MIDI velocity of the note it edits, whenever they
 		// change, and with no pitch once it ends. The key editor plays them as its own feedback.
@@ -172,6 +174,7 @@ namespace gnubase::ui
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
+		void followPlayback(); // watches the playback position while playing
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
 		// The pitchbend lane's controls (reference manual pp. 1174-1175): Snap Pitchbend Events toggles the track's
@@ -300,7 +303,10 @@ namespace gnubase::ui
 		bool m_parametersKnown = false;
 		std::vector<Subscription> m_subscriptions;
 		TimeContext m_time;   // the project's, for the project cursor
-		int64_t m_cursor = 0; // the project cursor, samples (transport.changed)
+		int64_t m_cursor = 0; // the project cursor, samples (transport.changed), or while playing the playback position
+		bool m_playing = false; // transport.changed's
+		std::function<int64_t()> m_playbackPosition;
+		std::optional<Subscription> m_position; // while playing
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
 		std::pair<float, float> m_dividerFrom;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
