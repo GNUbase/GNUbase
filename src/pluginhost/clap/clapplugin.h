@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
+
+#include <clap/clap.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace gnubase::pluginhost::clap
+{
+	// A plugin file's initialized entry, and the library that holds its code. Its factory and every plugin it made
+	// share it, so the entry is deinitialized and the library unloaded once the last of them is gone.
+	class Module
+	{
+	public:
+		// [main] Calls the entry's init with the path. `library` unloads the library when the module goes; null for an
+		// entry that is already in memory. Throws std::runtime_error if the entry refuses or has no plugin factory.
+		Module(std::shared_ptr<void> library, const clap_plugin_entry_t& entry, const std::string& path);
+		~Module();
+		Module(const Module&) = delete;
+		Module& operator=(const Module&) = delete;
+		Module(Module&&) = delete;
+		Module& operator=(Module&&) = delete;
+
+		const clap_plugin_factory_t& factory() const { return *m_factory; }
+
+	private:
+		std::shared_ptr<void> m_library; // released after the entry's deinit
+		const clap_plugin_entry_t& m_entry;
+		const clap_plugin_factory_t* m_factory = nullptr;
+	};
+
+	// One CLAP plugin as a GNUbase plugin (docs/plugin-api.md, "Format mapping"). The mapping is thin, since the plugin
+	// API is modeled on CLAP:
+	// - The lifecycle, process status, audio ports, note ports and their dialects, parameter infos, plain values,
+	//   modulation, the state stream, latency and tail are CLAP's own.
+	// - Events are converted both ways as they are: notes, note expressions, parameter values and modulation with
+	//   their note match, gestures, MIDI 1.0, MIDI 2.0 and system exclusive messages. The first transport segment is
+	//   the block's transport, each further one a transport event at its offset.
+	// - It is the plugin's clap_host_t, with thread-check (the main thread is the thread that made the instance, the
+	//   audio thread whichever runs one of its [audio] calls), params, latency, tail, state, audio-ports and
+	//   note-ports. What the plugin asks for is passed on to the plugin::Host and its extensions; a call the plugin
+	//   makes on another thread than CLAP allows is deferred to the main thread, through Host::requestCallback.
+	class ClapPlugin final : public plugin::Plugin,
+							 public plugin::AudioPorts,
+							 public plugin::NotePorts,
+							 public plugin::Params,
+							 public plugin::State,
+							 public plugin::Latency,
+							 public plugin::Tail,
+							 public plugin::Render
+	{
+	public:
+		// [main] The thread it is created on is its main thread. Creates the CLAP plugin, which init() initializes.
+		ClapPlugin(std::shared_ptr<const Module> module, plugin::Descriptor descriptor, plugin::Host& host);
+		~ClapPlugin() override;
+		ClapPlugin(const ClapPlugin&) = delete;
+		ClapPlugin& operator=(const ClapPlugin&) = delete;
+		ClapPlugin(ClapPlugin&&) = delete;
+		ClapPlugin& operator=(ClapPlugin&&) = delete;
+
+		// Whether the factory made the CLAP plugin.
+		bool created() const { return m_plugin != nullptr; }
+
+		// Plugin
+		const plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override;
+		bool setProcessMode(plugin::ProcessMode mode) override;
+		bool activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames) override;
+		void deactivate() override;
+		bool startProcessing() noexcept override;
+		void stopProcessing() noexcept override;
+		void reset() noexcept override;
+		plugin::ProcessStatus process(const plugin::Process& process) noexcept override;
+		void* extension(std::string_view id) override;
+		void onMainThread() override;
+
+		// AudioPorts
+		uint32_t audioPortCount(bool input) const override;
+		bool audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const override;
+		// NotePorts
+		uint32_t notePortCount(bool input) const override;
+		bool notePortInfo(bool input, uint32_t index, plugin::NotePortInfo& info) const override;
+		// Params
+		uint32_t paramCount() const override;
+		bool paramInfo(uint32_t index, plugin::ParamInfo& info) const override;
+		bool paramValue(uint32_t param, double& value) const override;
+		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
+		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override;
+		void flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept override;
+		// State: the plugin's own state stream, with the context if it has the state-context extension.
+		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context) override;
+		bool loadState(const uint8_t* data, size_t size, plugin::StateContext context) override;
+		// Latency, Tail, Render
+		uint32_t latency() const override;
+		uint32_t tail() const noexcept override;
+		bool hasHardRealtimeRequirement() const override;
+
+		// clap_host_t's callbacks and extensions, for the plugin; ClapPlugin::host(clapHost) is the adapter.
+		static ClapPlugin& host(const clap_host_t* clapHost) { return *static_cast<ClapPlugin*>(clapHost->host_data); }
+		static const void* hostExtension(const char* id);
+		bool isMainThread() const noexcept { return std::this_thread::get_id() == m_mainThread; }
+		bool isAudioThread() const noexcept;
+		void requestRestart() noexcept;
+		void requestProcess() noexcept;
+		void requestCallback() noexcept;
+		void rescanParams(uint32_t flags) noexcept;
+		void requestParamFlush() noexcept;
+		void latencyChanged() noexcept;
+		void tailChanged() noexcept;
+		void markStateDirty() noexcept;
+		void rescanAudioPorts(uint32_t flags) noexcept;
+		void rescanNotePorts(uint32_t flags) noexcept;
+
+	private:
+		// An input event for the plugin, in CLAP's layout.
+		union InEvent
+		{
+			clap_event_header_t header;
+			clap_event_note_t note;
+			clap_event_note_expression_t expression;
+			clap_event_param_value_t value;
+			clap_event_param_mod_t mod;
+			clap_event_transport_t transport;
+			clap_event_midi_t midi;
+			clap_event_midi_sysex_t sysex;
+			clap_event_midi2_t midi2;
+		};
+
+		// What the plugin asked for on a thread where CLAP doesn't allow it, for the main thread.
+		enum Deferred : uint8_t
+		{
+			DeferredLatency = 1,
+			DeferredTail = 2,
+			DeferredDirty = 4,
+		};
+
+		// While an [audio] call runs: the calling thread is the instance's audio thread.
+		class AudioScope;
+
+		void defer(uint32_t what) noexcept;
+		void readParamCookies();
+		void* cookieOf(uint32_t param) const noexcept;
+		// [audio or main] Converts the events and transport segments for the plugin, in order of their offsets.
+		void fillInput(const plugin::EventList& events, const plugin::TransportSegment* segments, uint32_t segmentCount,
+			bool paramsOnly) noexcept;
+		void addEvent(const plugin::Event& event, const plugin::EventList& list) noexcept;
+		void addTransport(const plugin::TransportSegment& segment) noexcept;
+		void toClapTransport(const plugin::TransportSegment& segment, clap_event_transport_t& transport) const noexcept;
+		bool takeOutput(const clap_event_header_t& event) noexcept;
+		static int16_t notePort(int16_t port) noexcept;
+
+		std::shared_ptr<const Module> m_module; // keeps the plugin's code loaded
+		plugin::Descriptor m_descriptor;
+		plugin::Host& m_host;
+		const std::thread::id m_mainThread = std::this_thread::get_id();
+		plugin::HostParams* m_hostParams = nullptr;
+		plugin::HostLatency* m_hostLatency = nullptr;
+		plugin::HostTail* m_hostTail = nullptr;
+		plugin::HostState* m_hostState = nullptr;
+		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
+		plugin::HostNotePorts* m_hostNotePorts = nullptr;
+
+		clap_host_t m_clapHost{};
+		const clap_plugin_t* m_plugin = nullptr;
+		bool m_initialized = false;
+		const clap_plugin_audio_ports_t* m_audioPorts = nullptr;
+		const clap_plugin_note_ports_t* m_notePorts = nullptr;
+		const clap_plugin_params_t* m_params = nullptr;
+		const clap_plugin_state_t* m_state = nullptr;
+		const clap_plugin_state_context_t* m_stateContext = nullptr;
+		const clap_plugin_latency_t* m_latency = nullptr;
+		const clap_plugin_tail_t* m_tail = nullptr;
+		const clap_plugin_render_t* m_render = nullptr;
+
+		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
+		// parameters, which happens only while the plugin is inactive.
+		std::vector<std::pair<uint32_t, void*>> m_cookies;
+
+		bool m_active = false;
+		std::atomic<bool> m_processing{false};
+		double m_sampleRate = 0.0;
+		std::vector<clap_audio_buffer_t> m_inputs;
+		std::vector<clap_audio_buffer_t> m_outputs;
+
+		// The events of a block or a flush, allocated once.
+		std::vector<InEvent> m_in;
+		uint32_t m_inCount = 0;
+		clap_input_events_t m_inEvents{};
+		clap_output_events_t m_outEvents{};
+		plugin::EventList* m_out = nullptr; // where the plugin's output events go during a call
+
+		std::atomic<bool> m_callback{false}; // the plugin asked for on_main_thread
+		std::atomic<uint32_t> m_deferred{0}; // Deferred bits
+		std::atomic<uint32_t> m_paramRescan{0};
+		std::atomic<uint32_t> m_audioPortRescan{0};
+		std::atomic<uint32_t> m_notePortRescan{0};
+	};
+}

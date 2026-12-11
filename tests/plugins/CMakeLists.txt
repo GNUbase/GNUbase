@@ -3,10 +3,6 @@
 # plugin in <build>/plugins/<config>/vst3, with each platform's layout. All of them are also linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
-# The CLAP SDK is header-only.
-add_library(clap-sdk INTERFACE)
-target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
-
 set(GNUBASE_TEST_PLUGINS gain synth latency paramstress crash hang stateblob)
 set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOPE)
 
