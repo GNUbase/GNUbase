@@ -3004,6 +3004,20 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 	for (const char* name : {"Alpha", "Zulu"})
 		app.call("project.save", {{"path", utf8(dir.path() / (std::string(name) + ".dawproject"))}});
 	app.call("project.new");
+	// A user location, whose list's Sorting Options are kept in hub.sorting under its path.
+	const fs::path songs = dir.path() / "Songs";
+	fs::create_directories(songs);
+	for (const char* name : {"Beta", "Older"})
+		std::ofstream(songs / (std::string(name) + ".dawproject")) << "x";
+	fs::last_write_time(
+		songs / "Beta.dawproject", fs::last_write_time(songs / "Beta.dawproject") - std::chrono::hours(1));
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(songs)})}});
+	// The text of the row that a list selects, which is the listview's value; empty for none.
+	const auto selectedRow = [&app, &texts](const std::string& list)
+	{
+		const std::string value = elements(app, list).at(0).value("attributes", Json::object()).value("value", "");
+		return value.empty() ? std::string() : texts(list + " listitem[value=" + value + "]").at(0);
+	};
 
 	// By default the templates by name, whatever its case, after their category, and the recent projects by when they
 	// were opened (reference manual pp. 122-123).
@@ -3011,19 +3025,29 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-templates listitem").size() == 3; }));
 	CHECK(texts("#start-templates listitem") == Names{"album", "Recording Band", "Scoring Strings"});
 	CHECK(texts("#start-recent listitem") == Names{"Zulu", "Alpha"});
+	CHECK(texts("#start-location-0 listitem") == Names{"Beta", "Older"});
 
 	// Each list's Sorting Options, kept in the user setting hub.sorting, and the templates' category filter, kept in
-	// hub.templateCategory.
+	// hub.templateCategory. The selected row stays on its template while the list is sorted and filtered again.
+	click(app, "#start-templates listitem[value=2]");
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
 	choose("#start-templates-sorting", "date");
 	CHECK(texts("#start-templates listitem") == Names{"Recording Band", "Scoring Strings", "album"});
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
 	choose("#start-recent-sorting", "name");
 	CHECK(texts("#start-recent listitem") == Names{"Alpha", "Zulu"});
+	choose("#start-location-0-sorting", "date");
+	CHECK(texts("#start-location-0 listitem") == Names{"Older", "Beta"});
 	choose("#start-template-category", "scoring");
 	CHECK(texts("#start-templates listitem") == Names{"Scoring Strings"});
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	choose("#start-template-category", "recording"); // the selected template isn't listed: no row is selected
+	CHECK(selectedRow("#start-templates").empty());
+	choose("#start-template-category", "scoring");
 	REQUIRE(app.waitUntil(
 		[&app] { return app.call("settings.get", {{"key", "hub.templateCategory"}}).at("value") == "scoring"; }));
 	CHECK(app.call("settings.get", {{"key", "hub.sorting"}}).at("value") ==
-		Json{{"templates", "date"}, {"recent", "name"}});
+		Json{{"templates", "date"}, {"recent", "name"}, {utf8(songs), "date"}});
 	// The rows act on what they show.
 	click(app, "#start-recent listitem[value=0]", 2);
 	REQUIRE(app.waitUntil([&app, &dir] { return location(app) == utf8(dir.path() / "Alpha.dawproject"); }));

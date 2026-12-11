@@ -71,8 +71,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Template Category attributes (reference manual p. 127), and `project.templates` lists them, empty for none. The
   description is the Comment of the file's `metadata.xml`, which other DAWproject applications read too, and the
   category goes into `gnubase.json`; both stay with the file when it is renamed or copied. The manual doesn't name the
-  categories, so these are a first choice. `project.renameTemplate` renames a template to another file name that no other
-  template has (one that differs only in case is the same template where the file system folds case), and
+  categories, so these are a first choice. `project.renameTemplate` renames a template to another file name that no
+  other template has (one that differs only in case is the same template where the file system folds case), and
   `project.deleteTemplate` deletes its file; both find templates as `project.new` does.
 - **User locations.** The user setting `hub.userLocations` lists the folders where the user keeps projects (reference
   manual pp. 123-124). `project.inLocations` lists their projects: the `.dawproject` files in each location and in the
@@ -215,20 +215,20 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
   category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's name in
   place of the reference's icon. Save as Template (`save-template.rml`) asks for the template's Description and
-  Category besides its name; the start screen's Rename... hides them.
+  Category besides its name; the start screen's Rename... hides them. Sorting or filtering a list again keeps its
+  selected row on the same file, or selects none when that file is filtered out.
 - **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
   (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
   Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
-  templates their description under their name) and Show
-  Project Location on Projects' Page (`hub.showProjectLocation`: the start screen shows the three Project Location
-  fields too, and what they hold becomes the settings as it closes, before it creates the project), and under Projects
-  and User Locations the lists of the Projects page in one list: Recent Projects, Project Templates and each user
-  location of `hub.userLocations`, in the order `hub.projectsPageOrder` gives. Add User Location... asks for a folder in
-  a folder dialog and adds it at the end, unless it is in the list already, and selects it, Remove User Location takes
-  the selected user location away, and Move Up and Move Down move the selected row, which reorders the lists on the
-  Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder` and `hub.userLocations` in the rows' order, Cancel
-  keeps them; either opens the start screen again, whose columns then come in that order. Show Web Content has nothing
-  to show, and Open Hub When Closing Projects waits for Close.
+  templates their description under their name) and Show Project Location on Projects' Page (`hub.showProjectLocation`:
+  the start screen shows the three Project Location fields too, and what they hold becomes the settings as it closes,
+  before it creates the project), and under Projects and User Locations the lists of the Projects page in one list:
+  Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order `hub.projectsPageOrder`
+  gives. Add User Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list
+  already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
+  the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
+  and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
+  come in that order. Show Web Content has nothing to show, and Open Hub When Closing Projects waits for Close.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -284,8 +284,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
 sorting, template descriptions and categories, and its audio driver and control panel (the audio settings' stereo
 output, test signal with its output meter, project previews, web content); category icons; Recent Projects in the File
-menu;
-asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
+menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
 Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
@@ -323,31 +322,30 @@ Settings' user locations added, moved and removed and their projects opened, ren
 (with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the
 lists of the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own),
 Save as Template's description and category, the start screen's Sorting Options and template category filter sorting
-and filtering its lists and keeping them in `hub.sorting` and `hub.templateCategory`, the templates' descriptions under
-Display File Paths and Template Descriptions (with `project.templates`' `description`, `category` and `modified` on
-their own), the start screen's Audio Driver select choosing the device of `audio.setDevice` and remembering it and its Control
-Panel button being disabled for a driver without one, Show in File Explorer in the lists' menus showing the row's
-file, its context
-menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
-`project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
-they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
-and for failed auto saves: once per reason and again after File > Save, in place of the open error when the reason
-changes, at the next failure if another project dialog kept it from showing, once the auto fades dialog and the studio
-setup over it closed or a modal document hid, without another failure, not in place of a newer failure's error that came
-in the step the dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save
-succeeded or the project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of
-either, not kept away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed
-save's error took its place, the unsaved changes question and a failed save's error waiting for the start screen and
-Save as Template and opening in the order they came, an open dialog that goes with its window letting the next one open,
-a question that waited not asking once the project was saved meanwhile, an error whose window closed while it waited
-showing in the main window, a quit request dropping the questions and start screens that wait so that its own question
-is next, a quit question that waits behind an error and goes with its window leaving the next quit request to ask again,
-a quit question that opens after a newer question came still answering, so that Cancel there leaves quitting working, a
-quit question cancelled before the engine answered its second look letting the next quit request ask (the engine held by
-a test command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it
-open, and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and
-`ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
-`tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
-own.
+and filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in
+`hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
+(with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
+select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
+driver without one, Show in File Explorer in the lists' menus showing the row's file, its context menus removing recent
+projects and renaming and deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on
+their own), a failed rename's error opening before the start screen again and quitting while they ask not opening it
+again, Save as Template and Back up Project, and the error dialog for a failed save and backup, and for failed auto
+saves: once per reason and again after File > Save, in place of the open error when the reason changes, at the next
+failure if another project dialog kept it from showing, once the auto fades dialog and the studio setup over it closed
+or a modal document hid, without another failure, not in place of a newer failure's error that came in the step the
+dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save succeeded or the
+project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of either, not kept
+away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed save's error took
+its place, the unsaved changes question and a failed save's error waiting for the start screen and Save as Template and
+opening in the order they came, an open dialog that goes with its window letting the next one open, a question that
+waited not asking once the project was saved meanwhile, an error whose window closed while it waited showing in the main
+window, a quit request dropping the questions and start screens that wait so that its own question is next, a quit
+question that waits behind an error and goes with its window leaving the next quit request to ask again, a quit question
+that opens after a newer question came still answering, so that Cancel there leaves quitting working, a quit question
+cancelled before the engine answered its second look letting the next quit request ask (the engine held by a test
+command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it open,
+and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`,
+`tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp`
+`ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

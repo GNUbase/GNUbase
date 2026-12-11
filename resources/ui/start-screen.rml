@@ -21,8 +21,8 @@
      has the Audio Driver select, filled from audio.devices with the current device of audio.get selected, which sends
      audio.setDevice for the chosen one, remembering it, and the Control Panel button, which sends audio.controlPanel
      and is disabled while the current driver has no control panel. Each list has its Sorting Options select
-     (select.sorting, the user setting hub.sorting: by name or by date) at the column's foot, and the templates the category
-     filter #start-template-category (hub.templateCategory); a template's row starts with its category
+     (select.sorting, the user setting hub.sorting: by name or by date) at the column's foot, and the templates the
+     category filter #start-template-category (hub.templateCategory); a template's row starts with its category
      (.template-category), and with Display File Paths and Template Descriptions shows its description under its name,
      as the projects' rows show their files. -->
 <rml>

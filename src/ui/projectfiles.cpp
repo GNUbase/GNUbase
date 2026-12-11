@@ -954,6 +954,26 @@ namespace gnubase::ui
 	void ProjectFiles::fillStartLists(Rml::ElementDocument& dialog)
 	{
 		const bool details = m_hub.value("hub.showFilePaths", false);
+		// The list's rows become the items, and the row it selected stays selected by its file (its title): the
+		// selection doesn't move to whatever item now sits at the selected index. None when the file is gone.
+		const auto fill = [details](Rml::Element* list, const std::vector<Json>& items)
+		{
+			if (list == nullptr)
+				return;
+			const auto value = list->GetAttribute<Rml::String>("value", "");
+			std::string file;
+			Rml::ElementList rows;
+			list->QuerySelectorAll(rows, "listitem");
+			for (const Rml::Element* row : rows)
+				if (!value.empty() && row->GetAttribute<Rml::String>("value", "") == value)
+					file = row->GetAttribute<Rml::String>("title", "");
+			list->SetInnerRML(startListItems(items, details));
+			std::string selected;
+			for (size_t i = 0; i < items.size() && !file.empty(); ++i)
+				if (items[i].at("file") == file)
+					selected = std::to_string(i);
+			list->SetAttribute("value", selected);
+		};
 		const std::string category = m_hub.value("hub.templateCategory", std::string());
 		std::vector<Json> items;
 		for (const Json& item : m_startLists.at("templates"))
@@ -963,8 +983,7 @@ namespace gnubase::ui
 		m_templates.clear();
 		for (const Json& item : items)
 			m_templates.push_back(item.at("name").get<std::string>());
-		if (Rml::Element* list = dialog.GetElementById("start-templates"))
-			list->SetInnerRML(startListItems(items, details));
+		fill(dialog.GetElementById("start-templates"), items);
 		items.clear();
 		for (const Json& item : m_startLists.at("recent"))
 			if (item.at("exists").get<bool>())
@@ -973,8 +992,7 @@ namespace gnubase::ui
 		m_recent.clear();
 		for (const Json& item : items)
 			m_recent.push_back(item.at("file").get<std::string>());
-		if (Rml::Element* list = dialog.GetElementById("start-recent"))
-			list->SetInnerRML(startListItems(items, details));
+		fill(dialog.GetElementById("start-recent"), items);
 		Rml::ElementList views;
 		locationLists(dialog, views);
 		for (Rml::Element* view : views)
@@ -985,7 +1003,7 @@ namespace gnubase::ui
 				if (item.at("location") == location)
 					items.push_back(item);
 			sortItems(items, sortingOf(m_hub, location));
-			view->SetInnerRML(startListItems(items, details));
+			fill(view, items);
 		}
 	}
 
