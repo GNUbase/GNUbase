@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "platform/audio/defaultdevice.h"
 #include "platform/audio/dummydevice.h"
 #include "platform/audio/inputfifo.h"
 #include "platform/audio/sampleformat.h"
@@ -8,6 +9,8 @@
 #ifdef __APPLE__
 #include "platform/audio/coreaudio.h"
 #include "platform/rt/workerpool.h"
+
+#include <CoreAudio/CoreAudio.h>
 #endif
 #ifdef __linux__
 #include "platform/audio/jack.h"
@@ -438,6 +441,191 @@ TEST_CASE("every hardware backend keeps the device contract", "[.hardware]")
 			}
 }
 
+namespace
+{
+	std::atomic<int> g_defaultViolations{0};
+
+	void countDefaultViolation(const char* /*what*/) noexcept
+	{
+		g_defaultViolations.fetch_add(1);
+	}
+
+	// The HAL's default devices, changed by the test. Listeners are called as the HAL calls them on its own thread,
+	// in the real-time context, so that the RT checker sees a lock or an allocation in them.
+	class FakeDefaultHal : public DefaultDeviceHal
+	{
+	public:
+		FakeDefaultHal(uint32_t output, uint32_t input) : m_defaults{output, input} {}
+
+		uint32_t defaultDevice(DefaultDirection direction) override { return m_defaults.at(index(direction)); }
+
+		bool listen(DefaultDirection direction, Listener listener, void* context) override
+		{
+			m_listeners.push_back({direction, listener, context});
+			return true;
+		}
+
+		void change(DefaultDirection direction, uint32_t device)
+		{
+			m_defaults.at(index(direction)) = device;
+			const gnubase::rt::ViolationHandler previous = gnubase::rt::setViolationHandler(&countDefaultViolation);
+			for (const Registered& registered : m_listeners)
+				if (registered.direction == direction)
+				{
+					const gnubase::rt::ScopedRealtimeContext realtime;
+					registered.listener(registered.context);
+				}
+			gnubase::rt::setViolationHandler(previous);
+		}
+
+		size_t listeners(DefaultDirection direction) const
+		{
+			return static_cast<size_t>(std::count_if(m_listeners.begin(), m_listeners.end(),
+				[direction](const Registered& registered) { return registered.direction == direction; }));
+		}
+
+	private:
+		struct Registered
+		{
+			DefaultDirection direction;
+			Listener listener;
+			void* context;
+		};
+
+		static size_t index(DefaultDirection direction) { return direction == DefaultDirection::Output ? 0 : 1; }
+
+		std::array<uint32_t, 2> m_defaults;
+		std::vector<Registered> m_listeners;
+	};
+
+	// DefaultDevices over a fake HAL, with what its listener posts counted and delivered by the test, as the
+	// CoreAudio backend's dispatch queue delivers it.
+	struct FollowedDefaults
+	{
+		FollowedDefaults(uint32_t output, uint32_t input) : hal(output, input) {}
+
+		// Delivers what was posted; false if nothing was.
+		bool deliverPosted()
+		{
+			if (posts.exchange(0) == 0)
+				return false;
+			devices.deliver();
+			return true;
+		}
+
+		static void post(void* posts) noexcept { static_cast<std::atomic<int>*>(posts)->fetch_add(1); }
+
+		FakeDefaultHal hal;
+		std::atomic<int> posts{0};
+		DefaultDevices devices{hal, &FollowedDefaults::post, &posts};
+	};
+}
+
+TEST_CASE("a device that follows the default output asks for a reset once the default output changes", "[unit]")
+{
+	FollowedDefaults defaults(1, 7);
+	CHECK(defaults.hal.listeners(DefaultDirection::Output) == 1);
+	CHECK(defaults.hal.listeners(DefaultDirection::Input) == 1);
+	REQUIRE(defaults.devices.current() == 1);
+	int resets = 0;
+	const int device = 0; // a key
+	defaults.devices.subscribe(&device, defaults.devices.current(), [&resets] { ++resets; });
+	CHECK(defaults.deliverPosted()); // subscribing checks once
+	CHECK(resets == 0);
+
+	g_defaultViolations = 0;
+	defaults.hal.change(DefaultDirection::Output, 2);
+	CHECK(g_defaultViolations == 0); // the listener only posts
+	REQUIRE(defaults.deliverPosted());
+	CHECK(resets == 1);
+
+	// One request is enough: the engine opens the new default, which subscribes on its own.
+	defaults.hal.change(DefaultDirection::Output, 3);
+	REQUIRE(defaults.deliverPosted());
+	CHECK(resets == 1);
+
+	defaults.devices.unsubscribe(&device);
+	int later = 0;
+	const int reopened = 0;
+	defaults.devices.subscribe(&reopened, defaults.devices.current(), [&later] { ++later; });
+	defaults.hal.change(DefaultDirection::Output, 4);
+	REQUIRE(defaults.deliverPosted());
+	CHECK(resets == 1); // unsubscribed
+	CHECK(later == 1);
+}
+
+TEST_CASE("a device opened as the default input follows the default input, one opened as the default output doesn't",
+	"[unit]")
+{
+	SECTION("the default output device")
+	{
+		FollowedDefaults defaults(1, 7);
+		int resets = 0;
+		const int device = 0;
+		defaults.devices.subscribe(&device, defaults.devices.current(), [&resets] { ++resets; });
+		defaults.hal.change(DefaultDirection::Input, 8);
+		REQUIRE(defaults.deliverPosted());
+		CHECK(resets == 0);
+		defaults.hal.change(DefaultDirection::Output, 7); // the old default input, now the default output too
+		REQUIRE(defaults.deliverPosted());
+		CHECK(resets == 1);
+	}
+	SECTION("the default input device, where there is no default output")
+	{
+		FollowedDefaults defaults(0, 7);
+		REQUIRE(defaults.devices.current() == 7);
+		int resets = 0;
+		const int device = 0;
+		defaults.devices.subscribe(&device, defaults.devices.current(), [&resets] { ++resets; });
+		g_defaultViolations = 0;
+		defaults.hal.change(DefaultDirection::Input, 8);
+		CHECK(g_defaultViolations == 0);
+		REQUIRE(defaults.deliverPosted());
+		CHECK(resets == 1);
+	}
+	SECTION("the default input device, when a default output turns up")
+	{
+		FollowedDefaults defaults(0, 7);
+		int resets = 0;
+		const int device = 0;
+		defaults.devices.subscribe(&device, defaults.devices.current(), [&resets] { ++resets; });
+		defaults.hal.change(DefaultDirection::Output, 2); // what an empty id opens now
+		REQUIRE(defaults.deliverPosted());
+		CHECK(resets == 1);
+	}
+}
+
+TEST_CASE("a default device that changed while a device was being opened is noticed", "[unit]")
+{
+	FollowedDefaults defaults(2, 0);
+	int resets = 0;
+	const int device = 0;
+	defaults.devices.subscribe(&device, 1, [&resets] { ++resets; }); // opened 1 before the default became 2
+	REQUIRE(defaults.deliverPosted());
+	CHECK(resets == 1);
+}
+
+TEST_CASE("a device that follows the default may be destroyed by the reset it asks for", "[unit]")
+{
+	FollowedDefaults defaults(1, 0);
+	std::vector<int> calls;
+	const std::array<int, 3> keys{};
+	for (size_t i = 0; i < keys.size(); ++i)
+		defaults.devices.subscribe(&keys.at(i), 1,
+			[&defaults, &calls, &keys, i]
+			{
+				calls.push_back(static_cast<int>(i));
+				defaults.devices.unsubscribe(&keys.at(i)); // as a device destroyed on the spot
+			});
+	defaults.hal.change(DefaultDirection::Output, 2);
+	REQUIRE(defaults.deliverPosted());
+	std::sort(calls.begin(), calls.end());
+	CHECK(calls == std::vector<int>{0, 1, 2});
+	defaults.hal.change(DefaultDirection::Output, 3);
+	REQUIRE(defaults.deliverPosted());
+	CHECK(calls.size() == 3);
+}
+
 #ifdef _WIN32
 // Only lists devices; the contract suite above opens them ("[hardware]").
 TEST_CASE("the WASAPI backends list their devices and refuse unknown ones", "[unit]")
@@ -492,6 +680,93 @@ TEST_CASE("worker threads join the audio workgroup of a CoreAudio device", "[.ha
 	CHECK(pool.workgroupWorkers() == 2);
 	const gnubase::rt::WorkerPool alone(2);
 	CHECK(alone.workgroupWorkers() == 0);
+}
+
+namespace
+{
+	AudioObjectID defaultOutput()
+	{
+		const AudioObjectPropertyAddress where{
+			kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+		AudioObjectID object = kAudioObjectUnknown;
+		UInt32 size = sizeof(object);
+		AudioObjectGetPropertyData(kAudioObjectSystemObject, &where, 0, nullptr, &size, &object);
+		return object;
+	}
+
+	bool setDefaultOutput(AudioObjectID object)
+	{
+		const AudioObjectPropertyAddress where{
+			kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+		return AudioObjectSetPropertyData(kAudioObjectSystemObject, &where, 0, nullptr, sizeof(object), &object) ==
+			noErr;
+	}
+
+	AudioObjectID objectOf(const std::string& uid)
+	{
+		const AudioObjectPropertyAddress where{
+			kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal, 0};
+		CFStringRef string = CFStringCreateWithCString(nullptr, uid.c_str(), kCFStringEncodingUTF8);
+		AudioObjectID object = kAudioObjectUnknown;
+		UInt32 size = sizeof(object);
+		AudioObjectGetPropertyData(kAudioObjectSystemObject, &where, sizeof(string), &string, &size, &object);
+		CFRelease(string);
+		return object;
+	}
+
+	// Sets the default output device back to what it was, also when the test fails.
+	class DefaultOutputKept
+	{
+	public:
+		DefaultOutputKept() : m_object(defaultOutput()) {}
+		~DefaultOutputKept() { setDefaultOutput(m_object); }
+		DefaultOutputKept(const DefaultOutputKept&) = delete;
+		DefaultOutputKept& operator=(const DefaultOutputKept&) = delete;
+
+		AudioObjectID object() const { return m_object; }
+
+	private:
+		AudioObjectID m_object;
+	};
+
+	// Waits up to test::g_waitTimeout for done().
+	bool waitUntil(const std::function<bool()>& done)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!done() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		return done();
+	}
+}
+
+// Hidden: changes the system's default output device and sets it back ("[hardware]"). Needs a second output device.
+TEST_CASE("a CoreAudio device opened with an empty id asks for a reset when the default output changes", "[.hardware]")
+{
+	const std::unique_ptr<Backend> backend = makeCoreAudioBackend();
+	const DefaultOutputKept kept;
+	const AudioObjectID before = kept.object();
+	REQUIRE(before != kAudioObjectUnknown);
+	AudioObjectID other = kAudioObjectUnknown;
+	for (const DeviceInfo& listed : backend->devices())
+		if (const AudioObjectID object = objectOf(listed.id);
+			!listed.outputs.empty() && object != before && object != kAudioObjectUnknown)
+			other = object;
+	if (other == kAudioObjectUnknown)
+		SKIP("there is only one output device");
+
+	std::atomic<int> resets{0};
+	const std::unique_ptr<Device> followed = backend->open(config(""));
+	followed->onReset([&resets] { resets.fetch_add(1); });
+	std::atomic<int> fixedResets{0};
+	const std::unique_ptr<Device> fixed = backend->open(config(followed->info().id));
+	fixed->onReset([&fixedResets] { fixedResets.fetch_add(1); });
+
+	REQUIRE(setDefaultOutput(other));
+	CHECK(waitUntil([&resets] { return resets.load() > 0; }));
+	REQUIRE(setDefaultOutput(before));
+	CHECK(waitUntil([before] { return defaultOutput() == before; }));
+	CHECK(resets.load() == 1);      // asked once, even though the default changed back
+	CHECK(fixedResets.load() == 0); // a device opened by its id stays
 }
 
 // Hidden: opens every device at every listed rate ("[hardware]"). GNUbase's own rate change must not make the device

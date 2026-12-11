@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/audio/coreaudio.h"
 
+#include "platform/audio/defaultdevice.h"
 #include "platform/hosttime.h"
 #include "platform/log.h"
 #include "platform/rt/denormals.h"
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -169,6 +171,82 @@ namespace gnubase::audio
 		std::string uid(AudioObjectID device)
 		{
 			return readString(device, address(kAudioDevicePropertyDeviceUID));
+		}
+
+		AudioObjectPropertyAddress defaultAddress(DefaultDirection direction)
+		{
+			return address(direction == DefaultDirection::Output ? kAudioHardwarePropertyDefaultOutputDevice
+																 : kAudioHardwarePropertyDefaultInputDevice);
+		}
+
+		// The default devices of the system object, for DefaultDevices.
+		class SystemDefaults final : public DefaultDeviceHal
+		{
+		public:
+			uint32_t defaultDevice(DefaultDirection direction) override
+			{
+				AudioObjectID object = kAudioObjectUnknown;
+				read(kAudioObjectSystemObject, defaultAddress(direction), object);
+				return object;
+			}
+
+			// The HAL calls the listener on its notification thread (CoreAudioBackend sets no run loop).
+			bool listen(DefaultDirection direction, Listener listener, void* context) override
+			{
+				Registered& registered = m_registered.at(direction == DefaultDirection::Output ? 0 : 1);
+				registered = {listener, context};
+				const AudioObjectPropertyAddress where = defaultAddress(direction);
+				return AudioObjectAddPropertyListener(
+						   kAudioObjectSystemObject, &where, &SystemDefaults::changed, &registered) == noErr;
+			}
+
+		private:
+			struct Registered
+			{
+				Listener listener = nullptr;
+				void* context = nullptr;
+			};
+
+			static OSStatus changed(
+				AudioObjectID /*object*/, UInt32 /*count*/, const AudioObjectPropertyAddress* /*addresses*/, void* data)
+			{
+				const auto* registered = static_cast<const Registered*>(data);
+				registered->listener(registered->context);
+				return noErr;
+			}
+
+			std::array<Registered, 2> m_registered{};
+		};
+
+		void deliverDefaults(void* context)
+		{
+			static_cast<DefaultDevices*>(context)->deliver();
+		}
+
+		void postDefaults(void* source) noexcept
+		{
+			dispatch_source_merge_data(static_cast<dispatch_source_t>(source), 1);
+		}
+
+		// The process's DefaultDevices, made on first use. It, its HAL and its queue are never released: the HAL may
+		// notify until the process ends. The listener merges into a dispatch source, which neither locks nor
+		// allocates, and the source's handler delivers on a serial queue of its own.
+		DefaultDevices& makeDefaultDevices()
+		{
+			DefaultDeviceHal& hal = *std::make_unique<SystemDefaults>().release();
+			dispatch_queue_t queue = dispatch_queue_create("gnubase.coreaudio.default", DISPATCH_QUEUE_SERIAL);
+			dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, queue);
+			DefaultDevices& devices = *std::make_unique<DefaultDevices>(hal, &postDefaults, source).release();
+			dispatch_set_context(source, &devices);
+			dispatch_source_set_event_handler_f(source, &deliverDefaults);
+			dispatch_resume(source); // what was merged before is delivered now
+			return devices;
+		}
+
+		DefaultDevices& defaultDevices()
+		{
+			static DefaultDevices& devices = makeDefaultDevices();
+			return devices;
 		}
 
 		// A device that isn't hidden and has channels; nothing otherwise.
@@ -347,8 +425,9 @@ namespace gnubase::audio
 		class CoreAudioDevice : public Device
 		{
 		public:
-			// A block size of 0 makes a block an I/O cycle.
-			CoreAudioDevice(AudioObjectID object, DeviceInfo info, double rate, uint32_t blockSize)
+			// A block size of 0 makes a block an I/O cycle. A device that follows the default asks for a reset when
+			// what an empty id opens is another device (DefaultDevices).
+			CoreAudioDevice(AudioObjectID object, DeviceInfo info, double rate, uint32_t blockSize, bool followsDefault)
 				: m_object(object), m_info(std::move(info)), m_rate(object, rate)
 			{
 				// Channels and buffer sizes as they are at the new rate: some interfaces have fewer at higher rates.
@@ -394,10 +473,17 @@ namespace gnubase::audio
 				if (read(object, address(kAudioDevicePropertyIOThreadOSWorkgroup), workgroup))
 					m_workgroup = workgroup;
 				listen();
+				if (followsDefault)
+				{
+					m_defaults = &defaultDevices();
+					m_defaults->subscribe(this, object, [this] { requestReset(); });
+				}
 			}
 
 			~CoreAudioDevice() override
 			{
+				if (m_defaults != nullptr)
+					m_defaults->unsubscribe(this);
 				CoreAudioDevice::stop(); // not virtually: a derived device would be gone already
 				for (const AudioObjectPropertyAddress& where : m_listened)
 					AudioObjectRemovePropertyListenerBlock(m_object, &where, m_queue, m_listener);
@@ -534,6 +620,7 @@ namespace gnubase::audio
 			dispatch_queue_t m_queue = nullptr;
 			AudioObjectPropertyListenerBlock m_listener = nullptr;
 			std::array<AudioObjectPropertyAddress, 5> m_listened{};
+			DefaultDevices* m_defaults = nullptr; // while it follows the default device
 			bool m_running = false;
 
 			// Audio thread memory, allocated when opened.
@@ -578,9 +665,7 @@ namespace gnubase::audio
 				AudioObjectID object = kAudioObjectUnknown;
 				if (config.device.empty())
 				{
-					read(kAudioObjectSystemObject, address(kAudioHardwarePropertyDefaultOutputDevice), object);
-					if (object == kAudioObjectUnknown)
-						read(kAudioObjectSystemObject, address(kAudioHardwarePropertyDefaultInputDevice), object);
+					object = defaultDevices().current();
 					if (object == kAudioObjectUnknown)
 						throw DeviceError("there is no audio device");
 				}
@@ -603,7 +688,8 @@ namespace gnubase::audio
 					throw DeviceError("CoreAudio blocks have at most 8192 frames");
 				if (!config.clockSource.empty())
 					throw DeviceError("CoreAudio devices have no clock sources here");
-				return std::make_unique<CoreAudioDevice>(object, std::move(*info), rate, config.blockSize);
+				return std::make_unique<CoreAudioDevice>(
+					object, std::move(*info), rate, config.blockSize, config.device.empty());
 			}
 		};
 	}

@@ -3,6 +3,7 @@ find_package(Threads REQUIRED)
 
 add_library(gnubase-platform STATIC
 	audio/backends.cpp
+	audio/defaultdevice.cpp audio/defaultdevice.h
 	audio/device.h
 	audio/dummydevice.cpp audio/dummydevice.h
 	audio/inputfifo.h
