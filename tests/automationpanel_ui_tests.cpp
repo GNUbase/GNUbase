@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/tracklist.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -180,7 +181,16 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "onPassEnd" &&
 				elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") == "atTop";
 		}));
-	f.app.call("automation.set", {{"virginTerritory", false}});
+
+	// They are the project's (reference manual p. 893): a new project shows its own.
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "manually" &&
+				elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "50" &&
+				!checked(f.app, "input[setting=\"virginTerritory\"]");
+		}));
 }
 
 TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")
@@ -197,7 +207,7 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 	// The menu opens from the Operations page and Delete All Automation in Project (reference manual p. 889) runs.
 	click(f.app, ".automation-panel .automation-functions");
 	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
-	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 9);
+	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 11);
 	click(f.app, "#automation-functions-menu menuitem[function=\"deleteAll\"]");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
 	// One undo step, and undo brings the lane back with its points.
@@ -210,6 +220,55 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 		}));
 	f.app.call("history.redo");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
+}
+
+TEST_CASE("the Automation Functions menu fills the gaps of the selected tracks' automation", "[ui]")
+{
+	Panel f;
+	const uint64_t channel = f.channel();
+	const auto lane = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<uint64_t>();
+	// A terminator point ends the curve's first section: a gap up to the next point.
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"terminator", true}}, {{"position", 48000}, {"value", 0.0}}}}});
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -12.0}});
+	const auto values = [&]()
+	{
+		std::vector<double> found;
+		const Json lanes = f.app.call("automationLane.list").at("lanes");
+		for (const Json& point : lanes.at(0).at("points"))
+			found.push_back(point.at("value").get<double>());
+		return found;
+	};
+	const auto run = [&](const std::string& function)
+	{
+		click(f.app, ".automation-panel .automation-functions");
+		REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
+		click(f.app, "#automation-functions-menu menuitem[function=\"" + function + "\"]");
+	};
+
+	// Without a selected track there is nothing to fill.
+	f.app.appUi().trackList()->select({});
+	run("fillGapsSelectedTracks");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(values().size() == 2);
+
+	// Fill Gaps on Selected Tracks (reference manual p. 889): the terminator's value up to the next section.
+	f.app.appUi().trackList()->select({f.track});
+	run("fillGapsSelectedTracks");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 3; }));
+	CHECK(values() == std::vector<double>{-6.0, -6.0, 0.0});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 2; }));
+
+	// Fill Gaps with Current Value (Selected Tracks): the control's value, which the curve jumps to.
+	run("fillGapsCurrentValue");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 4; }));
+	CHECK(values() == std::vector<double>{-6.0, -12.0, -12.0, 0.0});
 }
 
 TEST_CASE(

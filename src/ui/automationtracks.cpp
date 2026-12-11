@@ -196,12 +196,19 @@ namespace gnubase::ui
 				if (m_lastTouchedParameter == "atTop")
 					moveTouchedToTop();
 			}));
-		m_binding.send("automation.get", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (!alive.expired() && result.ok())
-					m_lastTouchedParameter = result.value.value("lastTouchedParameter", "off");
-			});
+		// The setting is the project's: another project brings its own.
+		const auto readSettings = [this]
+		{
+			m_binding.send("automation.get", Json::object(),
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						m_lastTouchedParameter = result.value.value("lastTouchedParameter", "off");
+				});
+		};
+		m_subscriptions.push_back(
+			m_binding.on("project.reset", [readSettings](const engine::Event&) { readSettings(); }));
+		readSettings();
 		requestTouched();
 	}
 

@@ -4401,7 +4401,7 @@ namespace gnubase::engine
 		{
 			const bool held = running->second.held; // the control's state across the jump
 			punchOutLane(project, context, *lane, running->second, transport);
-			if (!m_automationSettings.continueOnTransportJump && held)
+			if (!project.automationSettings.continueOnTransportJump && held)
 			{
 				m_automationPasses[lane->id].blocked = true;
 				return;
@@ -4535,9 +4535,11 @@ namespace gnubase::engine
 				[](const AutomationPoint& a, const AutomationPoint& b) { return a.position.value < b.position.value; });
 			const auto range = automationRange(project, lane);
 			removeSpikes(written,
-				inBase(linear + std::llround(m_automationSettings.spikeDetectionRange * project.sampleRate / 1000.0)) -
+				inBase(linear +
+					std::llround(project.automationSettings.spikeDetectionRange * project.sampleRate / 1000.0)) -
 					at);
-			reducePoints(written, m_automationSettings.reductionLevel / 100.0 * 0.001 * (range.second - range.first),
+			reducePoints(written,
+				project.automationSettings.reductionLevel / 100.0 * 0.001 * (range.second - range.first),
 				stepCurve(project, lane));
 			for (const AutomationPoint& point : written)
 				curve[point.id] = point;
@@ -4597,7 +4599,8 @@ namespace gnubase::engine
 		case AutomationWriteMode::Touch:
 		{
 			// On punch out the control returns to the previously set value (p. 886), over the return time (p. 894).
-			const int64_t back = inBase(linear + std::llround(m_automationSettings.returnTime * project.sampleRate));
+			const int64_t back =
+				inBase(linear + std::llround(project.automationSettings.returnTime * project.sampleRate));
 			const std::optional<double> returned =
 				pass.trim ? std::optional<double>{0.0} : curveValueAt(project, pass.before, back);
 			if (previous && returned && back > at)
@@ -4781,7 +4784,7 @@ namespace gnubase::engine
 			// Continue Writing on Transport Jump is on: then the control is still held, and the lane writes on at
 			// the new position (p. 894). Otherwise only a lane whose control is held across the jump writes nothing
 			// more until the control is released; one released before the jump writes on from the next touch.
-			const bool continues = m_automationSettings.continueOnTransportJump;
+			const bool continues = m_project.automationSettings.continueOnTransportJump;
 			std::map<ObjectId, bool> held; // the running passes' controls, before the punch out erases them
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
@@ -6608,15 +6611,11 @@ namespace gnubase::engine
 		const auto settingsJson = [this]()
 		{
 			const AutomationUserSettings& settings = m_automationSettings;
-			Json result = {{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
+			Json result = toJson(m_project.automationSettings);
+			result.update({{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
 				{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim},
 				{"fillToPunch", settings.fillToPunch}, {"fillToStart", settings.fillToStart},
-				{"fillToEnd", settings.fillToEnd}, {"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps},
-				{"showDataOnTracks", settings.showDataOnTracks},
-				{"continueOnTransportJump", settings.continueOnTransportJump},
-				{"revealOnWrite", settings.revealOnWrite}, {"lastTouchedParameter", settings.lastTouchedParameter},
-				{"returnTime", settings.returnTime}, {"reductionLevel", settings.reductionLevel},
-				{"spikeDetectionRange", settings.spikeDetectionRange}, {"freezeTrim", settings.freezeTrim}};
+				{"fillToEnd", settings.fillToEnd}, {"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps}});
 			Json writing = Json::array();
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
@@ -6642,7 +6641,8 @@ namespace gnubase::engine
 				"end. fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
 				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
-				"pp. 893-894), the user's settings: showDataOnTracks (default true), whether audio waveforms or MIDI "
+				"pp. 893-894), saved with the project: showDataOnTracks (default true), whether audio waveforms or "
+				"MIDI "
 				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
 				"goes on when playback locates (transport.locate to a position or target) instead of punching out and "
 				"waiting for automation.punchOut, the control's release; revealOnWrite (default false), whether the "
@@ -6662,13 +6662,15 @@ namespace gnubase::engine
 				"they belong to exists.",
 				objectSchema({}), settingsResult, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
-		// Only a change of virginTerritory changes the project (project.revision): the rest are the user's settings.
+		// Only a change of virginTerritory or the Settings page's options changes the project (project.revision): the
+		// rest are the user's settings.
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
-			"Changes the automation settings (see automation.get). The user's settings stay when a new project "
-			"starts; virginTerritory is saved with the project. Neither is an undo step, and run on its own "
-			"only a change of virginTerritory changes the project (project.revision); in a transaction, the "
-			"transaction counts as a change.",
+			"Changes the automation settings (see automation.get). The user's settings (followsEvents, the write "
+			"mode and the fill options) stay when a new project starts; virginTerritory and the Settings page's "
+			"options are saved with the project. None is an undo step, and run on its own only a change of the "
+			"project's changes the project (project.revision); in a transaction, the transaction counts as a "
+			"change.",
 			// What is given changes; the rest stays as it is.
 			objectSchema(settingsProperties), settingsResult, false};
 		Handler set = [this, settingsJson](Project& project, CommandContext& context)
@@ -6676,15 +6678,7 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			AutomationUserSettings& settings = m_automationSettings;
 			settings.followsEvents = parameters.value("followsEvents", settings.followsEvents);
-			settings.showDataOnTracks = parameters.value("showDataOnTracks", settings.showDataOnTracks);
-			settings.continueOnTransportJump =
-				parameters.value("continueOnTransportJump", settings.continueOnTransportJump);
-			settings.revealOnWrite = parameters.value("revealOnWrite", settings.revealOnWrite);
-			settings.lastTouchedParameter = parameters.value("lastTouchedParameter", settings.lastTouchedParameter);
-			settings.returnTime = parameters.value("returnTime", settings.returnTime);
-			settings.reductionLevel = parameters.value("reductionLevel", settings.reductionLevel);
-			settings.spikeDetectionRange = parameters.value("spikeDetectionRange", settings.spikeDetectionRange);
-			settings.freezeTrim = parameters.value("freezeTrim", settings.freezeTrim);
+			project.automationSettings = automationSettingsFrom(parameters, project.automationSettings);
 			project.virginTerritory = parameters.value("virginTerritory", project.virginTerritory);
 			if (parameters.contains("writeMode"))
 				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
@@ -6703,8 +6697,9 @@ namespace gnubase::engine
 			[this, set = std::move(set)](CommandContext& context)
 			{
 				const bool virginTerritory = m_project.virginTerritory;
+				const Json before = toJson(m_project.automationSettings);
 				Json result = set(m_project, context);
-				if (m_project.virginTerritory != virginTerritory)
+				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
 					publish();
 				return result;
 			});

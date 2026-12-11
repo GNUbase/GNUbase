@@ -1871,6 +1871,20 @@ namespace gnubase::engine
 	inline constexpr double g_lowestSampleRate = 8000.0;
 	inline constexpr double g_highestSampleRate = 768000.0;
 
+	// The automation panel's Settings page (reference manual pp. 893-894, docs/features/automation-panel.md), which
+	// automation.get and automation.set carry: settings saved with the project, not part of undo.
+	struct AutomationSettings
+	{
+		bool showDataOnTracks = true;             // events shown on automation tracks
+		bool continueOnTransportJump = false;     // writing isn't blocked when locating
+		bool revealOnWrite = false;               // the automation track reveals on writing
+		std::string lastTouchedParameter = "off"; // off, atTop, nextAutomationTrack
+		double returnTime = 0.0;                  // seconds, 0 to 10
+		double reductionLevel = 50.0;             // percent, 0 to 100
+		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
+		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -1926,6 +1940,7 @@ namespace gnubase::engine
 		// first and after their last point too, where their parameters have their static values. A setting saved with
 		// the project, not part of undo.
 		bool virginTerritory = false;
+		AutomationSettings automationSettings; // the automation panel's Settings page
 		// A track preset's (track.savePreset keep): which of their MIDI channel and patch (program and bank) its MIDI
 		// tracks keep, "channel" or "patch", the other left at its default, which loading the preset leaves as the
 		// track has it (reference manual p. 238); empty: both, and in projects.

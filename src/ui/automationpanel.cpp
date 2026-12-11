@@ -110,6 +110,8 @@ namespace gnubase::ui
 		// ui.automationPanel, so MCP and Lua switch the view and the page too.
 		m_subscriptions.push_back(
 			m_binding.on("automation.changed", [this](const engine::Event& event) { showSettings(event.data); }));
+		// Another project brings its own virgin territory and Settings page options.
+		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestSettings(); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -280,6 +282,8 @@ namespace gnubase::ui
 			{"deleteAll", nullptr},
 			{"deleteSelectedTracks", "automation.deleteSelectedTracks"},
 			{"deleteInRange", "automation.deleteInRange"},
+			{"fillGapsSelectedTracks", "automation.fillGapsSelectedTracks"},
+			{"fillGapsCurrentValue", "automation.fillGapsCurrentValue"},
 			{"copyAll", "track.copyAutomationAll"},
 			{"copySelected", "track.copyAutomationSelected"},
 			{"copySelectedParameters", "track.copyAutomationSelectedParameters"},

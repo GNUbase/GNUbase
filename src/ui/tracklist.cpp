@@ -767,6 +767,14 @@ namespace gnubase::ui
 			if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
 				m_binding.send("automation.delete", {{"tracks", tracks}});
 		};
+		// Fill Gaps on Selected Tracks, and with the controls' current values (p. 889).
+		for (const auto& [action, currentValue] :
+			{std::pair{"automation.fillGapsSelectedTracks", false}, std::pair{"automation.fillGapsCurrentValue", true}})
+			m_actions[action] = [this, currentValue = currentValue]
+			{
+				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+					m_binding.send("automation.fillGaps", {{"tracks", tracks}, {"currentValue", currentValue}});
+			};
 		m_actions["automation.deleteInRange"] = [this]
 		{
 			m_binding.send("transport.get", Json::object(),
