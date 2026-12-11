@@ -925,7 +925,9 @@ namespace gnubase::engine
 				"midiNotes adds a MIDI part as long as the "
 				"event with a note at each, to track (a MIDI or instrument track, such as the first selected one), "
 				"where it removes the unlocked parts earlier midiNotes made (p. 647), or to a new MIDI track named "
-				"after the clip, returning track and part. The notes have pitch (default "
+				"after the clip, returning track and part, or with clipboard (Project Clipboard) to the range "
+				"clipboard on no track for range.paste onto one, changing nothing and returning nothing. The notes "
+				"have pitch (default "
 				"36, C1) and length (ticks, default a sixteenth); velocityMode dynamic (the default) gives the "
 				"loudest hitpoint velocity 1 and the others less as their peaks are quieter, fixed gives every note "
 				"velocity (0-1, default 100/127).",
@@ -936,7 +938,8 @@ namespace gnubase::engine
 								{"enum",
 									{"slices", "events", "regions", "markers", "groove", "warpMarkers", "midiNotes"}}}},
 						{"velocityMode", {{"type", "string"}, {"enum", {"dynamic", "fixed"}}}}, {"velocity", number},
-						{"pitch", integer}, {"length", integer}, {"track", integer}},
+						{"pitch", integer}, {"length", integer}, {"track", integer},
+						{"clipboard", {{"type", "boolean"}}}},
 					{"event", "create"}),
 				objectSchema({{"events", ids}, {"regions", ids}, {"markers", ids}, {"quantize", {{"type", "object"}}},
 					{"warpMarkers", ids}, {"track", integer}, {"part", integer}}),
@@ -1045,7 +1048,59 @@ namespace gnubase::engine
 					return Json{{"quantize", run("quantize.set", {{"settings", settings}})}};
 				}
 				// midiNotes
+				const bool dynamic = parameters.value("velocityMode", std::string("dynamic")) == "dynamic";
+				const double velocity = parameters.value("velocity", g_defaultVelocity);
+				const int pitch = parameters.value("pitch", g_defaultPitch);
+				const time::Ticks noteLength = parameters.value("length", g_defaultNoteLength);
+				require(velocity >= 0.0 && velocity <= 1.0, "velocity must be from 0 to 1");
+				require(pitch >= 0 && pitch <= 127, "pitch must be from 0 to 127");
+				require(noteLength > 0, "length must be positive");
+				double loudest = points.front()->peak;
+				for (const Hitpoint* point : points)
+					loudest = std::max(loudest, point->peak);
+				Json notes = Json::array();
+				for (const Hitpoint* point : points)
+					notes.push_back({{"position", at(point)}, {"length", noteLength}, {"pitch", pitch},
+						{"velocity",
+							dynamic ? std::clamp(std::pow(10.0, (point->peak - loudest) / 20.0), 1.0 / 127.0, 1.0)
+									: velocity}});
 				ObjectId track = parameters.value("track", ObjectId{0});
+				if (parameters.value("clipboard", false))
+				{
+					// Project Clipboard (p. 647): the part goes to the range clipboard on no track, for range.paste
+					// onto a MIDI or instrument track, and the project stays as it is.
+					require(track == 0, "give track or clipboard, not both");
+					MidiPart part;
+					part.id = 1; // range.paste gives it and its notes new ids
+					part.name = clip.name;
+					part.position = {time::TimeBase::Musical, start};
+					part.length = length;
+					part.fromHitpoints = true;
+					for (const Json& each : notes)
+					{
+						Note note;
+						note.id = static_cast<ObjectId>(part.notes.size()) + 1;
+						note.position = each.at("position").get<time::Ticks>();
+						note.length = noteLength;
+						note.pitch = static_cast<uint8_t>(pitch);
+						note.velocity =
+							static_cast<uint16_t>(std::lround(each.at("velocity").get<double>() * g_maxVelocity));
+						part.notes[note.id] = note;
+					}
+					RangeClipboard copied;
+					copied.start = span.start;
+					copied.end = span.end;
+					copied.startTicks = start;
+					copied.endTicks = ticksOf(project, span.end);
+					copied.sampleRate = project.sampleRate;
+					copied.tracks = {0};
+					copied.events = true;
+					copied.midiParts = {part};
+					copied.lanes = {{0, 0}};
+					model.setRangeClipboard(std::move(copied), context);
+					context.markUnchanged();
+					return Json::object();
+				}
 				if (track != 0)
 				{
 					const auto target = project.trackById.find(track);
@@ -1073,22 +1128,6 @@ namespace gnubase::engine
 										  .at("part")
 										  .at("id")
 										  .get<ObjectId>();
-				const bool dynamic = parameters.value("velocityMode", std::string("dynamic")) == "dynamic";
-				const double velocity = parameters.value("velocity", g_defaultVelocity);
-				const int pitch = parameters.value("pitch", g_defaultPitch);
-				const time::Ticks noteLength = parameters.value("length", g_defaultNoteLength);
-				require(velocity >= 0.0 && velocity <= 1.0, "velocity must be from 0 to 1");
-				require(pitch >= 0 && pitch <= 127, "pitch must be from 0 to 127");
-				require(noteLength > 0, "length must be positive");
-				double loudest = points.front()->peak;
-				for (const Hitpoint* point : points)
-					loudest = std::max(loudest, point->peak);
-				Json notes = Json::array();
-				for (const Hitpoint* point : points)
-					notes.push_back({{"position", at(point)}, {"length", noteLength}, {"pitch", pitch},
-						{"velocity",
-							dynamic ? std::clamp(std::pow(10.0, (point->peak - loudest) / 20.0), 1.0 / 127.0, 1.0)
-									: velocity}});
 				run("note.add", {{"part", part}, {"notes", notes}});
 				MidiPart& converted = project.midiParts.at(part);
 				converted.fromHitpoints = true;
