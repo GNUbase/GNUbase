@@ -102,7 +102,8 @@ track presets.
 
 - `tests/addtrack_tests.cpp` opens the dialog with the toolbar button and through its UI command and drives it with
   `ui::Automation`: two mono audio tracks with a name, and with Keep Dialog Open a group, a folder with a group
-  channel, an instrument track with a built-in instrument, three MIDI tracks into it, an effect track into the group,
+  channel, an instrument track with a built-in instrument and Pattern Event, three MIDI tracks into it with Pattern
+  Event, an effect track into the group,
   a named marker track and a timecode ruler track with a time offset make the same tracks and channels as the same `track_add` calls
   through MCP, and the three MIDI tracks go with one undo; an eleventh marker track shows the engine's message and
   keeps the dialog open. Group and Effect Track to Selected Tracks route the selected tracks into the new track;
@@ -112,6 +113,8 @@ track presets.
   Keep Dialog Open below those, and a marker track below the folder), with Keep Dialog Open below the selection
   after an effect track into the project's FX folder, and double-clicks in the track list and the
   event display with a selected audio track, a selected MIDI track (its MIDI input, in one undo step) and none.
+- `tests/sampler_ui_tests.cpp` and `tests/drummachine_ui_tests.cpp` add a sampler and a drum track on their pages, Event
+  Type starting at MIDI Part and set to Pattern Event.
 - `tests/channelsettings_tests.cpp` adds an effect track to a send below the track whose send it is.
 - `tests/eventediting_tests.cpp` double-clicks below the tracks of an event display without a track list.
 - `tests/document_tests.cpp` checks `track.add`'s routing and what it refuses, and ruler tracks;

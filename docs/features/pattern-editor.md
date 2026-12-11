@@ -183,7 +183,10 @@ content that other applications read, which have the parts' own notes.
   patterns no event plays and other versions, and removing a track; track export and import with patterns, onto a track
   too; the pattern offset after a change of pattern; a split's pieces against the whole event for a wrapping tie; the
   controller functions on pattern events; probability per repeat; Convert Pattern Event to MIDI Part; presets saved and
-  loaded, with errors; the project file; the pattern editor content.
+  loaded, with errors; the project file; the pattern editor content; the Event Type: `midiPart.add byEventType` with a
+  new and with the track's first pattern and its undo, the refusals on other track types, `sampler.create` and
+  `drum.create` with it, and the project file.
+- `tests/eventediting_tests.cpp` double-clicks a pattern event onto a track whose Event Type is Pattern Event.
 - `tests/patterneditor_ui_tests.cpp` drives the app with `ui::Automation`: the lanes of a drum pattern, the draw tool's
   click and drag with undo, a drag that the project changes under, on its lane and another, and one that is refused, a
   project read before the last `pattern.set` shown with and without a gesture going on, mono mode over a tie, Double
