@@ -219,6 +219,7 @@ namespace gnubase::ui
 			R"(min="1" max="64" default="1" value="1" step="1" decimals="0" unit="/16"/></div>)"
 			R"(<button class="se-destination" destination="track">First Selected Track</button>)"
 			R"(<button class="se-destination checked" destination="new">New MIDI Track</button>)"
+			R"(<button class="se-destination" destination="clipboard">Project Clipboard</button>)"
 			R"(<button id="se-midi-ok">OK</button><button id="se-midi-cancel">Cancel</button></div>)";
 		// The Warp section and the Definition's Auto Adjust and audio tempo (pp. 616, 648-656).
 		const std::string warpSection =
@@ -1553,6 +1554,9 @@ namespace gnubase::ui
 				}
 				parameters["track"] = track;
 			}
+			// Project Clipboard (p. 647): the part goes to the range clipboard, for pasting.
+			if (root->QuerySelector(".se-destination[destination=clipboard].checked") != nullptr)
+				parameters["clipboard"] = true;
 			sendFromHitpoints(parameters);
 		}
 		return true;
