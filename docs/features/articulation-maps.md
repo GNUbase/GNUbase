@@ -281,7 +281,7 @@ removed).
 
 ## Not yet
 
-The mute tool on controller events other than directions, which have no mute yet; the
+The controller lanes' mute tool for controller events other than directions (#2454); the
 project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks,
 symbols, categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for
 the notes played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots'

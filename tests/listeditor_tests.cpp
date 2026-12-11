@@ -180,6 +180,14 @@ TEST_CASE("controller events of every type can be muted, and a muted one plays n
 	CHECK_FALSE(project.at("midiParts").at(0).at("controllers").at(0).contains("muted"));
 	CHECK(project.at("midiParts").at(0).at("controllers").at(1).at("muted") == true);
 
+	// Saved and loaded, the muted SysEx message and pitch bend stay muted.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "muted.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.call("project.get").at("midiParts") == project.at("midiParts"));
+
 	// Merge MIDI in Loop takes what plays: the muted events stay behind, as muted notes do.
 	const Json merged = f.call("midi.merge", {{"start", 0}, {"end", 48000}});
 	const Json after = f.call("project.get");

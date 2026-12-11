@@ -485,10 +485,10 @@ namespace gnubase::engine::midi
 
 	void pedalToNoteLength(MidiPart& part, const NoteSelection& selection, time::Ticks partLength)
 	{
-		// Each channel's pedal events in order.
+		// Each channel's pedal events in order. A muted one plays nothing: it holds no note and stays.
 		std::map<uint8_t, std::vector<const Controller*>> pedals;
 		for (const auto& [id, controller] : part.controllers)
-			if (isSustain(controller))
+			if (isSustain(controller) && !controller.muted)
 				pedals[controller.channel].push_back(&controller);
 		for (auto& [channel, events] : pedals)
 			std::sort(events.begin(), events.end(), [](const Controller* a, const Controller* b)
@@ -520,7 +520,7 @@ namespace gnubase::engine::midi
 				note.length = std::max(note.length, newEnd - note.position);
 			}
 		eraseControllers(part, [&](const Controller& controller)
-			{ return isSustain(controller) && processed.count(controller.channel) != 0; });
+			{ return isSustain(controller) && !controller.muted && processed.count(controller.channel) != 0; });
 	}
 
 	void deleteOverlaps(MidiPart& part, const NoteSelection& selection, OverlapMode mode)
@@ -2446,12 +2446,12 @@ namespace gnubase::engine::midi
 			const Track& track = project.trackById.at(part.track);
 			const Ticks from = partStart(project, part);
 			const Ticks to = partEnd(project, part);
-			// The events that move, by channel and controller number.
+			// The events that move, by channel and controller number. A muted one plays nothing, so it stays.
 			std::map<std::pair<uint8_t, uint8_t>, std::vector<const Controller*>> lanes;
 			std::set<ObjectId> moved;
 			for (const auto& [controllerId, controller] : part.controllers)
-				if (controller.type == ControllerType::Control && isContinuousController(controller.number) &&
-					controller.position < to - from)
+				if (controller.type == ControllerType::Control && !controller.muted &&
+					isContinuousController(controller.number) && controller.position < to - from)
 				{
 					lanes[{controller.channel, static_cast<uint8_t>(controller.number)}].push_back(&controller);
 					moved.insert(controllerId);
