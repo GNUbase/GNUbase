@@ -454,6 +454,82 @@ TEST_CASE("in slice mode each key from the root key plays a slice at the sample'
 	CHECK(sampler.activeVoices() == 0);
 }
 
+TEST_CASE("grid slicing cuts the range at the sample tempo's grid", "[unit]")
+{
+	// Reference manual p. 720: Grid mode sets the hitpoints by the grid resolution. 4800 frames at 48 kHz are 0.1 s;
+	// a 1/32 note at 120 BPM lasts 0.0625 s, so a boundary falls at frame 3000.
+	Sampler sampler;
+	sampler.setSample(ramp(4800));
+	Bench bench(sampler);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::SliceMode, 1.0)); // Grid
+	bench.add(parameter(0, Sampler::SampleTempo, 120.0));
+	bench.add(parameter(0, Sampler::Grid, 1.0)); // 1/32
+	bench.add(note(0, true, 61));                // the second slice, frames 3000 to 4799
+	const std::vector<float> played = bench.left(1);
+	CHECK(first(played, 2) == expected({3000, 3001}));
+	CHECK(played[63] == rampAt(3063));
+
+	// At 60 BPM the step is 0.125 s, longer than the sample: one slice only, so key 61 plays nothing and key 60 plays
+	// the whole sample.
+	bench.add(parameter(0, Sampler::SampleTempo, 60.0));
+	bench.add(note(0, true, 61));
+	bench.run(1);
+	CHECK(sampler.activeVoices() == 1); // the voice of the first note plays on
+	Sampler single;
+	single.setSample(ramp(4800));
+	Bench other(single);
+	other.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	other.add(parameter(0, Sampler::SliceMode, 1.0));
+	other.add(parameter(0, Sampler::SampleTempo, 60.0));
+	other.add(parameter(0, Sampler::Grid, 1.0));
+	other.add(note(0, true, 61));
+	other.run(1);
+	CHECK(single.activeVoices() == 0);
+	other.add(note(0, true, 60));
+	CHECK(first(other.left(1), 2) == expected({0, 1}));
+}
+
+TEST_CASE("manual slice markers cut the sample where the user puts them", "[unit]")
+{
+	// Reference manual p. 720: Manual mode takes the slice markers as they are, sorted. The shares are of the sample,
+	// like Start and End, and count from its end when reversed.
+	Sampler sampler;
+	sampler.setSample(ramp(4000));
+	sampler.setModulationValues({{processors::g_samplerSliceMarkerCount, 3.0},
+		{processors::g_samplerSliceMarker(0), 0.5}, {processors::g_samplerSliceMarker(1), 0.25},
+		{processors::g_samplerSliceMarker(2), 0.75}});
+	Bench bench(sampler);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::SliceMode, 2.0)); // Manual
+	bench.add(note(0, true, 60));                     // frames 0 to 999
+	CHECK(first(bench.left(1), 2) == expected({0, 1}));
+	bench.add(note(0, true, 61)); // frames 1000 to 2999
+	CHECK(first(bench.left(1), 2) == expected({1000, 1001}));
+	bench.add(note(0, true, 62)); // frames 3000 to 3999
+	CHECK(first(bench.left(1), 2) == expected({3000, 3001}));
+	bench.add(note(0, true, 63)); // three slices: no fourth key
+	const int voices = sampler.activeVoices();
+	bench.run(1);
+	CHECK(sampler.activeVoices() == voices);
+
+	// Start and End bound the slices: a marker outside them is left out, and the first and last slices start and stop
+	// at Start and End.
+	Sampler bounded;
+	bounded.setSample(ramp(4000));
+	bounded.setModulationValues({{processors::g_samplerSliceMarkerCount, 2.0},
+		{processors::g_samplerSliceMarker(0), 0.1}, {processors::g_samplerSliceMarker(1), 0.5}});
+	Bench within(bounded);
+	within.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	within.add(parameter(0, Sampler::SliceMode, 2.0));
+	within.add(parameter(0, Sampler::Start, 0.2));
+	within.add(parameter(0, Sampler::End, 0.8));
+	within.add(note(0, true, 60)); // frames 800 to 1999
+	CHECK(first(within.left(1), 2) == expected({800, 801}));
+	within.add(note(0, true, 61)); // frames 2000 to 3199
+	CHECK(first(within.left(1), 2) == expected({2000, 2001}));
+}
+
 TEST_CASE("the slices' fades shape every slice, in milliseconds", "[unit]")
 {
 	// Reference manual p. 720: Fade-In and Fade-Out for all slices.
