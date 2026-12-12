@@ -154,6 +154,9 @@ namespace gnubase::ui
 		// manual p. 322), and that pattern; the editor then edits it.
 		std::optional<std::pair<int64_t, std::vector<int>>> clickEvent() const;
 		std::vector<int> cursorAccents() const; // the click pattern at the cursor: its event's or its signature's
+		// The open editor's accents again from what it edits, the event's own pattern or the signature's, after a
+		// metronome or project answer or event: an undo, a refused edit or another client's change.
+		void takeEditedAccents();
 		bool showClickPattern();
 		void openClickPattern();
 		void closeClickPattern();

@@ -149,12 +149,8 @@ namespace gnubase::ui
 			{
 				m_countIn = event.data.at("countIn").at("enabled").get<bool>();
 				m_clickPatterns = event.data.at("patterns");
-				if (m_clickDialog)
-				{
-					m_clickAccents = clickAccents(m_clickSignature);
-					showClickEditor();
-				}
 				show();
+				takeEditedAccents();
 			}));
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this](const engine::Event&)
@@ -425,6 +421,7 @@ namespace gnubase::ui
 				else
 					m_sent.reset(); // read after the tempo the gesture set
 				show();
+				takeEditedAccents(); // a signature event's own pattern as undo, redo or another client left it
 				if (!std::exchange(m_projectRead, true))
 					answered();
 			});
@@ -452,6 +449,7 @@ namespace gnubase::ui
 				m_countIn = result.value.at("countIn").at("enabled").get<bool>();
 				m_clickPatterns = result.value.at("patterns");
 				show();
+				takeEditedAccents();
 			});
 	}
 
@@ -481,6 +479,21 @@ namespace gnubase::ui
 		if (inForce == nullptr || inForce->clickPattern.empty())
 			return std::nullopt;
 		return std::pair{inForce->bar, std::vector<int>(inForce->clickPattern.begin(), inForce->clickPattern.end())};
+	}
+
+	void TransportControls::takeEditedAccents()
+	{
+		if (!m_clickDialog)
+			return;
+		std::vector<int> accents = clickAccents(m_clickSignature);
+		if (m_clickEventBar)
+			for (const time::SignatureChange& change : m_time.signatures.changes())
+				if (change.bar == *m_clickEventBar && !change.clickPattern.empty())
+					accents.assign(change.clickPattern.begin(), change.clickPattern.end());
+		if (accents == m_clickAccents)
+			return;
+		m_clickAccents = std::move(accents);
+		showClickEditor();
 	}
 
 	std::vector<int> TransportControls::cursorAccents() const

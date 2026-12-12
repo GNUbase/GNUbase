@@ -183,7 +183,8 @@ The editor shows the pattern at the cursor (reference manual p. 322): when the s
 pattern of its own, it edits that event's pattern through `signature.set` `clickPattern`, one undo step per edit, and
 its heading names the event's bar; otherwise it edits the signature's pattern for the whole project. Moving the cursor
 to another event with a pattern of its own, or from one to an event without, closes the editor like a change of
-signature.
+signature. The open editor takes its accents again from what it edits after every metronome or project answer or
+event, so an undo, a refused edit or another client's change shows there and the next edit starts from it.
 
 ## Grid line emphasis
 
@@ -232,7 +233,7 @@ sounds/history/transport, project replacement and the panel editor. Optional-sec
 Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
 
 A transport pattern test edits a signature event's own pattern in one undo step, leaving the project-wide patterns,
-and closes the editor when the cursor reaches an event without one. `tests/eventediting_tests.cpp` checks grid line
+shows it again after an undo and a metronome settings change, and closes the editor when the cursor reaches an event without one. `tests/eventediting_tests.cpp` checks grid line
 emphasis with the default pattern, a project pattern with a muted click on the beat and quantize grids, a signature
 event's own pattern and turning it off; `tests/uiapp_tests.cpp` the ruler context menu's item, also following another
 client, without an undo step; `tests/snap_tests.cpp` the setting saved with the project and refused when it isn't a
