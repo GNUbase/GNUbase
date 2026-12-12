@@ -32,12 +32,12 @@ namespace gnubase::ui
 	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Trim Sample, Revert to Full
 	// Sample, Drag MIDI Phrase to Project, which the event display hears dropped on a track's lane (p. 720), Lock
 	// Parameter Settings and MIDI Reset), the waveform display with the markers of the sample's start and
-	// end, the loop, the fades and the loop crossfade, the bars between start and end and between the loop's ends and, in
-	// Manual slice mode, the slice markers that an Alt-click adds or removes and a drag moves (p. 720), with its ruler
-	// and zoom sliders (p. 717), the Playback, Pitch, Filter, Amp and LFO sections with a control per sampler parameter
-	// (from processor.list), among them the slicing modes' Slice mode, Slices, Sample tempo and Grid, and the keyboard
-	// section with the pitchbend range, the root key and the key range above a keyboard that shows them, with a handle
-	// for each (p. 730). The root gets the class empty while the selected track isn't a sampler track.
+	// end, the loop, the fades and the loop crossfade, the bars between start and end and between the loop's ends and,
+	// in Manual slice mode, the slice markers that an Alt-click adds or removes and a drag moves (p. 720), with its
+	// ruler and zoom sliders (p. 717), the Playback, Pitch, Filter, Amp and LFO sections with a control per sampler
+	// parameter (from processor.list), among them the slicing modes' Slice mode, Slices, Sample tempo and Grid, and the
+	// keyboard section with the pitchbend range, the root key and the key range above a keyboard that shows them, with
+	// a handle for each (p. 730). The root gets the class empty while the selected track isn't a sampler track.
 	//
 	// Controls, markers, bars and handles set the sampler's parameters (parameter.set), a drag or a widget's gesture
 	// one undo step (EngineBinding::sendStep); a click on a key sets the root key. A file dropped on the panel, or
