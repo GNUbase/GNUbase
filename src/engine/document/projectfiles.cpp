@@ -251,6 +251,7 @@ namespace gnubase::engine
 		m_automationClipboard.reset(); // so does this one
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
+		m_announcedWriting.clear();    // which the reset ends without an announcement
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",
 			{{"file", m_file.empty() ? Json() : Json(m_file)},

@@ -69,6 +69,14 @@ namespace gnubase::engine
 		return id < StripParameter::EqBypass;
 	}
 
+	// The channel.set key a parameter's section is under: pre, eq or strip (the gate, compressor and limiter).
+	inline const char* stripKey(uint32_t id)
+	{
+		if (isPreSection(id))
+			return "pre";
+		return id < StripParameter::GateOn ? "eq" : "strip";
+	}
+
 	// A parameter's value in sections, in its unit.
 	double stripValue(const ChannelSections& sections, uint32_t id) noexcept;
 

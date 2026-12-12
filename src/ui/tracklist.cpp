@@ -388,6 +388,7 @@ namespace gnubase::ui
 				{"record", {"Record Enable", R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)"}},
 				{"monitor", {"Monitor", R"(<svg class="icon" src="../icons/track-monitor.svg"/>)"}},
 				{"read", {"Read Automation", R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)"}},
+				{"write", {"Write Automation", R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)"}},
 				{"timeBase", {"Switch Time Base", "L"}}, {"tempoTrack", {"Activate Tempo Track", "T"}},
 				{"timeOffsetOn", {"Time Offset On/Off", "O"}}, {"transposeMute", {"Mute Transpose Events", "M"}},
 				{"keepInOctave", {"Keep Transpose in Octave Range", "O"}}, {"transposeLock", {"Lock", "L"}},
@@ -1013,6 +1014,17 @@ namespace gnubase::ui
 		// and without a selection.
 		m_subscriptions.push_back(
 			m_binding.on("trackLayout.changed", [this](const engine::Event& event) { loadLayout(event.data, false); }));
+		// The lanes write passes run on: a W button shows writing while one of its lanes does (reference manual p.
+		// 871).
+		m_subscriptions.push_back(m_binding.on("automation.writing",
+			[this](const engine::Event& event)
+			{
+				m_writing.clear();
+				for (const Json& lane : event.data.at("writingLanes"))
+					m_writing.insert(lane.get<uint64_t>());
+				showState();
+				place();
+			}));
 		m_subscriptions.push_back(m_binding.on("automation.copied",
 			[this](const engine::Event& event) { m_automationCopied = event.data.value("lanes", 0) > 0; }));
 		m_subscriptions.push_back(m_binding.on("project.reset",
@@ -1022,6 +1034,7 @@ namespace gnubase::ui
 				m_selectedLanes.clear();
 				m_automationCopied = false; // the engine's automation clipboard is empty again
 				m_clicked.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
+				m_writing.clear(); // and the lanes its write passes ran on
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -1636,6 +1649,8 @@ namespace gnubase::ui
 					on = arranger.value("mode", false);
 				else if (name == "read")
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
+				else if (name == "write")
+					on = track.value("writeAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
 				else
@@ -1650,6 +1665,21 @@ namespace gnubase::ui
 				setClass(*button, "checked", on);
 				if (name == "solo")
 					setClass(*button, "defeated", defeated);
+				if (name == "write")
+				{
+					// Writing while a pass runs on one of the track's lanes, inverted while all of them are plugin
+					// parameters (reference manual p. 871).
+					bool writing = false;
+					bool plugins = true;
+					for (const Json& lane : project.at("automation"))
+						if (lane.at("track") == row.id && m_writing.count(lane.at("id").get<uint64_t>()) != 0)
+						{
+							writing = true;
+							plugins = plugins && lane.at("target").at("type") == "plugin";
+						}
+					setClass(*button, "writing", writing);
+					setClass(*button, "writing-plugin", writing && plugins);
+				}
 				// Read needs automation lanes to read.
 				const bool disabled = name == "read" && lanes.empty();
 				if (disabled != button->HasAttribute("disabled"))
@@ -1900,6 +1930,8 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(name) +
 				R"(</button><button class="toggle automation-read" automation-control="read" title="Read Automation">)"
 				R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+				R"(<button class="toggle automation-write" automation-control="write" title="Write Automation">)"
+				R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 				R"(<button class="automation-append icon-only" automation-control="append" )"
 				R"(title="Append Automation Track"><svg class="icon" src="../icons/general-add.svg"/></button></div>)";
 		}
@@ -1919,6 +1951,12 @@ namespace gnubase::ui
 			{
 				const Clicked* clicked = click(automation[at], "laneRead"); // #1852
 				setClass(*read, "checked", clicked != nullptr ? clicked->checked : json->at("read").get<bool>());
+			}
+			if (Rml::Element* write = element->QuerySelector(".automation-write"); write != nullptr && json != nullptr)
+			{
+				const Clicked* clicked = click(automation[at], "laneWrite");
+				setClass(*write, "checked", clicked != nullptr ? clicked->checked : json->value("write", false));
+				setClass(*write, "writing", m_writing.count(automation[at]) != 0);
 			}
 		}
 	}
@@ -2250,6 +2288,25 @@ namespace gnubase::ui
 				}
 				return;
 			}
+			if (Rml::Element* button = closest(target, "automation-write"))
+			{
+				// As Read; an unadded lane has nothing to write into.
+				if (const Json* lane = laneOf(automationLane(button));
+					lane != nullptr && m_display.unaddedLane(automationLane(button)) == nullptr)
+				{
+					const auto id = lane->at("id").get<uint64_t>();
+					// While it writes, a click is the punch out, and write stays on (reference manual p. 885).
+					if (button->IsClassSet("writing"))
+					{
+						m_binding.send("automation.punchOut", {{"lane", id}});
+						return;
+					}
+					const bool write = !button->IsClassSet("checked");
+					m_binding.send("automationLane.set", {{"lane", id}, {"write", write}},
+						clicked(*button, id, "laneWrite", write));
+				}
+				return;
+			}
 			if (Rml::Element* button = closest(target, "automation-append"))
 			{
 				// The new automation track can show at once, which builds the rows again and so deletes the button:
@@ -2472,6 +2529,19 @@ namespace gnubase::ui
 						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.at("id")}, {"read", !on}}}});
 			if (!commands.empty())
 				transaction("Read Automation", std::move(commands), clicked(button, row.id, name, !on));
+			return;
+		}
+		if (name == "write")
+		{
+			// While it writes, a click is the punch out, and the track stays write-enabled (reference manual pp.
+			// 872, 885).
+			if (button.IsClassSet("writing"))
+			{
+				m_binding.send("automation.punchOut", {{"track", row.id}});
+				return;
+			}
+			m_binding.send(
+				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, clicked(button, row.id, name, !on));
 			return;
 		}
 		if (name == "tempoTrack")

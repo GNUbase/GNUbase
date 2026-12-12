@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Write enable of a whole track, which creates the lanes it writes on demand, and writing of channel.set's pre, eq and
+// strip keys (#122, reference manual pp. 870-871).
+#include "engine/engine.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+
+namespace
+{
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	// Playback driven offline: the dummy device is set but not started, so audio.render advances playback by exactly
+	// the frames given, on a linear audio track (its points in samples).
+	struct Offline
+	{
+		Engine engine;
+		Client client{engine};
+		ObjectId track = 0;
+		ObjectId channel = 0;
+		std::mutex mutex;
+		std::vector<Json> announced; // automation.writing's writingLanes, in order
+		Listener listener{engine, [this](const Event& event)
+			{
+				if (event.name == "automation.writing")
+				{
+					const std::scoped_lock lock(mutex);
+					announced.push_back(event.data.at("writingLanes"));
+				}
+			}};
+
+		Offline()
+		{
+			run(client, "audio.setDevice", {{"blockSize", 64}});
+			const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+			track = added.at("id").get<ObjectId>();
+			channel = added.at("channel").get<ObjectId>();
+		}
+		~Offline() { run(client, "transport.stop"); }
+
+		void play(int64_t frames)
+		{
+			run(client, "transport.play");
+			run(client, "audio.render", {{"frames", frames}});
+		}
+
+		Json lanes() { return run(client, "automationLane.list", {{"track", track}}).at("lanes"); }
+
+		// The track's lane for a target, or null.
+		Json lane(const Json& target)
+		{
+			for (const Json& each : lanes())
+				if (each.at("target") == target)
+					return each;
+			return nullptr;
+		}
+
+		bool writing(const Json& lane)
+		{
+			const Json ids = run(client, "automation.get").at("writingLanes");
+			return std::find(ids.begin(), ids.end(), lane.at("id")) != ids.end();
+		}
+	};
+
+	Json volumeTarget()
+	{
+		return {{"type", "volume"}};
+	}
+
+	Json preGainTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 0}};
+	}
+
+	Json band2GainTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 24}};
+	}
+
+	Json compressorOnTarget()
+	{
+		return {{"type", "strip"}, {"parameter", 60}};
+	}
+}
+
+TEST_CASE("a write-enabled track writes its parameters into lanes it creates on demand", "[unit]")
+{
+	Offline offline;
+	CHECK(run(offline.client, "project.get").at("tracks").at(0).at("writeAutomation") == false);
+
+	SECTION("without it, a change while playing creates no lane")
+	{
+		offline.play(4800);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+		CHECK(offline.lanes().empty());
+	}
+
+	SECTION("with it, channel.set and parameter.set write into new lanes that read")
+	{
+		CHECK(run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}})
+				  .at("track")
+				  .at("writeAutomation") == true);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -3.0}}); // stopped: nothing
+		CHECK(offline.lanes().empty());
+		offline.play(4800);
+		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+		run(offline.client, "parameter.set",
+			{{"channel", offline.channel}, {"target", preGainTarget()}, {"value", 4.0}});
+		const Json volume = offline.lane(volumeTarget());
+		const Json gain = offline.lane(preGainTarget());
+		REQUIRE(volume != nullptr);
+		REQUIRE(gain != nullptr);
+		CHECK(volume.at("read") == true);
+		CHECK(volume.at("write") == false); // the track's write enable writes it, not its own
+		CHECK(volume.at("points").size() == 1);
+		CHECK(volume.at("points").at(0).at("position") == 4800);
+		CHECK(volume.at("points").at(0).at("value") == -6.0);
+		CHECK(gain.at("points").at(0).at("value") == 4.0);
+		CHECK(offline.writing(volume));
+		CHECK(offline.writing(gain));
+		{
+			// automation.writing announces each change of the lanes that write, for the W buttons.
+			const std::scoped_lock lock(offline.mutex);
+			CHECK(offline.announced ==
+				std::vector<Json>{Json::array({volume.at("id")}), Json::array({volume.at("id"), gain.at("id")})});
+		}
+
+		SECTION("turning it off punches the passes out")
+		{
+			run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", false}});
+			CHECK(!offline.writing(volume));
+			CHECK(!offline.writing(gain));
+			{
+				const std::scoped_lock lock(offline.mutex);
+				CHECK(offline.announced.back() == Json::array());
+			}
+			run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -9.0}});
+			CHECK(offline.lane(volumeTarget()).at("points").back().at("value") != -9.0);
+		}
+
+		SECTION("undo takes the new lanes away with their points")
+		{
+			run(offline.client, "transport.stop");
+			run(offline.client, "history.undo", {{"steps", 3}}); // the stop's punch out, parameter.set, channel.set
+			CHECK(offline.lanes().empty());
+		}
+	}
+
+	SECTION("it is saved with the project")
+	{
+		run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+		const gnubase::test::TempDir dir;
+		const std::string path = (dir.path() / "write.dawproject").u8string();
+		run(offline.client, "project.save", {{"path", path}});
+		run(offline.client, "project.new");
+		run(offline.client, "project.load", {{"path", path}});
+		CHECK(run(offline.client, "project.get").at("tracks").at(0).at("writeAutomation") == true);
+	}
+}
+
+TEST_CASE("channel.set's pre, eq and strip keys write the section parameters they change", "[unit]")
+{
+	Offline offline;
+	const ObjectId lane = run(offline.client, "automationLane.add",
+		{{"track", offline.track}, {"target", band2GainTarget()}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	offline.play(4800);
+	run(offline.client, "channel.set",
+		{{"channel", offline.channel}, {"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}});
+	CHECK(offline.lane(band2GainTarget()).at("points").at(0).at("value") == 5.0);
+	CHECK(offline.writing(Json{{"id", lane}}));
+	// A lane that doesn't write, and parameters that didn't change, get nothing.
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", preGainTarget()}});
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"pre", {{"gain", 2.0}}}});
+	CHECK(offline.lane(preGainTarget()).at("points").empty());
+	CHECK(offline.lane(compressorOnTarget()) == nullptr);
+
+	// With the track write-enabled, a changed switch gets a lane with a step.
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"strip", {{"compressor", {{"on", true}}}}}});
+	const Json compressor = offline.lane(compressorOnTarget());
+	REQUIRE(compressor != nullptr);
+	CHECK(compressor.at("points").at(0).at("value") == 1.0);
+	CHECK(compressor.at("points").at(0).at("shape") == "step");
+	CHECK(offline.lane(band2GainTarget()).at("points").size() == 1); // unchanged, not written again
+
+	// released lets go of the section's lanes: in touch mode that is the punch out.
+	run(offline.client, "automation.set", {{"writeMode", "touch"}});
+	run(offline.client, "audio.render", {{"frames", 4800}});
+	run(offline.client, "channel.set",
+		{{"channel", offline.channel}, {"eq", {{"bands", {{{"band", 2}, {"gain", 6.0}}}}}}, {"released", true}});
+	CHECK(!offline.writing(Json{{"id", lane}}));
+	CHECK(offline.writing(compressor)); // the strip key's lanes still write
+}
+
+TEST_CASE("a lane removed while it writes takes its write pass with it", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(volume != nullptr);
+	REQUIRE(offline.writing(volume));
+
+	SECTION("automationLane.remove")
+	{
+		run(offline.client, "automationLane.remove", {{"lane", volume.at("id")}});
+	}
+	SECTION("track.remove")
+	{
+		run(offline.client, "track.remove", {{"track", offline.track}});
+	}
+	CHECK(run(offline.client, "automation.get").at("writingLanes").empty());
+	{
+		const std::scoped_lock lock(offline.mutex);
+		CHECK(offline.announced.back() == Json::array());
+	}
+	run(offline.client, "transport.stop"); // nothing left to punch out
+}
+
+TEST_CASE("a project reset ends the announced write passes", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(volume != nullptr);
+	REQUIRE(offline.writing(volume));
+	run(offline.client, "project.new");
+	CHECK(run(offline.client, "automation.get").at("writingLanes").empty());
+	// The new project's lane can have the old one's id: its pass is announced all the same.
+	const Json added = run(offline.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	offline.track = added.at("id").get<ObjectId>();
+	offline.channel = added.at("channel").get<ObjectId>();
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json lane = offline.lane(volumeTarget());
+	REQUIRE(lane != nullptr);
+	const std::scoped_lock lock(offline.mutex);
+	CHECK(offline.announced.back() == Json::array({lane.at("id")}));
+}
+
+TEST_CASE("channel.set's section keys released without lanes don't release the channel's other controls", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "automation.set", {{"writeMode", "touch"}});
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	const Json volume = offline.lane(volumeTarget());
+	REQUIRE(offline.writing(volume));
+	const std::pair<const char*, Json> sections[] = {{"pre", {{"gain", 2.0}}},
+		{"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}, {"strip", {{"compressor", {{"on", true}}}}}};
+	for (const auto& [key, value] : sections)
+	{
+		Json parameters = {{"channel", offline.channel}, {"released", true}};
+		parameters[key] = value;
+		run(offline.client, "channel.set", parameters);
+		INFO(key);
+		CHECK(offline.writing(volume)); // the held fader's touch pass goes on
+	}
+}

@@ -763,6 +763,16 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         rules.append((f"button.toggle.{kind}.checked:not(:disabled) svg.icon",
                       {"image-color": on_fill(theme, toggle_fill(theme, kind), c["text"])}))
     rules.append(("button.toggle.solo.defeated", {"decorator": skin("toggle-hover"), "color": c["accent"]}))
+    # Write Automation (W, reference manual p. 871): enabled in the record color, writing in the mute's
+    for state, kind in (("checked", "record"), ("writing", "mute")):
+        label = on_fill(theme, toggle_fill(theme, kind), c["text"])
+        rules.append((f"button.toggle.write.{state}, button.toggle.automation-write.{state}",
+                      {"decorator": skin(f"toggle-{kind}"), "color": label}))
+        rules.append((f"button.toggle.write.{state} svg.icon, button.toggle.automation-write.{state} svg.icon",
+                      {"image-color": label}))
+    # Writing only plugin parameters: the writing color inverted, on the off fill
+    rules.append(("button.toggle.write.writing-plugin", {"decorator": skin("toggle-off"), "color": c["warning"]}))
+    rules.append(("button.toggle.write.writing-plugin svg.icon", {"image-color": c["warning"]}))
     rules += [
         # Text fields
         ("input.text, input.password, textarea", {"decorator": skin("field-normal"), "color": c["text"]}),

@@ -2213,7 +2213,8 @@ meter .meter-peak
 	text-align: left;
 }
 
-.track-list .automation-row .automation-read, .track-list .automation-row .automation-append
+.track-list .automation-row .automation-read, .track-list .automation-row .automation-write,
+.track-list .automation-row .automation-append
 {
 	flex: 0 0 auto;
 	width: 22dp;

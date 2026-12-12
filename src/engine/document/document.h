@@ -1107,6 +1107,10 @@ namespace gnubase::engine
 		// any track's automatable parameter (p. 1012). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::array<ObjectId, g_maxQuickControls> quickControlTracks = {};
+		// Tracks with a channel: Write Automation, the track's W (#122, reference manual pp. 870-871). While it is on,
+		// every parameter of the channel writes as its lane's write enable does, and a parameter without a lane gets
+		// one (reading) when it is first written. Saved with the project.
+		bool writeAutomation = false;
 		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
 		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
 		bool patternEvents = false;
