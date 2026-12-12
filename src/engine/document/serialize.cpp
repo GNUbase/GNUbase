@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -33,6 +34,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -567,6 +569,44 @@ namespace gnubase::engine
 		if (fade.points.empty())
 			fade.interpolation = FadeInterpolation::Spline; // it draws nothing without points
 		return fade;
+	}
+
+	Json toJson(const AutomationSettings& settings)
+	{
+		return {{"showDataOnTracks", settings.showDataOnTracks},
+			{"continueOnTransportJump", settings.continueOnTransportJump}, {"revealOnWrite", settings.revealOnWrite},
+			{"lastTouchedParameter", settings.lastTouchedParameter}, {"returnTime", settings.returnTime},
+			{"reductionLevel", settings.reductionLevel}, {"spikeDetectionRange", settings.spikeDetectionRange},
+			{"freezeTrim", settings.freezeTrim}};
+	}
+
+	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings)
+	{
+		if (!json.is_object())
+			return settings;
+		for (const auto& [name, value] : {std::pair{"showDataOnTracks", &settings.showDataOnTracks},
+				 std::pair{"continueOnTransportJump", &settings.continueOnTransportJump},
+				 std::pair{"revealOnWrite", &settings.revealOnWrite}})
+			if (const auto found = json.find(name); found != json.end() && found->is_boolean())
+				*value = found->get<bool>();
+		for (const auto& [name, value, maximum] : {std::tuple{"returnTime", &settings.returnTime, 10.0},
+				 std::tuple{"reductionLevel", &settings.reductionLevel, 100.0},
+				 std::tuple{"spikeDetectionRange", &settings.spikeDetectionRange, 200.0}})
+			if (const auto found = json.find(name); found != json.end() && found->is_number() &&
+				found->get<double>() >= 0.0 && found->get<double>() <= maximum)
+				*value = found->get<double>();
+		// The names are the call's argument: an initializer list nested in a range-for's list dies before the loop
+		// body runs (C++17).
+		const auto setName = [&json](
+								 const char* name, std::string& value, std::initializer_list<std::string_view> names)
+		{
+			if (const auto found = json.find(name); found != json.end() && found->is_string() &&
+				std::find(names.begin(), names.end(), found->get<std::string>()) != names.end())
+				value = found->get<std::string>();
+		};
+		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
+		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
+		return settings;
 	}
 
 	Json toJson(const ProjectSetup& setup)
@@ -1496,10 +1536,10 @@ namespace gnubase::engine
 			{"chords", chordJson(project)}, {"chordPads", chordPadsJson(project)},
 			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
 			{"patterns", toJsonArray(project.patterns)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
-			{"virginTerritory", project.virginTerritory}, {"quantize", midi::toJson(project.quantize)},
-			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
-			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
-			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
+			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
+			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
+			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -3311,6 +3351,8 @@ namespace gnubase::engine
 			if (project.patterns.count(part.pattern) == 0)
 				part.pattern = 0;
 		project.virginTerritory = json.value("virginTerritory", false); // files from before #124 have none
+		// Files from before #123 have none: the defaults.
+		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

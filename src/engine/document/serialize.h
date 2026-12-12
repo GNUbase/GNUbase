@@ -58,6 +58,11 @@ namespace gnubase::engine
 	Json toJson(const std::vector<ProjectColor>& colors);
 	std::vector<ProjectColor> colorsFromJson(const Json& json);
 
+	// The automation panel's Settings page as automation.get has it, and back: automationSettingsFrom changes those the
+	// JSON has with a valid value (automation.set's schema refuses the others) and leaves the rest as they are.
+	Json toJson(const AutomationSettings& settings);
+	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings = {});
+
 	// The project setup's settings, which project.get has at its top level. projectSetupFromJson changes those the
 	// JSON has, and throws std::invalid_argument for unknown names, values out of range and a record file type and
 	// bit depth that recording can't write together.

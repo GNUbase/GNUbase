@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
-// audio-ports, note-ports, params, state, latency and tail extensions. Linked into every .clap test plugin.
+// audio-ports, note-ports, note-name, remote-controls, params, state, latency, tail and render extensions. Linked into
+// every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
@@ -433,6 +434,13 @@ namespace gnubase::testplugins
 				return static_cast<uint32_t>(std::ceil(seconds * self(plugin)->m_sampleRate));
 			}
 
+			// The render extension: the test plugins don't depend on real time, and take every mode.
+			static bool hasHardRealtimeRequirement(const clap_plugin_t* /*plugin*/) { return false; }
+			static bool setRenderMode(const clap_plugin_t* /*plugin*/, clap_plugin_render_mode /*mode*/)
+			{
+				return true;
+			}
+
 		private:
 			clap_plugin_t m_plugin{};
 			const clap_host_t* m_host;
@@ -453,6 +461,7 @@ namespace gnubase::testplugins
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
+		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
 
 		const void* ClapPlugin::extension(const char* id)
 		{
@@ -472,6 +481,8 @@ namespace gnubase::testplugins
 				return &g_latency;
 			if (std::strcmp(id, CLAP_EXT_TAIL) == 0)
 				return &g_tail;
+			if (std::strcmp(id, CLAP_EXT_RENDER) == 0)
+				return &g_render;
 			return nullptr;
 		}
 

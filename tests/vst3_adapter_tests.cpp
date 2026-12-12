@@ -1159,6 +1159,63 @@ TEST_CASE("a VST3 plugin processes in the plugin host process as it does in-proc
 	CHECK(!hosted.slot().failed());
 }
 
+TEST_CASE("a VST3 plugin's note ports and note names are the same in a plugin host process", "[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> local = fixture.create();
+
+	const auto checkExtensions = [&]
+	{
+		const auto* hostedPorts = plugin::extension<plugin::NotePorts>(*remote);
+		REQUIRE(hostedPorts != nullptr);
+		const auto& localPorts = ext<plugin::NotePorts>(*local);
+		for (const bool input : {true, false})
+		{
+			CHECK(hostedPorts->notePortCount(input) == localPorts.notePortCount(input));
+			for (uint32_t i = 0; i < localPorts.notePortCount(input); ++i)
+			{
+				plugin::NotePortInfo hosted;
+				plugin::NotePortInfo inProcess;
+				REQUIRE(hostedPorts->notePortInfo(input, i, hosted));
+				REQUIRE(localPorts.notePortInfo(input, i, inProcess));
+				CHECK(hosted.id == inProcess.id);
+				CHECK(hosted.name == inProcess.name);
+				CHECK(hosted.dialects == inProcess.dialects);
+				CHECK(hosted.preferred == inProcess.preferred);
+			}
+		}
+
+		auto* hostedNames = plugin::extension<plugin::NoteNames>(*remote);
+		REQUIRE(hostedNames != nullptr);
+		const std::vector<plugin::NoteName> inProcess = ext<plugin::NoteNames>(*local).noteNames();
+		const std::vector<plugin::NoteName> throughHost = hostedNames->noteNames();
+		REQUIRE(throughHost.size() == inProcess.size());
+		REQUIRE(throughHost.size() == 2);
+		for (size_t i = 0; i < inProcess.size(); ++i)
+		{
+			CHECK(throughHost[i].name == inProcess[i].name);
+			CHECK(throughHost[i].port == inProcess[i].port);
+			CHECK(throughHost[i].channel == inProcess[i].channel);
+			CHECK(throughHost[i].key == inProcess[i].key);
+		}
+		CHECK(plugin::extension<plugin::Render>(*remote) == nullptr); // VST3 has no render extension
+	};
+	checkExtensions(); // per vendor, the default
+	for (const engine::plugins::HostingMode mode :
+		{engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
+			engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
+	{
+		INFO(engine::plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		checkExtensions();
+	}
+}
+
 TEST_CASE("a VST3 plugin processes notes, MIDI, parameters and transport changes without allocating", "[integration]")
 {
 	Vst3Fixture fixture;

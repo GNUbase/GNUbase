@@ -325,6 +325,25 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
+		case Message::NoteNames:
+		{
+			auto* noteNames = gnubase::plugin::extension<NoteNames>(plugin);
+			if (noteNames == nullptr)
+			{
+				error = "the plugin has no note names";
+				return false;
+			}
+			const std::vector<NoteName> list = noteNames->noteNames();
+			reply.u32(static_cast<uint32_t>(list.size()));
+			for (const NoteName& each : list)
+			{
+				reply.string(each.name);
+				reply.u16(static_cast<uint16_t>(each.port));
+				reply.u16(static_cast<uint16_t>(each.channel));
+				reply.u16(static_cast<uint16_t>(each.key));
+			}
+			return true;
+		}
 		case Message::FlushParams:
 		{
 			// The audio thread flushes while the plugin processes (Params::flushParams); never both at once.

@@ -36,16 +36,16 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 ## Not yet
 
 Editors (#69), preset discovery and loading, configurable ports, port activation, surround and ambisonic layouts, voice
-info, track info, the host's log and context menus. The engine's remote proxy passes neither note ports, note names and
-remote controls nor the render mode on yet (#283).
+info, track info, the host's log and context menus. The engine's remote proxy passes no remote controls on yet (#283).
 
 ## Tests
 
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
 audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a
-plugin host process. It also checks the state round trip, latency and restart requests, the tail, the absence of
-allocations while processing, and, with a recording CLAP plugin, every conversion, the thread check, which host calls
-wait for the main thread, note names and remote controls, and the timers and file descriptor watches the plugin asks its
-host for. `tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches
-from its main loop. Crash and hang are only described in the test process, never processed there.
+plugin host process; the hosted comparison also checks note ports and the render extension. It also checks the state
+round trip, latency and restart requests, the tail, the absence of allocations while processing, and, with a recording
+CLAP plugin, every conversion, the thread check, which host calls wait for the main thread, note names and remote
+controls, and the timers and file descriptor watches the plugin asks its host for. `tests/pluginhost_tests.cpp` checks
+that the host process serves a plugin's timers and file descriptor watches from its main loop. Crash and hang are only
+described in the test process, never processed there.

@@ -4143,15 +4143,42 @@ TEST_CASE("the automation panel's settings ride on automation.get and automation
 	CHECK(run(client, "automation.get").at("lastTouchedParameter") == "nextAutomationTrack");
 	CHECK(run(client, "automation.get").at("reductionLevel") == 80.0);
 
-	// They are settings, not undo steps, and only virginTerritory is the project's.
+	// They are settings, not undo steps, and the project's (reference manual p. 893): a change modifies it, and the
+	// same values again don't.
 	const Json revision = run(client, "project.revision");
 	const size_t steps = run(client, "history.get").at("steps").size();
-	run(client, "automation.set",
-		{{"returnTime", 1.0}, {"reductionLevel", 0.0}, {"freezeTrim", "onLeavingTrimMode"},
-			{"lastTouchedParameter", "off"}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
-			{"revealOnWrite", false}, {"spikeDetectionRange", 200.0}});
+	const Json changed = {{"returnTime", 1.0}, {"reductionLevel", 0.0}, {"freezeTrim", "onLeavingTrimMode"},
+		{"lastTouchedParameter", "off"}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+		{"revealOnWrite", false}, {"spikeDetectionRange", 200.0}};
+	run(client, "automation.set", changed);
 	CHECK(run(client, "history.get").at("steps").size() == steps);
-	CHECK(run(client, "project.revision") == revision);
+	const Json modified = run(client, "project.revision");
+	CHECK(modified.at("revision").get<uint64_t>() > revision.at("revision").get<uint64_t>());
+	CHECK(modified.at("modified") == true);
+	run(client, "automation.set", changed);
+	CHECK(run(client, "project.revision") == modified);
+
+	// Saved with the project, and read back from it; a new project starts with the defaults, and one saved before
+	// they were the project's has them too.
+	const Json saved = toJson(projectFromJson(run(client, "project.get")));
+	CHECK(saved.at("automationSettings").at("freezeTrim") == "onLeavingTrimMode");
+	CHECK(saved.at("automationSettings").at("spikeDetectionRange") == 200.0);
+	run(client, "project.new");
+	CHECK(run(client, "automation.get") == panelDefaults());
+	const Project loaded = projectFromJson(saved);
+	CHECK(loaded.automationSettings.returnTime == 1.0);
+	CHECK(loaded.automationSettings.lastTouchedParameter == "off");
+	CHECK(!loaded.automationSettings.continueOnTransportJump);
+	Json older = saved;
+	older.erase("automationSettings");
+	CHECK(projectFromJson(older).automationSettings.reductionLevel == 50.0);
+	// Values out of range or unknown in a file fall back to the defaults.
+	older["automationSettings"] = {{"reductionLevel", 300.0}, {"freezeTrim", "sometimes"}, {"showDataOnTracks", 1}};
+	const AutomationSettings fallback = projectFromJson(older).automationSettings;
+	CHECK(fallback.reductionLevel == 50.0);
+	CHECK(fallback.freezeTrim == "manually");
+	CHECK(fallback.showDataOnTracks);
+	run(client, "automation.set", changed);
 
 	// A transaction that fails leaves them as they were.
 	const std::string error = reject(client, "history.transaction",

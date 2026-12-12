@@ -13,10 +13,11 @@
 // A Plugin that checks every call against the thread tags and the lifecycle of plugin.h before passing it on. Hosts
 // wrap plugins in it in debug builds: the engine around every plugin of a slot, the plugin host process around every
 // adapter (docs/plugin-api.md, "Threading rules"). A call on the wrong thread or in the wrong state is reported and
-// not passed on: it returns false, ProcessStatus::Error or nullptr instead.
+// not passed on: it returns false, ProcessStatus::Error or nullptr instead. NotePorts, NoteNames and Render are
+// checked the same way and returned from extension() in place of the plugin's own.
 namespace gnubase::plugin
 {
-	class CheckedPlugin final : public Plugin
+	class CheckedPlugin final : public Plugin, public NotePorts, public NoteNames, public Render
 	{
 	public:
 		enum class Lifecycle : uint8_t
@@ -147,7 +148,40 @@ namespace gnubase::plugin
 		{
 			if (!onMain("Plugin::extension: not on the main thread") || !initialized("Plugin::extension: before init"))
 				return nullptr;
-			return m_plugin->extension(id);
+			void* wrapped = m_plugin->extension(id);
+			if (wrapped == nullptr)
+				return nullptr;
+			if (void* checked = provide<NotePorts, NoteNames, Render>(this, id))
+				return checked;
+			return wrapped;
+		}
+
+		// NotePorts
+		uint32_t notePortCount(bool input) const override
+		{
+			const auto* ports = checked<NotePorts>("NotePorts::notePortCount: not on the main thread or before init");
+			return ports != nullptr ? ports->notePortCount(input) : 0;
+		}
+
+		bool notePortInfo(bool input, uint32_t index, NotePortInfo& info) const override
+		{
+			const auto* ports = checked<NotePorts>("NotePorts::notePortInfo: not on the main thread or before init");
+			return ports != nullptr && ports->notePortInfo(input, index, info);
+		}
+
+		// NoteNames
+		std::vector<NoteName> noteNames() override
+		{
+			auto* names = checked<NoteNames>("NoteNames::noteNames: not on the main thread or before init");
+			return names != nullptr ? names->noteNames() : std::vector<NoteName>{};
+		}
+
+		// Render
+		bool hasHardRealtimeRequirement() const override
+		{
+			const auto* render =
+				checked<Render>("Render::hasHardRealtimeRequirement: not on the main thread or before init");
+			return render != nullptr && render->hasHardRealtimeRequirement();
 		}
 
 		void onMainThread() override
@@ -159,7 +193,15 @@ namespace gnubase::plugin
 		}
 
 	private:
-		void violation(const char* message) noexcept
+		// The wrapped plugin's extension, if the call is allowed.
+		template <typename Ext> Ext* checked(const char* message) const
+		{
+			if (!onMain(message) || !initialized(message))
+				return nullptr;
+			return plugin::extension<Ext>(*m_plugin);
+		}
+
+		void violation(const char* message) const noexcept
 		{
 			m_violations.fetch_add(1);
 			m_lastViolation.store(message);
@@ -167,7 +209,7 @@ namespace gnubase::plugin
 				m_handler(message, m_context);
 		}
 
-		bool onMain(const char* message) noexcept
+		bool onMain(const char* message) const noexcept
 		{
 			if (m_threads.isMainThread())
 				return true;
@@ -175,7 +217,7 @@ namespace gnubase::plugin
 			return false;
 		}
 
-		bool onAudio(const char* message) noexcept
+		bool onAudio(const char* message) const noexcept
 		{
 			if (m_threads.isAudioThread())
 				return true;
@@ -183,7 +225,7 @@ namespace gnubase::plugin
 			return false;
 		}
 
-		bool in(Lifecycle lifecycle, const char* message) noexcept
+		bool in(Lifecycle lifecycle, const char* message) const noexcept
 		{
 			if (m_lifecycle == lifecycle)
 				return true;
@@ -191,7 +233,7 @@ namespace gnubase::plugin
 			return false;
 		}
 
-		bool initialized(const char* message) noexcept
+		bool initialized(const char* message) const noexcept
 		{
 			if (m_lifecycle != Lifecycle::Created)
 				return true;
@@ -205,7 +247,7 @@ namespace gnubase::plugin
 		void* m_context;
 		// Written on the main and the audio thread, one after the other.
 		std::atomic<Lifecycle> m_lifecycle{Lifecycle::Created};
-		std::atomic<uint32_t> m_violations{0};
-		std::atomic<const char*> m_lastViolation{nullptr};
+		mutable std::atomic<uint32_t> m_violations{0};
+		mutable std::atomic<const char*> m_lastViolation{nullptr};
 	};
 }
