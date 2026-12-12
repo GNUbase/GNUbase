@@ -10,6 +10,10 @@
 #include <cstring>
 #include <exception>
 
+#ifndef _WIN32
+#include <poll.h>
+#endif
+
 namespace gnubase::plugin::remote
 {
 	namespace
@@ -18,6 +22,8 @@ namespace gnubase::plugin::remote
 
 		constexpr auto g_version = g_messageVersion;
 		constexpr double g_maxSampleRate = 10'000'000.0;
+		// The host process's main loop wakes every 20 ms, so a shorter timer period would only burn time.
+		constexpr uint32_t g_minTimerPeriod = 10;
 
 		bool isCoreEvent(const Event& event)
 		{
@@ -34,6 +40,13 @@ namespace gnubase::plugin::remote
 		}
 	}
 
+	void PluginStub::setPlugin(std::unique_ptr<Plugin> plugin)
+	{
+		m_plugin = std::move(plugin);
+		m_timerCallbacks = gnubase::plugin::extension<Timers>(*m_plugin);
+		m_fileDescriptorCallbacks = gnubase::plugin::extension<FileDescriptors>(*m_plugin);
+	}
+
 	void PluginStub::notify(Notification notification, uint32_t detail) noexcept
 	{
 		if (notification == Notification::RescanParams)
@@ -47,6 +60,8 @@ namespace gnubase::plugin::remote
 	{
 		if (m_callback.exchange(false, std::memory_order_acq_rel) && m_plugin)
 			m_plugin->onMainThread();
+		serveTimers();
+		serveFileDescriptors();
 		std::vector<std::pair<Notification, uint32_t>> notifications;
 		const uint32_t bits = m_notifications.exchange(0, std::memory_order_acq_rel);
 		for (uint32_t bit = 1; bit <= g_lastNotification; ++bit)
@@ -62,6 +77,135 @@ namespace gnubase::plugin::remote
 			notifications.emplace_back(notification, detail);
 		}
 		return notifications;
+	}
+
+	// ---- Timers and file descriptor watches ----
+
+	uint32_t PluginStub::registerTimer(uint32_t periodMs)
+	{
+		const uint32_t id = m_nextTimerId++;
+		if (m_nextTimerId == 0)
+			m_nextTimerId = 1;
+		const auto period = std::chrono::milliseconds(std::max(periodMs, g_minTimerPeriod));
+		m_timers.push_back(PluginTimer{id, period, std::chrono::steady_clock::now() + period});
+		return id;
+	}
+
+	bool PluginStub::unregisterTimer(uint32_t timerId)
+	{
+		const auto found = std::find_if(
+			m_timers.begin(), m_timers.end(), [timerId](const PluginTimer& timer) { return timer.id == timerId; });
+		if (found == m_timers.end())
+			return false;
+		m_timers.erase(found);
+		return true;
+	}
+
+	void PluginStub::serveTimers()
+	{
+		// The callbacks may unregister timers, so the ids are collected first and looked up again before each call.
+		const auto now = std::chrono::steady_clock::now();
+		m_dueTimers.clear();
+		for (const PluginTimer& timer : m_timers)
+		{
+			if (now >= timer.next)
+				m_dueTimers.push_back(timer.id);
+		}
+		for (const uint32_t id : m_dueTimers)
+		{
+			const auto found = std::find_if(
+				m_timers.begin(), m_timers.end(), [id](const PluginTimer& timer) { return timer.id == id; });
+			if (found == m_timers.end())
+				continue;
+			found->next = now + found->period;
+			if (m_timerCallbacks != nullptr)
+				m_timerCallbacks->timerFired(id);
+		}
+	}
+
+	bool PluginStub::registerFileDescriptor(int fd, uint32_t flags)
+	{
+#ifdef _WIN32
+		(void)fd;
+		(void)flags;
+		return false;
+#else
+		const uint32_t watch = flags & (FileDescriptorRead | FileDescriptorWrite);
+		if (fd < 0 || watch == 0)
+			return false;
+		if (std::any_of(m_fileDescriptors.begin(), m_fileDescriptors.end(),
+				[fd](const WatchedFileDescriptor& each) { return each.fd == fd; }))
+			return false;
+		m_fileDescriptors.push_back(WatchedFileDescriptor{fd, watch});
+		return true;
+#endif
+	}
+
+	bool PluginStub::modifyFileDescriptor(int fd, uint32_t flags)
+	{
+#ifdef _WIN32
+		(void)fd;
+		(void)flags;
+		return false;
+#else
+		const uint32_t watch = flags & (FileDescriptorRead | FileDescriptorWrite);
+		const auto found = std::find_if(m_fileDescriptors.begin(), m_fileDescriptors.end(),
+			[fd](const WatchedFileDescriptor& each) { return each.fd == fd; });
+		if (found == m_fileDescriptors.end() || watch == 0)
+			return false;
+		found->flags = watch;
+		return true;
+#endif
+	}
+
+	bool PluginStub::unregisterFileDescriptor(int fd)
+	{
+#ifdef _WIN32
+		(void)fd;
+		return false;
+#else
+		const auto found = std::find_if(m_fileDescriptors.begin(), m_fileDescriptors.end(),
+			[fd](const WatchedFileDescriptor& each) { return each.fd == fd; });
+		if (found == m_fileDescriptors.end())
+			return false;
+		m_fileDescriptors.erase(found);
+		return true;
+#endif
+	}
+
+	void PluginStub::serveFileDescriptors()
+	{
+		m_readyDescriptors.clear();
+#ifndef _WIN32
+		// As with the timers, the callbacks may change the watches, so the ready ones are collected first.
+		for (const WatchedFileDescriptor& watch : m_fileDescriptors)
+		{
+			pollfd descriptor{};
+			descriptor.fd = watch.fd;
+			if ((watch.flags & FileDescriptorRead) != 0)
+				descriptor.events = static_cast<short>(descriptor.events | POLLIN);
+			if ((watch.flags & FileDescriptorWrite) != 0)
+				descriptor.events = static_cast<short>(descriptor.events | POLLOUT);
+			if (poll(&descriptor, 1, 0) <= 0)
+				continue;
+			uint32_t flags = 0;
+			if ((descriptor.revents & POLLIN) != 0)
+				flags |= FileDescriptorRead;
+			if ((descriptor.revents & POLLOUT) != 0)
+				flags |= FileDescriptorWrite;
+			if ((descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+				flags |= FileDescriptorError;
+			if (flags != 0)
+				m_readyDescriptors.emplace_back(watch.fd, flags);
+		}
+		for (const auto& [fd, flags] : m_readyDescriptors)
+		{
+			const auto found = std::find_if(m_fileDescriptors.begin(), m_fileDescriptors.end(),
+				[fd](const WatchedFileDescriptor& each) { return each.fd == fd; });
+			if (found != m_fileDescriptors.end() && m_fileDescriptorCallbacks != nullptr)
+				m_fileDescriptorCallbacks->fileDescriptorReady(fd, flags);
+		}
+#endif
 	}
 
 	bool PluginStub::handle(Message type, Reader& request, Writer& reply, std::string& error)

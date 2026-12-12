@@ -535,6 +535,71 @@ namespace gnubase::plugin
 		~HostGui() = default;
 	};
 
+	// ---- Timers and file descriptors ----
+
+	// A periodic timer or a file descriptor watch the plugin asks its host for: CLAP's timer-support and
+	// posix-fd-support. The host process's main thread serves them; they never cross to the engine.
+	enum FileDescriptorFlags : uint32_t
+	{
+		FileDescriptorRead = 1,
+		FileDescriptorWrite = 2,
+		FileDescriptorError = 4, // reported only: a watch asks for Read or Write
+	};
+
+	// The callbacks for what the plugin registered with HostTimers and HostFileDescriptors.
+	class Timers
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.timers"; }
+
+		// [main] The host's timer with this id fired.
+		virtual void timerFired(uint32_t timerId) noexcept = 0;
+
+	protected:
+		~Timers() = default;
+	};
+
+	class HostTimers
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.host-timers"; }
+
+		// [main] A periodic timer, in milliseconds; the host may make the period longer. Returns the timer's id, or 0.
+		virtual uint32_t registerTimer(uint32_t periodMs) = 0;
+		virtual bool unregisterTimer(uint32_t timerId) = 0;
+
+	protected:
+		~HostTimers() = default;
+	};
+
+	class FileDescriptors
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.file-descriptors"; }
+
+		// [main] A watched file descriptor is ready, level-triggered: it stays ready until the plugin reads or writes
+		// it.
+		virtual void fileDescriptorReady(int fd, uint32_t flags) noexcept = 0;
+
+	protected:
+		~FileDescriptors() = default;
+	};
+
+	class HostFileDescriptors
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.host-file-descriptors"; }
+
+		// [main, POSIX] The file descriptor watches. registerFileDescriptor returns false where the host can't watch
+		// them, e.g. on Windows.
+		virtual bool registerFileDescriptor(int fd, uint32_t flags) = 0;
+		virtual bool modifyFileDescriptor(int fd, uint32_t flags) = 0;
+		virtual bool unregisterFileDescriptor(int fd) = 0;
+
+	protected:
+		~HostFileDescriptors() = default;
+	};
+
 	// ---- Remote controls and context menus ----
 
 	inline constexpr uint32_t g_noParam = 0xffffffff;
@@ -545,6 +610,7 @@ namespace gnubase::plugin
 		std::string section;
 		std::string name;
 		uint32_t pageId = 0;
+		bool forPreset = false;           // a page of this preset rather than of the device
 		std::array<uint32_t, 8> params{}; // parameter ids; g_noParam for an unused control
 	};
 

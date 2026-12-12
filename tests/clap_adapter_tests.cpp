@@ -68,7 +68,9 @@ namespace
 								public plugin::HostTail,
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
-								public plugin::HostNotePorts
+								public plugin::HostNotePorts,
+								public plugin::HostTimers,
+								public plugin::HostFileDescriptors
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -77,7 +79,8 @@ namespace
 		void* extension(std::string_view id) override
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts>(this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostTimers, plugin::HostFileDescriptors>(
+				this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -87,6 +90,33 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans |= what; }
+		uint32_t registerTimer(uint32_t periodMs) override
+		{
+			timerPeriod = periodMs;
+			return registeredTimer = nextTimer++;
+		}
+		bool unregisterTimer(uint32_t timerId) override
+		{
+			unregisteredTimer = timerId;
+			return true;
+		}
+		bool registerFileDescriptor(int fd, uint32_t flags) override
+		{
+			fileDescriptor = fd;
+			fileDescriptorFlags = flags;
+			return fd >= 0;
+		}
+		bool modifyFileDescriptor(int fd, uint32_t flags) override
+		{
+			fileDescriptor = fd;
+			fileDescriptorFlags = flags;
+			return fd >= 0;
+		}
+		bool unregisterFileDescriptor(int fd) override
+		{
+			unregisteredFileDescriptor = fd;
+			return fd >= 0;
+		}
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> processRequests{0};
@@ -98,6 +128,13 @@ namespace
 		std::atomic<int> dirty{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
+		std::atomic<uint32_t> timerPeriod{0};
+		std::atomic<uint32_t> registeredTimer{0};
+		std::atomic<uint32_t> unregisteredTimer{0};
+		std::atomic<int> fileDescriptor{-1};
+		std::atomic<uint32_t> fileDescriptorFlags{0};
+		std::atomic<int> unregisteredFileDescriptor{-1};
+		uint32_t nextTimer = 41;
 	};
 
 	template <typename Ext> Ext& ext(plugin::Plugin& plugin)
@@ -442,7 +479,19 @@ namespace
 			int32_t renderMode = -1;
 			uint32_t loadedContext = 0;
 			bool requestFromAudio =
-				false; // the next block calls the host's main-thread functions from the audio thread
+				false;              // the next block calls the host's main-thread functions from the audio thread
+			bool wantTimer = false; // init asks the host for a timer and a file descriptor watch
+			int fdToWatch = 77;
+			bool timerSupport = false;
+			bool fdSupport = false;
+			bool timerRegistered = false;
+			bool fdRegistered = false;
+			uint32_t timerId = 0;
+			int timerCallbacks = 0;
+			uint32_t lastTimer = 0;
+			int fdCallbacks = 0;
+			int lastFd = -1;
+			uint32_t lastFdFlags = 0;
 		};
 
 		Record g_record;
@@ -610,6 +659,82 @@ namespace
 			return true;
 		}
 
+		uint32_t noteNameCount(const clap_plugin_t* /*plugin*/)
+		{
+			return 2;
+		}
+
+		bool noteName(const clap_plugin_t* /*plugin*/, uint32_t index, clap_note_name_t* name)
+		{
+			if (index > 1)
+				return false;
+			*name = clap_note_name_t{};
+			if (index == 0)
+			{
+				std::snprintf(name->name, sizeof(name->name), "Kick");
+				name->port = 0;
+				name->channel = 1;
+				name->key = 36;
+			}
+			else
+			{
+				std::snprintf(name->name, sizeof(name->name), "Snare");
+				name->port = -1;
+				name->channel = -1;
+				name->key = 38;
+			}
+			return true;
+		}
+
+		uint32_t remoteControlsCount(const clap_plugin_t* /*plugin*/)
+		{
+			return 2;
+		}
+
+		bool remoteControlsPage(const clap_plugin_t* /*plugin*/, uint32_t index, clap_remote_controls_page_t* page)
+		{
+			if (index > 1)
+				return false;
+			*page = clap_remote_controls_page_t{};
+			for (clap_id& id : page->param_ids)
+				id = CLAP_INVALID_ID;
+			if (index == 0)
+			{
+				std::snprintf(page->section_name, sizeof(page->section_name), "Main");
+				std::snprintf(page->page_name, sizeof(page->page_name), "Macros");
+				page->page_id = 7;
+				page->is_for_preset = false;
+				page->param_ids[0] = g_cutoff;
+				page->param_ids[1] = g_mode;
+			}
+			else
+			{
+				std::snprintf(page->section_name, sizeof(page->section_name), "Filter");
+				std::snprintf(page->page_name, sizeof(page->page_name), "Cutoff");
+				page->page_id = 9;
+				page->is_for_preset = true;
+				page->param_ids[0] = g_cutoff;
+			}
+			return true;
+		}
+
+		void onTimer(const clap_plugin_t* /*plugin*/, clap_id timerId)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.timerCallbacks;
+			g_record.lastTimer = timerId;
+		}
+
+#ifndef _WIN32
+		void onFileDescriptor(const clap_plugin_t* /*plugin*/, int fd, clap_posix_fd_flags_t flags)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.fdCallbacks;
+			g_record.lastFd = fd;
+			g_record.lastFdFlags = flags;
+		}
+#endif
+
 		bool paramInfo(const clap_plugin_t* /*plugin*/, uint32_t index, clap_param_info_t* info)
 		{
 			if (index > 1)
@@ -673,6 +798,12 @@ namespace
 		const clap_plugin_audio_ports_t g_audioPorts = {audioPortCount, audioPortInfo};
 		const clap_plugin_note_ports_t g_notePorts = {
 			[](const clap_plugin_t*, bool) -> uint32_t { return 1; }, notePortInfo};
+		const clap_plugin_note_name_t g_noteNames = {noteNameCount, noteName};
+		const clap_plugin_remote_controls_t g_remoteControls = {remoteControlsCount, remoteControlsPage};
+		const clap_plugin_timer_support_t g_timerSupport = {onTimer};
+#ifndef _WIN32
+		const clap_plugin_posix_fd_support_t g_fdSupport = {onFileDescriptor};
+#endif
 		const clap_plugin_params_t g_params = {[](const clap_plugin_t*) -> uint32_t { return 2; }, paramInfo,
 			[](const clap_plugin_t*, clap_id id, double* value)
 			{
@@ -693,9 +824,13 @@ namespace
 		const void* extension(const clap_plugin_t* /*plugin*/, const char* id)
 		{
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
-				{CLAP_EXT_NOTE_PORTS, &g_notePorts}, {CLAP_EXT_PARAMS, &g_params},
-				{CLAP_EXT_STATE_CONTEXT, &g_stateContext}, {CLAP_EXT_LATENCY, &g_latency}, {CLAP_EXT_TAIL, &g_tail},
-				{CLAP_EXT_RENDER, &g_render}};
+				{CLAP_EXT_NOTE_PORTS, &g_notePorts}, {CLAP_EXT_NOTE_NAME, &g_noteNames},
+				{CLAP_EXT_REMOTE_CONTROLS, &g_remoteControls}, {CLAP_EXT_TIMER_SUPPORT, &g_timerSupport},
+#ifndef _WIN32
+				{CLAP_EXT_POSIX_FD_SUPPORT, &g_fdSupport},
+#endif
+				{CLAP_EXT_PARAMS, &g_params}, {CLAP_EXT_STATE_CONTEXT, &g_stateContext}, {CLAP_EXT_LATENCY, &g_latency},
+				{CLAP_EXT_TAIL, &g_tail}, {CLAP_EXT_RENDER, &g_render}};
 			for (const auto& [name, extension] : extensions)
 			{
 				if (std::strcmp(id, name) == 0)
@@ -712,6 +847,30 @@ namespace
 		{
 			g_record.mainInInit = isMain();
 			g_record.audioInInit = isAudio();
+			if (g_record.wantTimer)
+			{
+				const auto* timers = hostExtension<clap_host_timer_support_t>(CLAP_EXT_TIMER_SUPPORT);
+				g_record.timerSupport = timers != nullptr;
+				if (timers != nullptr)
+				{
+					g_record.timerRegistered = timers->register_timer(g_host, 25, &g_record.timerId);
+					if (g_record.timerRegistered)
+						timers->unregister_timer(g_host, g_record.timerId);
+				}
+#ifndef _WIN32
+				const auto* descriptors = hostExtension<clap_host_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT);
+				g_record.fdSupport = descriptors != nullptr;
+				if (descriptors != nullptr)
+				{
+					g_record.fdRegistered = descriptors->register_fd(g_host, g_record.fdToWatch, CLAP_POSIX_FD_READ);
+					if (g_record.fdRegistered)
+					{
+						descriptors->modify_fd(g_host, g_record.fdToWatch, CLAP_POSIX_FD_READ | CLAP_POSIX_FD_WRITE);
+						descriptors->unregister_fd(g_host, g_record.fdToWatch);
+					}
+				}
+#endif
+			}
 			return true;
 		}
 
@@ -1134,6 +1293,123 @@ TEST_CASE("a CLAP plugin's ports, parameters, state, latency, tail and render mo
 	CHECK(ext<plugin::Tail>(*plugin).tail() == 480);
 	CHECK(host.tailChanges == 1);
 	plugin->deactivate();
+}
+
+TEST_CASE("a CLAP plugin's note names and remote controls pass the adapter", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+
+	const std::vector<plugin::NoteName> names = ext<plugin::NoteNames>(*plugin).noteNames();
+	REQUIRE(names.size() == 2);
+	CHECK(names[0].name == "Kick");
+	CHECK(names[0].port == 0);
+	CHECK(names[0].channel == 1);
+	CHECK(names[0].key == 36);
+	CHECK(names[1].name == "Snare");
+	CHECK(names[1].port == -1);
+	CHECK(names[1].channel == -1);
+	CHECK(names[1].key == 38);
+
+	const std::vector<plugin::RemoteControlsPage> pages = ext<plugin::RemoteControls>(*plugin).remoteControlsPages();
+	REQUIRE(pages.size() == 2);
+	CHECK(pages[0].section == "Main");
+	CHECK(pages[0].name == "Macros");
+	CHECK(pages[0].pageId == 7);
+	CHECK(!pages[0].forPreset);
+	CHECK(pages[0].params[0] == recorder::g_cutoff);
+	CHECK(pages[0].params[1] == recorder::g_mode);
+	for (size_t i = 2; i < pages[0].params.size(); ++i)
+		CHECK(pages[0].params[i] == plugin::g_noParam);
+	CHECK(pages[1].section == "Filter");
+	CHECK(pages[1].name == "Cutoff");
+	CHECK(pages[1].pageId == 9);
+	CHECK(pages[1].forPreset);
+	CHECK(pages[1].params[0] == recorder::g_cutoff);
+}
+
+TEST_CASE("the CLAP test plugins' note names and remote controls pass the adapter", "[integration]")
+{
+	Pair synth("synth");
+	const std::vector<plugin::NoteName> names = ext<plugin::NoteNames>(*synth.clap).noteNames();
+	REQUIRE(names.size() == 2);
+	CHECK(names[0].name == "Kick");
+	CHECK(names[0].key == 36);
+	CHECK(names[0].port == -1);
+	CHECK(names[1].name == "Snare");
+	CHECK(names[1].key == 38);
+	const std::vector<plugin::RemoteControlsPage> pages =
+		ext<plugin::RemoteControls>(*synth.clap).remoteControlsPages();
+	REQUIRE(pages.size() == 1);
+	CHECK(pages[0].section == "Main");
+	CHECK(pages[0].name == "Macros");
+	CHECK(pages[0].pageId == 7);
+	CHECK(pages[0].params[0] == 1);
+	CHECK(pages[0].params[1] == 2);
+	CHECK(pages[0].params[2] == plugin::g_noParam);
+
+	Pair gain("gain");
+	CHECK(plugin::extension<plugin::NoteNames>(*gain.clap) == nullptr);
+	CHECK(plugin::extension<plugin::RemoteControls>(*gain.clap) != nullptr);
+	CHECK(ext<plugin::RemoteControls>(*gain.clap).remoteControlsPages()[0].params[0] == 1);
+}
+
+TEST_CASE("a CLAP plugin asks its host for timers and file descriptor watches", "[integration]")
+{
+	struct WantTimer
+	{
+		WantTimer() { recorder::g_record.wantTimer = true; }
+		~WantTimer() { recorder::g_record.wantTimer = false; }
+	} wantTimer;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.timerSupport = false;
+		recorder::g_record.fdSupport = false;
+		recorder::g_record.timerRegistered = false;
+		recorder::g_record.fdRegistered = false;
+		recorder::g_record.timerId = 0;
+		recorder::g_record.timerCallbacks = 0;
+		recorder::g_record.fdCallbacks = 0;
+	}
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+
+	CHECK(recorder::g_record.timerSupport);
+	REQUIRE(recorder::g_record.timerRegistered);
+	CHECK(recorder::g_record.timerId != 0);
+	CHECK(host.timerPeriod == 25);
+	CHECK(host.registeredTimer == recorder::g_record.timerId);
+	CHECK(host.unregisteredTimer == recorder::g_record.timerId);
+
+	ext<plugin::Timers>(*plugin).timerFired(recorder::g_record.timerId);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.timerCallbacks == 1);
+		CHECK(recorder::g_record.lastTimer == recorder::g_record.timerId);
+	}
+
+#ifndef _WIN32
+	CHECK(recorder::g_record.fdSupport);
+	REQUIRE(recorder::g_record.fdRegistered);
+	CHECK(host.fileDescriptor == recorder::g_record.fdToWatch);
+	CHECK(host.fileDescriptorFlags == (plugin::FileDescriptorRead | plugin::FileDescriptorWrite));
+	CHECK(host.unregisteredFileDescriptor == recorder::g_record.fdToWatch);
+	ext<plugin::FileDescriptors>(*plugin).fileDescriptorReady(
+		recorder::g_record.fdToWatch, plugin::FileDescriptorRead | plugin::FileDescriptorWrite);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.fdCallbacks == 1);
+		CHECK(recorder::g_record.lastFd == recorder::g_record.fdToWatch);
+		CHECK(recorder::g_record.lastFdFlags == (CLAP_POSIX_FD_READ | CLAP_POSIX_FD_WRITE));
+	}
+#else
+	CHECK(!recorder::g_record.fdSupport);
+	CHECK(plugin::extension<plugin::FileDescriptors>(*plugin) == nullptr);
+#endif
 }
 
 TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport reach a CLAP plugin and come back",
