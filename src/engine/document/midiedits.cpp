@@ -607,7 +607,7 @@ namespace gnubase::engine
 			case ControllerType::SysEx:
 				return key == "data";
 			case ControllerType::Articulation:
-				return key == "articulation" || key == "reset" || key == "muted";
+				return key == "articulation" || key == "reset";
 			}
 			return false;
 		}
@@ -633,11 +633,8 @@ namespace gnubase::engine
 				if (type.has_value())
 					for (auto field = item.begin(); field != item.end(); ++field)
 						require(field.key() == "id" || field.key() == "position" || field.key() == "type" ||
-								uses(*type, field.key()),
+								field.key() == "muted" || uses(*type, field.key()),
 							name + "." + field.key() + " doesn't apply to " + controllerTypeName(*type) + " events");
-				// A muted direction made another type isn't muted.
-				if (type != ControllerType::Articulation && !item.contains("muted"))
-					merged.erase("muted");
 				Controller controller = controllerFrom(merged, name);
 				controller.id = current.id;
 				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid, as
@@ -853,10 +850,10 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, muted). A field the type doesn't have is an error, "
-				"such as value on a program change; a null bank removes it. A new type keeps the fields it shares with "
-				"the old one and needs the "
-				"others. A pitchBend event's new value, or the value of an event made a pitchBend one, snaps to its "
+				"value, channel, bank, data, articulation, reset), and muted, which every type has. A field the type "
+				"doesn't have is an error, such as value on a program change; a null bank removes it. A new type keeps "
+				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
+				"value of an event made a pitchBend one, snaps to its "
 				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
 				"(reference manual pp. 1173-1176); a change without a value keeps a pitchBend event's value. Returns "
 				"the changed controller events.",

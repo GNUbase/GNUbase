@@ -5,7 +5,7 @@
      curves of its fade out and fade in, and their lengths in milliseconds, up to the overlap of the two events. OK
      sends them with crossfade.set, a length left as shown as it was, not rounded to the 0.1 ms shown; Remove
      removes the crossfade (crossfade.remove), Cancel drops what the fields changed. As Default (p. 391) makes the
-     mode, shapes and length shown (the longer fade's) the default crossfade (the user setting
+     mode, curves and length shown (the longer fade's) the default crossfade (the user setting
      editing.defaultCrossfade) that new crossfades get, and Recall Default shows the default's; both leave the
      dialog open. The Play buttons (p. 392) audition the crossfade's parts: Play Fade Out, Play Crossfade and Play
      Fade In play the track from a position to an end with audition.start, and closing the dialog stops the
@@ -16,8 +16,8 @@
      crossfade's area or the audio of the event fading in by the nudge range, each press a crossfade.nudge of its
      own: an edit Cancel keeps, which Undo takes back one at a time. Each fade's display (p. 390) shows its curve: a
      click adds a point, a drag moves it, a drag out of the display removes it, and the Curve Type (spline, damped
-     spline, linear) says how the curve goes through them; a shape, chosen or from a preset or the default, drops
-     them. OK sends the points shown (crossfade.set's points and outPoints). The mode chosen shows at once (p. 391):
+     spline, linear) says how the curve goes through them; a shape chosen drops them, a preset or the default shows
+     its own. OK sends the points shown (crossfade.set's points and outPoints), As Default and Save Preset keep them. The mode chosen shows at once (p. 391):
      Equal Gain mirrors the fade in into the fade out's shape, Curve Type, display and points, so an edit of either
      curve changes both; Equal Power shows its quarter sines in both displays, without points, and disables the curve
      fields and displays; Custom and Equal Gain show the curves again that Equal Power put aside, and Custom leaves
@@ -467,20 +467,29 @@
 				message(document, false, "Lengths must be numbers of milliseconds")
 				return nil
 			end
-			return {mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
+			local settings = {mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
 				outShape = valueOf(document, "crossfade-out-shape"), length = math.max(inLength, outLength) / 1000}
+			-- The curves drawn with points, as crossfade.set takes them.
+			for side, keys in pairs({["in"] = {"points", "interpolation"}, out = {"outPoints", "outInterpolation"}}) do
+				if dialog.curves[side].points ~= nil then
+					settings[keys[1]] = dialog.curves[side].points
+					settings[keys[2]] = dialog.curves[side].interpolation
+				end
+			end
+			return settings
 		end
 
 		-- Shows settings as shownSettings has them, the length for both fades up to the overlap.
 		local function showSettings(document, settings)
 			dialog.linking = true -- the settings' own curves, not linked ones
 			document:GetElementById("crossfade-mode"):SetAttribute("value", settings.mode)
-			document:GetElementById("crossfade-in-shape"):SetAttribute("value", settings.shape)
-			document:GetElementById("crossfade-out-shape"):SetAttribute("value", settings.outShape)
-			-- Shapes only: the points go.
-			for side, shape in pairs({["in"] = settings.shape, out = settings.outShape}) do
-				dialog.curves[side].shape = shape
-				dialog.curves[side].points = nil
+			dialog.linking = true -- again: the mode's change ends it
+			-- Their curves, with their points.
+			local curves = {["in"] = {settings.shape, settings.points, settings.interpolation},
+				out = {settings.outShape, settings.outPoints, settings.outInterpolation}}
+			for side, curve in pairs(curves) do
+				dialog.curves[side] = {shape = curve[1], points = curve[2], interpolation = curve[3] or "spline"}
+				setCurveFields(document, side)
 				dialog.showCurve(document, side)
 			end
 			-- Up to the overlap, as far as the crossfade can go.

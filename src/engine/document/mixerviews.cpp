@@ -251,11 +251,13 @@ namespace gnubase::engine
 		const Json typesSchema = {{"type", "array"}, {"items", typeSchema}};
 		const Json zoomSchema = {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mixerZoomSteps}};
 		const Json viewProperties = {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema},
-			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema}, {"lockedLeft", hiddenSchema},
-			{"lockedRight", hiddenSchema}};
+			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema},
+			{"channelCount", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_mixerMaxChannelCount}}},
+			{"lockedLeft", hiddenSchema}, {"lockedRight", hiddenSchema}};
 		const Json viewSchema = {{"type", "object"}, {"properties", viewProperties},
 			{"required",
-				{"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight", "lockedLeft", "lockedRight"}}};
+				{"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight", "channelCount", "lockedLeft",
+					"lockedRight"}}};
 		const std::string viewText =
 			"mixer: lower (the mixer in the project window's lower zone) or window1 to window4 (the mixer windows). "
 			"hidden: the channels and busses (by id) it doesn't show. hiddenTypes: the channel types its filter hides: "
@@ -263,7 +265,10 @@ namespace gnubase::engine
 			"channelWidth and sectionHeight: its zoom palette's steps (reference manual p. 448), from 1 (the narrowest "
 			"strips, the lowest sections) to " +
 			std::to_string(g_mixerZoomSteps) + ", " + std::to_string(g_mixerZoomDefault) +
-			" by default. "
+			" by default. channelCount: Set Number of Channels (p. 448), the strips the fader section fits, each its "
+			"width divided by the number, in place of channelWidth's step, up to " +
+			std::to_string(g_mixerMaxChannelCount) +
+			"; 0 (the default) for none. Giving channelWidth without it sets it to 0. "
 			"lockedLeft and lockedRight: the Zones tab's channels locked to the left or right of the fader section "
 			"(reference manual pp. 436-437, 443), by id: always shown, and left out of the scrolling.";
 
@@ -332,6 +337,9 @@ namespace gnubase::engine
 										   }),
 					view.lockedRight.end());
 				view.channelWidth = parameters.value("channelWidth", view.channelWidth);
+				// A width step takes the place of a number of channels (p. 448).
+				view.channelCount =
+					parameters.value("channelCount", parameters.contains("channelWidth") ? 0 : view.channelCount);
 				view.sectionHeight = parameters.value("sectionHeight", view.sectionHeight);
 				Json result = announce(project, mixer, context);
 				if (!sameView(before, view))

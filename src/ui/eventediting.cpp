@@ -1944,10 +1944,14 @@ namespace gnubase::ui
 			position = m_time.tempo.toSamples(start, m_time.sampleRate);
 			length = m_time.tempo.toSamples(end, m_time.sampleRate) - position;
 		}
-		// On a lane of a track whose lanes show, on that lane (#99).
-		m_binding.send(m_laneTypes[lane] == "audio" ? "audioPart.add" : "midiPart.add",
-			{{"track", m_laneTracks[lane]}, {"position", position}, {"length", length},
-				{"lane", std::max(m_laneTakes[lane], 0)}},
+		// On a lane of a track whose lanes show, on that lane (#99); a pattern event on a track whose Event Type is
+		// Pattern Event (reference manual p. 251, #1122).
+		const bool audio = m_laneTypes[lane] == "audio";
+		engine::Json parameters = {{"track", m_laneTracks[lane]}, {"position", position}, {"length", length},
+			{"lane", std::max(m_laneTakes[lane], 0)}};
+		if (!audio)
+			parameters["byEventType"] = true;
+		m_binding.send(audio ? "audioPart.add" : "midiPart.add", parameters,
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())

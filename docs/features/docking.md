@@ -240,6 +240,14 @@ The status line has no context menu, so its grip moves it, and `ui.layout` float
   the project window (`AppUi::callingWindow`), whose dialogs don't fit the strip's window; a setup pane's Save Preset
   there opens its dialog in the docking window for the same reason. Sections that `ui.layout` changes later, and
   sections dropped for lack of room, reach the floating window too, as they reach the docking one.
+- **Room for menus (#2443).** A strip's window is a row high, too low for the menus and setup panes its controls and
+  its context menu open, such as the toolbar's snap type menu or the transport bar's time format menus. A menu sends
+  `menuopen` (`ui::g_menuOpenEvent`) when it opens, with the height its window needs to show it whole where it opens;
+  a floating strip's window grows to that height while the menu is open: down, as far as its monitor's usable area
+  goes, and up for the rest, so that the strip moves up while the menu is open where its window sits at the bottom of
+  its monitor. The menu opens where it would have, under its button or at the mouse, and scrolls only where the
+  monitor is lower than it (#1933). Once no menu is open in it, the window gets its bounds back; `ui.layout` keeps
+  those, not the grown ones. A submenu doesn't grow the window: it moves inside it, as everywhere.
 
 ## The layout and the engine
 
@@ -388,6 +396,12 @@ any section, and it stays gone while the quantize section shows; narrowing on in
 section before the quantize section goes too, the room checks hold at every step, so the room the toggle frees goes to
 the quantize section only (#1382). `tests/shell_tests.cpp` checks that the shell lays a window out again before drawing
 it when the fit changed it, and fits only windows it draws.
+
+`tests/docking_tests.cpp` checks that a menu opened in a floating strip's window of one row grows the window down,
+or up at its monitor's bottom, shows whole where it opened, also on a window system that sizes windows later, and gives
+the window its bounds back when it closes, with `ui.layout` keeping the row; and in the app, that the floating
+toolbar's snap type menu and the floating transport bar's primary time format menu show every item, without scrolling,
+in windows a row high, and that a click on an item works there (#2443).
 
 `tests/docking_tests.cpp` checks a floating panel's initial section discovery, setup actions and external layout edits,
 two floating panels sharing a set, a section added by a rebuilt component, redocking, and ordinary controls leaving the

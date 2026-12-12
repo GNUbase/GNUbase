@@ -1898,27 +1898,11 @@ TEST_CASE("muted directions and attributes select no sound slot", "[unit]")
 	CHECK(f.rendered().controllers.empty()); // no Staccato controller 32
 	CHECK(engine::midi::soundSlots(f.maps().at(0), f.partJson()).at(staccato.at("id").get<uint64_t>()) == 0);
 
-	// Only a note's own attributes can be muted, and directions only can be.
+	// Only a note's own attributes can be muted.
 	CHECK_THAT(f.fails("note.set",
 				   {{"part", f.part},
 					   {"notes", {{{"id", added.at("notes").at(0).at("id")}, {"mutedArticulations", {"Staccato"}}}}}}),
 		ContainsSubstring("mutedArticulations"));
-	const Json control =
-		f.call("controller.add",
-			 {{"part", f.part},
-				 {"controllers", {{{"position", 0}, {"type", "controller"}, {"number", 1}, {"value", 0.5}}}}})
-			.at("controllers")
-			.at(0);
-	CHECK_THAT(
-		f.fails("controller.set", {{"part", f.part}, {"controllers", {{{"id", control.at("id")}, {"muted", true}}}}}),
-		ContainsSubstring("muted"));
-	CHECK_THAT(
-		f.fails("controller.add",
-			{{"part", f.part},
-				{"controllers",
-					{{{"position", 0}, {"type", "controller"}, {"number", 1}, {"value", 0.5}, {"muted", true}}}}}),
-		ContainsSubstring("muted"));
-	f.call("controller.remove", {{"part", f.part}, {"controllers", {control.at("id")}}});
 
 	// An attribute that goes takes its mute with it; unmuted, the slots play again.
 	const Json cleared =

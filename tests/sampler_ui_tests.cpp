@@ -852,6 +852,12 @@ TEST_CASE("Add Sampler Track opens the add track dialog on its Sampler page", "[
 	f.app.ui().key(std::nullopt, "Down");
 	f.click("#track-midi-input");
 	REQUIRE(f.elements("#track-midi-input").at(0).value("value", "") == "none");
+	// Event Type (p. 144): MIDI Part, then Pattern Event.
+	CHECK(f.elements("#track-event-type").at(0).value("value", "") == "midiPart");
+	f.click("#track-event-type");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#track-event-type");
+	REQUIRE(f.elements("#track-event-type").at(0).value("value", "") == "pattern");
 	f.click("#add-track-confirm");
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#add-track-dialog").empty(); }));
 	const Json project = f.app.call("project.get");
@@ -860,6 +866,7 @@ TEST_CASE("Add Sampler Track opens the add track dialog on its Sampler page", "[
 	const Json& added = project.at("tracks").at(1);
 	CHECK(added.at("name") == "Sampler 02");
 	CHECK(added.at("type") == "instrument");
+	CHECK(added.at("eventType") == "pattern");
 	for (const Json& each : project.at("channels"))
 		if (each.at("id") == added.at("channel"))
 		{

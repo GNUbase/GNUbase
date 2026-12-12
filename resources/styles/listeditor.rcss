@@ -4,7 +4,7 @@
    drawing can start in, and the status line. Set up Window Layout hides the filters bar, the value display and the
    status line. Code places the events in percent of the event display, which shows the stretch the ruler above it
    shows, and sets the value bars' width. Rows get .selected, .inactive (outside the part editing mode) and .muted
-   (muted notes and directions), the tools and filters .checked; the themes color them. */
+   (muted events), the tools and filters .checked; the themes color them. */
 .list-editor
 {
 	flex: 1 1 0;

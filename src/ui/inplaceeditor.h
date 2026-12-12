@@ -36,11 +36,14 @@ namespace gnubase::ui
 	// Editing Mode and Activate Part for Editing (reference manual p. 1260). A click on a part in its row of parts
 	// activates it. Presses in an in-place editor stay there: the event display doesn't select or edit what is under
 	// it. Each editor is the focus zone "inPlace" with its track in the attribute track, so that key commands such as
-	// Quantize know it. Use it on the UI thread; the display, the tracks and the binding must outlive it.
+	// Quantize know it. The editors' controller lanes follow playbackPosition while playing
+	// (ControllerLanes::setPlaybackPosition). Use it on the UI thread; the display, the tracks and the binding must
+	// outlive it.
 	class InPlaceEditors final : private Rml::EventListener
 	{
 	public:
-		InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks);
+		InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks,
+			std::function<int64_t()> playbackPosition);
 		~InPlaceEditors() override;
 		InPlaceEditors(const InPlaceEditors&) = delete;
 		InPlaceEditors& operator=(const InPlaceEditors&) = delete;
@@ -82,7 +85,8 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
-		std::function<TrackList*()> m_tracks;  // the project window's track list, whose rows host the keyboards
+		std::function<TrackList*()> m_tracks; // the project window's track list, whose rows host the keyboards
+		std::function<int64_t()> m_playbackPosition;
 		Rml::ObserverPtr<Rml::Element> m_area; // .in-place-editors in the event area
 		std::map<uint64_t, Editor> m_editors;
 		uint64_t m_loads = 0; // the display's project.get answers shown

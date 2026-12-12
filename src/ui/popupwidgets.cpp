@@ -159,10 +159,18 @@ namespace gnubase::ui
 				remember();
 				addArrows(*this);
 				SetClass("open", true);
+				SetClass("scrolls", false); // its whole height, for the room it asks for
 				m_at = at;
+				m_opened = at;
 				m_settling = true;
 				moveTo(*this, at);
 				GetOwnerDocument()->UpdateDocument(); // for the menu's size
+				// The room it needs where it opens, which its window may give it by growing, as a floating strip's
+				// does (#2443).
+				Rml::Dictionary room;
+				room["bottom"] = at.y + GetBox().GetSize(Rml::BoxArea::Border).y;
+				DispatchEvent(g_menuOpenEvent, room);
+				m_window = window();
 				if (fitHeight(*this))
 					GetOwnerDocument()->UpdateDocument();
 				moveTo(*this, inside(*this, at));
@@ -340,6 +348,17 @@ namespace gnubase::ui
 						GetContext()->RequestNextUpdate(0.0);
 					if (Rml::Element* item = GetParentNode(); item != nullptr && item->GetTagName() == "menuitem")
 						placeBeside(*item);
+				}
+				// Its window's size changed while it is open, as a floating strip's window that grows for it on a
+				// window system that sizes windows later (#2443): it goes back to where it opened, inside the window,
+				// in the next update, once laid out at the size it has there.
+				if (m_at && IsClassSet("open") && window() != m_window)
+				{
+					m_window = window();
+					m_at = m_opened;
+					m_resized = true;
+					GetContext()->RequestNextUpdate(0.0);
+					return;
 				}
 				if (!std::exchange(m_resized, false) || !m_at || !IsClassSet("open"))
 					return;
@@ -527,6 +546,8 @@ namespace gnubase::ui
 
 			// Where open() opened the menu and, once it settled, where it is; until it closes.
 			std::optional<Rml::Vector2f> m_at;
+			Rml::Vector2f m_opened;                  // where open() opened it
+			Rml::Vector2f m_window;                  // its window's size when it opened or moved for that last
 			Rml::ObserverPtr<Rml::Element> m_button; // what it opened under
 			std::string m_buttonPath;                // and what that stands for (pathOf)
 			Rml::ObserverPtr<Rml::Element> m_before; // what had the focus before it opened

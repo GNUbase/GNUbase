@@ -417,6 +417,19 @@ TEST_CASE("a drag at an edge resizes, Alt and a click splits, a double click add
 	CHECK(f.parts().size() == 4);
 }
 
+TEST_CASE("on a track whose Event Type is Pattern Event, a double click adds a pattern event", "[unit]")
+{
+	// Reference manual pp. 251, 934 (#1122): the track's first pattern, a new one when it has none.
+	Fixture f;
+	f.call("track.set", {{"track", f.parts()[0].at("track")}, {"eventType", "pattern"}});
+	f.step();
+	f.click(700, 60, {}, 2);
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
+	CHECK(f.parts()[1].at("position") == 12 * g_quarter);
+	CHECK(f.parts()[1].at("pattern") != 0);
+	CHECK(f.parts()[0].at("pattern") == 0);
+}
+
 namespace
 {
 	// Whether the display draws the audio event (lane 0) from start to end seconds, playing its clip from offset: its
