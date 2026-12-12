@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/tracklist.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -142,6 +143,41 @@ TEST_CASE("the toolbar's Open Automation Panel button opens the automation panel
 	REQUIRE(app.waitUntil([&] { return visible(app, "#right-zone .automation-panel"); }));
 }
 
+TEST_CASE(
+	"the toolbar's Automation Mode section shows and changes Automation Follows Events and the write mode", "[ui]")
+{
+	// Reference manual pp. 59, 885: Automation Follows Events and the Global Automation Mode pop-up menu.
+	test::UiApp app{ui::Size{1200, 700}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
+	const auto mode = [&] { return elements(app, "#global-automation-mode").at(0).value("text", ""); };
+	const auto on = [&](const std::string& selector) { return hasClass(elements(app, selector).at(0), "checked"); };
+	REQUIRE(app.waitUntil([&] { return visible(app, "#automation-follows-events") && mode() == "Auto-Latch"; }));
+	CHECK(!on("#automation-follows-events"));
+
+	// The toggle sets followsEvents.
+	click(app, "#automation-follows-events");
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("followsEvents") == true; }));
+	REQUIRE(app.waitUntil([&] { return on("#automation-follows-events"); }));
+
+	// The pop-up menu sets the write mode, which the button shows and the menu checks.
+	click(app, "#global-automation-mode");
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, "#automation-mode-menu").at(0), "open"); }));
+	CHECK(elements(app, "#automation-mode-menu menuitem").size() == 3);
+	click(app, "#automation-mode-menu menuitem[write-mode=\"touch\"]");
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writeMode") == "touch"; }));
+	REQUIRE(app.waitUntil([&] { return mode() == "Touch"; }));
+	CHECK(on("#automation-mode-menu menuitem[write-mode=\"touch\"]"));
+	CHECK(!on("#automation-mode-menu menuitem[write-mode=\"latch\"]"));
+
+	// A change from another client (MCP, Lua) shows too.
+	app.call("automation.set", {{"followsEvents", false}, {"writeMode", "crossover"}});
+	REQUIRE(app.waitUntil([&] { return !on("#automation-follows-events") && mode() == "Cross-Over"; }));
+	app.call("automation.set", {{"writeMode", "latch"}});
+}
+
 TEST_CASE("the automation panel's Settings page shows and changes the automation settings", "[ui]")
 {
 	Panel f;
@@ -180,7 +216,16 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "onPassEnd" &&
 				elements(f.app, "select[setting=\"lastTouchedParameter\"]").at(0).at("value") == "atTop";
 		}));
-	f.app.call("automation.set", {{"virginTerritory", false}});
+
+	// They are the project's (reference manual p. 893): a new project shows its own.
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return elements(f.app, "select[setting=\"freezeTrim\"]").at(0).at("value") == "manually" &&
+				elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "50" &&
+				!checked(f.app, "input[setting=\"virginTerritory\"]");
+		}));
 }
 
 TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")
@@ -197,7 +242,7 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 	// The menu opens from the Operations page and Delete All Automation in Project (reference manual p. 889) runs.
 	click(f.app, ".automation-panel .automation-functions");
 	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
-	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 9);
+	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 11);
 	click(f.app, "#automation-functions-menu menuitem[function=\"deleteAll\"]");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
 	// One undo step, and undo brings the lane back with its points.
@@ -210,6 +255,55 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 		}));
 	f.app.call("history.redo");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
+}
+
+TEST_CASE("the Automation Functions menu fills the gaps of the selected tracks' automation", "[ui]")
+{
+	Panel f;
+	const uint64_t channel = f.channel();
+	const auto lane = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<uint64_t>();
+	// A terminator point ends the curve's first section: a gap up to the next point.
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"terminator", true}}, {{"position", 48000}, {"value", 0.0}}}}});
+	f.app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -12.0}});
+	const auto values = [&]()
+	{
+		std::vector<double> found;
+		const Json lanes = f.app.call("automationLane.list").at("lanes");
+		for (const Json& point : lanes.at(0).at("points"))
+			found.push_back(point.at("value").get<double>());
+		return found;
+	};
+	const auto run = [&](const std::string& function)
+	{
+		click(f.app, ".automation-panel .automation-functions");
+		REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
+		click(f.app, "#automation-functions-menu menuitem[function=\"" + function + "\"]");
+	};
+
+	// Without a selected track there is nothing to fill.
+	f.app.appUi().trackList()->select({});
+	run("fillGapsSelectedTracks");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(values().size() == 2);
+
+	// Fill Gaps on Selected Tracks (reference manual p. 889): the terminator's value up to the next section.
+	f.app.appUi().trackList()->select({f.track});
+	run("fillGapsSelectedTracks");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 3; }));
+	CHECK(values() == std::vector<double>{-6.0, -6.0, 0.0});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 2; }));
+
+	// Fill Gaps with Current Value (Selected Tracks): the control's value, which the curve jumps to.
+	run("fillGapsCurrentValue");
+	REQUIRE(f.app.waitUntil([&] { return values().size() == 4; }));
+	CHECK(values() == std::vector<double>{-6.0, -12.0, -12.0, 0.0});
 }
 
 TEST_CASE(
@@ -283,5 +377,27 @@ TEST_CASE("Show at Top moves the last touched parameter's automation track to th
 			return shown.size() == 2 && shown.at(0).value("text", "") == "Pan" &&
 				shown.at(1).value("text", "") == "Volume";
 		}));
-	f.app.call("automation.set", {{"lastTouchedParameter", "off"}});
+
+	// The setting is the project's (reference manual p. 893): a new project starts with Off, and touching pan there
+	// leaves its automation track where it is.
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").empty(); })); // the old project's
+	f.track = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "volume"}}}});
+	f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(f.track) + " .automation-toggle").size() == 1; }));
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row .automation-parameter").size() == 1; }));
+	click(f.app, ".automation-row .automation-append");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(1).value("text", "") == "Pan"; }));
+	f.app.call("parameter.set", {{"channel", f.channel()}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
+	// The app hands events over in order when the shell steps: once the panel shows this setting, the display has
+	// had the touch too.
+	f.app.call("automation.set", {{"showDataOnTracks", false}});
+	REQUIRE(f.app.waitUntil([&] { return !checked(f.app, "input[setting=\"showDataOnTracks\"]"); }));
+	const Json shown = elements(f.app, ".automation-parameter");
+	REQUIRE(shown.size() == 2);
+	CHECK(shown.at(0).value("text", "") == "Volume");
+	CHECK(shown.at(1).value("text", "") == "Pan");
 }

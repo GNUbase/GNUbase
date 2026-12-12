@@ -184,7 +184,7 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("automation.changed",
 			[this](const engine::Event& event)
 			{
-				m_lastTouchedParameter = event.data.value("lastTouchedParameter", m_lastTouchedParameter);
+				showAutomationSettings(event.data);
 				requestProject();
 			}));
 		// The last touched parameters: the parameter selector lists them at the top (p. 880), and Show at Top moves
@@ -196,13 +196,28 @@ namespace gnubase::ui
 				if (m_lastTouchedParameter == "atTop")
 					moveTouchedToTop();
 			}));
-		m_binding.send("automation.get", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (!alive.expired() && result.ok())
-					m_lastTouchedParameter = result.value.value("lastTouchedParameter", "off");
-			});
+		// The setting is the project's: another project brings its own.
+		const auto readSettings = [this]
+		{
+			m_binding.send("automation.get", Json::object(),
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						showAutomationSettings(result.value);
+				});
+		};
+		m_subscriptions.push_back(
+			m_binding.on("project.reset", [readSettings](const engine::Event&) { readSettings(); }));
+		readSettings();
 		requestTouched();
+	}
+
+	void EventDisplay::showAutomationSettings(const Json& settings)
+	{
+		m_lastTouchedParameter = settings.value("lastTouchedParameter", m_lastTouchedParameter);
+		m_followsEvents = settings.value("followsEvents", m_followsEvents);
+		m_writeMode = settings.value("writeMode", m_writeMode);
+		showAutomationMode();
 	}
 
 	void EventDisplay::requestTouched()
