@@ -79,7 +79,7 @@ namespace gnubase::engine
 						 processors::g_samplerTrimEnd, processors::g_samplerSliceMarkerCount})
 					settings.erase(id);
 				for (int marker = 0; marker < processors::g_samplerMaxSliceMarkers; ++marker)
-					settings.erase(processors::g_samplerSliceMarker(marker));
+					settings.erase(processors::samplerSliceMarker(marker));
 				if (start > 0.0)
 					settings[Sampler::Start] = start;
 				if (end < 1.0)
@@ -110,9 +110,9 @@ namespace gnubase::engine
 				static_cast<int>(std::lround(parameter(channel, processors::g_samplerSliceMarkerCount, 0.0))), 0,
 				processors::g_samplerMaxSliceMarkers);
 			std::vector<double> markers;
+			markers.reserve(static_cast<size_t>(count));
 			for (int index = 0; index < count; ++index)
-				markers.push_back(
-					std::clamp(parameter(channel, processors::g_samplerSliceMarker(index), 0.0), 0.0, 1.0));
+				markers.push_back(std::clamp(parameter(channel, processors::samplerSliceMarker(index), 0.0), 0.0, 1.0));
 			std::sort(markers.begin(), markers.end());
 			return markers;
 		}
@@ -178,7 +178,7 @@ namespace gnubase::engine
 				0, processors::g_samplerMaxSliceMarkers);
 			for (int index = 0; index < markers; ++index)
 			{
-				const uint32_t id = processors::g_samplerSliceMarker(index);
+				const uint32_t id = processors::samplerSliceMarker(index);
 				const double share = reverse ? 1.0 - value(id) : value(id);
 				const double moved = std::clamp((from + (share * (to - from)) - start) / (end - start), 0.0, 1.0);
 				settings[id] = reverse ? 1.0 - moved : moved;
@@ -514,6 +514,7 @@ namespace gnubase::engine
 				if (parameters.contains("markers"))
 				{
 					std::vector<double> markers;
+					markers.reserve(parameters.at("markers").size());
 					for (const Json& marker : parameters.at("markers"))
 					{
 						require(marker.is_number(), "markers must be numbers");
@@ -529,7 +530,7 @@ namespace gnubase::engine
 						markers.end());
 					for (int index = 0; index < processors::g_samplerMaxSliceMarkers; ++index)
 					{
-						const uint32_t id = processors::g_samplerSliceMarker(index);
+						const uint32_t id = processors::samplerSliceMarker(index);
 						if (index < static_cast<int>(markers.size()))
 							channel.instrumentParameters[id] = markers[static_cast<size_t>(index)];
 						else

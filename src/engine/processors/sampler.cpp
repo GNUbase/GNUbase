@@ -166,7 +166,7 @@ namespace gnubase::engine::processors
 			const int markers = std::clamp(
 				static_cast<int>(std::lround(valueOr(values, g_samplerSliceMarkerCount))), 0, g_samplerMaxSliceMarkers);
 			for (int index = 0; index < markers; ++index)
-				modulations.sliceMarkers.push_back(std::clamp(valueOr(values, g_samplerSliceMarker(index)), 0.0, 1.0));
+				modulations.sliceMarkers.push_back(std::clamp(valueOr(values, samplerSliceMarker(index)), 0.0, 1.0));
 			std::sort(modulations.sliceMarkers.begin(), modulations.sliceMarkers.end());
 			modulations.sliceMarkers.erase(std::unique(modulations.sliceMarkers.begin(), modulations.sliceMarkers.end(),
 											   [](double x, double y) { return std::abs(x - y) <= 1e-9; }),

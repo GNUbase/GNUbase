@@ -502,7 +502,7 @@ TEST_CASE("manual slice markers cut the sample where the user puts them", "[unit
 		sampler.setSample(ramp(4000));
 		std::map<uint32_t, double> values{{processors::g_samplerSliceMarkerCount, static_cast<double>(markers.size())}};
 		for (size_t index = 0; index < markers.size(); ++index)
-			values[processors::g_samplerSliceMarker(static_cast<int>(index))] = markers[index];
+			values[processors::samplerSliceMarker(static_cast<int>(index))] = markers[index];
 		sampler.setModulationValues(values);
 		Bench bench(sampler);
 		bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
@@ -1724,7 +1724,7 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	CHECK(info->parameters[trim + 1].id == processors::g_samplerTrimEnd);
 	CHECK(info->parameters[trim + 1].defaultValue == 1.0);
 	CHECK(info->parameters[trim + 2].id == processors::g_samplerSliceMarkerCount);
-	CHECK(info->parameters.back().id == processors::g_samplerSliceMarker(processors::g_samplerMaxSliceMarkers - 1));
+	CHECK(info->parameters.back().id == processors::samplerSliceMarker(processors::g_samplerMaxSliceMarkers - 1));
 	CHECK(info->parameters.back().defaultValue == 0.0);
 }
 
@@ -2529,15 +2529,15 @@ TEST_CASE("sampler.slices sets grid and manual slicing, and the phrase follows t
 	const Json settings = run(
 		client, "sampler.slices", {{"track", track}, {"mode", "manual"}, {"tempo", 120.0}, {"markers", {0.75, 0.25}}});
 	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarkerCount) == 2.0);
-	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarker(0)) == 0.25);
-	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarker(1)) == 0.75);
+	CHECK(instrumentParameter(settings.at("channel"), processors::samplerSliceMarker(0)) == 0.25);
+	CHECK(instrumentParameter(settings.at("channel"), processors::samplerSliceMarker(1)) == 0.75);
 	part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", bar}}).at("part");
 	REQUIRE(part.at("notes").size() == 3);
 	CHECK(part.at("notes").at(0).at("position") == 0);
 	CHECK(part.at("notes").at(0).at("length") == quarter / 2);
 	CHECK(part.at("notes").at(1).at("position") == quarter / 2);
 	CHECK(part.at("notes").at(1).at("length") == quarter);
-	CHECK(part.at("notes").at(2).at("position") == quarter / 2 + quarter);
+	CHECK(part.at("notes").at(2).at("position") == (quarter / 2) + quarter);
 	CHECK(part.at("notes").at(2).at("length") == quarter / 2);
 	run(client, "history.undo");
 
@@ -2547,7 +2547,7 @@ TEST_CASE("sampler.slices sets grid and manual slicing, and the phrase follows t
 	setParameter(Sampler::PlaybackMode, 0.0);
 	CHECK(
 		instrumentParameter(run(client, "sampler.trim", {{"track", track}, {"start", 0.5}, {"end", 1.0}}).at("channel"),
-			processors::g_samplerSliceMarker(1)) == 0.5);
+			processors::samplerSliceMarker(1)) == 0.5);
 	// Loading a sample goes back to none, also with the settings kept.
 	CHECK(instrumentParameter(
 			  run(client, "sampler.load", {{"track", track}, {"clip", session.clip}, {"keepSettings", true}})

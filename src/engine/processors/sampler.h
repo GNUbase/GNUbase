@@ -54,7 +54,7 @@ namespace gnubase::engine::processors
 	inline constexpr int g_samplerMaxSlices = 128;
 	inline constexpr int g_samplerMaxSliceMarkers = g_samplerMaxSlices - 1;
 	inline constexpr uint32_t g_samplerSliceMarkerCount = g_samplerTrimEnd + 1;
-	constexpr uint32_t g_samplerSliceMarker(int index)
+	constexpr uint32_t samplerSliceMarker(int index)
 	{
 		return g_samplerSliceMarkerCount + 1 + static_cast<uint32_t>(index);
 	}
@@ -115,7 +115,7 @@ namespace gnubase::engine::processors
 			const int size = std::clamp(markerCount, 0, g_samplerMaxSliceMarkers);
 			for (int index = 0; index < size; ++index)
 			{
-				double value = std::clamp(markers[index], 0.0, 1.0);
+				const double value = std::clamp(markers[index], 0.0, 1.0);
 				int at = index;
 				for (; at > 0 && sorted[at - 1] > value; --at)
 					sorted[at] = sorted[at - 1];
@@ -125,8 +125,11 @@ namespace gnubase::engine::processors
 				push(sorted[index]);
 		}
 		else
-			for (int part = 1; part < std::clamp(slices, 1, g_samplerMaxSlices) && count < g_samplerMaxSlices; ++part)
-				push(start + ((end - start) * part / std::clamp(slices, 1, g_samplerMaxSlices)));
+		{
+			const int parts = std::clamp(slices, 1, g_samplerMaxSlices);
+			for (int part = 1; part < parts && count < g_samplerMaxSlices; ++part)
+				push(start + ((end - start) * part / parts));
+		}
 		boundaries[count] = end;
 		return count;
 	}

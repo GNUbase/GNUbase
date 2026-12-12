@@ -192,7 +192,7 @@ namespace gnubase::engine::processors
 				static_cast<double>(g_samplerMaxSliceMarkers), 0.0));
 			for (int marker = 0; marker < g_samplerMaxSliceMarkers; ++marker)
 				parameters.push_back(
-					number(g_samplerSliceMarker(marker), "Slice marker " + std::to_string(marker + 1), 0.0, 1.0, 0.0));
+					number(samplerSliceMarker(marker), "Slice marker " + std::to_string(marker + 1), 0.0, 1.0, 0.0));
 			return parameters;
 		}
 
