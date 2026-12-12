@@ -100,24 +100,24 @@
 		end
 	</script>
 </head>
-<body onshow="ProcessTempo.load(document)">
+<body onshow="ProcessTempo.load(document)" data-i18n-document-title="tempo.processTitle">
 	<dialog id="process-tempo-dialog">
-		<div class="dialog-titlebar">Process Tempo</div>
-		<div class="section">Locator Range (seconds)</div>
-		<div class="field"><span class="label">Start at Position</span><span id="pt-start"/></div>
-		<div class="field"><span class="label">Finish at Position</span><span id="pt-finish"/></div>
-		<div class="section">New Range</div>
+		<div class="dialog-titlebar" data-i18n="tempo.processTitle"/>
+		<div class="section" data-i18n="tempo.locatorRange"/>
+		<div class="field"><span class="label" data-i18n="tempo.startAt"/><span id="pt-start"/></div>
+		<div class="field"><span class="label" data-i18n="tempo.finishAt"/><span id="pt-finish"/></div>
+		<div class="section" data-i18n="tempo.newRange"/>
 		<div onchange="ProcessTempo.changed(document, event.target_element)">
-			<div class="field"><span class="label">New End Position</span>
+			<div class="field"><span class="label" data-i18n="tempo.newEnd"/>
 				<valuefield id="pt-new-end" value="0" min="0" max="100000" step="0.1" decimals="3"/></div>
-			<div class="field"><span class="label">New Length</span>
+			<div class="field"><span class="label" data-i18n="tempo.newLength"/>
 				<valuefield id="pt-new-length" value="0" min="0" max="100000" step="0.1" decimals="3"/></div>
 		</div>
-		<div class="field"><span class="label">Equivalent Tempo Scaling</span><span id="pt-scaling"/></div>
+		<div class="field"><span class="label" data-i18n="tempo.scaling"/><span id="pt-scaling"/></div>
 		<div class="row">
 			<div id="pt-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="pt-process" class="primary" onclick="ProcessTempo.process(document)">Process</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="pt-process" class="primary" onclick="ProcessTempo.process(document)" data-i18n="common.process"/>
 		</div>
 	</dialog>
 </body>

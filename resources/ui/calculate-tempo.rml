@@ -34,31 +34,31 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="tempo.calculateTitle">
 	<dialog id="calculate-tempo-dialog">
-		<div class="dialog-titlebar">Calculate Tempo from MIDI Events</div>
+		<div class="dialog-titlebar" data-i18n="tempo.calculateTitle"/>
 		<div class="row">
-			<label for="calculate-tempo-distance">Distance of Notes</label>
+			<label for="calculate-tempo-distance" data-i18n="tempo.noteDistance"/>
 			<select id="calculate-tempo-distance">
 				<option value="6881280">1/1</option>
 				<option value="3440640">1/2</option>
 				<option value="1720320" selected="selected">1/4</option>
 				<option value="860160">1/8</option>
 				<option value="430080">1/16</option>
-				<option value="2293760">1/2 Triplet</option>
-				<option value="1146880">1/4 Triplet</option>
-				<option value="573440">1/8 Triplet</option>
-				<option value="2580480">1/4 Dotted</option>
-				<option value="1290240">1/8 Dotted</option>
+				<option value="2293760" data-i18n="note.halfTriplet"/>
+				<option value="1146880" data-i18n="note.quarterTriplet"/>
+				<option value="573440" data-i18n="note.eighthTriplet"/>
+				<option value="2580480" data-i18n="note.quarterDotted"/>
+				<option value="1290240" data-i18n="note.eighthDotted"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="calculate-tempo-bar-start">Begin at Bar Start</label>
+			<label for="calculate-tempo-bar-start" data-i18n="tempo.barStart"/>
 			<input type="checkbox" id="calculate-tempo-bar-start"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

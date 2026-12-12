@@ -66,21 +66,21 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-document-title="bars.processTitle">
 	<dialog id="process-bars-dialog">
-		<div class="dialog-titlebar">Process Bars</div>
-		<div class="field"><span class="label">Start at Bar</span>
+		<div class="dialog-titlebar" data-i18n="bars.processTitle"/>
+		<div class="field"><span class="label" data-i18n="bars.startAt"/>
 			<valuefield id="pb-start" value="1" min="1" max="99999" step="1" decimals="0"/></div>
-		<div class="field"><span class="label">Length in Bars</span>
+		<div class="field"><span class="label" data-i18n="bars.length"/>
 			<valuefield id="pb-length" value="1" min="1" max="99999" step="1" decimals="0"/></div>
-		<div class="field"><span class="label">Process Type</span>
+		<div class="field"><span class="label" data-i18n="bars.processType"/>
 			<select id="pb-type">
-				<option value="insert" selected="selected">Insert Bars</option>
-				<option value="delete">Delete Bars</option>
-				<option value="reinterpret">Reinterpret Bars</option>
-				<option value="replace">Replace Bars</option>
+				<option value="insert" selected="selected" data-i18n="bars.insert"/>
+				<option value="delete" data-i18n="bars.delete"/>
+				<option value="reinterpret" data-i18n="bars.reinterpret"/>
+				<option value="replace" data-i18n="bars.replace"/>
 			</select></div>
-		<div class="field"><span class="label">Time Signature</span>
+		<div class="field"><span class="label" data-i18n="signature.timeSignature"/>
 			<valuefield id="pb-numerator" value="4" min="1" max="99" step="1" decimals="0"/></div>
 		<div class="field"><span class="label"/>
 			<select id="pb-denominator">
@@ -92,8 +92,8 @@
 			</select></div>
 		<div class="row">
 			<div id="pb-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="pb-process" class="primary" onclick="ProcessBars.process(document)">Process</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="pb-process" class="primary" onclick="ProcessBars.process(document)" data-i18n="common.process"/>
 		</div>
 	</dialog>
 </body>

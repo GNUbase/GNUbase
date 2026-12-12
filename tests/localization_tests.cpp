@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/options.h"
 #include "testutils/fakeui.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/localization.h"
 #include "ui/pseudolocale.h"
@@ -10,6 +11,8 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -17,40 +20,19 @@
 #include <fstream>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
 using engine::Json;
-
-namespace
-{
-	// User-authored text is explicitly marked; all other visible words and tooltips must be pseudo-localized.
-	bool translated(const std::string& text)
-	{
-		const bool hasLetters = std::any_of(
-			text.begin(), text.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); });
-		const bool hasUnicode = std::any_of(text.begin(), text.end(), [](unsigned char c) { return c >= 128; });
-		return !hasLetters && (!hasUnicode || (text.front() == '[' && text.back() == ']'));
-	}
-
-	bool translatedTree(const Json& node)
-	{
-		const Json attributes = node.value("attributes", Json::object());
-		if (!node.value("visible", true) || attributes.contains("data-i18n-user"))
-			return true;
-		if (!translated(attributes.value("title", std::string())) || !translated(node.value("text", std::string())))
-			return false;
-		const Json children = node.value("children", Json::array());
-		return std::all_of(children.begin(), children.end(), translatedTree);
-	}
-}
+using test::translatedTree;
 
 TEST_CASE("localization coverage finds every literal id in UI sources and feature documentation", "[unit]")
 {
 	const std::filesystem::path root = std::filesystem::path(GNUBASE_RESOURCES_DIR).parent_path();
 	const ui::StringTable strings(root / "resources/strings/en.json");
 	const std::regex uses(
-		R"re(data-i18n(?:-title|-document-title)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["'])re");
+		R"re(data-i18n(?:-title|-document-title)?=["']([^"']+)["']|\.(?:text|plural)\(\s*"([^"]+)"|\btranslate\s*\{\s*id\s*=\s*["']([^"']+)["']|\blocalizedRml\(\s*\w+,\s*"([^"]+)")re");
 	size_t found = 0;
 	for (const char* folder : {"src/ui", "src/app", "resources/ui", "docs/features"})
 		for (const auto& file : std::filesystem::recursive_directory_iterator(root / folder))
@@ -100,12 +82,82 @@ TEST_CASE("RML localization inserts plain text and tooltips and leaves unknown i
 	CHECK(document->GetElementById("parent")->GetNumChildren() == 1);
 }
 
+TEST_CASE("localizedRml encodes the message and puts each argument, as literal text, in a user data span", "[unit]")
+{
+	const test::TempDir folder;
+	const auto file = folder.path() / "en.json";
+	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain"})";
+	ui::StringTable strings(file);
+	const std::string user = R"(<span data-i18n-user="">)";
+	const std::string markup = user + "a&lt;b&gt; &amp; &quot;c&quot;</span>";
+	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) ==
+		markup + " &amp; " + markup + "? &lt;" + user + "x</span>&gt;");
+	CHECK(ui::localizedRml(strings, "none", {}) == "Plain");
+
+	// Pseudo mode transforms the message, never the arguments.
+	strings.setPseudoLocalized(true);
+	const std::string pseudo = ui::pseudoLocalize("{name} & {name}? <{other}>");
+	std::string expected = Rml::StringUtilities::EncodeRml(pseudo);
+	for (const auto& [placeholder, span] :
+		{std::pair{std::string("{name}"), markup}, std::pair{std::string("{other}"), user + "x</span>"}})
+		for (size_t at = expected.find(placeholder); at != std::string::npos; at = expected.find(placeholder, at))
+			expected.replace(at, placeholder.size(), span);
+	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) == expected);
+
+	// The table's literal text shows in an element as it is.
+	test::FakeUi fake{{{1, "Monitor", {0, 0, 1024, 600}, {0, 0, 1024, 600}, 1.0F}}};
+	const ui::Window& window = fake.shell.open({});
+	auto* document = window.context().LoadDocumentFromMemory(R"(<rml><head/><body><div id="message"/></body></rml>)");
+	REQUIRE(document != nullptr);
+	strings.setPseudoLocalized(false);
+	Rml::Element* message = document->GetElementById("message");
+	message->SetInnerRML(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}));
+	for (const Rml::Element* span : {message->GetChild(0), message->GetChild(2), message->GetChild(4)})
+	{
+		REQUIRE(span != nullptr);
+		CHECK(span->HasAttribute("data-i18n-user"));
+	}
+	const auto* literal = dynamic_cast<const Rml::ElementText*>(message->GetChild(0)->GetChild(0));
+	REQUIRE(literal != nullptr);
+	CHECK(literal->GetText() == R"(a<b> & "c")");
+}
+
+TEST_CASE("RML localization translates a drop-down list's options and the selected one it shows", "[unit]")
+{
+	const test::TempDir folder;
+	const auto file = folder.path() / "en.json";
+	std::ofstream(file) << R"({"first":"Insert Bars","second":"Delete Bars"})";
+	ui::StringTable strings(file);
+	strings.setPseudoLocalized(true);
+	test::FakeUi fake{{{1, "Monitor", {0, 0, 1024, 600}, {0, 0, 1024, 600}, 1.0F}}};
+	ui::registerLocalization(fake.rmlui, strings);
+	const ui::Window& window = fake.shell.open({});
+	auto* document = window.context().LoadDocumentFromMemory(R"(<rml><head/><body>
+		<select id="list"><option value="1" data-i18n="first"/><option value="2" selected="selected" data-i18n="second"/>
+		<option value="3">3</option></select></body></rml>)");
+	REQUIRE(document != nullptr);
+	auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(document->GetElementById("list"));
+	REQUIRE(list != nullptr);
+	REQUIRE(list->GetNumOptions() == 3);
+	CHECK(list->GetOption(0)->GetInnerRML() == ui::pseudoLocalize("Insert Bars"));
+	CHECK(list->GetOption(1)->GetInnerRML() == ui::pseudoLocalize("Delete Bars"));
+	CHECK(list->GetOption(2)->GetInnerRML() == "3");
+	CHECK(list->GetValue() == "2");
+}
+
 TEST_CASE("the pseudo UI audit rejects ordinary words and unknown ids while allowing user data", "[unit]")
 {
 	CHECK(!translatedTree(Json{{"text", "Reload"}}));
 	CHECK(!translatedTree(Json{{"text", "console.unknown"}}));
 	CHECK(!translatedTree(Json{{"text", "[Reload]"}}));
 	CHECK(!translatedTree(Json{{"attributes", {{"title", "Run"}}}}));
+	CHECK(!translatedTree(Json{{"options", {{{"value", "insert"}, {"text", "Insert Bars"}}}}}));
+	CHECK(translatedTree(Json{{"options", {{{"value", "4"}, {"text", "1/4"}}}}}));
+	const Json userSpan = {{"tag", "span"}, {"attributes", {{"data-i18n-user", ""}}}, {"text", "Song"}};
+	CHECK(translatedTree(Json{{"tag", "div"},
+		{"children", {{{"text", "["}}, userSpan, {{"text", ui::pseudoLocalize("already exists").substr(1)}}}}}));
+	CHECK(!translatedTree(
+		Json{{"tag", "div"}, {"children", {{{"text", "["}}, userSpan, {{"text", "already exists]"}}}}}));
 	CHECK(translatedTree(Json{{"text", ui::pseudoLocalize("Reload")}}));
 	CHECK(translatedTree(Json{{"attributes", {{"data-i18n-user", ""}}}, {"text", "User's script"}}));
 }

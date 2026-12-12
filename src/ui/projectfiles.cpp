@@ -2,6 +2,7 @@
 #include "ui/projectfiles.h"
 
 #include "platform/log.h"
+#include "ui/localization.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -196,10 +197,18 @@ namespace gnubase::ui
 		constexpr const char* g_templatesList = "templates";
 		constexpr const char* g_recentList = "recent";
 
-		// The template categories of project.saveTemplate with their names (reference manual p. 127).
-		constexpr std::array<std::pair<const char*, const char*>, 5> g_templateCategories = {
-			{{"recording", "Recording"}, {"production", "Production"}, {"scoring", "Scoring"},
-				{"mastering", "Mastering"}, {"more", "More"}}};
+		// The template categories of project.saveTemplate (reference manual p. 127): the value, the name the start
+		// screen shows and the string id of the name Save as Template shows. Both lists are built from here.
+		struct TemplateCategory
+		{
+			const char* value;
+			const char* name;
+			const char* id;
+		};
+		constexpr std::array<TemplateCategory, 5> g_templateCategories = {{{"recording", "Recording",
+																			   "files.categoryRecording"},
+			{"production", "Production", "files.categoryProduction"}, {"scoring", "Scoring", "files.categoryScoring"},
+			{"mastering", "Mastering", "files.categoryMastering"}, {"more", "More", "files.categoryMore"}}};
 
 		// The options of a select: each value with its text, the one of value current selected.
 		std::string selectOptions(
@@ -218,8 +227,18 @@ namespace gnubase::ui
 		std::vector<std::pair<std::string, std::string>> categoryOptions(const char* none)
 		{
 			std::vector<std::pair<std::string, std::string>> options{{"", none}};
-			for (const auto& [value, text] : g_templateCategories)
-				options.emplace_back(value, text);
+			for (const TemplateCategory& category : g_templateCategories)
+				options.emplace_back(category.value, category.name);
+			return options;
+		}
+
+		// Save as Template's Category options in the dialog's words: None, then g_templateCategories in their order.
+		std::vector<std::pair<std::string, std::string>> templateCategoryOptions(const StringTable& strings)
+		{
+			std::vector<std::pair<std::string, std::string>> options{
+				{"", Rml::StringUtilities::EncodeRml(strings.text("files.categoryNone"))}};
+			for (const TemplateCategory& category : g_templateCategories)
+				options.emplace_back(category.value, Rml::StringUtilities::EncodeRml(strings.text(category.id)));
 			return options;
 		}
 
@@ -269,9 +288,9 @@ namespace gnubase::ui
 				const std::string below = items[i].value("description", file);
 				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
 					Rml::StringUtilities::EncodeRml(file) + "\">";
-				for (const auto& [value, text] : g_templateCategories)
-					if (category == value)
-						rml += std::string("<span class=\"template-category\">") + text + "</span>";
+				for (const TemplateCategory& known : g_templateCategories)
+					if (category == known.value)
+						rml += std::string("<span class=\"template-category\">") + known.name + "</span>";
 				rml += Rml::StringUtilities::EncodeRml(items[i].at("name").get<std::string>());
 				if (details && !below.empty())
 					rml += "<br/>" + Rml::StringUtilities::EncodeRml(below);
@@ -515,8 +534,9 @@ namespace gnubase::ui
 			files + ".";
 	}
 
-	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, std::filesystem::path folder)
-		: m_binding(binding), m_shell(shell), m_folder(std::move(folder)),
+	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, const StringTable& strings,
+		std::filesystem::path folder)
+		: m_binding(binding), m_shell(shell), m_strings(strings), m_folder(std::move(folder)),
 		  m_saved(binding.on("project.saved",
 			  [this](const engine::Event& event)
 			  {
@@ -595,11 +615,11 @@ namespace gnubase::ui
 			{
 				openDialog(
 					window.id(), "save-template.rml",
-					[](Rml::ElementDocument* dialog)
+					[this](Rml::ElementDocument* dialog)
 					{
 						if (Rml::Element* category =
 								dialog != nullptr ? dialog->GetElementById("template-category") : nullptr)
-							category->SetInnerRML(selectOptions(categoryOptions("None"), ""));
+							category->SetInnerRML(selectOptions(templateCategoryOptions(m_strings), ""));
 					},
 					[this, done = reportFailure(window)](Rml::ElementDocument& dialog, const std::string& result)
 					{
@@ -779,10 +799,11 @@ namespace gnubase::ui
 				{
 					const std::string name = selected(closed, "start-templates", m_templates);
 					if (!name.empty() && result == "rename-template")
-						askRename(window, "Rename Template", "Template Name", name, "project.renameTemplate",
-							{{"name", name}}, "newName");
+						askRename(window, m_strings.text("files.renameTemplate"), m_strings.text("files.templateName"),
+							name, "project.renameTemplate", {{"name", name}}, "newName");
 					else if (!name.empty())
-						askDelete(window, "Delete Template", "Delete the template " + name + "? Its file is deleted.",
+						askDelete(window, m_strings.text("files.deleteTemplate"),
+							localizedRml(m_strings, "files.deleteTemplateNamed", {{"name", name}}),
 							"project.deleteTemplate", {{"name", name}});
 				}
 				else if (result == "rename-recent" || result == "rename-location" || result == "delete-recent" ||
@@ -793,11 +814,11 @@ namespace gnubase::ui
 						recent ? selectedFile(closed, "start-recent") : selectedLocationFile(closed);
 					const std::string name = std::filesystem::u8path(file).stem().u8string();
 					if (!file.empty() && result.rfind("rename", 0) == 0)
-						askRename(window, "Rename Project", "Project Name", name, "project.renameFile",
-							{{"file", file}}, "name");
+						askRename(window, m_strings.text("files.renameProject"), m_strings.text("files.projectName"),
+							name, "project.renameFile", {{"file", file}}, "name");
 					else if (!file.empty())
-						askDelete(window, "Delete Project",
-							"Delete the project file " + file + "? Its folder and media stay.", "project.deleteFile",
+						askDelete(window, m_strings.text("files.deleteProject"),
+							localizedRml(m_strings, "files.deleteProjectNamed", {{"file", file}}), "project.deleteFile",
 							{{"file", file}});
 				}
 			});
@@ -819,8 +840,8 @@ namespace gnubase::ui
 			openStartScreen(*window);
 	}
 
-	void ProjectFiles::askRename(Window& window, const char* title, const char* label, const std::string& name,
-		const char* command, Json parameters, const char* nameKey)
+	void ProjectFiles::askRename(Window& window, const std::string& title, const std::string& label,
+		const std::string& name, const char* command, Json parameters, const char* nameKey)
 	{
 		openDialog(
 			window.id(), "save-template.rml",
@@ -829,9 +850,9 @@ namespace gnubase::ui
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
-					titlebar->SetInnerRML(title);
+					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
-					caption->SetInnerRML(label);
+					caption->SetInnerRML(Rml::StringUtilities::EncodeRml(label));
 				if (Rml::Element* attributes = dialog->GetElementById("template-attributes"))
 					attributes->SetClass("hidden", true); // only Save as Template has them
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
@@ -860,7 +881,7 @@ namespace gnubase::ui
 	}
 
 	void ProjectFiles::askDelete(
-		Window& window, const char* title, const std::string& message, const char* command, Json parameters)
+		Window& window, const std::string& title, const std::string& message, const char* command, Json parameters)
 	{
 		openDialog(
 			window.id(), "delete-template.rml",
@@ -869,9 +890,9 @@ namespace gnubase::ui
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
-					titlebar->SetInnerRML(title);
+					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* text = dialog->GetElementById("delete-template-message"))
-					text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
+					text->SetInnerRML(message);
 			},
 			[this, command, parameters = std::move(parameters), then = thenStartScreen(window), id = window.id()](
 				Rml::ElementDocument&, const std::string& result)
@@ -2024,12 +2045,12 @@ namespace gnubase::ui
 				openDialog(
 					id, g_replaceFileDialog,
 					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::filesystem::path; out of memory only
-					[file](Rml::ElementDocument* dialog)
+					[this, file](Rml::ElementDocument* dialog)
 					{
 						if (Rml::Element* message =
 								dialog != nullptr ? dialog->GetElementById("replace-file-message") : nullptr)
-							message->SetInnerRML(Rml::StringUtilities::EncodeRml(
-								file.filename().u8string() + " already exists. Replace it?"));
+							message->SetInnerRML(
+								localizedRml(m_strings, "files.replaceNamed", {{"name", file.filename().u8string()}}));
 					},
 					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
 					[this, save, done](Rml::ElementDocument&, const std::string& result)

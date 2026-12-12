@@ -33,13 +33,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="versions.renameTitle">
 	<dialog id="rename-version-dialog">
-		<div class="dialog-titlebar">Rename Version</div>
+		<div class="dialog-titlebar" data-i18n="versions.renameTitle"/>
 		<div class="row"><input type="text" id="rename-version-name" autofocus="autofocus"/></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

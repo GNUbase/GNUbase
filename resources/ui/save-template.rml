@@ -49,26 +49,26 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="files.saveTemplateTitle">
 	<dialog id="save-template-dialog">
-		<div class="dialog-titlebar">Save as Template</div>
+		<div class="dialog-titlebar" data-i18n="files.saveTemplateTitle"/>
 		<div class="row">
-			<label for="template-name" id="template-name-label">Template Name</label>
+			<label for="template-name" id="template-name-label" data-i18n="files.templateName"/>
 			<input type="text" id="template-name" autofocus="autofocus"/>
 		</div>
 		<div id="template-attributes">
 			<div class="row">
-				<label for="template-description">Description</label>
+				<label for="template-description" data-i18n="files.templateDescription"/>
 				<input type="text" id="template-description"/>
 			</div>
 			<div class="row">
-				<label for="template-category">Category</label>
+				<label for="template-category" data-i18n="files.templateCategory"/>
 				<select id="template-category"><!-- the categories of project.saveTemplate --></select>
 			</div>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

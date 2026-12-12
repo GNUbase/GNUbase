@@ -50,14 +50,14 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="pool.cleanupTitle">
 	<dialog id="cleanup-dialog">
-		<div class="dialog-titlebar">Clean Up Media Folders</div>
+		<div class="dialog-titlebar" data-i18n="pool.cleanupTitle"/>
 		<div class="row" id="cleanup-message"></div>
 		<div class="row" id="cleanup-files"></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">Remove</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.remove"/>
 		</div>
 	</dialog>
 </body>

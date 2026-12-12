@@ -28,13 +28,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="pool.archiveTitle">
 	<dialog id="prepare-archive-dialog">
-		<div class="dialog-titlebar">Prepare Archive</div>
+		<div class="dialog-titlebar" data-i18n="pool.archiveTitle"/>
 		<div class="row" id="prepare-archive-message"></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">Proceed</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.proceed"/>
 		</div>
 	</dialog>
 </body>

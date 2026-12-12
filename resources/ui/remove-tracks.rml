@@ -34,17 +34,17 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="tracks.removeTitle">
 	<dialog id="remove-tracks-dialog">
-		<div class="dialog-titlebar">Remove Tracks</div>
-		<div class="row">The tracks to remove aren't empty. Remove them anyway?</div>
+		<div class="dialog-titlebar" data-i18n="tracks.removeTitle"/>
+		<div class="row" data-i18n="tracks.removeQuestion"/>
 		<div class="row">
-			<label for="remove-tracks-dont-warn">Don't show this warning again</label>
+			<label for="remove-tracks-dont-warn" data-i18n="tracks.dontWarn"/>
 			<input type="checkbox" id="remove-tracks-dont-warn"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="remove-tracks" class="primary" result="ok">Remove</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="remove-tracks" class="primary" result="ok" data-i18n="common.remove"/>
 		</div>
 	</dialog>
 </body>

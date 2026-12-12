@@ -59,19 +59,19 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-document-title="tempo.definitionTitle">
 	<dialog id="definition-from-tempo-dialog">
-		<div class="dialog-titlebar">Set Definition from Tempo</div>
-		<div class="field"><span class="label">Save Definition in Project Only</span>
+		<div class="dialog-titlebar" data-i18n="tempo.definitionTitle"/>
+		<div class="field"><span class="label" data-i18n="tempo.definitionInProject"/>
 			<input type="radio" name="dt-save" id="dt-project-only" checked=""/></div>
-		<div class="field"><span class="label">Write Definition to Audio Files</span>
+		<div class="field"><span class="label" data-i18n="tempo.definitionToFiles"/>
 			<input type="radio" name="dt-save" id="dt-write-files" disabled=""/></div>
-		<div class="field"><span class="label">Set all Tracks to Musical Time Base</span>
+		<div class="field"><span class="label" data-i18n="tempo.allTracksMusical"/>
 			<input type="checkbox" id="dt-all-tracks"/></div>
 		<div class="row">
 			<div id="dt-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="dt-ok" class="primary" onclick="DefinitionFromTempo.ok(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="dt-ok" class="primary" onclick="DefinitionFromTempo.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

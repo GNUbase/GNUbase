@@ -58,7 +58,7 @@
 
 		function dialog.ok(document)
 			local bpm = tonumber(document:GetElementById("insert-tempo-value"):GetAttribute("value"))
-			local ok, failure = false, "The tempo must be a number of BPM"
+			local ok, failure = false, gnubase.ui.translate{id="tempo.notBpm"}
 			if bpm ~= nil then
 				ok, failure = pcall(gnubase.tempo.add, {position = "cursor", bpm = bpm})
 			end
@@ -71,17 +71,17 @@
 		end
 	</script>
 </head>
-<body onshow="InsertTempo.load(document)">
+<body onshow="InsertTempo.load(document)" data-i18n-document-title="tempo.insertTitle">
 	<dialog id="insert-tempo-dialog">
-		<div class="dialog-titlebar">Insert Tempo Event at Cursor</div>
+		<div class="dialog-titlebar" data-i18n="tempo.insertTitle"/>
 		<div class="row">
-			<label for="insert-tempo-value">Tempo (BPM)</label>
+			<label for="insert-tempo-value" data-i18n="tempo.bpm"/>
 			<input type="text" id="insert-tempo-value" value="120" autofocus="autofocus"/>
 		</div>
 		<div class="row buttons">
 			<div id="insert-tempo-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="insert-tempo-ok" class="primary" onclick="InsertTempo.ok(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="insert-tempo-ok" class="primary" onclick="InsertTempo.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

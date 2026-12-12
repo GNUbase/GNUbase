@@ -6,6 +6,7 @@ add_library(gnubase-testutils STATIC
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
 	testutils/heldjob.cpp testutils/heldjob.h
 	testutils/library.h
+	testutils/pseudoaudit.h
 	testutils/schemaguards.h
 	testutils/slowframe.h
 	testutils/stopandjoin.h
@@ -120,6 +121,7 @@ add_executable(gnubase-tests
 	listeditor_ui_tests.cpp
 	lockrecord_tests.cpp
 	localization_tests.cpp
+	localizeddialogs_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
 	mainmenu_tests.cpp

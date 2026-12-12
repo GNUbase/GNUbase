@@ -41,40 +41,40 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="backup.optionsTitle">
 	<dialog id="backup-project-dialog">
-		<div class="dialog-titlebar">Back up Project Options</div>
+		<div class="dialog-titlebar" data-i18n="backup.optionsTitle"/>
 		<div class="row">
-			<label for="backup-name">Project Name</label>
+			<label for="backup-name" data-i18n="files.projectName"/>
 			<input type="text" id="backup-name" autofocus="autofocus"/>
 		</div>
 		<div class="row">
-			<label for="backup-keep-active">Keep Current Project Active</label>
+			<label for="backup-keep-active" data-i18n="backup.keepActive"/>
 			<input type="checkbox" id="backup-keep-active" checked="checked"/>
 		</div>
 		<div class="row">
-			<label for="backup-minimize">Minimize Audio Files</label>
+			<label for="backup-minimize" data-i18n="backup.minimize"/>
 			<input type="checkbox" id="backup-minimize"/>
 		</div>
 		<div class="row">
-			<label for="backup-offline">Make Offline Processing Permanent</label>
+			<label for="backup-offline" data-i18n="backup.offline"/>
 			<input type="checkbox" id="backup-offline" disabled="disabled"/>
 		</div>
 		<div class="row">
-			<label for="backup-remove-unused">Remove Unused Files</label>
+			<label for="backup-remove-unused" data-i18n="backup.removeUnused"/>
 			<input type="checkbox" id="backup-remove-unused"/>
 		</div>
 		<div class="row">
-			<label for="backup-skip-video">Do Not Back up Video</label>
+			<label for="backup-skip-video" data-i18n="backup.skipVideo"/>
 			<input type="checkbox" id="backup-skip-video" disabled="disabled"/>
 		</div>
 		<div class="row">
-			<label for="backup-skip-mixdown">Do Not Back up Mixdown Folder</label>
+			<label for="backup-skip-mixdown" data-i18n="backup.skipMixdown"/>
 			<input type="checkbox" id="backup-skip-mixdown"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

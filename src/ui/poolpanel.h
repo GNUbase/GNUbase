@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -26,13 +27,15 @@ namespace gnubase::ui
 	// The toolbar's Import and Find Missing Files run the UI commands pool.import and pool.findMissing through run,
 	// which own the file dialogs; its other buttons send engine commands. It follows history.changed and project.saved,
 	// whichever client changed the pool, but reads the pool only while shown says it shows: the app calls update in
-	// every step, which reads it once it shows again. Use it on the UI thread; the binding must outlive it.
+	// every step, which reads it once it shows again. Its dialogs' text comes from the string table. Use it on the UI
+	// thread; the binding and the strings must outlive it.
 	class PoolPanel final : private Rml::EventListener
 	{
 	public:
 		using Run = std::function<void(const std::string& command)>;
 
-		PoolPanel(EngineBinding& binding, Rml::Element& element, Run run, std::function<bool()> shown);
+		PoolPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element, Run run,
+			std::function<bool()> shown);
 		~PoolPanel() override;
 		PoolPanel(const PoolPanel&) = delete;
 		PoolPanel& operator=(const PoolPanel&) = delete;
@@ -96,6 +99,7 @@ namespace gnubase::ui
 		std::vector<std::string> selection() const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Run m_run;
 		std::function<bool()> m_shown;
 		Rml::ObserverPtr<Rml::Element> m_root;
