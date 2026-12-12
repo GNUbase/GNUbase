@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
@@ -74,16 +75,15 @@ namespace gnubase::ui
 			return file.parent_path() / std::filesystem::u8path(name);
 		}
 
-		// The rows of a start screen list: value is the row's index in the list, text what it shows, and with
-		// withTitles the title, a file, under it (the hub's Display File Paths).
-		std::string listItems(
-			const std::vector<std::string>& texts, const std::vector<std::string>& titles, bool withTitles = false)
+		// The rows of the Hub Settings' list: value is the row's index in the list, text what it shows, and title the
+		// list's key.
+		std::string listItems(const std::vector<std::string>& texts, const std::vector<std::string>& titles)
 		{
 			std::string rml;
 			for (size_t i = 0; i < texts.size(); ++i)
 				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
 					Rml::StringUtilities::EncodeRml(titles[i]) + "\">" + Rml::StringUtilities::EncodeRml(texts[i]) +
-					(withTitles ? "<br/>" + Rml::StringUtilities::EncodeRml(titles[i]) : std::string()) + "</listitem>";
+					"</listitem>";
 			return rml;
 		}
 
@@ -196,6 +196,90 @@ namespace gnubase::ui
 		// projects. A user location's key is its path.
 		constexpr const char* g_templatesList = "templates";
 		constexpr const char* g_recentList = "recent";
+
+		// The template categories of project.saveTemplate with their names (reference manual p. 127).
+		constexpr std::array<std::pair<const char*, const char*>, 5> g_templateCategories = {
+			{{"recording", "Recording"}, {"production", "Production"}, {"scoring", "Scoring"},
+				{"mastering", "Mastering"}, {"more", "More"}}};
+
+		// The options of a select: each value with its text, the one of value current selected.
+		std::string selectOptions(
+			const std::vector<std::pair<std::string, std::string>>& options, const std::string& current)
+		{
+			std::string rml;
+			for (const auto& [value, text] : options)
+				rml.append(R"(<option value=")")
+					.append(value)
+					.append(value == current ? R"(" selected="selected">)" : R"(">)")
+					.append(text)
+					.append("</option>");
+			return rml;
+		}
+
+		std::vector<std::pair<std::string, std::string>> categoryOptions(const char* none)
+		{
+			std::vector<std::pair<std::string, std::string>> options{{"", none}};
+			for (const auto& [value, text] : g_templateCategories)
+				options.emplace_back(value, text);
+			return options;
+		}
+
+		// How the hub's Sorting Options (the user setting hub.sorting) sort the Projects page's list key: by "name",
+		// or by "date", the newest first, which is the recent projects' own order.
+		std::string sortingOf(const Json& hub, const std::string& key)
+		{
+			return hub.value("hub.sorting", Json::object())
+				.value(key, std::string(key == g_recentList ? "date" : "name"));
+		}
+
+		// The Sorting Options select of the list key.
+		std::string sortingSelect(const Json& hub, const std::string& key, const std::string& id)
+		{
+			return R"(<select class="sorting" id=")" + id + R"(" sorting=")" + Rml::StringUtilities::EncodeRml(key) +
+				R"(">)" +
+				selectOptions({{"name", "Name"}, {"date", key == g_recentList ? "Last Opened" : "Date Modified"}},
+					sortingOf(hub, key)) +
+				"</select>";
+		}
+
+		void sortItems(std::vector<Json>& items, const std::string& by)
+		{
+			if (by == "name")
+				std::stable_sort(items.begin(), items.end(),
+					[](const Json& a, const Json& b)
+					{
+						return Rml::StringUtilities::ToLower(a.at("name").get<std::string>()) <
+							Rml::StringUtilities::ToLower(b.at("name").get<std::string>());
+					});
+			else
+				std::stable_sort(items.begin(), items.end(), [](const Json& a, const Json& b)
+					{ return a.value("modified", std::int64_t{0}) > b.value("modified", std::int64_t{0}); });
+		}
+
+		// The rows of one of the start screen's lists, from items of project.templates, project.recent or
+		// project.inLocations: value is the row's index, title its file, and the text its name, after a template's
+		// category; with details (the hub's Display File Paths and Template Descriptions) a template's description or
+		// a project's file under it.
+		std::string startListItems(const std::vector<Json>& items, bool details)
+		{
+			std::string rml;
+			for (size_t i = 0; i < items.size(); ++i)
+			{
+				const std::string file = items[i].at("file").get<std::string>();
+				const std::string category = items[i].value("category", std::string());
+				const std::string below = items[i].value("description", file);
+				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
+					Rml::StringUtilities::EncodeRml(file) + "\">";
+				for (const auto& [value, text] : g_templateCategories)
+					if (category == value)
+						rml += std::string("<span class=\"template-category\">") + text + "</span>";
+				rml += Rml::StringUtilities::EncodeRml(items[i].at("name").get<std::string>());
+				if (details && !below.empty())
+					rml += "<br/>" + Rml::StringUtilities::EncodeRml(below);
+				rml += "</listitem>";
+			}
+			return rml;
+		}
 
 		// The Projects page's lists in the order the user setting hub.projectsPageOrder gives, with the lists that
 		// aren't in it after them: the templates and the recent projects first, then the user locations in
@@ -511,12 +595,26 @@ namespace gnubase::ui
 		keys.add({"file.saveTemplate", "Saves the project as a template, named in a dialog.",
 			[this](Window& window, Rml::Element*)
 			{
-				openDialog(window.id(), "save-template.rml", {},
+				openDialog(
+					window.id(), "save-template.rml",
+					[](Rml::ElementDocument* dialog)
+					{
+						if (Rml::Element* category =
+								dialog != nullptr ? dialog->GetElementById("template-category") : nullptr)
+							category->SetInnerRML(selectOptions(categoryOptions("None"), ""));
+					},
 					[this, done = reportFailure(window)](Rml::ElementDocument& dialog, const std::string& result)
 					{
-						auto* name = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById("template-name"));
-						if (result == "ok" && name != nullptr && !name->GetValue().empty())
-							m_binding.send("project.saveTemplate", {{"name", name->GetValue()}}, done);
+						const auto value = [&dialog](const char* id)
+						{
+							auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog.GetElementById(id));
+							return field != nullptr ? field->GetValue() : std::string();
+						};
+						if (result == "ok" && !value("template-name").empty())
+							m_binding.send("project.saveTemplate",
+								{{"name", value("template-name")}, {"description", value("template-description")},
+									{"category", value("template-category")}},
+								done);
 					});
 			}});
 		keys.add({"file.backup",
@@ -737,6 +835,8 @@ namespace gnubase::ui
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
 					caption->SetInnerRML(Rml::StringUtilities::EncodeRml(label));
+				if (Rml::Element* attributes = dialog->GetElementById("template-attributes"))
+					attributes->SetClass("hidden", true); // only Save as Template has them
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
 					field->SetValue(name);
@@ -802,13 +902,14 @@ namespace gnubase::ui
 	}
 
 	// The start screen's columns in the order of the user setting hub.projectsPageOrder (the Hub Settings' Move Up
-	// and Move Down): the templates, the recent projects and one per user location, headed by its path. The templates
-	// by name, the recent projects that are still there by file name, and each location's projects in its own list.
+	// and Move Down): the templates, the recent projects and one per user location, headed by its path, each list
+	// sorted by its Sorting Options at the column's foot, after the buttons, so that Tab still goes from a list to its
+	// buttons (fillStartLists).
 	void ProjectFiles::showStartScreen(
 		Rml::ElementDocument& dialog, const Json& templates, const Json& recent, const Json& inLocations)
 	{
 		std::string columns;
-		std::vector<std::pair<std::string, std::string>> locationColumns; // location path, list id
+		size_t locations = 0;
 		for (const std::string& key : projectsPageOrder(m_hub))
 		{
 			if (key == g_templatesList)
@@ -817,7 +918,10 @@ namespace gnubase::ui
 					"<div class=\"column\"><h2>Templates</h2><listview id=\"start-templates\" "
 					"contextmenu=\"start-templates-menu\"/><button id=\"create-template\" "
 					"result=\"template\">Create</button><button id=\"create-empty\" result=\"empty\">Create Empty "
-					"Project</button></div>";
+					"Project</button><div class=\"sorting-options\">" +
+					sortingSelect(m_hub, key, "start-templates-sorting") + "<select id=\"start-template-category\">" +
+					selectOptions(categoryOptions("All"), m_hub.value("hub.templateCategory", std::string())) +
+					"</select></div></div>";
 			}
 			else if (key == g_recentList)
 			{
@@ -825,54 +929,116 @@ namespace gnubase::ui
 					"<div class=\"column\"><h2>Recent</h2><listview id=\"start-recent\" "
 					"contextmenu=\"start-recent-menu\"/><button id=\"open-recent\" "
 					"result=\"recent\">Open</button><button id=\"open-other\" result=\"open\">Open Other...</button>"
-					"</div>";
+					"<div class=\"sorting-options\">" +
+					sortingSelect(m_hub, key, "start-recent-sorting") + "</div></div>";
 			}
 			else
 			{
-				const std::string id = "start-location-" + std::to_string(locationColumns.size());
-				locationColumns.emplace_back(key, id);
+				const std::string id = "start-location-" + std::to_string(locations++);
 				columns += "<div class=\"column\"><h2>" + Rml::StringUtilities::EncodeRml(key) +
-					"</h2><listview id=\"" + id +
+					"</h2><listview id=\"" + id + "\" location=\"" + Rml::StringUtilities::EncodeRml(key) +
 					"\" class=\"start-location\" "
 					"contextmenu=\"start-locations-menu\"/><button class=\"open-location\" "
-					"result=\"location\">Open</button></div>";
+					"result=\"location\">Open</button><div class=\"sorting-options\">" +
+					sortingSelect(m_hub, key, id + "-sorting") + "</div></div>";
 			}
 		}
+		m_startLists = {{"templates", templates}, {"recent", recent}, {"inLocations", inLocations}};
 		if (Rml::Element* container = dialog.GetElementById("start-columns"))
 			container->SetInnerRML(columns);
-		std::vector<std::string> files;
-		for (const Json& item : templates)
-		{
-			m_templates.push_back(item.at("name").get<std::string>());
-			files.push_back(item.at("file").get<std::string>());
-		}
-		if (Rml::Element* list = dialog.GetElementById("start-templates"))
-			list->SetInnerRML(listItems(m_templates, files));
-		std::vector<std::string> names;
-		for (const Json& item : recent)
-			if (item.at("exists").get<bool>())
-			{
-				m_recent.push_back(item.at("file").get<std::string>());
-				names.push_back(item.at("name").get<std::string>());
-			}
-		if (Rml::Element* list = dialog.GetElementById("start-recent"))
-			list->SetInnerRML(listItems(names, m_recent, m_hub.value("hub.showFilePaths", false)));
-		for (const auto& [location, id] : locationColumns)
-		{
-			std::vector<std::string> projects;
-			names.clear();
-			for (const Json& item : inLocations)
-				if (item.at("location").get<std::string>() == location)
-				{
-					projects.push_back(item.at("file").get<std::string>());
-					names.push_back(item.at("name").get<std::string>());
-				}
-			if (Rml::Element* list = dialog.GetElementById(id))
-				list->SetInnerRML(listItems(names, projects, m_hub.value("hub.showFilePaths", false)));
-		}
+		fillStartLists(dialog);
 		showHubFields(dialog, m_hub);
 		if (Rml::Element* location = dialog.GetElementById("start-location"))
 			location->SetClass("hidden", !m_hub.value("hub.showProjectLocation", false));
+	}
+
+	// The start screen's lists, sorted as the hub's Sorting Options say, the templates of the category that it filters
+	// for (hub.templateCategory) only, and the recent projects that are still there.
+	void ProjectFiles::fillStartLists(Rml::ElementDocument& dialog)
+	{
+		const bool details = m_hub.value("hub.showFilePaths", false);
+		// The list's rows become the items, and the row it selected stays selected by its file (its title): the
+		// selection doesn't move to whatever item now sits at the selected index. None when the file is gone.
+		const auto fill = [details](Rml::Element* list, const std::vector<Json>& items)
+		{
+			if (list == nullptr)
+				return;
+			const auto value = list->GetAttribute<Rml::String>("value", "");
+			std::string file;
+			Rml::ElementList rows;
+			list->QuerySelectorAll(rows, "listitem");
+			for (const Rml::Element* row : rows)
+				if (!value.empty() && row->GetAttribute<Rml::String>("value", "") == value)
+					file = row->GetAttribute<Rml::String>("title", "");
+			list->SetInnerRML(startListItems(items, details));
+			std::string selected;
+			for (size_t i = 0; i < items.size() && !file.empty(); ++i)
+				if (items[i].at("file") == file)
+					selected = std::to_string(i);
+			list->SetAttribute("value", selected);
+		};
+		const std::string category = m_hub.value("hub.templateCategory", std::string());
+		std::vector<Json> items;
+		for (const Json& item : m_startLists.at("templates"))
+			if (category.empty() || item.at("category") == category)
+				items.push_back(item);
+		sortItems(items, sortingOf(m_hub, g_templatesList));
+		m_templates.clear();
+		for (const Json& item : items)
+			m_templates.push_back(item.at("name").get<std::string>());
+		fill(dialog.GetElementById("start-templates"), items);
+		items.clear();
+		for (const Json& item : m_startLists.at("recent"))
+			if (item.at("exists").get<bool>())
+				items.push_back(item);
+		sortItems(items, sortingOf(m_hub, g_recentList));
+		m_recent.clear();
+		for (const Json& item : items)
+			m_recent.push_back(item.at("file").get<std::string>());
+		fill(dialog.GetElementById("start-recent"), items);
+		Rml::ElementList views;
+		locationLists(dialog, views);
+		for (Rml::Element* view : views)
+		{
+			const auto location = view->GetAttribute<Rml::String>("location", "");
+			items.clear();
+			for (const Json& item : m_startLists.at("inLocations"))
+				if (item.at("location") == location)
+					items.push_back(item);
+			sortItems(items, sortingOf(m_hub, location));
+			fill(view, items);
+		}
+	}
+
+	// A Sorting Options select, or the templates' category filter, chose: the user setting becomes what it chose, and
+	// the lists follow. Nothing when it chose what the setting has, as when the start screen builds it.
+	void ProjectFiles::sortStartLists(Rml::ElementDocument& dialog, const Rml::Element& select)
+	{
+		const auto value = select.GetAttribute<Rml::String>("value", "");
+		std::string key = "hub.templateCategory";
+		if (select.GetId() == "start-template-category")
+		{
+			if (m_hub.value(key, std::string()) == value)
+				return;
+			m_hub[key] = value;
+		}
+		else
+		{
+			const auto list = select.GetAttribute<Rml::String>("sorting", "");
+			if (value.empty() || sortingOf(m_hub, list) == value)
+				return;
+			key = "hub.sorting";
+			Json sorting = m_hub.value(key, Json::object());
+			sorting[list] = value;
+			m_hub[key] = sorting;
+		}
+		m_binding.send("settings.set", {{"key", key}, {"value", m_hub.at(key)}},
+			[this, id = windowOf(m_shell, dialog)](const engine::Result& result)
+			{
+				if (!result.ok())
+					showError(id, result.error);
+			});
+		fillStartLists(dialog);
 	}
 
 	void ProjectFiles::showAudioDriver(Rml::ElementDocument& dialog, const Json& devices, const Json& current)
@@ -1434,6 +1600,8 @@ namespace gnubase::ui
 				return;
 			if (target->GetId() == "hub-audio-driver")
 				setAudioDriver(*dialog, target);
+			else if (target->IsClassSet("sorting") || target->GetId() == "start-template-category")
+				sortStartLists(*dialog, *target);
 			else if (target->IsClassSet("start-location") && !event.GetParameter<Rml::String>("value", "").empty())
 				deselectOtherLocationLists(*dialog, target->GetId());
 			return;

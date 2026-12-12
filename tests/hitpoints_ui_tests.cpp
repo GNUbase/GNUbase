@@ -339,6 +339,23 @@ TEST_CASE("the Hitpoints section's Create section makes MIDI notes, warp markers
 	CHECK(f.app.call("project.get").at("tracks").size() == 2); // no other MIDI track
 	CHECK(f.text("#se-process-message").empty());              // the hint went
 
+	// Project Clipboard: the part goes to the range clipboard and pastes onto the MIDI track (p. 647, #753).
+	const Json parts = f.app.call("project.get").at("midiParts");
+	f.click(of(".se-create[create=midiNotes]"));
+	f.click(of(".se-destination[destination=clipboard]"));
+	CHECK(f.has(".se-destination[destination=clipboard]", "checked"));
+	CHECK(!f.has(".se-destination[destination=track]", "checked"));
+	f.click(of("#se-midi-ok"));
+	// The engine runs the commands in the order they come, so the paste finds the part on the clipboard.
+	f.app.call("range.paste", {{"track", converted.at("track")}, {"origin", true}});
+	const Json pasted = f.app.call("project.get").at("midiParts");
+	REQUIRE(pasted.size() == 2);
+	CHECK(pasted.at(0) == parts.at(0));
+	CHECK(pasted.at(1).at("track") == converted.at("track"));
+	CHECK(pasted.at(1).at("position") == parts.at(0).at("position"));
+	CHECK(pasted.at(1).at("notes").size() == g_bursts.size());
+	CHECK(f.text("#se-process-message").empty());
+
 	// Warp Markers: one in the clip at each hitpoint (#753).
 	f.click(of(".se-create[create=warpMarkers]"));
 	const auto markers = [&f]

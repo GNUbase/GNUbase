@@ -413,6 +413,8 @@ TEST_CASE("a floating mixer keeps its owning window's section setup across reloa
 	REQUIRE(detached != nullptr);
 	Window window = detached->id();
 	app.shell().setBounds(*window, {0, 0, 1024, height});
+	// The floating mixer builds its strips once the engine answers its project request.
+	REQUIRE(app.waitUntil([&] { return elements(app, window, sends).size() == 1; }));
 	app.ui().screenshot(window, {});
 	const std::string pane = "#mixer-layout-pane ";
 	click(app, window, "#mixer-layout");

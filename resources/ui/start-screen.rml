@@ -20,7 +20,11 @@
      project asks for its folder unless they say where it goes. The audio settings section (reference manual p. 121)
      has the Audio Driver select, filled from audio.devices with the current device of audio.get selected, which sends
      audio.setDevice for the chosen one, remembering it, and the Control Panel button, which sends audio.controlPanel
-     and is disabled while the current driver has no control panel. -->
+     and is disabled while the current driver has no control panel. Each list has its Sorting Options select
+     (select.sorting, the user setting hub.sorting: by name or by date) at the column's foot, and the templates the
+     category filter #start-template-category (hub.templateCategory); a template's row starts with its category
+     (.template-category), and with Display File Paths and Template Descriptions shows its description under its name,
+     as the projects' rows show their files. -->
 <rml>
 <head>
 	<title>Projects</title>
@@ -57,6 +61,27 @@
 		{
 			height: 220dp;
 			overflow-y: auto;
+		}
+
+		.sorting-options
+		{
+			display: flex;
+			margin-top: 6dp;
+		}
+
+		.sorting-options select
+		{
+			flex: 1;
+		}
+
+		.sorting-options select + select
+		{
+			margin-left: 6dp;
+		}
+
+		.template-category
+		{
+			margin-right: 6dp;
 		}
 
 		.column button

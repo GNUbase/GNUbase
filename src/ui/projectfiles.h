@@ -201,6 +201,11 @@ namespace gnubase::ui
 		bool cancelBackupOf(Rml::Element* progress);
 		void showStartScreen(Rml::ElementDocument& dialog, const engine::Json& templates, const engine::Json& recent,
 			const engine::Json& inLocations);
+		// The start screen's Sorting Options (reference manual pp. 122-123): fillStartLists fills its lists from
+		// m_startLists as the hub's settings sort and filter them, and sortStartLists sets the setting that one of its
+		// Sorting Options selects chose and fills them again.
+		void fillStartLists(Rml::ElementDocument& dialog);
+		void sortStartLists(Rml::ElementDocument& dialog, const Rml::Element& select);
 		// The start screen's audio settings section (reference manual p. 121): showAudioDriver fills the Audio Driver
 		// select from audio.devices, and selectAudioDriver selects the current device of audio.get in it and sets the
 		// Control Panel button for whether its driver has one. setAudioDriver sends audio.setDevice for the device the
@@ -258,7 +263,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in
 		std::vector<std::string> m_templates;          // the start screen's templates, by name
-		std::vector<std::string> m_recent;             // and its recent projects, by file
+		std::vector<std::string> m_recent;             // and its recent projects, by file, as the lists show them
+		// The project.templates, project.recent and project.inLocations results that the start screen's lists show.
+		engine::Json m_startLists = engine::Json::object();
 		// The start screen's Audio Driver select's options, by backend and device id, in their order; and the current
 		// device (audio.get), which setAudioDriver doesn't send again.
 		std::vector<std::pair<std::string, std::string>> m_audioDevices;

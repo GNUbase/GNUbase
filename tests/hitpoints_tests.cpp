@@ -716,6 +716,49 @@ TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI not
 		CHECK(!loaded.at(0).contains("fromHitpoints"));
 		CHECK(loaded.at(1).at("fromHitpoints") == true);
 	}
+	SECTION("MIDI notes to the Project Clipboard: the part goes to the range clipboard, the project stays (#753)")
+	{
+		const Json before = f.call("project.get");
+		const Json history = f.call("history.get");
+		CHECK_THAT(f.fails("event.fromHitpoints",
+					   {{"event", f.event}, {"create", "midiNotes"}, {"clipboard", true}, {"track", f.track}}),
+			ContainsSubstring("track or clipboard"));
+		f.call(
+			"event.fromHitpoints", {{"event", f.event}, {"create", "midiNotes"}, {"clipboard", true}, {"pitch", 38}});
+		CHECK(f.call("project.get") == before);
+		CHECK(f.call("history.get") == history);
+
+		// Its track isn't in the project: it pastes onto a MIDI or instrument track only.
+		const std::string noTrack = "the clipboard's part is on no track: paste onto a MIDI or instrument track";
+		CHECK_THAT(f.fails("range.paste", Json::object()), ContainsSubstring(noTrack));
+		CHECK_THAT(f.fails("range.paste", {{"origin", true}}), ContainsSubstring(noTrack));
+		// Paste with the audio track selected: the part can't go there, and it has no track of its own.
+		CHECK_THAT(f.fails("range.paste", {{"selectedTrack", f.track}}), ContainsSubstring(noTrack));
+		CHECK_THAT(f.fails("range.paste", {{"track", f.track}}), ContainsSubstring("MIDI"));
+		const Json track = f.call("track.add", {{"type", "midi"}}).at("track").at("id");
+		f.call("range.paste", {{"track", track}, {"origin", true}});
+		const Json parts = f.call("project.get").at("midiParts");
+		REQUIRE(parts.size() == 1);
+		const Json& part = parts.at(0);
+		CHECK(part.at("track") == track);
+		CHECK(part.at("fromHitpoints") == true);
+		REQUIRE(part.at("notes").size() == count);
+		// The part a New MIDI Track conversion makes, where the event plays.
+		const Json made = f.call("event.fromHitpoints", {{"event", f.event}, {"create", "midiNotes"}, {"pitch", 38}});
+		Json onTrack;
+		const Json project = f.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == made.at("part"))
+				onTrack = each;
+		REQUIRE(!onTrack.is_null());
+		CHECK(part.at("position") == onTrack.at("position"));
+		CHECK(part.at("length") == onTrack.at("length"));
+		CHECK(part.at("name") == onTrack.at("name"));
+		REQUIRE(onTrack.at("notes").size() == count);
+		for (size_t i = 0; i < count; ++i)
+			for (const char* key : {"position", "length", "pitch", "velocity"})
+				CHECK(part.at("notes").at(i).at(key) == onTrack.at("notes").at(i).at(key));
+	}
 }
 
 TEST_CASE("Delete Overlaps trims selected slices in their part with one undo step", "[integration]")

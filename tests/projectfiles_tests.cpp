@@ -25,6 +25,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -855,8 +858,10 @@ TEST_CASE(
 	// project folders.
 	run(client, "settings.set",
 		{{"key", "hub.userLocations"}, {"value", Json::array({utf8(second), utf8(dir.path() / "Gone"), utf8(first)})}});
-	const Json projects = run(client, "project.inLocations").at("projects");
+	Json projects = run(client, "project.inLocations").at("projects");
 	REQUIRE(projects.size() == 3);
+	for (Json& project : projects)
+		project.erase("modified"); // checked with the templates' (when their files were written)
 	CHECK(projects[0] == Json{{"file", utf8(second / "Old.dawproject")}, {"name", "Old"}, {"location", utf8(second)}});
 	CHECK(projects[1].at("file") == utf8(first / "Loose.dawproject"));
 	CHECK(projects[2] ==
@@ -1056,6 +1061,54 @@ TEST_CASE("project.templates lists the templates by name, and hub.projectsPageOr
 		Json::array({"recent", "templates", utf8(dir.path() / "Sessions")}));
 	CHECK_THAT(reject(client, "settings.set", {{"key", "hub.projectsPageOrder"}, {"value", Json::array({1})}}),
 		ContainsSubstring("hub.projectsPageOrder"));
+}
+
+TEST_CASE("templates keep a description and a category, and the hub's lists say when their files were written",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const fs::path folder = dir.path() / "settings" / "Project Templates";
+
+	// Save as Template's Content Summary and Template Category (reference manual p. 127), which a rename keeps.
+	run(client, "project.saveTemplate",
+		{{"name", "Band"}, {"description", "Drums, bass and two guitars"}, {"category", "recording"}});
+	run(client, "project.saveTemplate", {{"name", "Plain"}});
+	CHECK_THAT(reject(client, "project.saveTemplate", {{"name", "Jazz"}, {"category", "jazz"}}),
+		ContainsSubstring("category"));
+	run(client, "project.renameTemplate", {{"name", "Band"}, {"newName", "Big Band"}});
+	Json templates = run(client, "project.templates").at("templates");
+	REQUIRE(templates.size() == 2);
+	CHECK(templates[0].at("description") == "Drums, bass and two guitars");
+	CHECK(templates[0].at("category") == "recording");
+	CHECK(templates[1].at("description") == "");
+	CHECK(templates[1].at("category") == "");
+	// The template loads as before.
+	run(client, "project.new", {{"template", "Big Band"}});
+
+	// modified: when the file was written, in seconds since 1970, which the Sorting Options sort by.
+	const fs::path plain = folder / "Plain.dawproject";
+	fs::last_write_time(plain, fs::last_write_time(plain) - std::chrono::hours(24));
+	templates = run(client, "project.templates").at("templates");
+	const std::int64_t band = templates[0].at("modified").get<std::int64_t>();
+	CHECK(std::abs(band - static_cast<std::int64_t>(std::time(nullptr))) < 3600);
+	CHECK(std::abs(band - templates[1].at("modified").get<std::int64_t>() - 86400) < 60);
+
+	const fs::path sessions = dir.path() / "Sessions";
+	fs::create_directories(sessions);
+	run(client, "project.save", {{"path", utf8(sessions / "Song.dawproject")}});
+	run(client, "settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(sessions)})}});
+	CHECK(std::abs(run(client, "project.inLocations").at("projects").at(0).at("modified").get<std::int64_t>() - band) <
+		3600);
+
+	// The Sorting Options and the template filter are user settings.
+	run(client, "settings.set", {{"key", "hub.sorting"}, {"value", {{"templates", "date"}, {utf8(sessions), "name"}}}});
+	run(client, "settings.set", {{"key", "hub.templateCategory"}, {"value", "recording"}});
+	CHECK_THAT(reject(client, "settings.set", {{"key", "hub.sorting"}, {"value", {{"recent", "size"}}}}),
+		ContainsSubstring("hub.sorting"));
+	CHECK_THAT(reject(client, "settings.set", {{"key", "hub.templateCategory"}, {"value", "jazz"}}),
+		ContainsSubstring("hub.templateCategory"));
 }
 
 TEST_CASE("without a settings folder there are no templates, recent projects or untitled auto saves", "[integration]")
@@ -2805,6 +2858,7 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
 	CHECK(texts("#template-name-label") == std::vector<std::string>{"Project Name"});
+	CHECK(!shown(app, "#template-description")); // only Save as Template gives a description
 	app.ui().text(std::nullopt, "Live");
 	click(app, "#save-template-dialog button.primary");
 	REQUIRE(
@@ -2894,6 +2948,120 @@ TEST_CASE("Hub Settings moves the lists of the Projects page, and the start scre
 		Json::array({"recent", utf8(first), utf8(second), "templates"}));
 	CHECK(app.call("settings.get", {{"key", "hub.userLocations"}}).at("value") ==
 		Json::array({utf8(first), utf8(second)}));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("Save as Template gives templates a description and a category, and the start screen's Sorting Options sort "
+		  "its lists and filter the templates by category",
+	"[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const auto texts = [&app](const std::string& selector)
+	{
+		std::vector<std::string> found;
+		for (const Json& element : elements(app, selector))
+			found.push_back(element.at("text").get<std::string>());
+		return found;
+	};
+	const auto choose = [&app](const std::string& selector, const std::string& value)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select =
+					dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
+			{
+				select->SetValue(value);
+				app.shell().step(std::chrono::milliseconds(0));
+				return;
+			}
+		FAIL("there is no " + selector);
+	};
+	using Names = std::vector<std::string>;
+
+	// Save as Template's Description and Category: the Content Summary and Template Category attributes (reference
+	// manual p. 127).
+	fileMenu(app, "file.saveTemplate");
+	click(app, "#template-name");
+	app.ui().text(std::nullopt, "Strings");
+	click(app, "#template-description");
+	app.ui().text(std::nullopt, "Four sections");
+	choose("#template-category", "scoring");
+	click(app, "#save-template-dialog button.primary");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.templates").at("templates").size() == 1; }));
+	const Json strings = app.call("project.templates").at("templates").at(0);
+	CHECK(strings.at("description") == "Four sections");
+	CHECK(strings.at("category") == "scoring");
+	app.call("project.saveTemplate", {{"name", "Band"}, {"category", "recording"}});
+	app.call("project.saveTemplate", {{"name", "album"}});
+	const fs::path folder = fs::u8path(strings.at("file").get<std::string>()).parent_path();
+	for (const auto& [name, hours] : {std::pair{"album", 2}, std::pair{"Strings", 1}})
+	{
+		const fs::path file = folder / (std::string(name) + ".dawproject");
+		fs::last_write_time(file, fs::last_write_time(file) - std::chrono::hours(hours));
+	}
+	for (const char* name : {"Alpha", "Zulu"})
+		app.call("project.save", {{"path", utf8(dir.path() / (std::string(name) + ".dawproject"))}});
+	app.call("project.new");
+	// A user location, whose list's Sorting Options are kept in hub.sorting under its path.
+	const fs::path songs = dir.path() / "Songs";
+	fs::create_directories(songs);
+	for (const char* name : {"Beta", "Older"})
+		std::ofstream(songs / (std::string(name) + ".dawproject")) << "x";
+	fs::last_write_time(
+		songs / "Beta.dawproject", fs::last_write_time(songs / "Beta.dawproject") - std::chrono::hours(1));
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({utf8(songs)})}});
+	// The text of the row that a list selects, which is the listview's value; empty for none.
+	const auto selectedRow = [&app, &texts](const std::string& list)
+	{
+		const std::string value = elements(app, list).at(0).value("attributes", Json::object()).value("value", "");
+		return value.empty() ? std::string() : texts(list + " listitem[value=" + value + "]").at(0);
+	};
+
+	// By default the templates by name, whatever its case, after their category, and the recent projects by when they
+	// were opened (reference manual pp. 122-123).
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-templates listitem").size() == 3; }));
+	CHECK(texts("#start-templates listitem") == Names{"album", "Recording Band", "Scoring Strings"});
+	CHECK(texts("#start-recent listitem") == Names{"Zulu", "Alpha"});
+	CHECK(texts("#start-location-0 listitem") == Names{"Beta", "Older"});
+
+	// Each list's Sorting Options, kept in the user setting hub.sorting, and the templates' category filter, kept in
+	// hub.templateCategory. The selected row stays on its template while the list is sorted and filtered again.
+	click(app, "#start-templates listitem[value=2]");
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	choose("#start-templates-sorting", "date");
+	CHECK(texts("#start-templates listitem") == Names{"Recording Band", "Scoring Strings", "album"});
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	choose("#start-recent-sorting", "name");
+	CHECK(texts("#start-recent listitem") == Names{"Alpha", "Zulu"});
+	choose("#start-location-0-sorting", "date");
+	CHECK(texts("#start-location-0 listitem") == Names{"Older", "Beta"});
+	choose("#start-template-category", "scoring");
+	CHECK(texts("#start-templates listitem") == Names{"Scoring Strings"});
+	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	choose("#start-template-category", "recording"); // the selected template isn't listed: no row is selected
+	CHECK(selectedRow("#start-templates").empty());
+	choose("#start-template-category", "scoring");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.call("settings.get", {{"key", "hub.templateCategory"}}).at("value") == "scoring"; }));
+	CHECK(app.call("settings.get", {{"key", "hub.sorting"}}).at("value") ==
+		Json{{"templates", "date"}, {"recent", "name"}, {utf8(songs), "date"}});
+	// The rows act on what they show.
+	click(app, "#start-recent listitem[value=0]", 2);
+	REQUIRE(app.waitUntil([&app, &dir] { return location(app) == utf8(dir.path() / "Alpha.dawproject"); }));
+
+	// Display File Paths and Template Descriptions shows a template's description under its name; the start screen
+	// opens sorted and filtered as the settings say.
+	app.call("settings.set", {{"key", "hub.showFilePaths"}, {"value", true}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil(
+		[&texts] { return texts("#start-templates listitem") == Names{"Scoring Strings Four sections"}; }));
+	CHECK(test::selectedOption(app, "#start-templates-sorting") == "Date Modified");
+	CHECK(test::selectedOption(app, "#start-template-category") == "Scoring");
+	CHECK(test::selectedOption(app, "#start-recent-sorting") == "Name");
+	CHECK_THAT(texts("#start-recent listitem").at(0), ContainsSubstring("Alpha.dawproject"));
 	click(app, "#start-screen button[result=cancel]");
 }
 
