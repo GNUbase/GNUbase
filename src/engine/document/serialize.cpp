@@ -2656,61 +2656,8 @@ namespace gnubase::engine
 			return result;
 		}
 
-	}
-
-	Project projectFromJson(const Json& json)
-	{
-		Project project;
-		project.name = json.at("name").get<std::string>();
-		project.sampleRate = json.at("sampleRate").get<double>();
-		if (project.sampleRate < g_lowestSampleRate || project.sampleRate > g_highestSampleRate)
-			throw std::invalid_argument("the sample rate must be from " +
-				std::to_string(static_cast<int>(g_lowestSampleRate)) + " to " +
-				std::to_string(static_cast<int>(g_highestSampleRate)) + " Hz");
-		project.tempo = tempoFromJson(json.at("tempo"));
-		// Files from before tempo modes (#155) follow their tempo changes, if they have any.
-		project.tempoTrackActive = json.value("tempoTrackActive", project.tempo.points().size() > 1);
-		if (project.tempoTrackActive)
-			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
-		else
-			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
-		std::vector<time::SignatureChange> signatures;
-		for (const Json& change : json.at("signatures"))
-			signatures.push_back({change.at("bar").get<int64_t>(),
-				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
-				metronome::clickPatternFromJson(change.value("clickPattern", Json::array()))});
-		project.signatures = time::SignatureMap(signatures);
-		// Files from before fades have none of them.
-		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
-		// Files from before #178 have no project input transformer.
-		if (json.contains("inputTransformer"))
-			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
-		// Files from before pan laws and maximum volumes have the defaults.
-		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
-		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
-			project.panLaw = *law;
-		else
-			throw std::invalid_argument("unknown pan law " + panLaw);
-		project.maxVolume = json.value("maxVolume", 6.0);
-		if (project.maxVolume != 6.0 && project.maxVolume != 12.0)
-			throw std::invalid_argument("maxVolume must be 6 or 12");
-		if (json.contains("colors")) // files from before #94 have the factory colors
-			project.colors = colorsFromJson(json.at("colors"));
-		// Files from before the project setup have its defaults.
-		project.setup = projectSetupFromJson(json);
-
-		// Files from before ports have only the first four.
-		for (const Json& item : json.at("busses"))
-			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
-				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
-				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
-				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-				item.value("volume", 0.0), sectionsFromJson(item)});
-		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
-			throw std::invalid_argument("more than one bus is the main mix");
-		keepMainMix(project);
-		// Tracks come from top to bottom, folders before what they contain.
-		for (const Json& item : json.at("tracks"))
+		// A track as projectFromJson reads it, without its place in the project.
+		Track trackFromJson(const Json& item)
 		{
 			Track track;
 			track.id = item.at("id").get<ObjectId>();
@@ -2794,6 +2741,66 @@ namespace gnubase::engine
 				if (track.versions.size() == 1 && track.versions.front() == TrackVersion())
 					track.versions.clear();
 			}
+			return track;
+		}
+
+	}
+
+	Project projectFromJson(const Json& json)
+	{
+		Project project;
+		project.name = json.at("name").get<std::string>();
+		project.sampleRate = json.at("sampleRate").get<double>();
+		if (project.sampleRate < g_lowestSampleRate || project.sampleRate > g_highestSampleRate)
+			throw std::invalid_argument("the sample rate must be from " +
+				std::to_string(static_cast<int>(g_lowestSampleRate)) + " to " +
+				std::to_string(static_cast<int>(g_highestSampleRate)) + " Hz");
+		project.tempo = tempoFromJson(json.at("tempo"));
+		// Files from before tempo modes (#155) follow their tempo changes, if they have any.
+		project.tempoTrackActive = json.value("tempoTrackActive", project.tempo.points().size() > 1);
+		if (project.tempoTrackActive)
+			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
+		else
+			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
+		std::vector<time::SignatureChange> signatures;
+		for (const Json& change : json.at("signatures"))
+			signatures.push_back({change.at("bar").get<int64_t>(),
+				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
+				metronome::clickPatternFromJson(change.value("clickPattern", Json::array()))});
+		project.signatures = time::SignatureMap(signatures);
+		// Files from before fades have none of them.
+		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
+		// Files from before #178 have no project input transformer.
+		if (json.contains("inputTransformer"))
+			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
+		// Files from before pan laws and maximum volumes have the defaults.
+		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
+		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
+			project.panLaw = *law;
+		else
+			throw std::invalid_argument("unknown pan law " + panLaw);
+		project.maxVolume = json.value("maxVolume", 6.0);
+		if (project.maxVolume != 6.0 && project.maxVolume != 12.0)
+			throw std::invalid_argument("maxVolume must be 6 or 12");
+		if (json.contains("colors")) // files from before #94 have the factory colors
+			project.colors = colorsFromJson(json.at("colors"));
+		// Files from before the project setup have its defaults.
+		project.setup = projectSetupFromJson(json);
+
+		// Files from before ports have only the first four.
+		for (const Json& item : json.at("busses"))
+			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
+				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
+				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
+				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
+				item.value("volume", 0.0), sectionsFromJson(item)});
+		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
+			throw std::invalid_argument("more than one bus is the main mix");
+		keepMainMix(project);
+		// Tracks come from top to bottom, folders before what they contain.
+		for (const Json& item : json.at("tracks"))
+		{
+			const Track track = trackFromJson(item);
 			(track.parent == 0 ? project.tracks : project.trackById.at(track.parent).children).push_back(track.id);
 			project.trackById[track.id] = track;
 		}
