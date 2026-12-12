@@ -10,9 +10,9 @@ points, shuffle and snap to zero crossing, and the nudge grid of its own that th
 ## Settings
 
 The project keeps its snap settings (`Project::snap`): on or off, the snap type, the time format the grid follows,
-a grid type for each time format and snap to zero crossing. Like the quantize settings they are not undo steps; they
-are saved in the DAWproject extension entry, and `project.get` has them as `snap`. Snap starts off, with the grid on
-bars. `snap.get` reads them, `snap.set` changes what it is given and emits `snap.changed`.
+a grid type for each time format, snap to zero crossing and grid line emphasis from the click pattern. Like the
+quantize settings they are not undo steps; they are saved in the DAWproject extension entry, and `project.get` has
+them as `snap`. Snap starts off, with the grid on bars. `snap.get` reads them, `snap.set` changes what it is given and emits `snap.changed`.
 
 The grid types depend on the time format (#413, pp. 105, 107-109): `format` is the project window's ruler format
 (`barsBeats`, `seconds`, `timecode`, `samples`, `userFrames`), `grids` keeps the grid type chosen for each, by default
@@ -171,6 +171,14 @@ the step in use from the settings, the snap settings and the primary time format
   of the view's width so that scrolling builds them again once a block. Where two lines would be less than 4 dp apart,
   as with the sample grids zoomed out, it draws none. The themes color them; the reference's Grid Overlay Intensity
   comes with the preferences.
+- **Grid line emphasis** (p. 320): with the snap setting `clickPatternEmphasis` (the ruler context menu's Use
+  Metronome Click Pattern Level for Grid Line Emphasis, [event-display.md](event-display.md)), the lines that fall on a
+  metronome click move to `event-lanes.grid-accents.accent-1` to `accent-4`, right over the plain ones, by the click's
+  accent: the signature event's own pattern, else the project's pattern for the signature, else the default one
+  (`engine::metronome::clicksIn`, [metronome.md](metronome.md)). Lines between clicks and on muted clicks stay plain,
+  and lines that aren't drawn aren't emphasized either: a 6-click pattern in 4/4 shows on a triplet quantize grid. The
+  themes make the stronger accents brighter. The display reads the patterns from `project.get` and follows
+  `metronome.changed`.
 - **Snap point lines** (p. 105): `event-lanes.snap-points`, over the waveforms, a line at each audio event's snap point
   on its lane while the snap point is inside the event. A drag doesn't move it with the event yet.
 

@@ -46,6 +46,9 @@ namespace gnubase::ui
 		constexpr double g_zoomStep = 2.0;            // zoom in and out
 		constexpr double g_minGridLineDistance = 4.0; // dp between grid lines, or none show
 		constexpr size_t g_maxGridLines = 4096;
+		// The canvases of the grid lines on metronome clicks, by accent (reference manual p. 320).
+		constexpr std::array<const char*, 4> g_accentGridClasses = {
+			"grid-accents accent-1", "grid-accents accent-2", "grid-accents accent-3", "grid-accents accent-4"};
 		constexpr float g_gridLinesHeight = 100000.0F; // dp: one lane down the whole area
 		constexpr double g_verticalZoomStep = 1.25;    // track heights
 		constexpr double g_wheelZoomStep = 1.25;       // per line of the mouse wheel
@@ -120,6 +123,8 @@ namespace gnubase::ui
 		m_ruler = &addCanvas<Ruler>(timeline, "ruler", "timeline-ruler");
 		m_area = &add(timeline, "div", "event-area");
 		m_gridLines = &addCanvas<EventLanes>(*m_area, "event-lanes", "grid-lines");
+		for (size_t i = 0; i < m_accentLines.size(); ++i)
+			m_accentLines.at(i) = &addCanvas<EventLanes>(*m_area, "event-lanes", g_accentGridClasses.at(i));
 		m_folderLanes = &addCanvas<EventLanes>(*m_area, "event-lanes", "folder-data");
 		m_lanes = &addCanvas<EventLanes>(*m_area, "event-lanes", "events");
 		m_mutedLanes = &addCanvas<EventLanes>(*m_area, "event-lanes", "muted-events");
@@ -273,6 +278,12 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("nudge.changed", [this](const engine::Event& event) { takeNudge(event.data); }));
+		m_subscriptions.push_back(m_binding.on("metronome.changed",
+			[this](const engine::Event& event)
+			{
+				takeClickPatterns(event.data);
+				showGrid();
+			}));
 		m_subscriptions.push_back(m_binding.on("quantize.changed",
 			[this](const engine::Event& event)
 			{
@@ -580,6 +591,7 @@ namespace gnubase::ui
 		if (!readTimeContext(project, m_time))
 			logging::warning("The event display can't read the project's tempo or signatures");
 		readMarkerMagnets(project);
+		takeClickPatterns(project.value("metronome", Json::object()));
 		showSnap();
 		showRootKey(project);
 		showStates(project);
@@ -1264,6 +1276,11 @@ namespace gnubase::ui
 			canvas->SetAttribute("start", m_view.start);
 			canvas->SetAttribute("scale", m_view.scale);
 		}
+		for (EventLanes* canvas : m_accentLines)
+		{
+			canvas->SetAttribute("start", m_view.start);
+			canvas->SetAttribute("scale", m_view.scale);
+		}
 		for (Rml::Element* canvas : {static_cast<Rml::Element*>(m_lanes), static_cast<Rml::Element*>(m_mutedLanes),
 				 static_cast<Rml::Element*>(m_selectedLanes), static_cast<Rml::Element*>(m_fadeLines),
 				 static_cast<Rml::Element*>(m_contents), static_cast<Rml::Element*>(m_names),
@@ -1337,6 +1354,7 @@ namespace gnubase::ui
 		// Lines over the view and a view's width each side of it, in blocks of the view's width, so that scrolling
 		// builds them again only once a block.
 		std::vector<TimeSpan> lines;
+		std::vector<time::Samples> samplesAt; // where each line is
 		const double visible = visibleLength();
 		if (visible > 0.0)
 		{
@@ -1351,7 +1369,10 @@ namespace gnubase::ui
 			for (double at = seconds(line); at <= to && lines.size() < g_maxGridLines;)
 			{
 				if (at >= from)
+				{
 					lines.push_back({at, 0.0});
+					samplesAt.push_back(time::toSamples(line, m_time.tempo, m_time.sampleRate));
+				}
 				// The line nearest a step on, so that swing and bars of other lengths stay on the grid.
 				time::Position step = line;
 				step.value += engine::gridStep(type, grid, samples(at)).value;
@@ -1363,18 +1384,52 @@ namespace gnubase::ui
 				if ((nextAt - at) / m_view.scale < g_minGridLineDistance) // too close to see apart: none
 				{
 					lines.clear();
+					samplesAt.clear();
 					break;
 				}
 				line = next;
 				at = nextAt;
 			}
 		}
-		const std::vector<EventLanes::Lane>& shown = m_gridLines->lanes();
-		const bool same = !shown.empty() && shown[0].events.size() == lines.size() &&
-			std::equal(lines.begin(), lines.end(), shown[0].events.begin(),
-				[](const TimeSpan& a, const TimeSpan& b) { return a.start == b.start; });
-		if (!same)
-			m_gridLines->setLanes({{g_gridLinesHeight, std::move(lines)}});
+		// The lines on a click of the metronome show its accent there (reference manual p. 320): the click pattern of
+		// the signature event or of the signature, or the default one; a muted click's line stays as it is.
+		std::array<std::vector<TimeSpan>, 4> accented;
+		if (m_snap.clickPatternEmphasis && !lines.empty())
+		{
+			std::map<time::Samples, int> clicks;
+			const engine::metronome::ProjectTimeline timeline{m_time.tempo, m_time.signatures, m_time.sampleRate};
+			engine::metronome::clicksIn(timeline, m_clickPatterns, samplesAt.front(), samplesAt.back() + 1,
+				[&clicks](time::Samples position, int accent) { clicks.emplace(position, accent); });
+			std::vector<TimeSpan> plain;
+			for (size_t i = 0; i < lines.size(); ++i)
+			{
+				const auto click = clicks.find(samplesAt[i]);
+				if (click != clicks.end() && click->second >= 1 && click->second <= 4)
+					accented.at(static_cast<size_t>(click->second - 1)).push_back(lines[i]);
+				else
+					plain.push_back(lines[i]);
+			}
+			lines = std::move(plain);
+		}
+		const auto show = [](EventLanes& canvas, std::vector<TimeSpan> shownLines)
+		{
+			const std::vector<EventLanes::Lane>& shown = canvas.lanes();
+			const bool same = !shown.empty() && shown[0].events.size() == shownLines.size() &&
+				std::equal(shownLines.begin(), shownLines.end(), shown[0].events.begin(),
+					[](const TimeSpan& a, const TimeSpan& b) { return a.start == b.start; });
+			if (!same)
+				canvas.setLanes({{g_gridLinesHeight, std::move(shownLines)}});
+		};
+		show(*m_gridLines, std::move(lines));
+		for (size_t i = 0; i < accented.size(); ++i)
+			show(*m_accentLines.at(i), std::move(accented.at(i)));
+	}
+
+	void EventDisplay::takeClickPatterns(const Json& metronome)
+	{
+		engine::metronome::MetronomeSettings settings;
+		engine::metronome::apply(settings, metronome, false); // only its patterns count
+		m_clickPatterns = engine::metronome::patternTable(settings.patterns);
 	}
 
 	void EventDisplay::setCuttingPositions(std::vector<int64_t> positions)
@@ -1789,6 +1844,7 @@ namespace gnubase::ui
 		m_document = nullptr;
 		m_overview = m_overviewView = m_area = m_rangeElement = m_rectangle = nullptr;
 		m_overviewEvents = m_lanes = m_gridLines = m_snapPoints = nullptr;
+		m_accentLines = {};
 		m_ruler = nullptr;
 		m_waveforms.reset();
 		m_contents = nullptr;

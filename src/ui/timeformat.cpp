@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -601,7 +602,8 @@ namespace gnubase::ui
 			std::vector<time::SignatureChange> signatures;
 			for (const engine::Json& change : project.at("signatures"))
 				signatures.push_back({change.at("bar").get<int64_t>(),
-					{change.at("numerator").get<int>(), change.at("denominator").get<int>()}});
+					{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
+					change.value("clickPattern", std::vector<uint8_t>())}); // its own click pattern, if any
 			time::TempoMap tempoMap(tempo);
 			time::SignatureMap signatureMap(signatures);
 			TimeContext read = context; // the context changes only once all of it is read

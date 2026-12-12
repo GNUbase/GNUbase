@@ -202,6 +202,59 @@ TEST_CASE("transport click patterns follow the cursor and edit the current signa
 	CHECK(element(app, "#click-pattern").value("text", "") == "4/4: 4");
 }
 
+TEST_CASE("transport click patterns edit the own pattern of the signature event at the cursor in an undo step", "[ui]")
+{
+	// Reference manual p. 322: the transport bar's editor shows the pattern at the project cursor, also a signature
+	// event's own. 7/8 from bar 2 (2 seconds) with its own pattern, and again from bar 4 without one.
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	for (const char* section : {"locators", "locatorRange", "punchPoints", "transportControls", "timeDisplays"})
+		app.appUi().docking().setSectionHidden("project", "transport", section, true);
+	app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", false);
+	app.call("signature.add", {{"bar", 1}, {"numerator", 7}, {"denominator", 8}, {"clickPattern", {1, 0, 3}}});
+	app.call("signature.add", {{"bar", 3}, {"numerator", 7}, {"denominator", 8}});
+	app.call("transport.locate", {{"position", 96000}});
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "7/8: 3"; }));
+	const auto eventPattern = [&app] { return app.call("project.get").at("signatures")[1].at("clickPattern"); };
+	const size_t steps = app.call("history.get").at("steps").size();
+	const Json metronome = app.call("metronome.get");
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "3"; }));
+	CHECK(element(app, "#click-pattern-heading").value("text", "") == "Click Pattern Editor: 7/8, bar 2");
+	click(app, "#click-pattern-beat-2-4");
+	REQUIRE(app.waitUntil([&] { return eventPattern() == Json::array({1, 4, 3}); }));
+	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(app.call("metronome.get") == metronome); // the signature's pattern for the project stays
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "7/8: 3"; }));
+	CHECK(elements(app, "#click-pattern-editor").size() == 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return eventPattern() == Json::array({1, 0, 3}); }));
+	// The open editor shows the event's pattern again after the undo, and keeps it when the metronome's settings
+	// change, here the click while playing, so that the next edit starts from it.
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#click-pattern-beat-2-0"); }));
+	CHECK(!checked(app, "#click-pattern-beat-2-4"));
+	app.call("metronome.set", {{"whilePlaying", false}});
+	REQUIRE(app.waitUntil([&app] { return !app.call("metronome.get").at("whilePlaying").get<bool>(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked(app, "#click-pattern-beat-2-0"));
+	CHECK(checked(app, "#click-pattern-beat-3-3"));
+	click(app, "#click-pattern-beat-1-2");
+	REQUIRE(app.waitUntil([&] { return eventPattern() == Json::array({2, 0, 3}); }));
+
+	// The event from bar 4 has none: the editor closes, and the field shows the signature's pattern.
+	app.call("transport.locate", {{"position", 96000 + (2 * 84000)}});
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#click-pattern-editor").empty(); }));
+	REQUIRE(app.waitUntil([&app] { return element(app, "#click-pattern").value("text", "") == "7/8: 7"; }));
+	click(app, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return value(app, "#click-pattern-count") == "7"; }));
+	CHECK(element(app, "#click-pattern-heading").value("text", "") == "Click Pattern Editor: 7/8");
+	click(app, "#click-pattern-beat-2-3");
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("metronome.get").at("patterns")[0].at("accents") == Json::array({1, 3, 2, 2, 2, 2, 2}); }));
+	CHECK(eventPattern() == Json::array({2, 0, 3}));
+}
+
 TEST_CASE("transport click patterns load and store library presets and close on project replacement", "[ui]")
 {
 	test::UiApp app({1024, 600});

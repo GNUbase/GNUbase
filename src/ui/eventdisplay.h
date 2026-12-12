@@ -3,6 +3,7 @@
 
 #include "engine/document/snap.h"
 #include "engine/engine.h"
+#include "engine/metronome/clicks.h"
 #include "engine/midi/quantizesettings.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
@@ -12,6 +13,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -1066,7 +1068,10 @@ namespace gnubase::ui
 		void placeAutomation();     // where they are, after the view changed
 		void placePartMarks(); // the events' marks: locked, shared copy, no global transpose; after the view changed
 		// The grid lines (#412, reference manual p. 109): the grid in use near the view, whether snap is on or not.
+		// With snap's clickPatternEmphasis, the lines on a metronome click go to the canvas of its accent (p. 320).
 		void showGrid();
+		// The project's click patterns, from project.get's or metronome.changed's metronome settings.
+		void takeClickPatterns(const engine::Json& metronome);
 		void placeCuttingPositions(); // setCuttingPositions' lines, after the view changed
 		// The selected audio events' hitpoints (reference manual p. 636): a line with a handle at the top of the
 		// event's lane at each that counts, while the zoom is high enough; after the view or the project changed.
@@ -1127,7 +1132,10 @@ namespace gnubase::ui
 		Ruler* m_ruler = nullptr;
 		Rml::Element* m_area = nullptr;
 		EventLanes* m_lanes = nullptr;
-		EventLanes* m_gridLines = nullptr;  // behind everything, one lane across the area
+		EventLanes* m_gridLines = nullptr; // behind everything, one lane across the area
+		// Over them, the grid lines on metronome clicks of accent 1 to 4, while snap's clickPatternEmphasis is on.
+		std::array<EventLanes*, 4> m_accentLines{};
+		engine::metronome::PatternTable m_clickPatterns; // the project's, for the emphasis
 		EventLanes* m_snapPoints = nullptr; // a line at each audio event's snap point (p. 105), over the waveforms
 		std::unique_ptr<EventWaveforms> m_waveforms; // over the lanes
 		PartContents* m_contents = nullptr;          // MIDI parts' notes and controllers, over the lanes (#1313)

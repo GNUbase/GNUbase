@@ -626,6 +626,26 @@
 		color: #3e3f41;
 		stroke-color: transparent;
 	}
+	.event-display event-lanes.grid-accents.accent-1
+	{
+		color: #979a9e;
+		stroke-color: transparent;
+	}
+	.event-display event-lanes.grid-accents.accent-2
+	{
+		color: #6e7174;
+		stroke-color: transparent;
+	}
+	.event-display event-lanes.grid-accents.accent-3
+	{
+		color: #595b5e;
+		stroke-color: transparent;
+	}
+	.event-display event-lanes.grid-accents.accent-4
+	{
+		color: #4a4c4f;
+		stroke-color: transparent;
+	}
 	.event-display event-lanes.snap-points
 	{
 		color: #7896bd;

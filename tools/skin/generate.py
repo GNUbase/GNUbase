@@ -894,6 +894,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # (p. 105)
         (".event-display event-lanes.grid-lines", {"color": mix(c["background"], c["textMuted"], .25),
                                                    "stroke-color": "transparent"}),
+        # Grid lines on metronome clicks, brighter the stronger the click's accent (reference manual p. 320)
+        *[(f".event-display event-lanes.grid-accents.accent-{accent}",
+           {"color": mix(c["background"], c["textMuted"], amount), "stroke-color": "transparent"})
+          for accent, amount in ((1, .8), (2, .55), (3, .42), (4, .33))],
         (".event-display event-lanes.snap-points", {"color": c["accent2"], "stroke-color": "transparent"}),
         # Markers (docs/features/markers.md): lines behind the events, marker events and labels on marker tracks
         (".event-display .marker-lines", {"stroke-color": mix(c["background"], c["accent2"], .5),

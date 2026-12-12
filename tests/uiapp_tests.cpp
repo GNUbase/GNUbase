@@ -780,6 +780,35 @@ TEST_CASE("the ruler's time format menu opens from its arrow button and with a r
 	CHECK(app.call("project.get").at("timeFormat") == "timecode");
 }
 
+TEST_CASE("the ruler's context menu turns grid line emphasis from the metronome click pattern on and off", "[ui]")
+{
+	// Reference manual p. 320: Use Metronome Click Pattern Level for Grid Line Emphasis, the snap setting
+	// clickPatternEmphasis, which makes no undo step.
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	const std::string item = "Use Metronome Click Pattern Level for Grid Line Emphasis";
+	const char* const checked = "#ruler-format-menu > [click-emphasis]";
+	const size_t undoSteps = app.call("history.get").at("steps").size();
+	click(app, selector(".ruler-format"));
+	REQUIRE(visible(app, "#ruler-format-menu"));
+	CHECK(!hasClass(app, checked, "checked"));
+	click(app, menuItem(app, "#ruler-format-menu", item));
+	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("clickPatternEmphasis") == true; }));
+	// The item shows the engine's setting.
+	REQUIRE(app.waitUntil([&app, checked] { return hasClass(app, checked, "checked"); }));
+	click(app, selector(".ruler-format"));
+	REQUIRE(visible(app, "#ruler-format-menu"));
+	CHECK(window.display.rulerFormat() == ui::TimeFormat::BarsBeats); // the format stays
+	click(app, menuItem(app, "#ruler-format-menu", item));
+	REQUIRE(app.waitUntil([&app] { return app.call("snap.get").at("clickPatternEmphasis") == false; }));
+
+	// Another client's change shows in the menu.
+	REQUIRE(app.waitUntil([&app, checked] { return !hasClass(app, checked, "checked"); }));
+	app.call("snap.set", {{"clickPatternEmphasis", true}});
+	REQUIRE(app.waitUntil([&app, checked] { return hasClass(app, checked, "checked"); }));
+	CHECK(app.call("history.get").at("steps").size() == undoSteps);
+}
+
 TEST_CASE("the zoom presets menu adds, applies and organizes presets, and zooms full and to cycle markers", "[ui]")
 {
 	ProjectWindow window;

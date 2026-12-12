@@ -150,6 +150,13 @@ namespace gnubase::ui
 		void requestMetronome();
 		time::TimeSignature clickSignature() const;
 		std::vector<int> clickAccents(time::TimeSignature signature) const;
+		// The bar of the signature event in force at the cursor, when it has a click pattern of its own (reference
+		// manual p. 322), and that pattern; the editor then edits it.
+		std::optional<std::pair<int64_t, std::vector<int>>> clickEvent() const;
+		std::vector<int> cursorAccents() const; // the click pattern at the cursor: its event's or its signature's
+		// The open editor's accents again from what it edits, the event's own pattern or the signature's, after a
+		// metronome or project answer or event: an undo, a refused edit or another client's change.
+		void takeEditedAccents();
 		bool showClickPattern();
 		void openClickPattern();
 		void closeClickPattern();
@@ -231,6 +238,7 @@ namespace gnubase::ui
 		engine::Json m_clickPresets = engine::Json::array();
 		Rml::ObserverPtr<Rml::Element> m_clickDialog;
 		time::TimeSignature m_clickSignature;
+		std::optional<int64_t> m_clickEventBar; // the signature event whose own pattern the editor edits, if any
 		std::vector<int> m_clickAccents;
 		size_t m_clickGridSize = 0;
 		bool m_fillingClick = false;

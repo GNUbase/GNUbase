@@ -132,14 +132,7 @@ namespace gnubase::engine::metronome
 		config->sampleRate = projectRate;
 		config->tempo = tempo;
 		config->signatures = signatures;
-		for (const ClickPattern& pattern : settings.patterns)
-		{
-			PatternTable::Entry entry;
-			entry.signature = pattern.signature;
-			entry.clicks = static_cast<int>(std::min<size_t>(pattern.accents.size(), g_maxClicks));
-			std::copy_n(pattern.accents.begin(), entry.clicks, entry.accents.begin());
-			config->patterns.entries.push_back(entry);
-		}
+		config->patterns = patternTable(settings.patterns);
 
 		config->audio = settings.audio;
 		std::vector<std::pair<std::string, double>> used; // the files these settings play
