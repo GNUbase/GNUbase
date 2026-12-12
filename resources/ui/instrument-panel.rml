@@ -86,11 +86,18 @@
 				end
 			end
 			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
-			local programs = {'<option value="">No Program</option>'}
-			for _, program in ipairs(st.instrument.programs or {}) do
-				programs[#programs + 1] = '<option value="' .. escape(program.name) .. '">' .. escape(program.name) .. '</option>'
+			-- A select's inner_rml would add the options to those it has.
+			local programs = Element.As.ElementFormControlSelect(st.document:GetElementById("instrument-program"))
+			st.updating = true
+			programs:RemoveAll()
+			programs:Add("No Program", "")
+			for _, program in ipairs(st.instrument.programs or {}) do programs:Add(escape(program.name), program.name) end
+			st.updating = false
+			for _, id in ipairs({"instrument-program-previous", "instrument-program-next"}) do
+				local button = st.document:GetElementById(id)
+				if #(st.instrument.programs or {}) > 0 then button:RemoveAttribute("disabled")
+				else button:SetAttribute("disabled", "") end
 			end
-			st.document:GetElementById("instrument-program").inner_rml = table.concat(programs)
 			local copy = st.document:GetElementById("instrument-copy")
 			if #st.parameters > 0 then copy:RemoveAttribute("disabled") else copy:SetAttribute("disabled", "") end
 			pasteState(st)
@@ -139,6 +146,18 @@
 			if not st or st.updating then return end
 			local program = element:GetAttribute("value")
 			if program ~= "" then call(st, gnubase.instrument.loadProgram, {channel = st.channel.id, program = program}) end
+		end
+		-- Load previous/next Program (reference manual p. 983): the factory program before or after the one the
+		-- current values match, wrapping around; from No Program, the last or the first one.
+		function panels.step(document, direction)
+			local st = state(document)
+			local programs = st.instrument.programs or {}
+			if #programs == 0 then return end
+			local current = st.document:GetElementById("instrument-program"):GetAttribute("value")
+			local index = direction > 0 and 0 or #programs + 1
+			for i, program in ipairs(programs) do if program.name == current then index = i end end
+			index = (index + direction - 1) % #programs + 1
+			call(st, gnubase.instrument.loadProgram, {channel = st.channel.id, program = programs[index].name})
 		end
 		function panels.automation(document, flag)
 			local st = state(document)
@@ -235,13 +254,19 @@
 			onclick="InstrumentPanels.automation(document, 'write')">Write</button>
 		<button id="instrument-preset-browser" onclick="InstrumentPanels.presets(document)">Presets</button>
 		<button id="instrument-functions" menu="instrument-settings-menu">Functions</button>
+		<button id="instrument-program-previous" title="Load previous program"
+			onclick="InstrumentPanels.step(document, -1)">&lt;</button>
 		<select id="instrument-program" onchange="InstrumentPanels.program(document, element)"/>
+		<button id="instrument-program-next" title="Load next program"
+			onclick="InstrumentPanels.step(document, 1)">&gt;</button>
 	</div>
 	<div id="instrument-parameters"/>
 	<p id="instrument-message"/>
 	<menu id="instrument-settings-menu">
 		<menuitem id="instrument-preset-menu-load" onclick="InstrumentPanels.presets(document)">Load Preset</menuitem>
 		<menuitem id="instrument-preset-menu-save" onclick="InstrumentPanels.presets(document)">Save Preset</menuitem>
+		<menuitem id="instrument-preset-menu-default" onclick="InstrumentPanels.presets(document)">
+			Default Preset</menuitem>
 		<menuitem id="instrument-copy-ab" onclick="InstrumentPanels.copyBanks(document)">
 			Apply Current Settings to A and B</menuitem>
 		<menuitem id="instrument-copy" onclick="InstrumentPanels.copy(document)">Copy Parameter Settings</menuitem>

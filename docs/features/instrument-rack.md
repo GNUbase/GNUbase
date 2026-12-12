@@ -106,7 +106,9 @@ undo step, so undo restores the old instrument, its banks and its previous activ
 of them. This resolves the non-blocking activation note from the review of #2382.
 
 Each rack slot also offers its built-in factory programs (reference manual p. 989), using `processor.list` and
-`instrument.loadProgram`, as the generic panel does. The selector shows the program whose values match all current
+`instrument.loadProgram`, as the generic panel does. The panel's previous and next buttons beside its program selector
+load the program before or after the one shown, wrapping around; from No Program they load the last or the first one
+(reference manual p. 983). Each load is one undo step, and the buttons are disabled without factory programs. The selector shows the program whose values match all current
 static parameters, including defaults for parameters the program omits; edited values show No Program. Selecting that
 placeholder changes nothing. Programs apply to the selected A/B bank in one undo step and keep an inactive instrument
 inactive. The rack and open panel follow program loads, parameter edits and undo from other clients. Instruments without
@@ -168,6 +170,23 @@ empty. Unreadable files are skipped, and `readOnly` is true without a settings f
 `instrument.presetsChanged` with `name`, which refreshes an open browser. The browser uses these small queries and
 introduces no full project reads on level-only steps.
 
+The browser also manages the library (Preset Management, reference manual p. 983). Rename gives the selected preset the
+name entered under Save as, Remove deletes it, and Default makes it its instrument's default preset or, when it already
+is, clears that (Default Preset, p. 988); the panel's Functions/context menu offers Default Preset, which opens the same
+browser. None of these touch the project or its history. `instrument.renamePreset` (`name`, `newName`) refuses a name
+another preset has; `instrument.removePreset` (`name`) deletes the file. `instrument.setDefaultPreset` (`instrument`,
+`name`, empty to clear) accepts only a preset of that instrument. The defaults are kept per instrument in `Default
+Presets.json` next to the presets; renaming keeps a default and removing clears it. Each announces
+`instrument.presetsChanged`, and `instrument.presets` marks the default preset with `default`.
+
+`track.add`, `instrument.createRack` and `channel.set` load the default preset's sound into every channel that a
+different built-in instrument was loaded into, in the command's own undo step, as `instrument.loadPreset` would, also
+inside `history.transaction`; their results show the channel with that sound. The engine runs this through
+`ProjectModel::setInstrumentLoaded` after those commands, but not when another command runs them through `runEdit`, so
+`sampler.create` and `drum.create` keep the sound they bring, as do reselecting the loaded instrument, track presets
+and duplicates. A missing or unreadable
+default preset leaves the instrument at its defaults.
+
 `instrument.loadPreset` takes `channel` and `name` and requires the same loaded built-in instrument. It applies the
 parameter values to the current A/B bank and imports the sample and pads, reusing matching pool clips and media. Sample
 and pad assignments are shared between the banks, as in the existing model. Track names, channel settings and inserts,
@@ -227,8 +246,8 @@ API.
 Per-instrument MIDI activity remains. Current built-in instruments expose one output and no side-chain input, so the
 conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for
 those controls on future hosted instruments waits on M05. Global quick-control defaults and remote focus remain separate
-from the track assignments exposed in the rack. Instrument preset defaults, attributes and library rename/removal
-controls are not provided by this slice.
+from the track assignments exposed in the rack. Preset attributes (the Attribute Inspector, p. 989) wait on a preset
+attribute model shared with track presets.
 
 ## Checks
 
@@ -307,5 +326,11 @@ across engine restarts, track-to-return and return-to-track loading, preservatio
 state, one-step undo/redo, invalid names and incompatible instruments, embedded sampler/drum assets after removing the
 source file, and pool reuse on repeated loading. Separate docked-rack, floating-rack and panel UI tests save and load at
 1024×600 and 1024×684 in Debug and Release, check undo and count full project reads during level-only changes.
+The library tests in `tests/instrumentpresets_tests.cpp` rename and remove presets without project or history
+changes, refuse taken, missing and invalid names and check the announcements. The default-preset tests load the default
+into new instrument tracks, rack instruments and replaced instruments in one undo step, keep a reselected instrument's
+sound, follow a rename and fall back to the instrument's defaults after removing, clearing or losing the preset file.
+The UI tests rename, set, clear and remove presets in the docked rack's browser and through the panel's Default Preset
+at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.

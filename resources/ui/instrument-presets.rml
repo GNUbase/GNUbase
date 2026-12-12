@@ -17,18 +17,60 @@
 			if not ok then message(document, result); return end
 			local st = browser.current
 			st.instrument, st.track = result.instrument, result.track
-			local select = document:GetElementById("instrument-preset-list")
-			local selected, options, found = select:GetAttribute("value"), {}, false
+			local element = document:GetElementById("instrument-preset-list")
+			local selected, found = element:GetAttribute("value"), false
+			-- A select's inner_rml would add the options to those it has.
+			local select = Element.As.ElementFormControlSelect(element)
+			select:RemoveAll()
 			for _, preset in ipairs(result.presets) do
-				options[#options + 1] = '<option value="' .. escape(preset.name) .. '">' .. escape(preset.name) .. '</option>'
+				select:Add(escape(preset.name), preset.name)
 				if preset.name == selected then found = true end
 			end
-			if #options == 0 then options[1] = '<option value="">No user presets</option>' end
-			select.inner_rml = table.concat(options)
-			select:SetAttribute("value", found and selected or (#result.presets > 0 and result.presets[1].name or ""))
-			local load = document:GetElementById("instrument-preset-load")
-			if #result.presets > 0 then load:RemoveAttribute("disabled") else load:SetAttribute("disabled", "") end
+			if #result.presets == 0 then select:Add("No user presets", "") end
+			element:SetAttribute("value", found and selected or (#result.presets > 0 and result.presets[1].name or ""))
+			st.presets = result.presets
+			for _, id in ipairs({"load", "rename", "remove", "default"}) do
+				local button = document:GetElementById("instrument-preset-" .. id)
+				if #result.presets > 0 then button:RemoveAttribute("disabled") else button:SetAttribute("disabled", "") end
+			end
 			if result.readOnly then document:GetElementById("instrument-preset-save"):SetAttribute("disabled", "") end
+			browser.selected(document)
+		end
+		local function chosen(document)
+			return document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""
+		end
+		-- Default shows whether the chosen preset is its instrument's default preset.
+		function browser.selected(document)
+			local st, name, on = browser.current, chosen(document), false
+			for _, preset in ipairs(st and st.presets or {}) do
+				if preset.name == name then on = preset.default end
+			end
+			local button = document:GetElementById("instrument-preset-default")
+			if on then button:SetAttribute("checked", "") else button:RemoveAttribute("checked") end
+		end
+		local function library(document, command, arguments, done)
+			local ok, result = pcall(command, arguments)
+			if not ok then message(document, result); return false end
+			refresh(document)
+			message(document, done)
+			return true
+		end
+		function browser.rename(document)
+			local newName = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
+			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
+				"Renamed") then
+				document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
+				browser.selected(document)
+			end
+		end
+		function browser.remove(document)
+			library(document, gnubase.instrument.removePreset, {name = chosen(document)}, "Removed")
+		end
+		function browser.default(document)
+			local on = document:GetElementById("instrument-preset-default"):HasAttribute("checked")
+			library(document, gnubase.instrument.setDefaultPreset,
+				{instrument = browser.current.instrument, name = on and "" or chosen(document)},
+				on and "No default preset" or "Default preset set")
 		end
 		function browser.open(document)
 			browser.current = {document = document}
@@ -69,7 +111,14 @@
 <body onshow="InstrumentPresets.open(document)" onunload="InstrumentPresets.close(document)">
 	<dialog id="instrument-presets-dialog">
 		<div class="dialog-titlebar">Instrument Sound Presets</div>
-		<div class="preset-row"><label for="instrument-preset-list">User preset</label><select id="instrument-preset-list"/></div>
+		<div class="preset-row"><label for="instrument-preset-list">User preset</label>
+			<select id="instrument-preset-list" onchange="InstrumentPresets.selected(document)"/></div>
+		<div class="preset-buttons">
+			<button id="instrument-preset-rename" disabled title="Rename the preset to the name below"
+				onclick="InstrumentPresets.rename(document)">Rename</button>
+			<button id="instrument-preset-remove" disabled onclick="InstrumentPresets.remove(document)">Remove</button>
+			<button id="instrument-preset-default" disabled title="Load this preset into new instances of the instrument"
+				onclick="InstrumentPresets.default(document)">Default</button></div>
 		<div class="preset-row"><label for="instrument-preset-name">Save as</label><input id="instrument-preset-name" type="text"/></div>
 		<p id="instrument-preset-message"/>
 		<div class="preset-buttons"><button result="cancel">Cancel</button>

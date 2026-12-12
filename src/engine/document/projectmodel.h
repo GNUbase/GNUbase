@@ -308,6 +308,14 @@ namespace gnubase::engine
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
 		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
+		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
+		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
+		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
+		// command runs them (runEdit), as sampler.create and drum.create do. Only on the command thread.
+		void setInstrumentLoaded(std::function<void(Project&, ObjectId channel, CommandContext&)> loaded)
+		{
+			m_instrumentLoaded = std::move(loaded);
+		}
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -437,6 +445,8 @@ namespace gnubase::engine
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded
+		std::function<void(Project&, ObjectId channel, CommandContext&)> m_instrumentLoaded; // setInstrumentLoaded
+		int m_runningEdits = 0; // runEdit calls in progress, which don't load default presets
 
 		struct Edit
 		{
