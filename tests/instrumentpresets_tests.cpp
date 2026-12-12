@@ -252,3 +252,56 @@ TEST_CASE("a default instrument sound preset is loaded with each new instance of
 		CHECK(value(add(client, {{"type", "instrument"}, {"instrument", "testSynth"}}).channel) != 0.3);
 	}
 }
+
+TEST_CASE(
+	"default instrument presets load in transactions and results but not in sampler and drum track creation", "[unit]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	const Added synth = add(client, {{"type", "instrument"}, {"instrument", "testSynth"}});
+	run(client, "parameter.set", {{"channel", synth.channel}, {"target", target}, {"value", 0.3}});
+	run(client, "instrument.savePreset", {{"channel", synth.channel}, {"name", "Synth start"}});
+	run(client, "instrument.setDefaultPreset", {{"instrument", "testSynth"}, {"name", "Synth start"}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	CHECK(added.at("channel").at("instrumentParameters").at(0).at("value") == 0.3);
+	const Json done = run(client, "history.transaction",
+		{{"description", "Add"},
+			{"commands",
+				Json::array({{{"command", "track.add"},
+					{"parameters", {{"type", "instrument"}, {"instrument", "testSynth"}}}}})}});
+	const auto channel = done.at("results").at(0).at("channel").at("id").get<ObjectId>();
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == 0.3);
+
+	const fs::path wav = dir.path() / "sound.wav";
+	test::writeWav(wav, {std::vector<float>(4800, 0.25f), 1, 48000});
+	const Json media = run(client, "media.add", {{"path", wav.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	const bool sampler = GENERATE(true, false);
+	const std::string command = sampler ? "sampler.create" : "drum.create";
+	const Json plain = sampler ? Json{{"name", "Plain"}} : Json{{"kit", false}};
+	const auto sound = [&](const Json& created)
+	{
+		Json result = channelJson(client, created.at("channel").at("id").get<ObjectId>());
+		return Json{{"instrumentParameters", result.at("instrumentParameters")}, {"sample", result.at("sample")},
+			{"pads", result.at("pads")}};
+	};
+	const Json before = sound(run(client, command, plain));
+	Json source;
+	if (sampler)
+	{
+		source = run(client, "sampler.create", {{"clip", clip}});
+	}
+	else
+	{
+		source = run(client, "drum.create", {{"kit", false}});
+		run(client, "drum.loadPad", {{"track", source.at("track").at("id")}, {"pad", 36}, {"clip", clip}});
+	}
+	run(client, "instrument.savePreset", {{"channel", source.at("channel").at("id")}, {"name", "Sampled"}});
+	run(client, "instrument.setDefaultPreset",
+		{{"instrument", sampler ? "sampler" : "drumMachine"}, {"name", "Sampled"}});
+	const auto clips = run(client, "project.get").at("clips").size();
+	CHECK(sound(run(client, command, plain)) == before);
+	CHECK(run(client, "project.get").at("clips").size() == clips);
+}

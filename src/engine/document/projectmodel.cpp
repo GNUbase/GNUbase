@@ -4934,9 +4934,17 @@ namespace gnubase::engine
 					if (const auto old = instruments.find(id);
 						!channel.instrument.empty() && (old == instruments.end() || old->second != channel.instrument))
 						loaded.push_back(id);
-				if (m_instrumentLoaded)
-					for (const ObjectId id : loaded)
-						m_instrumentLoaded(project, id, context);
+				// Edits that other commands run (runEdit), such as sampler.create's and drum.create's track.add, keep
+				// the sound those commands bring.
+				if (!m_instrumentLoaded || m_runningEdits > 0)
+					return result;
+				for (const ObjectId id : loaded)
+					m_instrumentLoaded(project, id, context);
+				// The result shows the channel as the default preset left it.
+				if (result.is_object() && result.contains("channel") && result.at("channel").is_object())
+					if (const auto id = result.at("channel").value("id", ObjectId{0});
+						std::find(loaded.begin(), loaded.end(), id) != loaded.end())
+						result["channel"] = toJson(project.channels.at(id));
 				return result;
 			};
 		}
@@ -5034,6 +5042,17 @@ namespace gnubase::engine
 			throw CommandError(command + ": " + problem);
 		const SharedParts parts = sharedPartsOf(project);
 		CommandContext inner(parameters, &context);
+		struct Running
+		{
+			int& count;
+			explicit Running(int& running) : count(++running) {}
+			~Running() { --count; }
+			Running(const Running&) = delete;
+			Running& operator=(const Running&) = delete;
+			Running(Running&&) = delete;
+			Running& operator=(Running&&) = delete;
+		};
+		const Running running(m_runningEdits);
 		Json result = edit->second.handler(project, inner);
 		if (const std::string problem = validate(result, edit->second.info.result, "result"); !problem.empty())
 			throw CommandError(command + ": " + problem);
@@ -5888,7 +5907,8 @@ namespace gnubase::engine
 				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
 				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
 				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
-				"nothing. Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
+				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset). "
+				"Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
 				objectSchema({{"instrument", stringSchema}, {"name", stringSchema}, {"output", idSchema},
 								 {"midiTrack", booleanSchema}},
 					{"instrument"}),
@@ -5909,7 +5929,8 @@ namespace gnubase::engine
 				"editing.defaultTimeBase decides. "
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
-				"from the first input bus; input, output and instrument set them as channel.set does. tracks moves "
+				"from the first input bus; input, output and instrument set them as channel.set does, and an "
+				"instrument starts with its default preset's sound (instrument.setDefaultPreset). tracks moves "
 				"those tracks, each listed once, into a new folder, in that order, as track.move does (Move Selected "
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
@@ -6179,7 +6200,8 @@ namespace gnubase::engine
 				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
-				"a running pass (reference manual p. 894).",
+				"a running pass (reference manual p. 894). Another built-in instrument starts with its default "
+				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
 						{"output", idSchema}, {"instrument", stringSchema},

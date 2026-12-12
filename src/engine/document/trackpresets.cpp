@@ -1320,7 +1320,8 @@ namespace gnubase::engine
 					"Makes the user sound preset name the default preset of the built-in instrument (Default "
 					"Preset, reference manual p. 988), or clears it with an empty name. track.add, "
 					"instrument.createRack and channel.set load the default preset's sound into each new instance "
-					"of that instrument, in the same undo step; a missing or unreadable preset leaves the "
+					"of that instrument, in the same undo step, also inside history.transaction; sampler.create and "
+					"drum.create keep the sound they bring. A missing or unreadable preset leaves the "
 					"instrument's defaults. Changes no project or history. Announces instrument.presetsChanged.",
 					objectSchema({{"instrument", string}, {"name", string}}, {"instrument", "name"}),
 					objectSchema(Json::object()), false},

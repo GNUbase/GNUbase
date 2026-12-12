@@ -180,9 +180,11 @@ Presets.json` next to the presets; renaming keeps a default and removing clears 
 `instrument.presetsChanged`, and `instrument.presets` marks the default preset with `default`.
 
 `track.add`, `instrument.createRack` and `channel.set` load the default preset's sound into every channel that a
-different built-in instrument was loaded into, in the command's own undo step, as `instrument.loadPreset` would. The
-engine runs this through `ProjectModel::setInstrumentLoaded` after those commands. Reselecting the loaded instrument,
-track presets, duplicates and the sampler and drum track commands keep the sound they bring. A missing or unreadable
+different built-in instrument was loaded into, in the command's own undo step, as `instrument.loadPreset` would, also
+inside `history.transaction`; their results show the channel with that sound. The engine runs this through
+`ProjectModel::setInstrumentLoaded` after those commands, but not when another command runs them through `runEdit`, so
+`sampler.create` and `drum.create` keep the sound they bring, as do reselecting the loaded instrument, track presets
+and duplicates. A missing or unreadable
 default preset leaves the instrument at its defaults.
 
 `instrument.loadPreset` takes `channel` and `name` and requires the same loaded built-in instrument. It applies the

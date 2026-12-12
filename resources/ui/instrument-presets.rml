@@ -50,15 +50,18 @@
 		end
 		local function library(document, command, arguments, done)
 			local ok, result = pcall(command, arguments)
-			if not ok then message(document, result); return end
+			if not ok then message(document, result); return false end
 			refresh(document)
 			message(document, done)
+			return true
 		end
 		function browser.rename(document)
 			local newName = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
-			library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName}, "Renamed")
-			document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
-			browser.selected(document)
+			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
+				"Renamed") then
+				document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
+				browser.selected(document)
+			end
 		end
 		function browser.remove(document)
 			library(document, gnubase.instrument.removePreset, {name = chosen(document)}, "Removed")

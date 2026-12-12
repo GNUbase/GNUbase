@@ -1157,6 +1157,22 @@ TEST_CASE("the instrument panel loads the previous and next factory program", "[
 	REQUIRE(shows(""));
 	click(app, "#instrument-program-previous", window);
 	REQUIRE(shows(programs.back())); // from No Program, previous is the last one
+	// Another instrument refills the list instead of adding to it.
+	const auto titled = [&](const std::string& instrument)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				const std::string title = elements(app, "#instrument-title", window)[0].value("text", std::string());
+				return title.size() >= instrument.size() &&
+					title.compare(title.size() - instrument.size(), instrument.size(), instrument) == 0;
+			});
+	};
+	app.call("channel.set", {{"channel", synth.at("channel").at("id")}, {"instrument", "sampler"}});
+	REQUIRE(titled("Sampler"));
+	app.call("channel.set", {{"channel", synth.at("channel").at("id")}, {"instrument", "testSynth"}});
+	REQUIRE(titled("Test synth"));
+	CHECK(test::selectOptions(app, "#instrument-program", window).size() == 3);
 }
 
 namespace
@@ -1196,6 +1212,13 @@ namespace
 		REQUIRE(
 			app.waitUntil([&] { return elements(app, "#instrument-preset-list", window)[0].at("value") == "Beta"; }));
 		click(app, "#instrument-preset-name", window);
+		app.ui().text(window, "Alpha");
+		click(app, "#instrument-preset-rename", window); // refused: the selection stays on Beta
+		REQUIRE(app.waitUntil([&]
+			{ return !elements(app, "#instrument-preset-message", window)[0].value("text", std::string()).empty(); }));
+		CHECK(elements(app, "#instrument-preset-list", window)[0].at("value") == "Beta");
+		click(app, "#instrument-preset-name", window);
+		app.ui().key(window, "Mod+A");
 		app.ui().text(window, "Bright & wide");
 		click(app, "#instrument-preset-rename", window);
 		REQUIRE(app.waitUntil([&] { return userPresets(app).back().at("name") == "Bright & wide"; }));
