@@ -44,7 +44,7 @@ TEST_CASE("a failed plugin's notice reloads it and reports it again", "[ui]")
 
 	// The notice offers the reload, and names the plugin.
 	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").size() == 1; }));
-	CHECK(elements(app, "#plugin-failed-message").at(0).at("text").get<std::string>().find("test:gain") !=
+	CHECK(elements(app, "#plugin-failed-message").at(0).at("text").get<std::string>().find("Test Gain") !=
 		std::string::npos);
 	REQUIRE(elements(app, "#plugin-failed-reload").size() == 1);
 	click(app, "#plugin-failed-reload");
@@ -52,5 +52,5 @@ TEST_CASE("a failed plugin's notice reloads it and reports it again", "[ui]")
 	// The plugin runs again in a new host process, the notice goes away, and the engine keeps running.
 	REQUIRE(app.waitUntil([&] { return remote->failure() == plugin::remote::Failure::None; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").empty(); }));
-	CHECK(app.call("engine.version").ok());
+	CHECK(app.call("engine.version").is_object());
 }

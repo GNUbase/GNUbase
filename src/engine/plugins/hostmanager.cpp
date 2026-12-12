@@ -792,6 +792,7 @@ namespace gnubase::engine::plugins
 					PluginFailure report;
 					report.instance = id;
 					report.plugin = instance.ref.id;
+					report.name = instance.plugin->descriptor().name;
 					report.path = instance.ref.path;
 					report.process = instance.host->processId();
 					report.reason = "crashed";
@@ -914,7 +915,7 @@ namespace gnubase::engine::plugins
 			{"pluginhost.check", 1,
 				"Reports the plugins that failed since the last check because their host process crashed, missed a "
 				"processing deadline (reason \"hung\") or broke the protocol, and emits plugin.failed for each with "
-				"its instance, plugin id, file, process, reason, how often the plugin failed (repeat, from 1) and "
+				"its instance, plugin id, name, file, process, reason, how often the plugin failed (repeat, from 1) and "
 				"whether that put it on the blocklist (blocklisted). A failed plugin is bypassed and outputs silence. "
 				"Also emits plugin.recovered or plugin.reloadFailed for each reload that was done, and "
 				"pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on its own "
@@ -935,8 +936,9 @@ namespace gnubase::engine::plugins
 				for (const PluginFailure& failure : takeFailures())
 				{
 					Json entry = {{"instance", failure.instance}, {"plugin", failure.plugin},
-						{"path", failure.path}, {"process", failure.process}, {"reason", failure.reason},
-						{"repeat", failure.repeat}, {"blocklisted", failure.blocklisted}};
+						{"name", failure.name}, {"path", failure.path}, {"process", failure.process},
+						{"reason", failure.reason}, {"repeat", failure.repeat},
+						{"blocklisted", failure.blocklisted}};
 					context.emit("plugin.failed", entry);
 					failures.push_back(std::move(entry));
 					if (failure.blocklisted && blocklist)

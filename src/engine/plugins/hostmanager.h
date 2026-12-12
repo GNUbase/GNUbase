@@ -65,6 +65,7 @@ namespace gnubase::engine::plugins
 	{
 		uint64_t instance = 0;
 		std::string plugin;
+		std::string name;
 		std::string path;
 		uint32_t process = 0;
 		std::string reason; // "crashed", "hung" or "protocol"
