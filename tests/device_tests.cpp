@@ -702,6 +702,16 @@ namespace
 			noErr;
 	}
 
+	// Whether the system lets the device be the default output device (some aggregate devices can't be).
+	bool canBeDefaultOutput(AudioObjectID object)
+	{
+		const AudioObjectPropertyAddress where{
+			kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeOutput, 0};
+		UInt32 can = 0;
+		UInt32 size = sizeof(can);
+		return AudioObjectGetPropertyData(object, &where, 0, nullptr, &size, &can) == noErr && can != 0;
+	}
+
 	AudioObjectID objectOf(const std::string& uid)
 	{
 		const AudioObjectPropertyAddress where{
@@ -739,7 +749,8 @@ namespace
 	}
 }
 
-// Hidden: changes the system's default output device and sets it back ("[hardware]"). Needs a second output device.
+// Hidden: changes the system's default output device and sets it back ("[hardware]"). Needs a second output device
+// that can be the default.
 TEST_CASE("a CoreAudio device opened with an empty id asks for a reset when the default output changes", "[.hardware]")
 {
 	const std::unique_ptr<Backend> backend = makeCoreAudioBackend();
@@ -749,10 +760,10 @@ TEST_CASE("a CoreAudio device opened with an empty id asks for a reset when the 
 	AudioObjectID other = kAudioObjectUnknown;
 	for (const DeviceInfo& listed : backend->devices())
 		if (const AudioObjectID object = objectOf(listed.id);
-			!listed.outputs.empty() && object != before && object != kAudioObjectUnknown)
+			!listed.outputs.empty() && object != before && object != kAudioObjectUnknown && canBeDefaultOutput(object))
 			other = object;
 	if (other == kAudioObjectUnknown)
-		SKIP("there is only one output device");
+		SKIP("there is no other output device that can be the default");
 
 	std::atomic<int> resets{0};
 	const std::unique_ptr<Device> followed = backend->open(config(""));

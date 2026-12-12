@@ -38,10 +38,10 @@ namespace gnubase::audio
 		virtual bool listen(DefaultDirection direction, Listener listener, void* context) = 0;
 	};
 
-	// Tells devices that follow the default device when it is no longer the one they opened. There is one for the
-	// whole process (makeCoreAudioBackend), listening for good, like the WASAPI backend's notifications. A device
-	// opened with an empty id is the default output device, or the default input device where there is no default
-	// output, so both are listened to.
+	// Tells devices that follow the default device when it is no longer the one they opened. The CoreAudio backend
+	// makes one for the whole process when it first opens a device with an empty id, listening for good, like the
+	// WASAPI backend's notifications. A device opened with an empty id is the default output device, or the default
+	// input device where there is no default output, so both are listened to.
 	//
 	// The listener only posts: post(context) is called on the HAL's thread and keeps to the same rules, e.g. by merging
 	// data into a dispatch source. What it posts calls deliver later, on a thread that may lock; deliver reads the
