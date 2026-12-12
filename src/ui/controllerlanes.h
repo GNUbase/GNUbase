@@ -209,7 +209,7 @@ namespace gnubase::ui
 		void muteArticulation(const Rml::Element* item);
 		// The mute tool on the lane (#2454, reference manual p. 1255): a click on an event, or a rectangle from beside
 		// them, toggles the mute of the controller events it hits, the events of several parts in one undo step.
-		void muteControllers(const std::vector<Item>& items);
+		void muteControllers(const std::vector<Item>& targets);
 		// Whether a note's attribute shows selected on the lane: its note is selected, and the attribute is one pressed
 		// on the lane, or none of the note's was.
 		bool attributeSelected(uint64_t part, uint64_t note, const std::string& name) const;
