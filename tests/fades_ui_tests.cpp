@@ -756,6 +756,97 @@ TEST_CASE("the crossfade editor saves what it shows as a preset, which it then s
 	closes(app, "#crossfade-editor");
 }
 
+TEST_CASE("the fade dialog's As Default and presets keep curves drawn with points", "[ui]")
+{
+	// Reference manual pp. 385-387: the default fades and the presets keep the curves the fade display draws.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	display.select({events.first});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	app.ui().click(std::nullopt, pointIn(app, "#fade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	choose(app, "#fade-in-interpolation", 2); // Linear
+	type(app, "#fade-in-length", "100");
+	click(app, "#fade-editor-default");
+	const Json fadeIn = app.call("settings.get", {{"key", "editing.defaultFadeIn"}}).at("value");
+	REQUIRE(fadeIn.at("points").size() == 1);
+	CHECK(near(fadeIn.at("points").at(0), 0.5, 0.8));
+	CHECK(fadeIn.at("interpolation") == "linear");
+	CHECK_FALSE(app.call("settings.get", {{"key", "editing.defaultFadeOut"}}).at("value").contains("points"));
+	type(app, "#fade-preset-name", "Drawn");
+	click(app, "#fade-preset-save");
+	CHECK(app.call("fade.presets").at("presets").at(0).at("fades").at("fadeIn") == fadeIn);
+	click(app, "#fade-editor-cancel");
+	closes(app, "#fade-editor");
+
+	// Apply Standard Fade In gives the default's curve.
+	display.select({events.second});
+	app.keys().run("audio.applyStandardFadeIn", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app, &events] { return eventOf(app, events.second).at("fadeIn").at("length") == 4800; }));
+	CHECK(eventOf(app, events.second).at("fadeIn").at("points") == fadeIn.at("points"));
+	CHECK(eventOf(app, events.second).at("fadeIn").at("interpolation") == "linear");
+
+	// The preset shows its curve, which OK gives the event.
+	display.select({events.first});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(shownPoints(app, "#fade-in-display").empty());
+	choose(app, "#fade-preset", 1);
+	REQUIRE(shownPoints(app, "#fade-in-display").size() == 1);
+	CHECK(element(app, "#fade-in-interpolation").at("value") == "linear");
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	CHECK(eventOf(app, events.first).at("fadeIn").at("points") == fadeIn.at("points"));
+	CHECK(eventOf(app, events.first).at("fadeIn").at("interpolation") == "linear");
+}
+
+TEST_CASE("the crossfade editor's As Default and presets keep curves drawn with points", "[ui]")
+{
+	// Reference manual pp. 390-391: As Default, Recall Default and the presets keep the curves the displays draw.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-mode", 2); // custom
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	choose(app, "#crossfade-in-interpolation", 2); // Linear
+	click(app, "#crossfade-default");
+	const Json made = app.call("settings.get", {{"key", "editing.defaultCrossfade"}}).at("value");
+	REQUIRE(made.at("points").size() == 1);
+	CHECK(near(made.at("points").at(0), 0.5, 0.8));
+	CHECK(made.at("interpolation") == "linear");
+	CHECK_FALSE(made.contains("outPoints"));
+	type(app, "#crossfade-preset-name", "Drawn");
+	click(app, "#crossfade-preset-save");
+	CHECK(app.call("crossfade.presets").at("presets").at(0).at("crossfade") == made);
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+
+	// Recall Default shows the default's curve; a shape drops it and the preset shows it again, which OK gives the
+	// crossfade.
+	app.call("crossfade.set", {{"from", events.first}, {"to", events.second}, {"mode", "equalPower"}});
+	REQUIRE(app.waitUntil(
+		[&display] { return display.project().at("audioEvents")[1].at("crossfade").at("mode") == "equalPower"; }));
+	run(app, "audio.crossfade", "#crossfade-editor");
+	click(app, "#crossfade-recall-default");
+	CHECK(element(app, "#crossfade-mode").at("value") == "custom");
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	CHECK(element(app, "#crossfade-in-interpolation").at("value") == "linear");
+	choose(app, "#crossfade-in-shape", 3); // S-curve
+	CHECK(shownPoints(app, "#crossfade-in-display").empty());
+	choose(app, "#crossfade-preset", 1);
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("points") == made.at("points"));
+	CHECK(crossfade.at("interpolation") == "linear");
+}
+
 TEST_CASE("Symmetric Fades in the crossfade editor links the fade out's and the fade in's controls", "[ui]")
 {
 	// Reference manual p. 391: with Symmetric Fades on, the fade out's or the fade in's controls move both curves.

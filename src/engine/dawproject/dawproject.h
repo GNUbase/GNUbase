@@ -22,7 +22,22 @@ namespace gnubase::engine
 		// Copy the media files into the file; otherwise refer to them where they are: relative to the file if they are
 		// in its folder, so that the folder can move, or else by their absolute path.
 		bool embedMedia = true;
+		// A project template's description and category (reference manual p. 127): the description goes into
+		// metadata.xml as its Comment, which other applications read too, the category into gnubase.json.
+		std::string comment;
+		std::string templateCategory;
 	};
+
+	// What readDawProjectInfo reads of a file without loading the project: metadata.xml's Comment and gnubase.json's
+	// template category, each empty when the file has none.
+	struct DawProjectInfo
+	{
+		std::string comment;
+		std::string templateCategory;
+	};
+
+	// Throws DawProjectError.
+	DawProjectInfo readDawProjectInfo(const std::string& path);
 
 	// project.xml gets everything DAWproject can describe. gnubase.json gets the whole project and a checksum of
 	// project.xml, so GNUbase gets back exactly what it saved: ids, input busses, time bases, MIDI tracks, exact

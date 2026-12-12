@@ -769,6 +769,11 @@ namespace gnubase::ui
 			}
 	}
 
+	void KeyEditor::setPlaybackPosition(std::function<int64_t()> read)
+	{
+		m_lanes->setPlaybackPosition(std::move(read));
+	}
+
 	void KeyEditor::setTool(KeyTool tool)
 	{
 		m_tool = tool;

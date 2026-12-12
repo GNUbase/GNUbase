@@ -95,6 +95,8 @@ namespace gnubase::ui
 		bool drum() const { return m_drum; }
 		// Runs when the drum editor's Map menu chooses Drum Map Setup.
 		void setDrumMapSetup(std::function<void()> open) { m_drumMapSetup = std::move(open); }
+		// What the controller lanes' values follow while playing (ControllerLanes::setPlaybackPosition).
+		void setPlaybackPosition(std::function<int64_t()> read);
 		void setTool(KeyTool tool);
 
 		// The notes' time axis, project ticks across the grid, instead of the parts' range: the in-place editor's

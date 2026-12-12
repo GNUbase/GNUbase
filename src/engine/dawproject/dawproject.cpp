@@ -2373,12 +2373,17 @@ namespace gnubase::engine
 			}
 			pictures[std::to_string(id)] = stored;
 		}
-		const Json extension = {{"format", g_extensionFormat}, {"application", std::string("GNUbase ") + version()},
+		Json extension = {{"format", g_extensionFormat}, {"application", std::string("GNUbase ") + version()},
 			{"projectXml", checksum(xml)}, {"media", media}, {"frozen", frozen}, {"pictures", pictures},
 			{"project", document}};
+		if (!options.templateCategory.empty())
+			extension["templateCategory"] = options.templateCategory;
 
 		pugi::xml_document metadata;
-		metadata.append_child("MetaData").append_child("Title").text() = project.name.c_str();
+		pugi::xml_node metadataRoot = metadata.append_child("MetaData");
+		metadataRoot.append_child("Title").text() = project.name.c_str();
+		if (!options.comment.empty())
+			metadataRoot.append_child("Comment").text() = options.comment.c_str();
 		std::ostringstream metadataXml;
 		metadata.save(metadataXml, "  ", pugi::format_default, pugi::encoding_utf8);
 
@@ -2423,6 +2428,27 @@ namespace gnubase::engine
 		std::vector<std::string> missing = exporter.missing();
 		missing.insert(missing.end(), missingFreezes.begin(), missingFreezes.end());
 		return missing;
+	}
+
+	DawProjectInfo readDawProjectInfo(const std::string& path)
+	{
+		ZipReader zip(path);
+		DawProjectInfo info;
+		if (zip.contains("metadata.xml"))
+		{
+			const std::string xml = zip.text("metadata.xml");
+			pugi::xml_document metadata;
+			if (metadata.load_buffer(xml.data(), xml.size()))
+				info.comment = metadata.child("MetaData").child("Comment").text().as_string();
+		}
+		if (zip.contains(g_extensionEntry))
+		{
+			const Json extension = Json::parse(zip.text(g_extensionEntry), nullptr, false);
+			if (extension.is_object() && extension.contains("templateCategory") &&
+				extension.at("templateCategory").is_string())
+				info.templateCategory = extension.at("templateCategory").get<std::string>();
+		}
+		return info;
 	}
 
 	Project loadDawProject(

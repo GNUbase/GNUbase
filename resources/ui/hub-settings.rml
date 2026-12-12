@@ -117,7 +117,7 @@
 		</div>
 		<h2>General Hub Settings</h2>
 		<div class="row">
-			<label for="hub-show-paths">Display File Paths</label>
+			<label for="hub-show-paths">Display File Paths and Template Descriptions</label>
 			<input type="checkbox" id="hub-show-paths"/>
 		</div>
 		<div class="row">

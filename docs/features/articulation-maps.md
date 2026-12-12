@@ -67,8 +67,8 @@ removed).
   instead (p. 1289). Directions are part of the part's controller events, so they move, copy, split, glue and undo
   with them; they play nothing themselves and MIDI files and DAWproject leave them out. Attributes are the notes'
   `articulations` (`note.add`, `note.set`), by name. Names that aren't the map's articulations play nothing (p. 1291).
-- **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; only
-  articulation events have it) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
+- **Muted articulations** (#1684, p. 1289). A direction with `muted` (`controller.add`, `controller.set`; other
+  controller events have it too, #719) and the attributes in a note's `mutedArticulations` (`note.add`, `note.set`: only
   attributes the note has, each once, and an attribute that goes is no longer muted; a loaded project's too, #1762)
   are muted: they select no sound slot, so they play no output events and change no note, as if they weren't there. A
   muted direction ends no direction before it, and Merge MIDI in Loop doesn't take it as in effect, though it copies it,
@@ -281,7 +281,7 @@ removed).
 
 ## Not yet
 
-The mute tool on controller events other than directions, which have no mute yet; the
+The controller lanes' mute tool for controller events other than directions (#2454); the
 project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks,
 symbols, categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for
 the notes played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots'
@@ -350,47 +350,45 @@ reference's own files and other applications' maps.
   of three parts, the middle one with a part of its own, and over several parts onto a new track with the map, with
   resets only where a direction of their group is in effect, on one track and in the lane two tracks share (a reset
   where the second track's part starts while the first's direction is in effect, none once that direction was reset);
-  muted directions and attributes selecting no slot, refused on other events and on attributes the note doesn't
-  have, and going with their attribute; saved and loaded, renamed with the map and not in effect in Merge MIDI in Loop
-  (#1684); the selection's `articulations` (#1688), `editor.set` refusing attributes the note doesn't have and an empty
-  list, and a note leaving the selection once its selected attributes are gone (#1762); a loaded project's mutes, only
-  the note's own, each once, and Merge MIDI in Loop copying a muted direction inside the range, muted (#1762, #1799);
-  the slots a map and a part as `project.get` lists them choose (the sound slots lane's) and
-  `articulationMap.soundSlots`, and the `articulations` lane type, which
-  `controller.line` refuses; track presets and track import with the map; remote triggers played into a track
-  (`midi.inject`, `midi.capture`), the default slot after another map or other slots but not after a slot's new name or
-  color, and a held key's note-off once it is a trigger. `tests/midipatches_tests.cpp` plays them into a MIDI track set
-  to a channel: key switches with latch, the selected slot going out again when the track's channel changes, the default
-  slot coming back on the track's channel where a trigger key is released without latch, program change triggers, and
-  an add-on slot following the track to another channel, back to Any and to a slot's own channel (#1718).
-  Its last test cases (#1113): add-on slots' output events besides the slot of the other groups, and the
-  default slot refused as one; Attack Compensation, Separation and the pitch and velocity ranges, with a range refused;
-  slots changing in the order the notes play with Attack Compensation;
-  `articulationMap.remoteTriggers` transposing one map and all with one undo step, refusing triggers out of range and
-  `semitones` past -127 to 127, reassigning on white and black keys with Skip First Slot, which doesn't give the first
-  slot's trigger again, and past 127, program changes, and removing them; Separation for the controller and program
-  changes and after the start of the note before; add-on slots on the notes' channel and following them to another;
-  an add-on slot's trigger played into a track (`midi.inject`); remote triggers in a recording also check one recorded
-  with latch before another slot's trigger and without latch while another slot's key is held, with its attribute on
-  the notes, a slot with an articulation of their groups taking their place, a second add-on slot of their group
-  replacing them, add-on slots triggered by program changes, and the default slot coming back without latch leaving
-  the groups of an add-on slot whose key is still held alone; add-on slots played into a track with latch, ended by
-  another of their group and by a slot with an articulation of it, on the selected slot's channel, pressed again on
-  another channel, following the notes to the default slot's channel where it comes back, and pressed again after a
-  setup edit put another one on into its group (#1744); a slot following the notes to their own channels in playback,
-  as its add-ons do (#1718), and a chord across two channels keeping both channels' slots, and notes of two own channels
-  whose slots share a channel of their own, alternating slots, sending their slot and add-on there again each time
-  (#1744). Import Key Switches (#1114): the directions and slots of the test synth's key switches, one undo step, a MIDI
-  track's instrument, the settings given changing the imported map, and the refusals (an instrument without key
-  switches, no track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks the key switches that the
-  `KeySwitches` extension gives for the adapter test plugin's `IKeyswitchController`, which follow the program it
-  loaded and leave out a key outside 0-127, in the test process and through a plugin host process after a program
-  change, and no extension for a plugin without one (#1988).
-  `tests/midi_tests.cpp` and `tests/sequencing_tests.cpp` check the chased key switches, and
-  `tests/sequencing_tests.cpp` a jump with the chase limited to parts into a part that continues the slot of the part
-  before it (#1521), and a MIDI track heard again there after it was disabled (#1600); `tests/midi_tests.cpp` the
-  sound slots' chase index with the chase limited to parts: between parts and after them, a part's later event of the
-  slot's kind and the slot's at one position, and a slot's event at the position, playing and stopped (#1600);
-  `tests/rtcheck_tests.cpp` plays remote triggers through the RT checker.
+  muted directions and attributes selecting no slot, refused on attributes the note doesn't have, and going with their
+  attribute; saved and loaded, renamed with the map and not in effect in Merge MIDI in Loop (#1684); the selection's
+  `articulations` (#1688), `editor.set` refusing attributes the note doesn't have and an empty list, and a note leaving
+  the selection once its selected attributes are gone (#1762); a loaded project's mutes, only the note's own, each once,
+  and Merge MIDI in Loop copying a muted direction inside the range, muted (#1762, #1799); the slots a map and a part as
+  `project.get` lists them choose (the sound slots lane's) and `articulationMap.soundSlots`, and the `articulations`
+  lane type, which `controller.line` refuses; track presets and track import with the map; remote triggers played into a
+  track (`midi.inject`, `midi.capture`), the default slot after another map or other slots but not after a slot's new
+  name or color, and a held key's note-off once it is a trigger. `tests/midipatches_tests.cpp` plays them into a MIDI
+  track set to a channel: key switches with latch, the selected slot going out again when the track's channel changes,
+  the default slot coming back on the track's channel where a trigger key is released without latch, program change
+  triggers, and an add-on slot following the track to another channel, back to Any and to a slot's own channel (#1718).
+  Its last test cases (#1113): add-on slots' output events besides the slot of the other groups, and the default slot
+  refused as one; Attack Compensation, Separation and the pitch and velocity ranges, with a range refused; slots
+  changing in the order the notes play with Attack Compensation; `articulationMap.remoteTriggers` transposing one map
+  and all with one undo step, refusing triggers out of range and `semitones` past -127 to 127, reassigning on white and
+  black keys with Skip First Slot, which doesn't give the first slot's trigger again, and past 127, program changes, and
+  removing them; Separation for the controller and program changes and after the start of the note before; add-on slots
+  on the notes' channel and following them to another; an add-on slot's trigger played into a track (`midi.inject`);
+  remote triggers in a recording also check one recorded with latch before another slot's trigger and without latch
+  while another slot's key is held, with its attribute on the notes, a slot with an articulation of their groups taking
+  their place, a second add-on slot of their group replacing them, add-on slots triggered by program changes, and the
+  default slot coming back without latch leaving the groups of an add-on slot whose key is still held alone; add-on
+  slots played into a track with latch, ended by another of their group and by a slot with an articulation of it, on the
+  selected slot's channel, pressed again on another channel, following the notes to the default slot's channel where it
+  comes back, and pressed again after a setup edit put another one on into its group (#1744); a slot following the notes
+  to their own channels in playback, as its add-ons do (#1718), and a chord across two channels keeping both channels'
+  slots, and notes of two own channels whose slots share a channel of their own, alternating slots, sending their slot
+  and add-on there again each time (#1744). Import Key Switches (#1114): the directions and slots of the test synth's
+  key switches, one undo step, a MIDI track's instrument, the settings given changing the imported map, and the refusals
+  (an instrument without key switches, no track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks
+  the key switches that the `KeySwitches` extension gives for the adapter test plugin's `IKeyswitchController`, which
+  follow the program it loaded and leave out a key outside 0-127, in the test process and through a plugin host process
+  after a program change, and no extension for a plugin without one (#1988). `tests/midi_tests.cpp` and
+  `tests/sequencing_tests.cpp` check the chased key switches, and `tests/sequencing_tests.cpp` a jump with the chase
+  limited to parts into a part that continues the slot of the part before it (#1521), and a MIDI track heard again there
+  after it was disabled (#1600); `tests/midi_tests.cpp` the sound slots' chase index with the chase limited to parts:
+  between parts and after them, a part's later event of the slot's kind and the slot's at one position, and a slot's
+  event at the position, playing and stopped (#1600); `tests/rtcheck_tests.cpp` plays remote triggers through the RT
+  checker.
 - `tests/articulationnames_tests.cpp` (`[unit]`): names joined and split at commas, a track's map and the names it
   doesn't have, the pop-up menus' items and an attribute toggled in place of its group's (`ui/articulationnames.h`).

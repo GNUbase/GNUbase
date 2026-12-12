@@ -238,7 +238,7 @@ namespace gnubase::engine
 				"Creates a sampler track (reference manual pp. 143-144, 711): an instrument track whose channel plays "
 				"the built-in sampler, named name (default: Sampler and a number), at the end of the track list or as "
 				"track.add places it with parent and index, playing into output as track.add's does, from midiInput as "
-				"channel.set's (default all, p. 144). " +
+				"channel.set's (default all, p. 144), with the Event Type eventType as track.set's (p. 144). " +
 					sectionText +
 					" Without a sample it starts empty. The sample's start and end are the sampler's Start and End "
 					"parameters, shares of the clip. Emits track.added and channel.changed, and for path media.added, "
@@ -246,7 +246,8 @@ namespace gnubase::engine
 					"its channel.",
 				objectSchema({{"event", integer}, {"clip", integer}, {"path", {{"type", "string"}}}, {"start", integer},
 					{"end", integer}, {"name", {{"type", "string"}}}, {"parent", integer}, {"index", integer},
-					{"output", integer}, {"midiInput", {{"type", "string"}}}}),
+					{"output", integer}, {"midiInput", {{"type", "string"}}},
+					{"eventType", {{"type", "string"}, {"enum", Json::array({"midiPart", "pattern"})}}}}),
 				resultSchema, false},
 			"Create sampler track",
 			[&model](Project& project, CommandContext& context)
@@ -258,7 +259,7 @@ namespace gnubase::engine
 				const SampleSection section = sample ? sampleSection(project, parameters) : SampleSection();
 				Json track = {
 					{"type", "instrument"}, {"instrument", "sampler"}, {"name", numberedTrackName(project, "Sampler")}};
-				for (const char* key : {"name", "parent", "index", "output"})
+				for (const char* key : {"name", "parent", "index", "output", "eventType"})
 					if (parameters.contains(key))
 						track[key] = parameters.at(key);
 				const Json added = model.runEdit("track.add", project, track, context);
