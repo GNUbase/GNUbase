@@ -491,7 +491,9 @@ namespace gnubase::engine::processors
 				return;
 		}
 		else if (note < std::round(m_values[KeyLow]) || note > std::round(m_values[KeyHigh]))
+		{
 			return;
+		}
 
 		// A note retriggers the LFOs (p. 729): each note, or the first one while no other key is held.
 		const bool firstNote =
