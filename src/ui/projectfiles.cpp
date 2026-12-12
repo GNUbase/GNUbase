@@ -224,6 +224,20 @@ namespace gnubase::ui
 			return options;
 		}
 
+		// Save as Template's Category options in the dialog's words: None, then g_templateCategories in their order.
+		std::vector<std::pair<std::string, std::string>> templateCategoryOptions(const StringTable& strings)
+		{
+			static_assert(g_templateCategories.size() == 5, "a category's name goes into the string table too");
+			std::vector<std::pair<std::string, std::string>> options{{"", strings.text("files.categoryNone")},
+				{"recording", strings.text("files.categoryRecording")},
+				{"production", strings.text("files.categoryProduction")},
+				{"scoring", strings.text("files.categoryScoring")},
+				{"mastering", strings.text("files.categoryMastering")}, {"more", strings.text("files.categoryMore")}};
+			for (auto& option : options)
+				option.second = Rml::StringUtilities::EncodeRml(option.second);
+			return options;
+		}
+
 		// How the hub's Sorting Options (the user setting hub.sorting) sort the Projects page's list key: by "name",
 		// or by "date", the newest first, which is the recent projects' own order.
 		std::string sortingOf(const Json& hub, const std::string& key)
@@ -597,11 +611,11 @@ namespace gnubase::ui
 			{
 				openDialog(
 					window.id(), "save-template.rml",
-					[](Rml::ElementDocument* dialog)
+					[this](Rml::ElementDocument* dialog)
 					{
 						if (Rml::Element* category =
 								dialog != nullptr ? dialog->GetElementById("template-category") : nullptr)
-							category->SetInnerRML(selectOptions(categoryOptions("None"), ""));
+							category->SetInnerRML(selectOptions(templateCategoryOptions(m_strings), ""));
 					},
 					[this, done = reportFailure(window)](Rml::ElementDocument& dialog, const std::string& result)
 					{
