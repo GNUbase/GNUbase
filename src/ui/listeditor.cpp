@@ -645,6 +645,9 @@ namespace gnubase::ui
 			m_snap = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snap);
 		if (read > m_nudgeHanded)
 			m_nudge = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudge);
+		// A project read after the last nudge's answer has what the nudges did.
+		if (m_nudgesOut == 0 && read > m_nudgeAnswered)
+			m_nudged.clear();
 		const TimeContext& time = m_time;
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
@@ -1447,26 +1450,36 @@ namespace gnubase::ui
 	}
 
 	// The Nudge section's buttons (p. 1246): they move the selected events, or resize the selected notes, by a step
-	// of the nudge grid, as note.set and controller.set change their positions and lengths.
+	// of the nudge grid, as note.set and controller.set change their positions and lengths. A nudge goes on from where
+	// the ones before it put the events, also before the rows show them (m_nudged), so that none of a quick
+	// succession is lost.
 	void ListEditor::nudge(const std::string& action)
 	{
-		std::vector<const Row*> rows;
+		// The selected events, each with its start and length as the last nudges left them.
+		std::vector<std::tuple<const Row*, int64_t, int64_t>> rows;
 		for (const Row* row : selectedRows())
 			if (row->editable)
-				rows.push_back(row);
+			{
+				const auto nudged = m_nudged.find(row->id);
+				rows.emplace_back(row, nudged != m_nudged.end() ? nudged->second.first : row->start,
+					nudged != m_nudged.end() ? nudged->second.second : row->length);
+			}
 		if (rows.empty())
 			return;
-		const int64_t step = nudgeStep(rows.front()->start);
+		const int64_t step = nudgeStep(std::get<1>(rows.front()));
 		if (step <= 0)
 			return;
 		const int direction = (action == "startLeft" || action == "left" || action == "endLeft") ? -1 : 1;
 		std::map<std::pair<uint64_t, std::string>, Json> changes;
-		for (const Row* row : rows)
+		const bool move = action == "left" || action == "right";
+		std::map<uint64_t, std::pair<int64_t, int64_t>> nudged;
+		for (const auto& [row, from, length] : rows)
 		{
-			Json change = {{"id", row->id}};
-			if (action == "left" || action == "right")
+			int64_t start = from;
+			int64_t newLength = length;
+			if (move)
 			{
-				change["position"] = std::max<int64_t>(row->start - row->partStart + (direction * step), 0);
+				start = row->partStart + std::max<int64_t>(from - row->partStart + (direction * step), 0);
 			}
 			else if (row->isNote())
 			{
@@ -1474,24 +1487,43 @@ namespace gnubase::ui
 				// the part and at least a tick before the end.
 				if (action == "startLeft" || action == "startRight")
 				{
-					const int64_t end = row->start + row->length;
-					const int64_t start = std::clamp<int64_t>(
-						row->start + (direction * step), row->partStart, std::max(end - 1, row->partStart));
-					change["position"] = start - row->partStart;
-					change["length"] = end - start;
+					const int64_t end = from + length;
+					start = std::clamp<int64_t>(
+						from + (direction * step), row->partStart, std::max(end - 1, row->partStart));
+					newLength = end - start;
 				}
 				else
 				{
-					change["length"] = std::max<int64_t>(row->length + (direction * step), 1);
+					newLength = std::max<int64_t>(length + (direction * step), 1);
 				}
 			}
 			else
 			{
 				continue; // a controller event has no start or end to nudge
 			}
+			Json change = {{"id", row->id}};
+			if (action != "endLeft" && action != "endRight")
+				change["position"] = start - row->partStart;
+			if (!move)
+				change["length"] = newLength;
+			nudged[row->id] = {start, newLength};
 			changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(std::move(change));
 		}
-		edit(std::move(changes));
+		if (changes.empty())
+			return;
+		for (const auto& [id, values] : nudged)
+			m_nudged[id] = values;
+		++m_nudgesOut;
+		edit(std::move(changes),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				--m_nudgesOut;
+				m_nudgeAnswered = m_binding.handed();
+				if (!result.ok())
+					m_nudged.clear(); // refused: the rows' values hold again
+			});
 	}
 
 	Rml::Element* ListEditor::zoneElement() const
@@ -1562,7 +1594,8 @@ namespace gnubase::ui
 	// counts as no change, several in a history.transaction named as the engine names its lone command, "Change notes"
 	// or "Remove controllers", or for notes and controller events together "Change events", "Remove events" or "Add
 	// events": a gesture keeps its undo name however many parts it reaches (#2138).
-	void ListEditor::edit(std::map<std::pair<uint64_t, std::string>, Json> changes)
+	void ListEditor::edit(
+		std::map<std::pair<uint64_t, std::string>, Json> changes, std::function<void(const engine::Result&)> done)
 	{
 		Json commands = Json::array();
 		bool notes = false;
@@ -1577,7 +1610,7 @@ namespace gnubase::ui
 		}
 		if (commands.size() == 1)
 		{
-			m_binding.send(commands[0].at("command").get<std::string>(), commands[0].at("parameters"));
+			m_binding.send(commands[0].at("command").get<std::string>(), commands[0].at("parameters"), std::move(done));
 		}
 		else if (!commands.empty())
 		{
@@ -1593,7 +1626,8 @@ namespace gnubase::ui
 				description += "events";
 			else
 				description += notes ? "notes" : "controllers";
-			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
+				std::move(done));
 		}
 	}
 

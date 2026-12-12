@@ -2356,7 +2356,11 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	f.app.call("snap.set", {{"grid", "beat"}});
 	f.app.call("nudge.set", {{"linkToGrid", true}});
 	f.settle(f.low); // the note at the start, a quarter long
+	// Nudges in a row each go a step on, also before the rows show the one before.
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	f.click(of("#list-nudge-commands button[list-nudge=right]"));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.3.1.0"; }));
+	f.click(of("#list-nudge-commands button[list-nudge=left]"));
 	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.2.1.0"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
 	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.2.0.0"; }));
