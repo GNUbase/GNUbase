@@ -714,13 +714,13 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
-		  m_pluginFailedEvent(m_binding.on("plugin.failed",
-				  [this](const engine::Event& event) { showPluginFailed(event.data); })),
-			  m_pluginRecoveredEvent(m_binding.on("plugin.recovered",
-				  [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
-			  m_pluginReloadFailedEvent(m_binding.on("plugin.reloadFailed",
-				  [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
-			  m_files(m_keys, m_binding, m_shell, m_strings, resources / "ui")
+		  m_pluginFailedEvent(
+			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
+		  m_pluginRecoveredEvent(m_binding.on(
+			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
+		  m_pluginReloadFailedEvent(m_binding.on(
+			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
+		  m_files(m_keys, m_binding, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		ui::registerLocalization(m_rmlui, m_strings);

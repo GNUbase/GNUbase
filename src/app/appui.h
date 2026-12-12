@@ -573,11 +573,11 @@ namespace gnubase::app
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_projectDialogs;
 		uint64_t m_resets = 0;
 		ui::Subscription m_projectReset;
-		ui::Subscription m_pluginFailedEvent;        // plugin.failed
-		ui::Subscription m_pluginRecoveredEvent;     // plugin.recovered
-		ui::Subscription m_pluginReloadFailedEvent;  // plugin.reloadFailed
-		ui::ProjectFiles m_files;             // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
+		ui::Subscription m_pluginFailedEvent;       // plugin.failed
+		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
+		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
+		ui::ProjectFiles m_files;                   // the File menu's project commands
+		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;

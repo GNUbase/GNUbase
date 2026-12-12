@@ -173,8 +173,7 @@ namespace gnubase::engine::plugins
 			[&](const Json& current)
 			{
 				Json list = current.is_array() ? current : Json::array();
-				if (std::any_of(list.begin(), list.end(),
-						[&id](const Json& entry) { return entry.at("id") == id; }))
+				if (std::any_of(list.begin(), list.end(), [&id](const Json& entry) { return entry.at("id") == id; }))
 					return list;
 				list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
 				added = true;

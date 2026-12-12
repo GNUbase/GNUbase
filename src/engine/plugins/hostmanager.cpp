@@ -895,7 +895,8 @@ namespace gnubase::engine::plugins
 		engine.registerCommand(
 			{"pluginhost.reload", 1,
 				"Reloads a failed plugin instance (instance, as plugin.failed reports it) in a new host process, with "
-				"the state the engine last saved of it or, without one, with the parameter values it last knew. Returns "
+				"the state the engine last saved of it or, without one, with the parameter values it last knew. "
+				"Returns "
 				"at once; plugin.recovered follows with the instance and plugin id when it runs again, or "
 				"plugin.reloadFailed with the error. The engine keeps running while the plugin is reloaded.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"instance"})},
@@ -915,7 +916,8 @@ namespace gnubase::engine::plugins
 			{"pluginhost.check", 1,
 				"Reports the plugins that failed since the last check because their host process crashed, missed a "
 				"processing deadline (reason \"hung\") or broke the protocol, and emits plugin.failed for each with "
-				"its instance, plugin id, name, file, process, reason, how often the plugin failed (repeat, from 1) and "
+				"its instance, plugin id, name, file, process, reason, how often the plugin failed (repeat, from 1) "
+				"and "
 				"whether that put it on the blocklist (blocklisted). A failed plugin is bypassed and outputs silence. "
 				"Also emits plugin.recovered or plugin.reloadFailed for each reload that was done, and "
 				"pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on its own "
@@ -935,10 +937,9 @@ namespace gnubase::engine::plugins
 				Json failures = Json::array();
 				for (const PluginFailure& failure : takeFailures())
 				{
-					Json entry = {{"instance", failure.instance}, {"plugin", failure.plugin},
-						{"name", failure.name}, {"path", failure.path}, {"process", failure.process},
-						{"reason", failure.reason}, {"repeat", failure.repeat},
-						{"blocklisted", failure.blocklisted}};
+					Json entry = {{"instance", failure.instance}, {"plugin", failure.plugin}, {"name", failure.name},
+						{"path", failure.path}, {"process", failure.process}, {"reason", failure.reason},
+						{"repeat", failure.repeat}, {"blocklisted", failure.blocklisted}};
 					context.emit("plugin.failed", entry);
 					failures.push_back(std::move(entry));
 					if (failure.blocklisted && blocklist)
