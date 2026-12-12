@@ -494,40 +494,36 @@ TEST_CASE("manual slice markers cut the sample where the user puts them", "[unit
 {
 	// Reference manual p. 720: Manual mode takes the slice markers as they are, sorted. The shares are of the sample,
 	// like Start and End, and count from its end when reversed.
-	Sampler sampler;
-	sampler.setSample(ramp(4000));
-	sampler.setModulationValues({{processors::g_samplerSliceMarkerCount, 3.0},
-		{processors::g_samplerSliceMarker(0), 0.5}, {processors::g_samplerSliceMarker(1), 0.25},
-		{processors::g_samplerSliceMarker(2), 0.75}});
-	Bench bench(sampler);
-	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
-	bench.add(parameter(0, Sampler::SliceMode, 2.0)); // Manual
-	bench.add(note(0, true, 60));                     // frames 0 to 999
-	CHECK(first(bench.left(1), 2) == expected({0, 1}));
-	bench.add(note(0, true, 61)); // frames 1000 to 2999
-	CHECK(first(bench.left(1), 2) == expected({1000, 1001}));
-	bench.add(note(0, true, 62)); // frames 3000 to 3999
-	CHECK(first(bench.left(1), 2) == expected({3000, 3001}));
-	bench.add(note(0, true, 63)); // three slices: no fourth key
-	const int voices = sampler.activeVoices();
-	bench.run(1);
-	CHECK(sampler.activeVoices() == voices);
+	// A note on a key of the sample, with the markers and the range: the first frames it plays and the voices it
+	// leaves.
+	const auto play = [](uint8_t key, const std::vector<double>& markers, double start, double end)
+	{
+		Sampler sampler;
+		sampler.setSample(ramp(4000));
+		std::map<uint32_t, double> values{{processors::g_samplerSliceMarkerCount, static_cast<double>(markers.size())}};
+		for (size_t index = 0; index < markers.size(); ++index)
+			values[processors::g_samplerSliceMarker(static_cast<int>(index))] = markers[index];
+		sampler.setModulationValues(values);
+		Bench bench(sampler);
+		bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+		bench.add(parameter(0, Sampler::SliceMode, 2.0)); // Manual
+		bench.add(parameter(0, Sampler::Start, start));
+		bench.add(parameter(0, Sampler::End, end));
+		bench.add(note(0, true, key));
+		return std::make_pair(first(bench.left(1), 2), sampler.activeVoices());
+	};
+	const std::vector<double> markers{0.5, 0.25, 0.75};                 // sorted: 0.25, 0.5 and 0.75: four slices
+	CHECK(play(60, markers, 0.0, 1.0).first == expected({0, 1}));       // frames 0 to 999
+	CHECK(play(61, markers, 0.0, 1.0).first == expected({1000, 1001})); // frames 1000 to 1999
+	CHECK(play(62, markers, 0.0, 1.0).first == expected({2000, 2001})); // frames 2000 to 2999
+	CHECK(play(63, markers, 0.0, 1.0).first == expected({3000, 3001})); // frames 3000 to 3999
+	CHECK(play(64, markers, 0.0, 1.0).second == 0);                     // no fifth key
 
 	// Start and End bound the slices: a marker outside them is left out, and the first and last slices start and stop
 	// at Start and End.
-	Sampler bounded;
-	bounded.setSample(ramp(4000));
-	bounded.setModulationValues({{processors::g_samplerSliceMarkerCount, 2.0},
-		{processors::g_samplerSliceMarker(0), 0.1}, {processors::g_samplerSliceMarker(1), 0.5}});
-	Bench within(bounded);
-	within.add(parameter(0, Sampler::PlaybackMode, 1.0));
-	within.add(parameter(0, Sampler::SliceMode, 2.0));
-	within.add(parameter(0, Sampler::Start, 0.2));
-	within.add(parameter(0, Sampler::End, 0.8));
-	within.add(note(0, true, 60)); // frames 800 to 1999
-	CHECK(first(within.left(1), 2) == expected({800, 801}));
-	within.add(note(0, true, 61)); // frames 2000 to 3199
-	CHECK(first(within.left(1), 2) == expected({2000, 2001}));
+	const std::vector<double> outside{0.1, 0.5};
+	CHECK(play(60, outside, 0.2, 0.8).first == expected({800, 801}));   // frames 800 to 1999
+	CHECK(play(61, outside, 0.2, 0.8).first == expected({2000, 2001})); // frames 2000 to 3199
 }
 
 TEST_CASE("the slices' fades shape every slice, in milliseconds", "[unit]")
@@ -1708,8 +1704,10 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	// parameters, in strides from g_samplerNodeBase.
 	const auto scalars = static_cast<size_t>(std::count_if(info->parameters.begin(), info->parameters.end(),
 		[](const processors::ParameterInfo& parameter) { return parameter.id < processors::g_samplerNodeBase; }));
-	// The two of Trim Sample last.
-	REQUIRE(info->parameters.size() == scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride) + 2);
+	// The two of Trim Sample last, then manual slicing's marker count and markers.
+	const size_t trim = scalars + (static_cast<size_t>(3) * processors::g_samplerEnvelopeStride);
+	const size_t markers = 1 + static_cast<size_t>(processors::g_samplerMaxSliceMarkers);
+	REQUIRE(info->parameters.size() == trim + 2 + markers);
 	bool sorted = true;
 	for (size_t i = 1; i < info->parameters.size(); ++i)
 		sorted = sorted && info->parameters[i].id > info->parameters[i - 1].id;
@@ -1719,13 +1717,15 @@ TEST_CASE("processor.list has the sampler, an instrument", "[unit]")
 	CHECK(info->parameters[scalars].name == "Pitch envelope node count");
 	CHECK(info->parameters[scalars + 2].name == "Pitch envelope node 0 time");
 	CHECK(info->parameters[scalars + 3].name == "Pitch envelope node 0 level");
-	const size_t trim = info->parameters.size() - 2;
 	CHECK(info->parameters[trim - 1].id ==
 		processors::envelopeNodeLevel(processors::AmpEnvelope, processors::g_samplerEnvelopeNodes - 1));
 	CHECK(info->parameters[trim].id == processors::g_samplerTrimStart);
 	CHECK(info->parameters[trim].name == "Trim start");
-	CHECK(info->parameters.back().id == processors::g_samplerTrimEnd);
-	CHECK(info->parameters.back().defaultValue == 1.0);
+	CHECK(info->parameters[trim + 1].id == processors::g_samplerTrimEnd);
+	CHECK(info->parameters[trim + 1].defaultValue == 1.0);
+	CHECK(info->parameters[trim + 2].id == processors::g_samplerSliceMarkerCount);
+	CHECK(info->parameters.back().id == processors::g_samplerSliceMarker(processors::g_samplerMaxSliceMarkers - 1));
+	CHECK(info->parameters.back().defaultValue == 0.0);
 }
 
 namespace
@@ -2480,6 +2480,89 @@ TEST_CASE("sampler.slicePhrase makes a MIDI part that plays the slices in their 
 	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", midi}}), ContainsSubstring("no sampler track"));
 	const auto empty = run(client, "sampler.create").at("track").at("id");
 	CHECK_THAT(reject(client, "sampler.slicePhrase", {{"track", empty}}), ContainsSubstring("no sample"));
+}
+
+TEST_CASE("sampler.slices sets grid and manual slicing, and the phrase follows them", "[integration]")
+{
+	// The slice modes (reference manual p. 720): a grid at the sample's tempo, and manual markers, which the phrase
+	// follows (#1122).
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const int64_t quarter = gnubase::time::g_ticksPerQuarter;
+	const int64_t bar = 4 * quarter;
+	setParameter(Sampler::PlaybackMode, 1.0);
+
+	// A 1/16 grid at 120 BPM: 0.125 s each, so eight slices of the one-second sample, a quarter of a quarter note.
+	const size_t steps = run(client, "history.get").at("steps").size();
+	const Json grid =
+		run(client, "sampler.slices", {{"track", track}, {"mode", "grid"}, {"tempo", 120.0}, {"grid", "1/16"}});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	CHECK(instrumentParameter(grid.at("channel"), Sampler::SliceMode) == 1.0);
+	Json part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", bar}}).at("part");
+	REQUIRE(part.at("notes").size() == 8);
+	for (int slice = 0; slice < 8; ++slice)
+	{
+		CHECK(part.at("notes").at(slice).at("pitch") == 60 + slice);
+		CHECK(part.at("notes").at(slice).at("position") == slice * (quarter / 4));
+		CHECK(part.at("notes").at(slice).at("length") == quarter / 4);
+	}
+	CHECK(part.at("length") == 2 * quarter); // 1 s
+	run(client, "history.undo");
+
+	// At 60 BPM the same note value is 0.25 s: four slices.
+	run(client, "sampler.slices", {{"track", track}, {"tempo", 60.0}});
+	part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", bar}}).at("part");
+	REQUIRE(part.at("notes").size() == 4);
+	CHECK(part.at("notes").at(3).at("position") == 3 * (quarter / 2));
+	CHECK(part.at("notes").at(3).at("length") == quarter / 2);
+	run(client, "history.undo");
+
+	// Manual markers, unsorted on the way in: two of them make three slices of 0.25 s, 0.5 s and 0.25 s at 120 BPM.
+	const Json settings = run(
+		client, "sampler.slices", {{"track", track}, {"mode", "manual"}, {"tempo", 120.0}, {"markers", {0.75, 0.25}}});
+	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarkerCount) == 2.0);
+	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarker(0)) == 0.25);
+	CHECK(instrumentParameter(settings.at("channel"), processors::g_samplerSliceMarker(1)) == 0.75);
+	part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", bar}}).at("part");
+	REQUIRE(part.at("notes").size() == 3);
+	CHECK(part.at("notes").at(0).at("position") == 0);
+	CHECK(part.at("notes").at(0).at("length") == quarter / 2);
+	CHECK(part.at("notes").at(1).at("position") == quarter / 2);
+	CHECK(part.at("notes").at(1).at("length") == quarter);
+	CHECK(part.at("notes").at(2).at("position") == quarter / 2 + quarter);
+	CHECK(part.at("notes").at(2).at("length") == quarter / 2);
+	run(client, "history.undo");
+
+	// Trimming keeps the markers where they are in the file, within the new sample (in Normal playback mode, where
+	// Trim Sample is available, p. 715).
+	run(client, "sampler.slices", {{"track", track}, {"markers", {0.25, 0.75}}});
+	setParameter(Sampler::PlaybackMode, 0.0);
+	CHECK(
+		instrumentParameter(run(client, "sampler.trim", {{"track", track}, {"start", 0.5}, {"end", 1.0}}).at("channel"),
+			processors::g_samplerSliceMarker(1)) == 0.5);
+	// Loading a sample goes back to none, also with the settings kept.
+	CHECK(instrumentParameter(
+			  run(client, "sampler.load", {{"track", track}, {"clip", session.clip}, {"keepSettings", true}})
+				  .at("channel"),
+			  processors::g_samplerSliceMarkerCount) == -1.0);
+
+	// The command's checks.
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}}), ContainsSubstring("give"));
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"mode", "transient"}}),
+		ContainsSubstring("must be one of"));
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"slices", 129}}), ContainsSubstring("1 to 128"));
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"tempo", 400.0}}), ContainsSubstring("10 to 300"));
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", track}, {"grid", "1/64"}}), ContainsSubstring("must be one of"));
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"markers", {1.5}}}), ContainsSubstring("0 to 1"));
 }
 
 TEST_CASE("a track preset with another instrument takes the sampler's sample away", "[integration]")
