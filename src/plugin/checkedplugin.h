@@ -159,29 +159,27 @@ namespace gnubase::plugin
 		// NotePorts
 		uint32_t notePortCount(bool input) const override
 		{
-			const NotePorts* ports =
-				checked<NotePorts>("NotePorts::notePortCount: not on the main thread or before init");
+			const auto* ports = checked<NotePorts>("NotePorts::notePortCount: not on the main thread or before init");
 			return ports != nullptr ? ports->notePortCount(input) : 0;
 		}
 
 		bool notePortInfo(bool input, uint32_t index, NotePortInfo& info) const override
 		{
-			const NotePorts* ports =
-				checked<NotePorts>("NotePorts::notePortInfo: not on the main thread or before init");
+			const auto* ports = checked<NotePorts>("NotePorts::notePortInfo: not on the main thread or before init");
 			return ports != nullptr && ports->notePortInfo(input, index, info);
 		}
 
 		// NoteNames
 		std::vector<NoteName> noteNames() override
 		{
-			NoteNames* names = checked<NoteNames>("NoteNames::noteNames: not on the main thread or before init");
+			auto* names = checked<NoteNames>("NoteNames::noteNames: not on the main thread or before init");
 			return names != nullptr ? names->noteNames() : std::vector<NoteName>{};
 		}
 
 		// Render
 		bool hasHardRealtimeRequirement() const override
 		{
-			const Render* render =
+			const auto* render =
 				checked<Render>("Render::hasHardRealtimeRequirement: not on the main thread or before init");
 			return render != nullptr && render->hasHardRealtimeRequirement();
 		}

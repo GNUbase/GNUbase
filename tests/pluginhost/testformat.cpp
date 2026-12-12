@@ -253,6 +253,7 @@ namespace gnubase::testformat
 		};
 
 		// A test plugin as a plugin of the plugin API.
+		// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 		class TestPlugin final : public Plugin,
 								 public AudioPorts,
 								 public NotePorts,
