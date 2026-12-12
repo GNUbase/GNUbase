@@ -1151,7 +1151,8 @@ namespace gnubase::pluginhost::clap
 	// No exception may pass from the host back into the plugin's C code: a failed registration is false.
 	bool ClapPlugin::registerTimer(uint32_t periodMs, clap_id& timerId) noexcept
 	{
-		if (m_hostTimers == nullptr)
+		// CLAP allows it on the main thread only, where the host's list is safe to change while idle() serves it.
+		if (!isMainThread() || m_hostTimers == nullptr)
 			return false;
 		try
 		{
@@ -1169,7 +1170,7 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::unregisterTimer(clap_id timerId) noexcept
 	{
-		if (m_hostTimers == nullptr)
+		if (!isMainThread() || m_hostTimers == nullptr)
 			return false;
 		try
 		{
@@ -1183,7 +1184,8 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
 	{
-		if (m_hostFileDescriptors == nullptr)
+		// As with the timers, CLAP allows it on the main thread only.
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
 			return false;
 		try
 		{
@@ -1197,7 +1199,7 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::modifyFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
 	{
-		if (m_hostFileDescriptors == nullptr)
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
 			return false;
 		try
 		{
@@ -1211,7 +1213,7 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::unregisterFileDescriptor(int fd) noexcept
 	{
-		if (m_hostFileDescriptors == nullptr)
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
 			return false;
 		try
 		{

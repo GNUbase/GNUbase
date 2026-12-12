@@ -1420,6 +1420,52 @@ TEST_CASE("a CLAP plugin asks its host for timers and file descriptor watches", 
 #endif
 }
 
+TEST_CASE("the CLAP adapter refuses timer and file descriptor calls off the main thread", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	const auto* timers = recorder::hostExtension<clap_host_timer_support_t>(CLAP_EXT_TIMER_SUPPORT);
+	REQUIRE(timers != nullptr);
+#ifndef _WIN32
+	const auto* descriptors = recorder::hostExtension<clap_host_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT);
+	REQUIRE(descriptors != nullptr);
+#endif
+	// CLAP allows these calls on the main thread only: off it, the adapter must refuse them without touching its host.
+	bool timerRegistered = true;
+	bool timerUnregistered = true;
+#ifndef _WIN32
+	bool fdRegistered = true;
+	bool fdModified = true;
+	bool fdUnregistered = true;
+#endif
+	std::thread other(
+		[&]
+		{
+			clap_id id = 0;
+			timerRegistered = timers->register_timer(recorder::g_host, 25, &id);
+			timerUnregistered = timers->unregister_timer(recorder::g_host, 41);
+#ifndef _WIN32
+			fdRegistered = descriptors->register_fd(recorder::g_host, 3, CLAP_POSIX_FD_READ);
+			fdModified = descriptors->modify_fd(recorder::g_host, 3, CLAP_POSIX_FD_WRITE);
+			fdUnregistered = descriptors->unregister_fd(recorder::g_host, 3);
+#endif
+		});
+	other.join();
+	CHECK(!timerRegistered);
+	CHECK(!timerUnregistered);
+	CHECK(host.registeredTimer == 0);
+	CHECK(host.unregisteredTimer == 0);
+#ifndef _WIN32
+	CHECK(!fdRegistered);
+	CHECK(!fdModified);
+	CHECK(!fdUnregistered);
+	CHECK(host.fileDescriptor == -1);
+	CHECK(host.unregisteredFileDescriptor == -1);
+#endif
+}
+
 TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport reach a CLAP plugin and come back",
 	"[integration]")
 {
