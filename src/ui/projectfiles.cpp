@@ -197,10 +197,18 @@ namespace gnubase::ui
 		constexpr const char* g_templatesList = "templates";
 		constexpr const char* g_recentList = "recent";
 
-		// The template categories of project.saveTemplate with their names (reference manual p. 127).
-		constexpr std::array<std::pair<const char*, const char*>, 5> g_templateCategories = {
-			{{"recording", "Recording"}, {"production", "Production"}, {"scoring", "Scoring"},
-				{"mastering", "Mastering"}, {"more", "More"}}};
+		// The template categories of project.saveTemplate (reference manual p. 127): the value, the name the start
+		// screen shows and the string id of the name Save as Template shows. Both lists are built from here.
+		struct TemplateCategory
+		{
+			const char* value;
+			const char* name;
+			const char* id;
+		};
+		constexpr std::array<TemplateCategory, 5> g_templateCategories = {{{"recording", "Recording",
+																			   "files.categoryRecording"},
+			{"production", "Production", "files.categoryProduction"}, {"scoring", "Scoring", "files.categoryScoring"},
+			{"mastering", "Mastering", "files.categoryMastering"}, {"more", "More", "files.categoryMore"}}};
 
 		// The options of a select: each value with its text, the one of value current selected.
 		std::string selectOptions(
@@ -219,22 +227,18 @@ namespace gnubase::ui
 		std::vector<std::pair<std::string, std::string>> categoryOptions(const char* none)
 		{
 			std::vector<std::pair<std::string, std::string>> options{{"", none}};
-			for (const auto& [value, text] : g_templateCategories)
-				options.emplace_back(value, text);
+			for (const TemplateCategory& category : g_templateCategories)
+				options.emplace_back(category.value, category.name);
 			return options;
 		}
 
 		// Save as Template's Category options in the dialog's words: None, then g_templateCategories in their order.
 		std::vector<std::pair<std::string, std::string>> templateCategoryOptions(const StringTable& strings)
 		{
-			static_assert(g_templateCategories.size() == 5, "a category's name goes into the string table too");
-			std::vector<std::pair<std::string, std::string>> options{{"", strings.text("files.categoryNone")},
-				{"recording", strings.text("files.categoryRecording")},
-				{"production", strings.text("files.categoryProduction")},
-				{"scoring", strings.text("files.categoryScoring")},
-				{"mastering", strings.text("files.categoryMastering")}, {"more", strings.text("files.categoryMore")}};
-			for (auto& option : options)
-				option.second = Rml::StringUtilities::EncodeRml(option.second);
+			std::vector<std::pair<std::string, std::string>> options{
+				{"", Rml::StringUtilities::EncodeRml(strings.text("files.categoryNone"))}};
+			for (const TemplateCategory& category : g_templateCategories)
+				options.emplace_back(category.value, Rml::StringUtilities::EncodeRml(strings.text(category.id)));
 			return options;
 		}
 
@@ -284,9 +288,9 @@ namespace gnubase::ui
 				const std::string below = items[i].value("description", file);
 				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
 					Rml::StringUtilities::EncodeRml(file) + "\">";
-				for (const auto& [value, text] : g_templateCategories)
-					if (category == value)
-						rml += std::string("<span class=\"template-category\">") + text + "</span>";
+				for (const TemplateCategory& known : g_templateCategories)
+					if (category == known.value)
+						rml += std::string("<span class=\"template-category\">") + known.name + "</span>";
 				rml += Rml::StringUtilities::EncodeRml(items[i].at("name").get<std::string>());
 				if (details && !below.empty())
 					rml += "<br/>" + Rml::StringUtilities::EncodeRml(below);

@@ -12,6 +12,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <fstream>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -78,6 +80,46 @@ TEST_CASE("RML localization inserts plain text and tooltips and leaves unknown i
 	CHECK(document->GetTitle() == text->GetText());
 	CHECK(document->GetElementById("unknown")->GetInnerRML() == "missing.id");
 	CHECK(document->GetElementById("parent")->GetNumChildren() == 1);
+}
+
+TEST_CASE("localizedRml encodes the message and puts each argument, as literal text, in a user data span", "[unit]")
+{
+	const test::TempDir folder;
+	const auto file = folder.path() / "en.json";
+	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain"})";
+	ui::StringTable strings(file);
+	const std::string user = R"(<span data-i18n-user="">)";
+	const std::string markup = user + "a&lt;b&gt; &amp; &quot;c&quot;</span>";
+	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) ==
+		markup + " &amp; " + markup + "? &lt;" + user + "x</span>&gt;");
+	CHECK(ui::localizedRml(strings, "none", {}) == "Plain");
+
+	// Pseudo mode transforms the message, never the arguments.
+	strings.setPseudoLocalized(true);
+	const std::string pseudo = ui::pseudoLocalize("{name} & {name}? <{other}>");
+	std::string expected = Rml::StringUtilities::EncodeRml(pseudo);
+	for (const auto& [placeholder, span] :
+		{std::pair{std::string("{name}"), markup}, std::pair{std::string("{other}"), user + "x</span>"}})
+		for (size_t at = expected.find(placeholder); at != std::string::npos; at = expected.find(placeholder, at))
+			expected.replace(at, placeholder.size(), span);
+	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) == expected);
+
+	// The table's literal text shows in an element as it is.
+	test::FakeUi fake{{{1, "Monitor", {0, 0, 1024, 600}, {0, 0, 1024, 600}, 1.0F}}};
+	const ui::Window& window = fake.shell.open({});
+	auto* document = window.context().LoadDocumentFromMemory(R"(<rml><head/><body><div id="message"/></body></rml>)");
+	REQUIRE(document != nullptr);
+	strings.setPseudoLocalized(false);
+	Rml::Element* message = document->GetElementById("message");
+	message->SetInnerRML(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}));
+	for (const Rml::Element* span : {message->GetChild(0), message->GetChild(2), message->GetChild(4)})
+	{
+		REQUIRE(span != nullptr);
+		CHECK(span->HasAttribute("data-i18n-user"));
+	}
+	const auto* literal = dynamic_cast<const Rml::ElementText*>(message->GetChild(0)->GetChild(0));
+	REQUIRE(literal != nullptr);
+	CHECK(literal->GetText() == R"(a<b> & "c")");
 }
 
 TEST_CASE("RML localization translates a drop-down list's options and the selected one it shows", "[unit]")
