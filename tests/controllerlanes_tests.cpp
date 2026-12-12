@@ -879,20 +879,23 @@ TEST_CASE("the editor views have controller lanes, a controller selection and Au
 	Json view = f.call("editor.get", {{"editor", "window"}});
 	CHECK(view.at("lanes") == Json::array({{{"type", "velocity"}, {"number", 0}}}));
 	CHECK(view.at("showLanes") == true);
+	CHECK(view.at("lanesHeight") == 0); // the stylesheet's
 	CHECK(view.at("autoSelectControllers") == false);
 	CHECK(view.at("controllerSelection") == Json::array());
 
 	view = f.call("editor.set",
 		{{"editor", "window"},
 			{"lanes", {{{"type", "controller"}, {"number", 1}}, {{"type", "pitchBend"}}, {{"type", "probability"}}}},
-			{"showLanes", false}});
+			{"showLanes", false}, {"lanesHeight", 300}});
 	CHECK(view.at("lanes").size() == 3);
+	CHECK(view.at("lanesHeight") == 300); // the divider's (p. 1158)
 	CHECK(view.at("lanes").at(1) == Json{{"type", "pitchBend"}, {"number", 0}});
 	CHECK(view.at("showLanes") == false);
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "sysEx"}}}}}),
 		ContainsSubstring("lanes[0].type"));
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 128}}}}}),
 		ContainsSubstring("lanes[0].number"));
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanesHeight", -1}}), ContainsSubstring("lanesHeight"));
 
 	// Controllers can be selected; with Auto Select Controllers, selecting notes selects the controllers in their
 	// range (p. 1188).

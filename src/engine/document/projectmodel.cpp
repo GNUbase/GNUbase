@@ -1503,6 +1503,16 @@ namespace gnubase::engine
 			addLinkGroup(project, inner);
 		}
 
+		// A MIDI or instrument track's Event Type (track.add and track.set eventType, #1122).
+		void setEventType(Track& track, const Json& parameters)
+		{
+			if (!parameters.contains("eventType"))
+				return;
+			track.patternEvents = parameters.at("eventType").get<std::string>() == "pattern";
+			require(!track.patternEvents || track.type == TrackType::Midi || track.type == TrackType::Instrument,
+				"only MIDI and instrument tracks have pattern events as their event type");
+		}
+
 		Json addTrack(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1582,6 +1592,7 @@ namespace gnubase::engine
 				? timeBaseFromName(parameters.at("timeBase").get<std::string>())
 				: defaultTimeBase(project, type, context);
 			track.parent = parent;
+			setEventType(track, parameters);
 			if (type == TrackType::Ruler)
 			{
 				track.timeFormat = parameters.value("timeFormat", g_rulerTimeFormats[0]);
@@ -1878,6 +1889,7 @@ namespace gnubase::engine
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
+			setEventType(track, parameters);
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
 			if (track.type == TrackType::Folder && parameters.contains("color"))
@@ -2293,18 +2305,25 @@ namespace gnubase::engine
 			}
 		}
 
-		// A linked channel's sections: the equalizer's or the strip's changes go on by as much as they moved on the
-		// channel (p. 460, without Abs), stopping at the parameters' ends; a switch goes on as it is now.
-		void moveSectionOn(const ChannelSections& before, const ChannelSections& after, ChannelSections& to, bool eq)
+		// A linked channel's sections: the pre section's, the equalizer's or the strip's changes go on by as much as
+		// they moved on the channel (p. 460, without Abs), stopping at the parameters' ends; a switch, or with absolute
+		// every value, goes on as it is now.
+		void moveSectionOn(const ChannelSections& before, const ChannelSections& after, ChannelSections& to,
+			const std::string& section, bool absolute)
 		{
 			for (const processors::ParameterInfo& info : stripParameters())
 			{
-				if (isPreSection(info.id) || (info.id < StripParameter::GateOn) != eq)
+				std::string of = "strip";
+				if (isPreSection(info.id))
+					of = "pre";
+				else if (info.id < StripParameter::GateOn)
+					of = "eq";
+				if (section != of)
 					continue;
 				const double moved = stripValue(after, info.id) - stripValue(before, info.id);
 				if (moved == 0.0)
 					continue;
-				if (info.stepped)
+				if (info.stepped || absolute)
 					setStripValue(to, info.id, stripValue(after, info.id));
 				else
 					// By as much as it moved, stopping at the parameter's ends.
@@ -2313,9 +2332,9 @@ namespace gnubase::engine
 		}
 
 		// A linked channel's sends: the same changes as the channel's, its levels by as much as the channel's moved,
-		// stopping at their ends.
-		void setLinkedSends(
-			const Project& project, const Channel& before, const Channel& after, const Json& sends, Channel& to)
+		// stopping at their ends, or with absolute as the channel's are now.
+		void setLinkedSends(const Project& project, const Channel& before, const Channel& after, const Json& sends,
+			Channel& to, bool absolute)
 		{
 			require(to.format != ChannelFormat::None, "a MIDI channel has no sends");
 			for (const Json& item : sends)
@@ -2337,7 +2356,8 @@ namespace gnubase::engine
 					const auto index = static_cast<size_t>(number - 1);
 					const double moved = after.sends[index].level - before.sends[index].level;
 					// Like the fader, the level stops at its ends.
-					send.level = std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
+					send.level = absolute ? after.sends[index].level
+										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
 				}
 				send.preFader = item.value("preFader", send.preFader);
 			}
@@ -2346,12 +2366,36 @@ namespace gnubase::engine
 		// Passes channel.set's fader, pan and buttons on to the channels linked to the channel: the fader and the pan
 		// by as much as they moved, stopping at their ends, the buttons as they are now; its eq, strip and sends by as
 		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
-		// that can take them. Returns the channels the solo went on to.
+		// that can take them. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
+		// (Q-Link, p. 461) take every change as if a group linked them all, with the channels linked to them, and also
+		// the pre section, the combined panner and the MIDI pan, which no group links. Returns the channels the solo
+		// went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
 			const Channel& channel = project.channels.at(id);
 			const bool linked = parameters.value("linked", true);
+			const bool absolute = parameters.value("absolute", false);
+			std::vector<ObjectId> quick;
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				if (other != id && std::find(quick.begin(), quick.end(), other) == quick.end())
+					quick.push_back(other);
+			const auto targets = [&](const std::string& key)
+			{
+				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
+				const auto add = [&](ObjectId other)
+				{
+					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
+						result.push_back(other);
+				};
+				for (const ObjectId other : quick)
+				{
+					add(other);
+					for (const ObjectId mate : linkedTo(project, other, key, linked))
+						add(mate);
+				}
+				return result;
+			};
 			std::map<ObjectId, Channel> changed;
 			const auto follower = [&](ObjectId other) -> Channel&
 			{
@@ -2364,14 +2408,44 @@ namespace gnubase::engine
 			{
 				const double moved = channel.*member - before.*member;
 				if (parameters.contains(key) && moved != 0.0)
-					for (const ObjectId other : linkedTo(project, id, key, linked))
-						followLinkedMove(project, follower(other), key, moved);
+					for (const ObjectId other : targets(key))
+					{
+						Channel& to = follower(other);
+						followLinkedMove(project, to, key, absolute ? channel.*member - to.*member : moved);
+					}
 			}
-			for (const char* key : {"eq", "strip", "sends"})
+			// The combined panner's sides, by as much as they moved, and its bypass as it is now: Q-Link only.
+			for (const auto& [key, member] :
+				{std::pair{"panLeft", &Channel::panLeft}, std::pair{"panRight", &Channel::panRight}})
+			{
+				const double moved = channel.*member - before.*member;
+				if (parameters.contains(key) && moved != 0.0)
+					for (const ObjectId other : quick)
+						if (Channel& to = follower(other); to.format != ChannelFormat::None)
+							to.*member = absolute ? channel.*member : std::clamp(to.*member + moved, -1.0, 1.0);
+			}
+			if (parameters.contains("panBypass"))
+				for (const ObjectId other : quick)
+					if (Channel& to = follower(other); to.format != ChannelFormat::None)
+						to.panBypass = channel.panBypass;
+			// A MIDI channel's pan: by as much as it moved while both have one, else as it is now.
+			if (parameters.contains("midiPan") && channel.midiPan != before.midiPan)
+				for (const ObjectId other : quick)
+				{
+					Channel& to = follower(other);
+					if (typeOf(to) != TrackType::Midi)
+						continue;
+					if (absolute || !channel.midiPan || !before.midiPan || !to.midiPan)
+						to.midiPan = channel.midiPan;
+					else
+						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
+				}
+			for (const char* key : {"pre", "eq", "strip", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				for (const ObjectId other : linkedTo(project, id, key, linked))
+				const bool pre = std::string(key) == "pre";
+				for (const ObjectId other : pre ? quick : targets(key))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -2381,9 +2455,9 @@ namespace gnubase::engine
 					try
 					{
 						if (std::string(key) == "sends")
-							setLinkedSends(project, before, channel, parameters.at(key), trial);
+							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
 						else
-							moveSectionOn(before.sections, channel.sections, trial.sections, key[0] == 'e');
+							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}
 					catch (const std::exception&)
 					{
@@ -2397,7 +2471,7 @@ namespace gnubase::engine
 			{
 				if (!parameters.contains(key))
 					continue;
-				for (const ObjectId other : linkedTo(project, id, "routing", linked))
+				for (const ObjectId other : targets("routing"))
 				{
 					Channel& to = follower(other);
 					if (typeOf(to) == TrackType::Vca)
@@ -2444,7 +2518,7 @@ namespace gnubase::engine
 				if (!parameters.contains(key))
 					continue;
 				const std::string name = key;
-				for (const ObjectId other : linkedTo(project, id, name, linked))
+				for (const ObjectId other : targets(name))
 				{
 					Channel& to = follower(other);
 					const TrackType type = typeOf(to);
@@ -2476,6 +2550,8 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			Channel& channel = find(project.channels, parameters.at("channel").get<ObjectId>(), "channel");
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				require(project.channels.count(other) != 0, "no channel " + idText(other) + " in the project");
 			const TrackType type = project.trackById.at(channel.track).type;
 			Channel changed = channel;
 			if (parameters.contains("channels") || parameters.contains("format"))
@@ -3746,8 +3822,6 @@ namespace gnubase::engine
 			const bool parameter = type == ControllerType::Registered || type == ControllerType::Assignable;
 			requireRange(item.at("number").get<int64_t>(), 0, parameter ? g_maxParameterNumber : 127, name + ".number");
 		}
-		require(type == ControllerType::Articulation || !item.contains("muted"),
-			name + ".muted applies only to articulation events");
 		if (type == ControllerType::Articulation)
 		{
 			needs("articulation");
@@ -5400,6 +5474,7 @@ namespace gnubase::engine
 		const Json trackTypes = enumSchema({"audio", "instrument", "rackInstrument", "midi", "folder", "group",
 			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
 		const Json timeBases = enumSchema({"musical", "linear"});
+		const Json eventTypes = enumSchema({"midiPart", "pattern"}); // a track's Event Type (#1122)
 		const Json timeFormats =
 			enumSchema(std::vector<std::string>(g_rulerTimeFormats.begin(), g_rulerTimeFormats.end()));
 		const Json formats = enumSchema(formatNames());
@@ -5862,14 +5937,15 @@ namespace gnubase::engine
 				"most, without a channel, at the top level. "
 
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
-				"that controls a link group (linkGroup.add).",
-				objectSchema(
-					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-						{"output", idSchema}, {"instrument", stringSchema}, {"timeFormat", timeFormats},
-						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema}},
+				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
+				"(see track.set).",
+				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+								 {"output", idSchema}, {"instrument", stringSchema}, {"timeFormat", timeFormats},
+								 {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
+								 {"tracks", arraySchema(idSchema)}, {"send", integerSchema},
+								 {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
@@ -5912,7 +5988,9 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused.",
+				"while it is on, signature.add, signature.set and signature.remove are refused. eventType is a MIDI or "
+				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
+				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType).",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
@@ -5924,7 +6002,7 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}},
+						{"lock", booleanSchema}, {"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			setTrack);
@@ -6092,7 +6170,13 @@ namespace gnubase::engine
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
 				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
-				"step. With released (default false) the command also says that the control of the parameters it "
+				"step. With absolute (default false; the mixer's Abs, reference manual p. 460) the linked channels' "
+				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
+				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
+				"them "
+				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
+				"midiPan, which no group links. With released (default false) the command also says that the control "
+				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
 				"a running pass (reference manual p. 894).",
@@ -6108,9 +6192,9 @@ namespace gnubase::engine
 						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
 						{"mute", booleanSchema}, {"solo", booleanSchema}, {"exclusive", booleanSchema},
 						{"soloDefeat", booleanSchema}, {"listen", booleanSchema}, {"notes", stringSchema},
-						{"linked", booleanSchema}, {"released", booleanSchema}, {"pre", sections[0]},
-						{"eq", sections[1]}, {"strip", sections[2]}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"linked", booleanSchema}, {"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)},
+						{"released", booleanSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -6318,12 +6402,33 @@ namespace gnubase::engine
 				"longest project's end (see audioEvent.add). lane puts it on that lane of the track, from 0 (default), "
 				"as event.set does. pattern makes it a pattern event (#181), which plays that pattern (pattern.add) "
 				"from its start over and over instead of its notes; a pattern of another track plays as its copy on "
-				"the part's track (pattern.add), which the result names.",
+				"the part's track (pattern.add), which the result names. byEventType makes it the part the track's "
+				"Event Type draws (track.set eventType, reference manual p. 251), as the event display does: without "
+				"pattern, on a track whose eventType is pattern, a pattern event of the track's first pattern, or "
+				"of a new one (pattern.add) if it has none.",
 				objectSchema({{"track", idSchema}, {"position", integerSchema}, {"length", integerSchema},
-								 {"name", stringSchema}, {"lane", laneSchema}, {"pattern", idSchema}},
+								 {"name", stringSchema}, {"lane", laneSchema}, {"pattern", idSchema},
+								 {"byEventType", booleanSchema}},
 					{"track", "position", "length"}),
 				resultSchema({"part"}), false},
-			addMidiPart);
+			[this](Project& project, CommandContext& context)
+			{
+				Json result = addMidiPart(project, context);
+				const Json& parameters = context.parameters();
+				const ObjectId track = result.at("part").at("track").get<ObjectId>();
+				if (!parameters.value("byEventType", false) || parameters.contains("pattern") ||
+					!project.trackById.at(track).patternEvents)
+					return result;
+				// The track's first pattern (ids grow), else a new one (reference manual p. 934).
+				const ObjectId part = result.at("part").at("id").get<ObjectId>();
+				const auto first = std::find_if(project.patterns.begin(), project.patterns.end(),
+					[track](const auto& entry) { return entry.second.track == track; });
+				if (first == project.patterns.end())
+					runEdit("pattern.add", project, {{"part", part}}, context);
+				else
+					runEdit("midiPart.set", project, {{"part", part}, {"pattern", first->first}}, context);
+				return Json{{"part", toJson(project.midiParts.at(part))}};
+			});
 		add(engine,
 			{"midiPart.set", 1,
 				"Changes a MIDI part's name, position or length (each at most the longest project's end, see "
@@ -6401,13 +6506,13 @@ namespace gnubase::engine
 				"pitch) and value; program: number (the program) and optionally bank 0-16383; sysEx: data, the "
 				"message's bytes from 0xF0 to 0xF7; articulation: a direction of the track's articulation map "
 				"(articulationMap.add), articulation its name and reset (default false) whether it ends the "
-				"directions of its group instead, and muted (default false) whether the mute tool muted it: a muted "
-				"direction selects no sound slot. It plays nothing itself. registered and assignable: MIDI 2.0's "
-				"registered (RPN) and assignable (NRPN) controllers, number 0-16383 (bank * 128 + index) and value "
-				"0-1; they play as the MIDI 1.0 control changes of their parameter number and data entry. A pitchBend "
-				"event snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap "
-				"Pitchbend "
-				"Events on (reference manual pp. 1173-1176).",
+				"directions of its group instead; it plays nothing itself, and a muted one selects no sound slot. "
+				"registered and assignable: MIDI 2.0's registered (RPN) and assignable (NRPN) controllers, number "
+				"0-16383 (bank * 128 + index) and value 0-1; they play as the MIDI 1.0 control changes of their "
+				"parameter number and data entry. A pitchBend event snaps to its track's semitones grid (track.set "
+				"pitchbendGrid) while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). muted "
+				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
+				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
 				{{"type", "object"}, {"properties", {{"controllers", {{"type", "array"}}}}},
 					{"required", {"controllers"}}},

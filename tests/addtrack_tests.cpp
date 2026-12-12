@@ -174,9 +174,12 @@ TEST_CASE("the add track dialog adds every track type as MCP's track_add does", 
 	choose(app, "#track-instrument", 1); // the first built-in instrument after No Instrument
 	const std::string instrument = elements(app, "#track-instrument").at(0).at("value").get<std::string>();
 	CHECK(!instrument.empty());
+	CHECK(elements(app, "#track-event-type").at(0).at("value") == "midiPart");
+	choose(app, "#track-event-type", 1); // Pattern Event, after MIDI Part (reference manual p. 142)
 	click(app, "#add-track-confirm");
 	page(app, "midi");
-	choose(app, "#track-output", 1); // the instrument track's channel, after Not Connected
+	choose(app, "#track-output", 1);     // the instrument track's channel, after Not Connected
+	choose(app, "#track-event-type", 1); // Pattern Event, after MIDI Part (reference manual p. 149)
 	setCount(app, 3);
 	click(app, "#add-track-confirm");
 	page(app, "effect");
@@ -213,9 +216,10 @@ TEST_CASE("the add track dialog adds every track type as MCP's track_add does", 
 			{{"type", "audio"}, {"name", "Vox"}, {"format", "mono"}, {"input", input}, {"output", output}});
 	const Json group = mcp.call("track_add", {{"type", "group"}, {"format", "stereo"}, {"output", output}});
 	mcp.call("track_add", {{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"output", output}});
-	const Json synth = mcp.call("track_add", {{"type", "instrument"}, {"instrument", instrument}, {"output", output}});
+	const Json synth = mcp.call("track_add",
+		{{"type", "instrument"}, {"instrument", instrument}, {"output", output}, {"eventType", "pattern"}});
 	for (int i = 0; i < 3; ++i)
-		mcp.call("track_add", {{"type", "midi"}, {"output", synth.at("channel").at("id")}});
+		mcp.call("track_add", {{"type", "midi"}, {"output", synth.at("channel").at("id")}, {"eventType", "pattern"}});
 	mcp.call("track_add", {{"type", "effect"}, {"format", "stereo"}, {"output", group.at("channel").at("id")}});
 	mcp.call("track_add", {{"type", "marker"}, {"name", "Song"}});
 	mcp.call("track_add",

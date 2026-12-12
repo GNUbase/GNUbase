@@ -180,13 +180,15 @@ namespace gnubase::engine
 				"Creates a drum track (Add Drum Track, reference manual pp. 145-146): an instrument track whose "
 				"channel plays the built-in drum machine, named name (default: Drum and a number), at the end of the "
 				"track list or as track.add places it with parent and index, playing into output as track.add's "
-				"does. Its pads start with a kit of percussion synths on the General MIDI notes (kick 36, snare 38, "
+				"does, with the Event Type eventType as track.set's (p. 146). Its pads start with a kit of percussion "
+				"synths on the General MIDI notes (kick 36, snare 38, "
 				"clap 39, hi-hats 42, 44 and 46 in exclusive group 1, toms 45, 48 and 50, crash 49, cowbell 56), "
 				"without names of their own, so that they go by the General MIDI sounds' until they get a sample or "
 				"a name, or all off with kit false. Emits track.added and "
 				"channel.changed. Returns the track and its channel.",
 				objectSchema({{"name", {{"type", "string"}}}, {"parent", integer}, {"index", integer},
-					{"output", integer}, {"kit", {{"type", "boolean"}}}}),
+					{"output", integer}, {"kit", {{"type", "boolean"}}},
+					{"eventType", {{"type", "string"}, {"enum", Json::array({"midiPart", "pattern"})}}}}),
 				resultSchema, false},
 			"Create drum track",
 			[&model](Project& project, CommandContext& context)
@@ -194,7 +196,7 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				Json track = {{"type", "instrument"}, {"instrument", "drumMachine"},
 					{"name", numberedTrackName(project, "Drum")}};
-				for (const char* key : {"name", "parent", "index", "output"})
+				for (const char* key : {"name", "parent", "index", "output", "eventType"})
 					if (parameters.contains(key))
 						track[key] = parameters.at(key);
 				const Json added = model.runEdit("track.add", project, track, context);

@@ -357,10 +357,15 @@ namespace gnubase::ui
 						const int64_t room = std::max<int64_t>(0, fades.fadeRoom - (in ? fades.out : fades.in).length);
 						const int64_t length = std::min(
 							room, static_cast<int64_t>(std::llround(fade.at("length").get<double>() * fades.rate)));
+						// The default's shape, and its curve drawn with points if it has one.
+						Json given = {{"length", length}, {"shape", fade.at("shape")}};
+						if (!fade.value("points", Json::array()).empty())
+						{
+							given["points"] = fade.at("points");
+							given["interpolation"] = fade.value("interpolation", "spline");
+						}
 						commands.push_back({{"command", "audioEvent.setFades"},
-							{"parameters",
-								{{"event", id},
-									{in ? "fadeIn" : "fadeOut", {{"length", length}, {"shape", fade.at("shape")}}}}}});
+							{"parameters", {{"event", id}, {in ? "fadeIn" : "fadeOut", std::move(given)}}}});
 					}
 				if (!commands.empty())
 					edit("history.transaction",

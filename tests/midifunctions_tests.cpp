@@ -367,6 +367,16 @@ TEST_CASE("sustain pedal to note length extends notes to the pedal's release and
 		pedalToNoteLength(edge, NoteSelection(), edge.length);
 		CHECK(length(edge, 3) == g_quarter);
 	}
+
+	SECTION("a muted pedal press doesn't hold a note and stays in the part")
+	{
+		MidiPart muted =
+			PartBuilder().cc(1, g_quarter / 2, 64, 127).cc(2, 4 * g_quarter, 64, 0).note(3, 0, g_quarter, 60).part;
+		muted.controllers.at(1).muted = true;
+		pedalToNoteLength(muted, NoteSelection(), muted.length);
+		CHECK(length(muted, 3) == g_quarter);
+		CHECK(controllerIds(muted) == std::set<ObjectId>{1});
+	}
 }
 
 TEST_CASE("delete overlaps shortens notes of the same pitch (mono) or of any pitch (poly)", "[unit]")
@@ -2080,6 +2090,22 @@ TEST_CASE("extract MIDI automation moves continuous controllers into automation 
 	CHECK(laneOf(project.midiParts.at(part), 7) == std::vector<std::pair<Ticks, int>>{{8 * g_quarter, 50}});
 	CHECK(laneOf(project.midiParts.at(part), 64).size() == 1);
 	CHECK(project.midiParts.at(muted).controllers.size() == 1);
+
+	SECTION("a muted continuous controller stays in its part and adds no point")
+	{
+		Project mutedCc = newProject();
+		const ObjectId keys = addTrack(mutedCc, TrackType::Instrument, "Keys");
+		MidiPart content = PartBuilder().cc(1, 0, 7, 127).part;
+		content.controllers.at(1).muted = true;
+		const ObjectId withMuted = addPart(mutedCc, keys, 0, g_quarter, content);
+		const AutomationChanges result = extractAutomation(mutedCc, {withMuted});
+		CHECK(result.changedParts.empty());
+		CHECK(result.addedLanes.empty());
+		CHECK(mutedCc.automation.empty());
+		const MidiPart& after = mutedCc.midiParts.at(withMuted);
+		REQUIRE(after.controllers.size() == 1);
+		CHECK(after.controllers.begin()->second.muted);
+	}
 
 	SECTION("on a linear track, the points are in samples")
 	{

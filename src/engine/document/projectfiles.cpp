@@ -56,6 +56,20 @@ namespace gnubase::engine
 			return format;
 		}
 
+		// When file was last written, in seconds since 1970 (UTC), as the start screen's Sorting Options sort by; 0 if
+		// that can't be read.
+		std::int64_t modifiedSeconds(const fs::path& file)
+		{
+			std::error_code error;
+			const fs::file_time_type written = fs::last_write_time(file, error);
+			if (error)
+				return 0;
+			const auto time = std::chrono::system_clock::now() +
+				std::chrono::duration_cast<std::chrono::system_clock::duration>(
+					written - fs::file_time_type::clock::now());
+			return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+		}
+
 		// A number with at least two digits, as versions and auto saves are numbered: 01, 02, ... 100.
 		std::string numbered(const std::string& name, int number)
 		{
@@ -320,6 +334,10 @@ namespace gnubase::engine
 		m_recent = std::make_shared<settings::Store>(recentFormat(), m_settingsDirectory);
 		const Json stringSchema = {{"type", "string"}};
 		const Json booleanSchema = {{"type", "boolean"}};
+		const Json modifiedSchema = {{"type", "integer"}};
+		// The template categories of project.saveTemplate (reference manual p. 127); empty for none.
+		const Json categorySchema = {
+			{"type", "string"}, {"enum", {"", "recording", "production", "scoring", "mastering", "more"}}};
 		const Json fileResult = objectSchema({{"file", stringSchema}}, {"file"});
 		const Json embedMedia = {{"type", "boolean"},
 			{"description", "Copy the media files into the file (the default), as project.save does."}};
@@ -579,14 +597,15 @@ namespace gnubase::engine
 				"The projects in the hub's user locations (the user setting hub.userLocations), which the start screen "
 				"lists: the .dawproject files in each location and in the folders directly in it, as projects have "
 				"folders of their own, by location in the setting's order and then by file. Each has its file, its "
-				"name as project.recent names it, and its location. A location that isn't there has none.",
+				"name as project.recent names it, its location, and modified, when the file was last written in "
+				"seconds since 1970 (UTC). A location that isn't there has none.",
 				objectSchema({}),
 				objectSchema({{"projects",
 								 {{"type", "array"},
 									 {"items",
 										 objectSchema({{"file", stringSchema}, {"name", stringSchema},
-														  {"location", stringSchema}},
-											 {"file", "name", "location"})}}}},
+														  {"location", stringSchema}, {"modified", modifiedSchema}},
+											 {"file", "name", "location", "modified"})}}}},
 					{"projects"}),
 				true},
 			[](CommandContext& context)
@@ -611,24 +630,28 @@ namespace gnubase::engine
 									files.push_back(inner.path());
 					std::sort(files.begin(), files.end());
 					for (const fs::path& file : files)
-						projects.push_back(
-							{{"file", file.u8string()}, {"name", projectFileStem(file)}, {"location", location}});
+						projects.push_back({{"file", file.u8string()}, {"name", projectFileStem(file)},
+							{"location", location}, {"modified", modifiedSeconds(file)}});
 				}
 				return Json{{"projects", std::move(projects)}};
 			});
 		addControl(engine,
 			{"project.templates", 1,
-				"The project templates, which project.new starts new projects from, by name. Each has a name and its "
-				"file in the folder Project Templates in the user settings' folder. None without that folder.",
+				"The project templates, which project.new starts new projects from, by name. Each has a name, its "
+				"file in the folder Project Templates in the user settings' folder, the description and category "
+				"project.saveTemplate gave it (empty for none), and modified, when the file was last written in "
+				"seconds since 1970 (UTC). None without that folder.",
 				objectSchema({}),
-				objectSchema(
-					{{"templates",
-						{{"type", "array"},
-							{"items",
-								objectSchema({{"name", stringSchema}, {"file", stringSchema}}, {"name", "file"})}}}},
+				objectSchema({{"templates",
+								 {{"type", "array"},
+									 {"items",
+										 objectSchema({{"name", stringSchema}, {"file", stringSchema},
+														  {"description", stringSchema}, {"category", categorySchema},
+														  {"modified", modifiedSchema}},
+											 {"name", "file", "description", "category", "modified"})}}}},
 					{"templates"}),
 				true},
-			[this](CommandContext&)
+			[this, categories = categorySchema.at("enum")](CommandContext&)
 			{
 				std::vector<fs::path> files;
 				std::error_code error;
@@ -640,15 +663,35 @@ namespace gnubase::engine
 				std::sort(files.begin(), files.end());
 				Json templates = Json::array();
 				for (const fs::path& file : files)
-					templates.push_back({{"name", file.stem().u8string()}, {"file", file.u8string()}});
+				{
+					DawProjectInfo info;
+					try
+					{
+						info = readDawProjectInfo(file.u8string());
+					}
+					catch (const DawProjectError& error)
+					{
+						logging::warning("Cannot read the template {}: {}", file.u8string(), error.what());
+					}
+					templates.push_back({{"name", file.stem().u8string()}, {"file", file.u8string()},
+						{"description", info.comment},
+						{"category",
+							std::find(categories.begin(), categories.end(), info.templateCategory) != categories.end()
+								? info.templateCategory
+								: ""},
+						{"modified", modifiedSeconds(file)}});
+				}
 				return Json{{"templates", std::move(templates)}};
 			});
 		addControl(engine,
 			{"project.saveTemplate", 1,
 				"Saves the project as the project template name (see project.templates), replacing a template of "
-				"that name. Templates refer to media files where they are instead of copying them. The project "
+				"that name, with its description and category, which the start screen shows and filters by (reference "
+				"manual p. 127). Templates refer to media files where they are instead of copying them. The project "
 				"itself, its file and whether it is saved stay as they are. Returns the template's file.",
-				objectSchema({{"name", stringSchema}}, {"name"}), fileResult, false},
+				objectSchema(
+					{{"name", stringSchema}, {"description", stringSchema}, {"category", categorySchema}}, {"name"}),
+				fileResult, false},
 			[this](CommandContext& context)
 			{
 				const std::string name = context.parameters().at("name").get<std::string>();
@@ -661,6 +704,8 @@ namespace gnubase::engine
 					fs::create_directories(file.parent_path());
 					DawProjectSaveOptions options;
 					options.embedMedia = false;
+					options.comment = context.parameters().value("description", std::string());
+					options.templateCategory = context.parameters().value("category", std::string());
 					saveDawProject(m_project, file.u8string(), options);
 				}
 				catch (const std::exception& error)
