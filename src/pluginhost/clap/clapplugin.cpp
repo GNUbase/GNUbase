@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/clap/clapplugin.h"
 
+#include "plugin/remote/protocol.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -15,7 +18,7 @@ namespace gnubase::pluginhost::clap
 	{
 		// Room for the input events of one block or flush: the most a remote plugin's block carries, plus one
 		// transport event per further segment. Events beyond it are dropped.
-		constexpr size_t g_maxInputEvents = 8192 + 64;
+		constexpr size_t g_maxInputEvents = plugin::remote::g_maxEvents + plugin::remote::g_maxTransportSegments;
 		constexpr size_t g_textSize = 256;
 		constexpr uint32_t g_expressionCount = 7; // CLAP's note expressions: the common set, see plugin::NoteExpression
 
@@ -67,7 +70,15 @@ namespace gnubase::pluginhost::clap
 		{
 			auto& data = *static_cast<std::vector<uint8_t>*>(stream->ctx);
 			const auto* bytes = static_cast<const uint8_t*>(buffer);
-			data.insert(data.end(), bytes, bytes + size);
+			// No exception may pass the plugin's C code: a failed write is CLAP's -1.
+			try
+			{
+				data.insert(data.end(), bytes, bytes + size);
+			}
+			catch (const std::exception&)
+			{
+				return -1;
+			}
 			return static_cast<int64_t>(size);
 		}
 
@@ -229,7 +240,7 @@ namespace gnubase::pluginhost::clap
 		m_clapHost.name = "GNUbase";
 		m_clapHost.vendor = "GNUbase";
 		m_clapHost.url = "https://github.com/GNUbase/GNUbase";
-		m_clapHost.version = "0.1.0";
+		m_clapHost.version = GNUBASE_VERSION;
 		m_clapHost.get_extension = [](const clap_host_t* /*clapHost*/, const char* id) { return hostExtension(id); };
 		m_clapHost.request_restart = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestRestart(); };
 		m_clapHost.request_process = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestProcess(); };
@@ -536,17 +547,19 @@ namespace gnubase::pluginhost::clap
 			flags |= CLAP_TRANSPORT_HAS_TEMPO;
 		if ((from.flags & plugin::Transport::MusicalValid) != 0)
 			flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
-		if (m_sampleRate > 0.0)
+		// The seconds timeline includes the loop's, which needs the tempo map: a plugin learns it only without a cycle.
+		const bool cycle = (from.flags & plugin::Transport::Cycle) != 0;
+		if (m_sampleRate > 0.0 && !cycle)
 			flags |= CLAP_TRANSPORT_HAS_SECONDS_TIMELINE;
 		if ((from.flags & plugin::Transport::Playing) != 0)
 			flags |= CLAP_TRANSPORT_IS_PLAYING;
 		if ((from.flags & plugin::Transport::Recording) != 0)
 			flags |= CLAP_TRANSPORT_IS_RECORDING;
-		if ((from.flags & plugin::Transport::Cycle) != 0)
+		if (cycle)
 			flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
 		transport.flags = flags;
 		transport.song_pos_beats = fixed(from.positionQuarters, CLAP_BEATTIME_FACTOR);
-		if (m_sampleRate > 0.0)
+		if ((flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE) != 0)
 			transport.song_pos_seconds = fixed(static_cast<double>(from.position) / m_sampleRate, CLAP_SECTIME_FACTOR);
 		transport.tempo = from.tempo;
 		transport.loop_start_beats = fixed(from.cycleStart, CLAP_BEATTIME_FACTOR);
@@ -794,8 +807,9 @@ namespace gnubase::pluginhost::clap
 	{
 		if (m_params == nullptr)
 			return;
-		// On the audio thread while the plugin processes, on the main thread while it doesn't.
-		const AudioScope scope(*this, m_processing.load(std::memory_order_acquire));
+		// CLAP's flush is an audio-thread call while the plugin is active, also when the host flushes an active plugin
+		// that doesn't process on its main thread, and a main-thread call while it is inactive.
+		const AudioScope scope(*this, m_active);
 		fillInput(in, nullptr, 0, true);
 		m_out = &out;
 		m_params->flush(m_plugin, &m_inEvents, &m_outEvents);

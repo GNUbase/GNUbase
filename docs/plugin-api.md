@@ -130,7 +130,7 @@ Every method in the headers is tagged with the thread it may be called on:
 
 Further rules:
 
-- `Params::flushParams` is called on the audio thread while the plugin processes and on the main thread while it doesn't, never both at once (CLAP's rule).
+- `Params::flushParams` is called on the audio thread while the plugin processes and on the main thread while it doesn't, never both at once. That is GNUbase's rule; CLAP's is by activation (audio thread while active), so the CLAP adapter tells its plugin that a flush of an active plugin is an audio-thread call, wherever it runs.
 - A plugin's own threads are its business, but everything it calls on its host follows the tags. The adapters check this with `ThreadCheck` in debug builds.
 - The tags are checked, not only documented: in debug builds the engine wraps every plugin of a slot, and the stub every adapter, in a `CheckedPlugin` (`src/plugin/checkedplugin.h`). It asks the host's `ThreadCheck` which thread a call is on and keeps the lifecycle state, and it reports every call on the wrong thread or in the wrong state (`activate` before `init`, `process` while not processing, `setProcessMode` while active, destroying an active plugin) through a real-time safe handler, which the engine points at `GNUBASE_ASSERT`. A reported call isn't passed on: it fails with `false`, `ProcessStatus::Error` or `nullptr`. Wrappers for the extensions' tags follow with the proxy and stub.
 - In the host process, the stub serializes main-thread calls on the main thread and runs `process` on a real-time thread that waits for IPC requests (#64). Timers, file descriptor watches (CLAP, VST3's run loop on Linux), LV2's worker and FST's editor idle calls are served by the host process itself and never cross to the engine.

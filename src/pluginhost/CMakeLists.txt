@@ -16,7 +16,9 @@ add_library(gnubase-pluginhost-clap STATIC
 	clap/clapformat.cpp clap/clapformat.h
 	clap/clapplugin.cpp clap/clapplugin.h)
 target_include_directories(gnubase-pluginhost-clap PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform clap-sdk PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform clap-sdk
+	PRIVATE gnubase-plugin-remote ${CMAKE_DL_LIBS})
+target_compile_definitions(gnubase-pluginhost-clap PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 gnubase_target_defaults(gnubase-pluginhost-clap)
 
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a

@@ -1203,6 +1203,7 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 	transport[1] = transport[0];
 	transport[1].offset = 9;
 	transport[1].transport.tempo = 90.0;
+	transport[1].transport.flags &= ~uint32_t{plugin::Transport::Cycle}; // the cycle ends here
 
 	runner.prepare(std::vector<float>(32, 0.25f), events, transport);
 	const std::vector<uint8_t> sysex = {0xF0, 0x7D, 0x01, 0xF7};
@@ -1229,11 +1230,12 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 	{
 		REQUIRE(record.hadTransport);
 		const clap_event_transport_t& clap = record.transport;
+		// The loop in seconds would need the tempo map, so no seconds timeline while the cycle is on.
 		CHECK(clap.flags ==
-			(CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE |
-				CLAP_TRANSPORT_HAS_TIME_SIGNATURE | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_LOOP_ACTIVE));
+			(CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE |
+				CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_LOOP_ACTIVE));
 		CHECK(clap.song_pos_beats == 4 * CLAP_BEATTIME_FACTOR);
-		CHECK(clap.song_pos_seconds == 2 * CLAP_SECTIME_FACTOR);
+		CHECK(clap.song_pos_seconds == 0);
 		CHECK(clap.tempo == 120.0);
 		CHECK(clap.loop_start_beats == 2 * CLAP_BEATTIME_FACTOR);
 		CHECK(clap.loop_end_beats == 6 * CLAP_BEATTIME_FACTOR);
@@ -1284,6 +1286,10 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 		CHECK(modulation.amount == 0.25);
 		CHECK(in[4].event.transport.tempo == 90.0);
 		CHECK(in[4].event.transport.song_pos_beats == 4 * CLAP_BEATTIME_FACTOR);
+		CHECK(in[4].event.transport.flags ==
+			(CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE |
+				CLAP_TRANSPORT_HAS_TIME_SIGNATURE | CLAP_TRANSPORT_IS_PLAYING));
+		CHECK(in[4].event.transport.song_pos_seconds == 2 * CLAP_SECTIME_FACTOR);
 		const clap_event_midi_t& cc = in[5].event.midi;
 		CHECK(cc.port_index == 0);
 		CHECK(cc.data[0] == 0xB1);
@@ -1334,7 +1340,7 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 	stop(*plugin);
 }
 
-TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the thread it is called on", "[integration]")
+TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the thread CLAP gives it", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
 	RecordingHost host;
@@ -1361,8 +1367,18 @@ TEST_CASE("a CLAP plugin's parameter flush takes values and modulation on the th
 	CHECK(out[0].param == recorder::g_mode);
 	CHECK(out[0].value == 1.0);
 
+	// CLAP: while the plugin is active, a flush is an audio-thread call, also when the host makes it on its main thread
+	// because the plugin doesn't process.
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	out.clear();
+	ext<plugin::Params>(*plugin).flushParams(in, out);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.audioInFlush);
+	}
+	REQUIRE(plugin->startProcessing());
+
 	// While the plugin processes, flushes come on the audio thread.
-	start(*plugin);
 	out.clear();
 	std::thread audio([&] { ext<plugin::Params>(*plugin).flushParams(in, out); });
 	audio.join();
