@@ -151,6 +151,15 @@ namespace gnubase::plugin::remote
 		// again from silence. The old instance is destroyed. On failure it stays where it is and `error` says why.
 		bool moveTo(std::shared_ptr<HostConnection> host, std::string& error);
 
+		// [main] Reloads a failed plugin: it is created again in `host`, gets the state the engine last saved of it (or,
+		// without one, the parameter values the mirror holds), is activated if it was active and takes over between two
+		// blocks. recover() clears the failure once the manager that owns the instance says it may. On failure the
+		// plugin stays failed and `error` says why.
+		bool reload(std::shared_ptr<HostConnection> host, std::string& error);
+		// [main] Clears a failure after reload() replaced the instance. The manager calls it once its record points at
+		// the new host, so its monitor never sees a live plugin with a failed instance.
+		void recover() noexcept { m_failure.store(Failure::None, std::memory_order_release); }
+
 		// [main] Fetches what the plugin's notifications said changed (parameters, ports, latency, tail, state) and
 		// passes the notifications on to the engine's host extensions. Returns false if the host doesn't answer.
 		bool refresh();
@@ -241,6 +250,9 @@ namespace gnubase::plugin::remote
 		std::shared_ptr<Binding> m_binding;
 		Descriptor m_descriptor;
 		PluginInfo m_info;
+		// The last state the engine saved of the instance, for reloading it after a failure (#65). Under m_callMutex.
+		std::vector<uint8_t> m_lastState;
+		bool m_hasState = false;
 		double m_sampleRate = 0.0;
 		uint32_t m_minFrames = 0;
 		uint32_t m_maxFrames = 0;

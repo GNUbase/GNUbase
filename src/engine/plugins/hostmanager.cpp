@@ -24,6 +24,8 @@ namespace gnubase::engine::plugins
 
 		constexpr HostingMode g_modes[] = {
 			HostingMode::Shared, HostingMode::PerVendor, HostingMode::PerPlugin, HostingMode::PerInstance};
+		// A plugin that fails this often is put on the blocklist (#65).
+		constexpr uint32_t g_blockAfterFailures = 2;
 
 		std::filesystem::path defaultExecutable()
 		{
@@ -238,7 +240,7 @@ namespace gnubase::engine::plugins
 		return false;
 	}
 
-	std::shared_ptr<HostConnection> HostManager::hostFor(const std::string& group)
+	std::shared_ptr<HostConnection> HostManager::hostFor(const std::string& group, HostConnection* exclude)
 	{
 		// [job thread] Only this thread starts processes, so none of a group starts meanwhile.
 		int log = 1;
@@ -252,7 +254,8 @@ namespace gnubase::engine::plugins
 			std::vector<std::shared_ptr<HostConnection>>& connections = m_shared->hosts[group];
 			for (auto it = connections.begin(); it != connections.end();)
 			{
-				if ((*it)->exited() || (*it)->hung())
+				// A reloaded plugin never goes back to the process it failed in, even if that one still answers.
+				if ((*it)->exited() || (*it)->hung() || it->get() == exclude)
 				{
 					replaced.push_back(std::move(*it));
 					it = connections.erase(it);
@@ -629,16 +632,99 @@ namespace gnubase::engine::plugins
 		return std::exchange(m_shared->failures, {});
 	}
 
+	std::vector<PluginRecovery> HostManager::takeRecoveries()
+	{
+		const std::scoped_lock lock(m_shared->mutex);
+		return std::exchange(m_shared->recoveries, {});
+	}
+
 	std::vector<std::vector<std::string>> HostManager::takeMoves()
 	{
 		const std::scoped_lock lock(m_shared->mutex);
 		return std::exchange(m_shared->moves, {});
 	}
 
+	std::string HostManager::reloadInstance(uint64_t instance)
+	{
+		rt::assertNotRealtime("HostManager::reloadInstance");
+		{
+			const std::scoped_lock lock(m_shared->mutex);
+			const auto found = m_shared->instances.find(instance);
+			if (found == m_shared->instances.end())
+				return "no plugin instance " + std::to_string(instance);
+			if (found->second.plugin->failure() == Failure::None)
+				return "the plugin instance " + std::to_string(instance) + " didn't fail";
+			if (found->second.busy)
+				return "the plugin instance " + std::to_string(instance) + " is busy";
+		}
+		post(*m_shared,
+			[this, instance]
+			{
+				RemotePlugin* plugin = nullptr;
+				PluginRef ref;
+				std::string group;
+				std::shared_ptr<HostConnection> old;
+				{
+					const std::scoped_lock lock(m_shared->mutex);
+					const auto found = m_shared->instances.find(instance);
+					if (found == m_shared->instances.end())
+						return;
+					// A job uses the plugin: destroying it waits.
+					found->second.busy = true;
+					plugin = found->second.plugin;
+					ref = found->second.ref;
+					group = groupOf(*m_shared, instance, ref);
+					old = found->second.host;
+				}
+				std::shared_ptr<HostConnection> host;
+				std::string error;
+				bool recovered = false;
+				try
+				{
+					host = hostFor(group, old.get());
+					recovered = plugin->reload(host, error);
+				}
+				catch (const std::exception& exception)
+				{
+					error = exception.what();
+				}
+				std::vector<std::shared_ptr<HostConnection>> dropped;
+				{
+					const std::scoped_lock lock(m_shared->mutex);
+					Instance& record = m_shared->instances.at(instance);
+					if (recovered)
+					{
+						record.group = std::move(group);
+						record.host = std::move(host);
+						record.reported = false;
+						// Under the lock: the monitor never sees a live plugin with a failed host.
+						plugin->recover();
+					}
+					record.busy = false;
+					m_shared->recoveries.push_back({instance, ref.id, recovered, error});
+					if (!recovered)
+						dropped = dropUnused(*m_shared);
+				}
+				if (recovered)
+					logging::info("Plugin instance {} ({}) reloaded in a new host process", instance, ref.id);
+				else
+					logging::warning("Cannot reload plugin instance {} ({}): {}", instance, ref.id, error);
+				m_shared->idle.notify_all();
+				report();
+			});
+		return {};
+	}
+
 	void HostManager::onReport(std::function<void()> callback)
 	{
 		const std::scoped_lock lock(m_monitorMutex);
 		m_onReport = std::move(callback);
+	}
+
+	void HostManager::onRepeatedFailure(std::function<void(CommandContext&, const PluginFailure&)> callback)
+	{
+		const std::scoped_lock lock(m_monitorMutex);
+		m_onRepeatedFailure = std::move(callback);
 	}
 
 	void HostManager::onPluginLoaded(std::function<void(const PluginRef&, const plugin::Descriptor&)> callback)
@@ -694,6 +780,8 @@ namespace gnubase::engine::plugins
 			bool found = false;
 			{
 				const std::scoped_lock lock(m_shared->mutex);
+				// One crash of a host with several instances of the plugin counts once for the blocklist.
+				std::set<std::string> counted;
 				for (auto& [id, instance] : m_shared->instances)
 				{
 					const Failure failure = instance.plugin->failure();
@@ -701,7 +789,12 @@ namespace gnubase::engine::plugins
 						continue;
 					// A plugin whose host is gone fails at once, without waiting for its next deadline.
 					instance.plugin->fail(Failure::HostGone);
-					PluginFailure report{id, instance.ref.id, instance.host->processId(), "crashed"};
+					PluginFailure report;
+					report.instance = id;
+					report.plugin = instance.ref.id;
+					report.path = instance.ref.path;
+					report.process = instance.host->processId();
+					report.reason = "crashed";
 					if (failure == Failure::Deadline)
 					{
 						report.reason = "hung";
@@ -711,6 +804,10 @@ namespace gnubase::engine::plugins
 					{
 						report.reason = "protocol";
 					}
+					if (counted.insert(report.plugin).second)
+						++m_shared->failureCounts[report.plugin];
+					report.repeat = m_shared->failureCounts[report.plugin];
+					report.blocklisted = report.repeat >= g_blockAfterFailures;
 					logging::error("Plugin instance {} ({}) failed: its host process {} {}", id, report.plugin,
 						report.process, report.reason);
 					instance.reported = true;
@@ -795,29 +892,83 @@ namespace gnubase::engine::plugins
 				return status({});
 			});
 		engine.registerCommand(
+			{"pluginhost.reload", 1,
+				"Reloads a failed plugin instance (instance, as plugin.failed reports it) in a new host process, with "
+				"the state the engine last saved of it or, without one, with the parameter values it last knew. Returns "
+				"at once; plugin.recovered follows with the instance and plugin id when it runs again, or "
+				"plugin.reloadFailed with the error. The engine keeps running while the plugin is reloaded.",
+				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"instance"})},
+					{"properties", {{"instance", {{"type", "integer"}, {"minimum", 1}}}}}},
+				Json{{"type", "object"}, {"properties", {{"instance", {{"type", "integer"}}}}},
+					{"required", Json::array({"instance"})}, {"additionalProperties", false}},
+				false},
+			[this](CommandContext& context)
+			{
+				const uint64_t instance = context.parameters().at("instance").get<uint64_t>();
+				const std::string error = reloadInstance(instance);
+				if (!error.empty())
+					throw CommandError(error);
+				return Json{{"instance", instance}};
+			});
+		engine.registerCommand(
 			{"pluginhost.check", 1,
 				"Reports the plugins that failed since the last check because their host process crashed, missed a "
 				"processing deadline (reason \"hung\") or broke the protocol, and emits plugin.failed for each with "
-				"its instance, plugin id, process and reason. A failed plugin is bypassed and outputs silence. Also "
-				"emits pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on "
-				"its own as soon as a failure is detected or the moves are done.",
+				"its instance, plugin id, file, process, reason, how often the plugin failed (repeat, from 1) and "
+				"whether that put it on the blocklist (blocklisted). A failed plugin is bypassed and outputs silence. "
+				"Also emits plugin.recovered or plugin.reloadFailed for each reload that was done, and "
+				"pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on its own "
+				"as soon as a failure, a reload or the moves are done.",
 				Json{{"type", "object"}, {"additionalProperties", false}},
 				Json::parse(R"({"type": "object", "required": ["failures"], "properties": {
-					"failures": {"type": "array", "items": {"type": "object"}}}})"),
+					"failures": {"type": "array", "items": {"type": "object"}},
+					"recoveries": {"type": "array", "items": {"type": "object"}}}})"),
 				false},
 			[this, status](CommandContext& context)
 			{
+				std::function<void(CommandContext&, const PluginFailure&)> blocklist;
+				{
+					const std::scoped_lock lock(m_monitorMutex);
+					blocklist = m_onRepeatedFailure;
+				}
 				Json failures = Json::array();
 				for (const PluginFailure& failure : takeFailures())
 				{
 					Json entry = {{"instance", failure.instance}, {"plugin", failure.plugin},
-						{"process", failure.process}, {"reason", failure.reason}};
+						{"path", failure.path}, {"process", failure.process}, {"reason", failure.reason},
+						{"repeat", failure.repeat}, {"blocklisted", failure.blocklisted}};
 					context.emit("plugin.failed", entry);
 					failures.push_back(std::move(entry));
+					if (failure.blocklisted && blocklist)
+					{
+						try
+						{
+							blocklist(context, failure);
+						}
+						catch (const std::exception& error)
+						{
+							logging::error("Cannot blocklist the plugin {}: {}", failure.plugin, error.what());
+						}
+					}
+				}
+				Json recoveries = Json::array();
+				for (const PluginRecovery& recovery : takeRecoveries())
+				{
+					Json entry = {{"instance", recovery.instance}, {"plugin", recovery.plugin}};
+					if (recovery.recovered)
+					{
+						context.emit("plugin.recovered", entry);
+					}
+					else
+					{
+						entry["error"] = recovery.error;
+						context.emit("plugin.reloadFailed", entry);
+					}
+					recoveries.push_back(std::move(entry));
 				}
 				for (const std::vector<std::string>& errors : takeMoves())
 					context.emit("pluginhost.changed", status(errors));
-				return Json{{"failures", std::move(failures)}};
+				return Json{{"failures", std::move(failures)}, {"recoveries", std::move(recoveries)}};
 			});
 	}
 }

@@ -39,6 +39,12 @@ namespace gnubase::engine::plugins
 
 		void registerCommands(Engine& engine);
 
+		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
+		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
+		// this too. Returns whether it was added.
+		bool blocklist(CommandContext& context, const std::string& id, const std::string& path,
+			const std::string& reason);
+
 		// [job thread, from HostManager] A third-party plugin that was created and initialized: the engine knows it
 		// now. Returns true if it is new.
 		bool noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor);
