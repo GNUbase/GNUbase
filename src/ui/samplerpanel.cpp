@@ -256,7 +256,7 @@ namespace gnubase::ui
 			R"(<div class="sampler-view"><div class="sampler-display" id="sampler-display"><waveform class="sampler-wave"/>)"
 			R"(<div class="sampler-outside sampler-before"/><div class="sampler-outside sampler-after"/>)"
 			R"(<div class="sampler-loop"/><div class="sampler-selection off"/>)" +
-			markers + slices +
+			slices + markers +
 			R"(</div><fader id="sampler-vertical-zoom" min="-6" max="0" default="0" step="0.1" title="Vertical Zoom"/>)"
 			R"(</div><div class="sampler-zoom"><slider id="sampler-scroll" min="0" max="1" default="0" step="0.01"/>)"
 			R"(<slider id="sampler-horizontal-zoom" min="0" max="1" default="0" step="0.01" title="Horizontal Zoom"/>)"
