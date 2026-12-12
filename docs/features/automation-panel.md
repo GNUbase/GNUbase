@@ -14,6 +14,13 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   `window.automation` too: it is in the toolbar's Automation Mode section (p. 59), which is hidden by default and
   shown with the toolbar's setup pane, like the Nudge section. The tab menu's Open in Separate Window and Dock move it
   between the zone and a window of its own.
+- **Automation Mode section** (p. 59): beside Open Automation Panel, the toolbar's section has Automation Follows
+  Events (`#automation-follows-events`), a toggle for `automation.set`'s `followsEvents` (automation follows moved
+  events and parts, [automation.md](automation.md)), and the Global Automation Mode (`#global-automation-mode`), whose
+  pop-up menu `#automation-mode-menu` sets the write mode (`writeMode`: Touch, Auto-Latch or Cross-Over, p. 885) and
+  checks the current one, which the button shows. `ui::EventDisplay` sends `automation.set` and shows both from
+  `automation.get` and `automation.changed`, whichever client changed them; they are the user's settings, not the
+  project's.
 - **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
   their controls out in rows, and the vertical one (the state class `.vertical` on `.automation-panel`), where they
   lay them out in a column. The user setting `ui.automationPanel` keeps the view and the shown page (`view`
@@ -31,6 +38,10 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
   - Delete Automation of Selected Tracks and Delete Automation in Range run the UI commands
     `automation.deleteSelectedTracks` and `automation.deleteInRange` in the project window (`ui::TrackList` sends
     `automation.delete` with the selected tracks, or with the locators from `transport.get`);
+  - Fill Gaps on Selected Tracks and Fill Gaps with Current Value (Selected Tracks) run the UI commands
+    `automation.fillGapsSelectedTracks` and `automation.fillGapsCurrentValue`, which send `automation.fillGaps` with
+    the selected tracks, the second with `currentValue` (see Fill Gaps below); without a selected track they do
+    nothing;
   - Copy and Paste Automation of All Tracks, of Selected Tracks and of Selected Parameters run the track list's
     commands of [copy-automation.md](copy-automation.md) (`track.copyAutomationAll` and so on).
 - **Fill Gaps** (p. 889): **`automation.fillGaps`** fills the gaps of the given tracks' automation curves (default
@@ -45,26 +56,28 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
   gaps ([mixer.md](mixer.md)); other lanes of MIDI controllers, pitch bend and pressure have no static value and keep
   the terminator's value. On mute and stepped parameters' lanes the new points are steps, as on every point of theirs.
   The gaps before a lane's first and after its last point stay, as there is no section on their other side. With no
-  gap to fill the project stays unchanged. The menu's two items come with the project window's menu (see "Not yet").
+  gap to fill the project stays unchanged.
 
 ## Settings page
 
 The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
-the panel follows `automation.changed`, whichever client changed a setting, and shows a refused value as the setting
-is again. Of them, only Use Virgin Territory (`virginTerritory`, saved with the project) and Last Touched Parameter
-(`lastTouchedParameter`) have an effect in the panel so far — the rest are only stored until the panel's Operations
-page shows them. (The write mode and fill options of pp. 884–891, which `automation.get` and `automation.set` carry
-too, act in the engine since #122.)
+the panel follows `automation.changed`, whichever client changed a setting, and `project.reset`, when another project
+brings its own, and shows a refused value as the setting is again. Of them, only Use Virgin Territory
+(`virginTerritory`) and Last Touched Parameter (`lastTouchedParameter`) have an effect in the panel so far — the rest
+are only stored until the panel's Operations page shows them. (The write mode and fill options of pp. 884–891,
+which `automation.get` and `automation.set` carry too, act in the engine since #122.)
 
-- Show Data on Tracks, Use Virgin Territory (`virginTerritory`, saved with the project), Continue Writing on Transport
+- Show Data on Tracks, Use Virgin Territory (`virginTerritory`), Continue Writing on Transport
   Jump, Reveal Parameter on Write: checkboxes.
 - Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
 - Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
   milliseconds (0 to 200): text fields, sent as numbers when they parse and the engine accepts them.
 - Freeze Trim: a list of Manually, On Pass End and On Leaving Trim Mode (`freezeTrim`).
 
-The user's settings among them stay when a new project starts and are not saved with it, like `followsEvents`
-([automation.md](automation.md)); only `virginTerritory` is the project's.
+They are the project's ("general automation adjustments for your project", p. 893): saved with it (in GNUbase's
+entry of the file, as `automationSettings`; a file from before has the defaults), a new project starts with the
+defaults, and a change modifies the project (`project.revision`) without being an undo step. `followsEvents`, the write
+mode, `trim` and the fill options stay the user's ([automation.md](automation.md)).
 
 ## Last touched parameters
 
@@ -86,17 +99,15 @@ project window reads the list anew with every project read. In the project windo
 
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
 the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
-Continue Writing on Transport Jump, Reveal Parameter on Write, Return Time, Reduction Level, Spike Detection Range
-and Freeze Trim — act in the panel; the Fill Gaps and Freeze Trim items in the Automation Functions menu (p. 889;
-`automation.fillGaps` fills the gaps already, Freeze Trim needs the trim write mode of #122), the toolbar's Automation
-Follows Events and Global Automation Mode controls (p. 59; #2394), and the settings being saved with the project
-instead of the session.
+Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim items in the Automation Functions menu
+(p. 889), which need a trim curve that stays until it is frozen (#122).
 
 ## Checks
 
 - `tests/automation_tests.cpp`: the Settings page's options on `automation.get` and `automation.set`, with their
-  ranges and enums refused, as settings not undo steps and not changing the project, and a failed transaction leaving
-  them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
+  ranges and enums refused, as settings not undo steps that change the project, saved with it and read back, a file
+  without them or with values out of range having the defaults, a new project the defaults, and a failed transaction
+  leaving them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
   deduplicated, capped at sixteen and cleared by a new project, `parameter.set` with `automation.touched` events; `automation.delete`
   removing whole lanes of the given or every track, or cutting the automation out of a range on all tracks as
   `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
@@ -107,9 +118,12 @@ instead of the session.
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
-  Automation Mode section hidden by default, open the panel in the right zone; the horizontal and vertical views and the
+  Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
+  toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
+  client; the horizontal and vertical views and the
   two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings, a refused value shown as
-  the setting is again, and an engine change showing in the panel; the Automation Functions menu deleting all automation
-  in one undo step, undone and redone; the parameter selector's touched parameters at the top, Append Automation Track
+  the setting is again, an engine change and a new project's settings showing in the panel; the Automation Functions
+  menu deleting all automation in one undo step, undone and redone, and filling the selected tracks' gaps with the
+  value before them or the current value; the parameter selector's touched parameters at the top, Append Automation Track
   showing the last touched one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation
   track to the top.

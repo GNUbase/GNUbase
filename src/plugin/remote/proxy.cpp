@@ -443,6 +443,7 @@ namespace gnubase::plugin::remote
 			return true;
 		bool ok = true;
 		if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
+				(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
 				has(Notification::LatencyChanged) || has(Notification::TailChanged)) &&
 			failure() == Failure::None)
 		{
@@ -513,8 +514,11 @@ namespace gnubase::plugin::remote
 			// Ports only change while inactive; an active plugin asks for a restart, and activate reads them again.
 			m_info.inputs = std::move(info.inputs);
 			m_info.outputs = std::move(info.outputs);
+			m_info.noteInputs = std::move(info.noteInputs);
+			m_info.noteOutputs = std::move(info.noteOutputs);
 		}
 		m_tail = info.tail;
+		m_info.hardRealtime = info.hardRealtime;
 		if (sameParams(m_info.params, info.params))
 		{
 			for (size_t i = 0; i < info.params.size(); ++i)
@@ -581,7 +585,7 @@ namespace gnubase::plugin::remote
 	{
 		if (!has(id))
 			return nullptr;
-		return provide<AudioPorts, Params, State, Latency, Tail, KeySwitches>(this, id);
+		return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render, KeySwitches>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure) noexcept
@@ -1081,6 +1085,22 @@ namespace gnubase::plugin::remote
 		return true;
 	}
 
+	uint32_t RemotePlugin::notePortCount(bool input) const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return static_cast<uint32_t>(input ? m_info.noteInputs.size() : m_info.noteOutputs.size());
+	}
+
+	bool RemotePlugin::notePortInfo(bool input, uint32_t index, NotePortInfo& info) const
+	{
+		const std::scoped_lock lock(m_mutex);
+		const std::vector<NotePortInfo>& ports = input ? m_info.noteInputs : m_info.noteOutputs;
+		if (index >= ports.size())
+			return false;
+		info = ports[index];
+		return true;
+	}
+
 	uint32_t RemotePlugin::paramCount() const
 	{
 		const std::scoped_lock lock(m_mutex);
@@ -1113,6 +1133,12 @@ namespace gnubase::plugin::remote
 		return m_info.latency;
 	}
 
+	bool RemotePlugin::hasHardRealtimeRequirement() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return m_info.hardRealtime;
+	}
+
 	bool RemotePlugin::paramValueToText(uint32_t param, double value, std::string& text) const
 	{
 		Writer writer;
@@ -1138,6 +1164,28 @@ namespace gnubase::plugin::remote
 		{
 			KeySwitch each;
 			each.name = reader.string();
+			each.key = static_cast<int16_t>(reader.u16());
+			list.push_back(std::move(each));
+		}
+		if (!reader.ok())
+			list.clear();
+		return list;
+	}
+
+	std::vector<NoteName> RemotePlugin::noteNames()
+	{
+		const HostConnection::Reply reply = call(*binding(), Message::NoteNames, {}, m_deadlines.query);
+		std::vector<NoteName> list;
+		if (!reply.ok)
+			return list;
+		Reader reader(reply.body);
+		const uint32_t count = reader.count(sizeof(uint32_t) + (3 * sizeof(uint16_t)));
+		for (uint32_t i = 0; i < count && reader.ok(); ++i)
+		{
+			NoteName each;
+			each.name = reader.string();
+			each.port = static_cast<int16_t>(reader.u16());
+			each.channel = static_cast<int16_t>(reader.u16());
 			each.key = static_cast<int16_t>(reader.u16());
 			list.push_back(std::move(each));
 		}

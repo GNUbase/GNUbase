@@ -23,8 +23,16 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 ## Not yet
 
-Editors (#69), timers and POSIX file descriptors, preset discovery and loading, note names, remote controls, configurable ports, port activation, surround and ambisonic layouts, voice info, track info, the host's log and context menus. The engine's remote proxy doesn't pass note ports and the render mode on yet (#283).
+Editors (#69), timers and POSIX file descriptors, preset discovery and loading, note names, remote controls,
+configurable ports, port activation, surround and ambisonic layouts, voice info, track info, the host's log and context
+menus.
 
 ## Tests
 
-`tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions, audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a plugin host process. It also checks the state round trip, latency and restart requests, the tail, the absence of allocations while processing, and, with a recording CLAP plugin, every conversion, the thread check and which host calls wait for the main thread. Crash and hang are only described in the test process, never processed there.
+`tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
+adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
+audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a
+plugin host process; the hosted comparison also checks note ports and the render extension. It also checks the state
+round trip, latency and restart requests, the tail, the absence of allocations while processing, and, with a recording
+CLAP plugin, every conversion, the thread check and which host calls wait for the main thread. Crash and hang are only
+described in the test process, never processed there.

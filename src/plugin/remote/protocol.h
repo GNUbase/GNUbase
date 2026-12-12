@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 2;
+	inline constexpr uint32_t g_protocolVersion = 3;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -43,6 +43,7 @@ namespace gnubase::plugin::remote
 		Describe = 11,       // Reply: PluginInfo as it is now, e.g. after the plugin asked for a rescan
 		SetProcessMode = 12, // ProcessMode; Reply: nothing. Only while inactive
 		KeySwitches = 13,    // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
+		NoteNames = 14,      // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -141,6 +142,8 @@ namespace gnubase::plugin::remote
 
 	// The most audio ports a remote plugin has per direction.
 	inline constexpr uint32_t g_maxPorts = 64;
+	// The most note ports a remote plugin has per direction.
+	inline constexpr uint32_t g_maxNotePorts = 64;
 	// Capacities of the event lists on both sides of the audio path.
 	inline constexpr size_t g_maxEvents = 2048;
 	inline constexpr size_t g_maxSysexBytes = 65536;
@@ -210,17 +213,21 @@ namespace gnubase::plugin::remote
 	};
 
 	// What the engine caches of a plugin instance: its descriptor, the extensions it has, and what they report. The
-	// latency is only valid while the instance is active.
+	// latency is only valid while the instance is active. Note names are not part of it: they follow the loaded preset
+	// and are asked each time (Message::NoteNames).
 	struct PluginInfo
 	{
 		Descriptor descriptor;
 		std::vector<std::string> extensions;
 		std::vector<AudioPortInfo> inputs;
 		std::vector<AudioPortInfo> outputs;
+		std::vector<NotePortInfo> noteInputs;
+		std::vector<NotePortInfo> noteOutputs;
 		std::vector<ParamInfo> params;
 		std::vector<double> values; // per parameter, in the order of params
 		uint32_t latency = 0;
 		uint32_t tail = 0;
+		bool hardRealtime = false; // Render::hasHardRealtimeRequirement
 	};
 
 	// [main] Collects a plugin's info through its extensions. `active` reads the latency, which is only valid then.

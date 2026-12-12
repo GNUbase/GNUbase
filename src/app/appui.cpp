@@ -421,7 +421,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 37> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 39> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the selected one, and its first event while an event is selected (unless "
 				"ui.upDownSelectsTracksOnly).",
@@ -496,6 +496,11 @@ namespace gnubase::app
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
 			{"automation.deleteSelectedTracks", "Deletes the automation of the selected tracks.", nullptr},
 			{"automation.deleteInRange", "Deletes the automation between the left and right locators on all tracks.",
+				nullptr},
+			{"automation.fillGapsSelectedTracks",
+				"Fills the gaps in the automation curves of the selected tracks with the value before each.", nullptr},
+			{"automation.fillGapsCurrentValue",
+				"Fills the gaps in the automation curves of the selected tracks with their parameters' current values.",
 				nullptr},
 			// Copying automation to other tracks (docs/features/copy-automation.md).
 			{"track.copyAutomationAll", "Copies the automation of every track between the locators.", nullptr},

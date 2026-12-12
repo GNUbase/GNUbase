@@ -27,9 +27,9 @@ namespace gnubase::engine
 	}
 
 	// The automation settings that are the user's, not the project's (automation.get and automation.set): they stay
-	// when a new project starts and are not saved with it. virginTerritory is the project's (Project::virginTerritory).
-	// The write mode and fill options are the Operations page's (#122, reference manual pp. 884-891); the rest are
-	// the automation panel's Settings page (reference manual pp. 893-894).
+	// when a new project starts and are not saved with it. virginTerritory and the automation panel's Settings page
+	// (Project::automationSettings) are the project's. The write mode and fill options are the Operations page's (#122,
+	// reference manual pp. 884-891).
 	struct AutomationUserSettings
 	{
 		bool followsEvents = false;                                 // automation follows moved events and parts
@@ -41,14 +41,6 @@ namespace gnubase::engine
 		bool fillToEnd = false;
 		bool fillLoop = false;
 		bool fillGaps = false;
-		bool showDataOnTracks = true;             // events shown on automation tracks
-		bool continueOnTransportJump = false;     // writing isn't blocked when locating
-		bool revealOnWrite = false;               // the automation track reveals on writing
-		std::string lastTouchedParameter = "off"; // off, atTop, nextAutomationTrack
-		double returnTime = 0.0;                  // seconds, 0 to 10
-		double reductionLevel = 50.0;             // percent, 0 to 100
-		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
-		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
 	};
 
 	inline const char* automationWriteModeName(AutomationWriteMode mode)

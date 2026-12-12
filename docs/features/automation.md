@@ -35,7 +35,9 @@ they were added: the last one is the value from there on, which makes jumps. Bef
 point's value and after the last point the last one's, unless the project uses virgin territory; a terminator point ends
 the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124). With `automation.set` `followsEvents`
 (a setting, off by default, not part of the project or undo) moving an audio event or a MIDI part moves the points in
-its range with it and replaces the points where it lands, in the same undo step. Besides `read`, a lane has `write`,
+its range with it and replaces the points where it lands, in the same undo step; the toolbar's Automation Follows
+Events toggle sets it, as the Global Automation Mode menu sets `writeMode` ([automation-panel.md](automation-panel.md)).
+Besides `read`, a lane has `write`,
 `suspendRead` and `suspendWrite` (below, #122).
 
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return

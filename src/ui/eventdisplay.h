@@ -656,6 +656,9 @@ namespace gnubase::ui
 			Rml::Element* nudgeButtonsRow = nullptr;
 			Rml::Element* rootKeyButton = nullptr; // the Project Root Key (#168)
 			Rml::Element* rootKeyMenu = nullptr;
+			Rml::Element* followsEventsButton = nullptr; // the Automation Mode section's (#2394)
+			Rml::Element* automationModeButton = nullptr;
+			Rml::Element* automationModeMenu = nullptr;
 			std::vector<Rml::Element*> toolButtons;  // the tool buttons and menu items
 			std::vector<Rml::Element*> stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
 			Rml::Element* combineButton = nullptr;
@@ -697,6 +700,10 @@ namespace gnubase::ui
 		void takeNudge(const engine::Json& settings); // from nudge.changed or project.get
 		void setNudge(const engine::Json& settings);  // sends nudge.set
 		void showRootKey(const engine::Json& project);
+		// The automation settings the display uses, from automation.get or automation.changed: Automation Follows
+		// Events and the Global Automation Mode show followsEvents and writeMode.
+		void showAutomationSettings(const engine::Json& settings);
+		void showAutomationMode();
 		void showStates(const engine::Json& project);
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
 
@@ -1374,6 +1381,8 @@ namespace gnubase::ui
 		std::map<uint64_t, std::string> m_targetsKeys;  // by track, what its targets depended on when last asked
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
+		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed
+		std::string m_writeMode = "latch";          // and its writeMode
 		std::vector<uint64_t> m_laneAutomation;     // each display lane's automation lane, or 0
 		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
 		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show

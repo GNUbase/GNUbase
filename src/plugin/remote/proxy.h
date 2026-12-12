@@ -70,14 +70,17 @@ namespace gnubase::plugin::remote
 	// request goes to the engine's plugin::Host at once, everything else waits for refresh(), which fetches what
 	// changed and passes it on to the engine's host extensions.
 	//
-	// Extensions: AudioPorts, Params, State, Latency, Tail and KeySwitches, for the ids the remote plugin has. The
-	// others come with their tickets (#69 editors, #70 parameters, #72 presets).
+	// Extensions: AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render and KeySwitches, for the ids
+	// the remote plugin has. The others come with their tickets (#69 editors, #70 parameters, #72 presets).
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
+							   public NotePorts,
+							   public NoteNames,
 							   public Params,
 							   public State,
 							   public Latency,
 							   public Tail,
+							   public Render,
 							   public KeySwitches
 	{
 	public:
@@ -107,6 +110,10 @@ namespace gnubase::plugin::remote
 		uint32_t audioPortCount(bool input) const override;
 		bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override;
 
+		// NotePorts
+		uint32_t notePortCount(bool input) const override;
+		bool notePortInfo(bool input, uint32_t index, NotePortInfo& info) const override;
+
 		// Params
 		uint32_t paramCount() const override;
 		bool paramInfo(uint32_t index, ParamInfo& info) const override;
@@ -119,9 +126,14 @@ namespace gnubase::plugin::remote
 		bool saveState(std::vector<uint8_t>& data, StateContext context) override;
 		bool loadState(const uint8_t* data, size_t size, StateContext context) override;
 
-		// Latency, Tail
+		// Latency, Tail, Render
 		uint32_t latency() const override;
 		uint32_t tail() const noexcept override { return m_tail.load(std::memory_order_relaxed); }
+		bool hasHardRealtimeRequirement() const override;
+
+		// NoteNames: asks the instance each time, so they are those of the preset it has now; none if the host
+		// doesn't answer.
+		std::vector<NoteName> noteNames() override;
 
 		// KeySwitches: asks the instance each time, so they are those of the preset it has now; none if the host
 		// doesn't answer.
