@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace gnubase::testplugins
@@ -74,6 +75,8 @@ namespace gnubase::testplugins
 		virtual void requestRestart() = 0;
 		// Read the parameter values again, e.g. after the plugin changed them itself.
 		virtual void requestValuesRescan() = 0;
+		// The note ports or just their names changed; the flags are plugin::HostNotePorts::Rescan's.
+		virtual void requestNotePortRescan(uint32_t /*what*/) {}
 	};
 
 	struct ProcessBlock
@@ -110,6 +113,8 @@ namespace gnubase::testplugins
 		const std::vector<ParamInfo>& params() const { return m_params; }
 		const ParamInfo* findParam(uint32_t id) const;
 		bool paramValue(uint32_t id, double& value) const;
+		// The name of the plugin's first note input port.
+		virtual std::string notePortName() const { return "Notes"; }
 		// Sets a parameter from any thread: the main thread while inactive, the audio thread while active. The value
 		// is clamped to the parameter's range. Must not allocate.
 		void setParam(uint32_t id, double value);

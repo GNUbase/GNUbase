@@ -885,6 +885,32 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 			manager.create({clapId(name), testPlugin(name), "GNUbase"});
 		REQUIRE(remote->init());
 		CHECK(remote->descriptor().format == "clap");
+		// Note ports and the render extension are the same in the host process as in process.
+		Pair direct(name);
+		const auto* remoteNotePorts = plugin::extension<plugin::NotePorts>(*remote);
+		const auto* directNotePorts = plugin::extension<plugin::NotePorts>(*direct.clap);
+		CHECK((remoteNotePorts != nullptr) == (directNotePorts != nullptr));
+		if (remoteNotePorts != nullptr && directNotePorts != nullptr)
+		{
+			for (const bool input : {true, false})
+			{
+				CHECK(remoteNotePorts->notePortCount(input) == directNotePorts->notePortCount(input));
+				for (uint32_t i = 0; i < remoteNotePorts->notePortCount(input); ++i)
+				{
+					plugin::NotePortInfo hosted;
+					plugin::NotePortInfo local;
+					REQUIRE(remoteNotePorts->notePortInfo(input, i, hosted));
+					REQUIRE(directNotePorts->notePortInfo(input, i, local));
+					CHECK(hosted.id == local.id);
+					CHECK(hosted.name == local.name);
+					CHECK(hosted.dialects == local.dialects);
+					CHECK(hosted.preferred == local.preferred);
+				}
+			}
+		}
+		const auto* render = plugin::extension<plugin::Render>(*remote);
+		REQUIRE(render != nullptr);
+		CHECK(!render->hasHardRealtimeRequirement());
 		RecordingHost host;
 		std::unique_ptr<plugin::Plugin> local = testformat::createTestPlugin("test:" + name, host);
 		REQUIRE(local->init());

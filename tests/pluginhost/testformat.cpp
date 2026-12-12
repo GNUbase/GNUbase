@@ -43,14 +43,17 @@ namespace gnubase::testformat
 			const char* name;
 			const testplugins::Descriptor& (*descriptor)();
 			std::unique_ptr<testplugins::TestPlugin> (*create)(testplugins::Host& host);
+			bool hardRealtime = false; // the plugin's Render::hasHardRealtimeRequirement
 		};
 
 		// test:stall's parameters.
-		constexpr uint32_t g_stallId = 1;   // Stall, in ms
-		constexpr uint32_t g_valueId = 2;   // Value, which does nothing
-		constexpr uint32_t g_resetsId = 3;  // Resets, which counts the plugin's resets
-		constexpr uint32_t g_rescanId = 4;  // Rescan: 1 makes every stall end with a values rescan
-		constexpr uint32_t g_offlineId = 5; // Offline: 1 while the host's process mode is offline
+		constexpr uint32_t g_stallId = 1;        // Stall, in ms
+		constexpr uint32_t g_valueId = 2;        // Value, which does nothing
+		constexpr uint32_t g_resetsId = 3;       // Resets, which counts the plugin's resets
+		constexpr uint32_t g_rescanId = 4;       // Rescan: 1 makes every stall end with a values rescan
+		constexpr uint32_t g_offlineId = 5;      // Offline: 1 while the host's process mode is offline
+		constexpr uint32_t g_notePortsId = 6;    // Note Ports: 1 asks for a names rescan, 2 for all
+		constexpr uint32_t g_notePortNameId = 7; // Note Port Name: 1 adds " B" to the note port's name
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -62,12 +65,20 @@ namespace gnubase::testformat
 			explicit Stall(testplugins::Host& host)
 				: TestPlugin({param(g_stallId, "Stall", 10000.0, "ms"), param(g_valueId, "Value", 1.0, ""),
 					  param(g_resetsId, "Resets", 1.0e9, ""), param(g_rescanId, "Rescan", 1.0, ""),
-					  param(g_offlineId, "Offline", 1.0, "")}),
+					  param(g_offlineId, "Offline", 1.0, ""), param(g_notePortsId, "Note Ports", 2.0, ""),
+					  param(g_notePortNameId, "Note Port Name", 1.0, "")}),
 				  m_host(host)
 			{
 			}
 
 			void setOffline(bool offline) { setParam(g_offlineId, offline ? 1.0 : 0.0); }
+
+			std::string notePortName() const override
+			{
+				double name = 0.0;
+				paramValue(g_notePortNameId, name);
+				return name > 0.0 ? "Notes B" : "Notes";
+			}
 
 			void resetState() override
 			{
@@ -79,6 +90,8 @@ namespace gnubase::testformat
 		protected:
 			void paramChanged(uint32_t id, double value) override
 			{
+				if (id == g_notePortsId && value >= 1.0)
+					m_host.requestNotePortRescan(static_cast<uint32_t>(value));
 				if (id != g_stallId || value <= 0.0)
 					return;
 				std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
@@ -122,7 +135,7 @@ namespace gnubase::testformat
 			Entry{"crash", testplugins::crashPluginDescriptor, testplugins::crashCreatePlugin},
 			Entry{"hang", testplugins::hangPluginDescriptor, testplugins::hangCreatePlugin},
 			Entry{"stateblob", testplugins::stateblobPluginDescriptor, testplugins::stateblobCreatePlugin},
-			Entry{"stall", stallDescriptor, createStall},
+			Entry{"stall", stallDescriptor, createStall, true},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -243,16 +256,18 @@ namespace gnubase::testformat
 		class TestPlugin final : public Plugin,
 								 public AudioPorts,
 								 public NotePorts,
+								 public NoteNames,
 								 public Params,
 								 public State,
 								 public Latency,
 								 public Tail,
+								 public Render,
 								 private testplugins::Host
 		{
 		public:
 			TestPlugin(const Entry& entry, plugin::Host& host)
-				: m_descriptor(describe(entry)), m_instrument(entry.descriptor().instrument), m_host(host),
-				  m_core(entry.create(*this))
+				: m_descriptor(describe(entry)), m_instrument(entry.descriptor().instrument),
+				  m_hardRealtime(entry.hardRealtime), m_host(host), m_core(entry.create(*this))
 			{
 			}
 
@@ -262,6 +277,7 @@ namespace gnubase::testformat
 			{
 				m_hostLatency = plugin::extension<HostLatency>(m_host);
 				m_hostParams = plugin::extension<HostParams>(m_host);
+				m_hostNotePorts = plugin::extension<HostNotePorts>(m_host);
 				return true;
 			}
 
@@ -312,7 +328,7 @@ namespace gnubase::testformat
 
 			void* extension(std::string_view id) override
 			{
-				return provide<AudioPorts, NotePorts, Params, State, Latency, Tail>(this, id);
+				return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render>(this, id);
 			}
 
 			// AudioPorts: one stereo output, and one stereo input for effects.
@@ -338,9 +354,17 @@ namespace gnubase::testformat
 				if (!input || index != 0)
 					return false;
 				info = NotePortInfo{};
-				info.name = "Notes";
+				info.name = m_core->notePortName();
 				info.dialects = NotePortInfo::Notes;
 				return true;
+			}
+
+			// NoteNames: a fixed drum kit for the instruments, so tests have names to compare.
+			std::vector<NoteName> noteNames() override
+			{
+				if (!m_instrument)
+					return {};
+				return {NoteName{"Kick", -1, -1, 36}, NoteName{"Snare", -1, -1, 38}};
 			}
 
 			// Params
@@ -413,10 +437,15 @@ namespace gnubase::testformat
 			uint32_t latency() const override { return m_core->latency(); }
 			uint32_t tail() const noexcept override { return 0; }
 
+			// Render
+			bool hasHardRealtimeRequirement() const override { return m_hardRealtime; }
+
 			void onMainThread() override
 			{
 				if (m_rescanValues.exchange(false) && m_hostParams != nullptr)
 					m_hostParams->rescanParams(HostParams::Values);
+				if (const uint32_t what = m_notePortRescan.exchange(0); what != 0 && m_hostNotePorts != nullptr)
+					m_hostNotePorts->rescanNotePorts(what);
 			}
 
 		private:
@@ -428,15 +457,24 @@ namespace gnubase::testformat
 				m_rescanValues = true;
 				m_host.requestCallback();
 			}
+			void requestNotePortRescan(uint32_t what) override
+			{
+				// HostNotePorts is for the main thread only.
+				m_notePortRescan.fetch_or(what);
+				m_host.requestCallback();
+			}
 
 			Descriptor m_descriptor;
 			bool m_instrument = false;
+			bool m_hardRealtime = false;
 			plugin::Host& m_host;
 			HostLatency* m_hostLatency = nullptr;
 			HostParams* m_hostParams = nullptr;
+			HostNotePorts* m_hostNotePorts = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			std::unique_ptr<testplugins::TestPlugin> m_core;
 			std::atomic<bool> m_rescanValues{false};
+			std::atomic<uint32_t> m_notePortRescan{0};
 		};
 
 		class TestFactory final : public Factory

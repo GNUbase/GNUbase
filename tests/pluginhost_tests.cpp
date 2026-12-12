@@ -5,6 +5,7 @@
 #include "engine/plugins/pluginslot.h"
 #include "ipc/connection.h"
 #include "platform/process.h"
+#include "plugin/checkedplugin.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/hostconnection.h"
 #include "plugin/remote/protocol.h"
@@ -49,16 +50,18 @@ namespace
 	constexpr uint32_t g_maxFrames = 256;
 
 	// Parameter ids of the test plugins (tests/plugins/README.md).
-	constexpr uint32_t g_gain = 1;      // test:gain, dB
-	constexpr uint32_t g_hang = 1;      // test:hang, 0 or 1
-	constexpr uint32_t g_latency = 1;   // test:latency, samples
-	constexpr uint32_t g_seed = 1;      // test:stateblob
-	constexpr uint32_t g_stateSize = 2; // test:stateblob, bytes
-	constexpr uint32_t g_stall = 1;     // test:stall, ms
-	constexpr uint32_t g_value = 2;     // test:stall
-	constexpr uint32_t g_rescan = 4;    // test:stall
-	constexpr uint32_t g_resets = 3;    // test:stall
-	constexpr uint32_t g_offline = 5;   // test:stall, 0 or 1
+	constexpr uint32_t g_gain = 1;         // test:gain, dB
+	constexpr uint32_t g_hang = 1;         // test:hang, 0 or 1
+	constexpr uint32_t g_latency = 1;      // test:latency, samples
+	constexpr uint32_t g_seed = 1;         // test:stateblob
+	constexpr uint32_t g_stateSize = 2;    // test:stateblob, bytes
+	constexpr uint32_t g_stall = 1;        // test:stall, ms
+	constexpr uint32_t g_value = 2;        // test:stall
+	constexpr uint32_t g_rescan = 4;       // test:stall
+	constexpr uint32_t g_resets = 3;       // test:stall
+	constexpr uint32_t g_offline = 5;      // test:stall, 0 or 1
+	constexpr uint32_t g_notePorts = 6;    // test:stall, HostNotePorts::Rescan flags to ask for
+	constexpr uint32_t g_notePortName = 7; // test:stall, 1 renames the note port to "Notes B"
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -93,7 +96,10 @@ namespace
 	};
 
 	// The engine's side of what a remote plugin asks for: counts the calls.
-	class EngineHost final : public plugin::Host, public plugin::HostLatency, public plugin::HostParams
+	class EngineHost final : public plugin::Host,
+							 public plugin::HostLatency,
+							 public plugin::HostParams,
+							 public plugin::HostNotePorts
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -101,7 +107,7 @@ namespace
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostLatency, plugin::HostParams>(this, id);
+			return plugin::provide<plugin::HostLatency, plugin::HostParams, plugin::HostNotePorts>(this, id);
 		}
 		void latencyChanged() override { ++latencyChanges; }
 		void rescanParams(uint32_t what) override
@@ -110,10 +116,12 @@ namespace
 				++valueRescans;
 		}
 		void requestParamFlush() override {}
+		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<uint32_t> notePortRescans{0};
 	};
 
 	// An engine side whose answer to a parameter rescan takes until `released`: the plugin's refresh, which calls it,
@@ -670,6 +678,141 @@ TEST_CASE("the host process answers control calls and exits when the engine clos
 	// The last plugin of the process is gone, so the manager closed the connection and the process exited.
 	CHECK(manager.hosts().empty());
 	CHECK(eventually([&] { return !platform::processExists(process); }));
+}
+
+TEST_CASE("note ports, note names, render and the process mode pass through a host process in every hosting mode",
+	"[integration]")
+{
+	plugins::HostManager manager(testOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> synth = createRemote(manager, {"test:synth", "", "GNUbase"});
+	const std::unique_ptr<plugin::remote::RemotePlugin> stall = createRemote(manager, {"test:stall", "", "GNUbase"});
+
+	const auto check = [&]
+	{
+		const auto* ports = plugin::extension<plugin::NotePorts>(*synth);
+		REQUIRE(ports != nullptr);
+		CHECK(ports->notePortCount(true) == 1);
+		CHECK(ports->notePortCount(false) == 0);
+		plugin::NotePortInfo info;
+		REQUIRE(ports->notePortInfo(true, 0, info));
+		CHECK(info.name == "Notes");
+		CHECK(info.dialects == plugin::NotePortInfo::Notes);
+
+		auto* names = plugin::extension<plugin::NoteNames>(*synth);
+		REQUIRE(names != nullptr);
+		const std::vector<plugin::NoteName> list = names->noteNames();
+		REQUIRE(list.size() == 2);
+		CHECK(list[0].name == "Kick");
+		CHECK(list[0].key == 36);
+		CHECK(list[1].name == "Snare");
+		CHECK(list[1].key == 38);
+
+		const auto* render = plugin::extension<plugin::Render>(*synth);
+		REQUIRE(render != nullptr);
+		CHECK(!render->hasHardRealtimeRequirement());
+		const auto* hard = plugin::extension<plugin::Render>(*stall);
+		REQUIRE(hard != nullptr);
+		CHECK(hard->hasHardRealtimeRequirement());
+	};
+
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+
+	// Offline blocks reach the plugin as its render mode: its state says so.
+	CHECK(savedValue(*stall, "test:stall", g_offline) == 0.0);
+	REQUIRE(stall->setProcessMode(plugin::ProcessMode::Offline));
+	REQUIRE(stall->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(savedValue(*stall, "test:stall", g_offline) == 1.0);
+	stall->deactivate();
+}
+
+TEST_CASE(
+	"a remote plugin's note port and note name rescans reach the engine, and the ports are read again", "[integration]")
+{
+	plugins::HostManager manager(testOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	plugin::remote::RemotePlugin& plugin = *remote;
+	plugin::NotePortInfo info;
+	REQUIRE(plugin.notePortInfo(true, 0, info));
+	CHECK(info.name == "Notes");
+
+	// A names rescan reaches the engine. Note names are asked each time, so they always follow the preset.
+	flush(plugin, {paramEvent(g_notePorts, plugin::HostNotePorts::Names)});
+	CHECK(eventually([&] { return (engineHost.notePortRescans.load() & plugin::HostNotePorts::Names) != 0; }));
+
+	// The plugin renames its port and asks for all of them: the proxy reads the ports again before it passes it on.
+	flush(plugin, {paramEvent(g_notePortName, 1.0)});
+	flush(plugin, {paramEvent(g_notePorts, plugin::HostNotePorts::All)});
+	CHECK(eventually(
+		[&]
+		{
+			if ((engineHost.notePortRescans.load() & plugin::HostNotePorts::All) == 0)
+				return false;
+			plugin::NotePortInfo current;
+			return plugin.notePortInfo(true, 0, current) && current.name == "Notes B";
+		}));
+}
+
+namespace
+{
+	// Which thread a test pretends to be on.
+	class CheckThreads final : public plugin::ThreadCheck
+	{
+	public:
+		bool isMainThread() const noexcept override { return !audio; }
+		bool isAudioThread() const noexcept override { return audio; }
+
+		bool audio = false;
+	};
+
+	void countCheckedViolation(const char* /*message*/, void* context) noexcept
+	{
+		++*static_cast<int*>(context);
+	}
+}
+
+TEST_CASE("a checked plugin checks the note ports, note names and render extensions", "[unit]")
+{
+	LocalHost host;
+	CheckThreads threads;
+	int handled = 0;
+	std::unique_ptr<plugin::Plugin> core = testformat::createTestPlugin("test:synth", host);
+	REQUIRE(core);
+	plugin::CheckedPlugin checked(std::move(core), threads, &countCheckedViolation, &handled);
+	REQUIRE(checked.init());
+
+	auto* ports = plugin::extension<plugin::NotePorts>(checked);
+	REQUIRE(ports != nullptr);
+	CHECK(ports->notePortCount(true) == 1);
+	plugin::NotePortInfo info;
+	CHECK(ports->notePortInfo(true, 0, info));
+	CHECK(info.name == "Notes");
+	auto* names = plugin::extension<plugin::NoteNames>(checked);
+	REQUIRE(names != nullptr);
+	CHECK(names->noteNames().size() == 2);
+	auto* render = plugin::extension<plugin::Render>(checked);
+	REQUIRE(render != nullptr);
+	CHECK(!render->hasHardRealtimeRequirement());
+
+	// On the audio thread each call is refused and reported, in place of the plugin's own.
+	const uint32_t violations = checked.violations();
+	threads.audio = true;
+	CHECK(ports->notePortCount(true) == 0);
+	CHECK(!ports->notePortInfo(true, 0, info));
+	CHECK(names->noteNames().empty());
+	CHECK(!render->hasHardRealtimeRequirement());
+	CHECK(checked.violations() == violations + 4);
+	CHECK(handled == 4);
+	threads.audio = false;
 }
 
 TEST_CASE("plugins load as jobs, off the calling thread", "[integration]")
