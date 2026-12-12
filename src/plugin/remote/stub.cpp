@@ -38,6 +38,9 @@ namespace gnubase::plugin::remote
 			stopAudio(2000ms);
 			m_plugin->deactivate();
 		}
+		// A plugin's destroy often unregisters its timers and file descriptor watches, and those calls reach the lists
+		// below. It must therefore go while they are still alive, not after them as a member would.
+		m_plugin.reset();
 	}
 
 	void PluginStub::setPlugin(std::unique_ptr<Plugin> plugin)

@@ -1835,12 +1835,29 @@ namespace
 	class TimedPlugin final : public plugin::Plugin, public plugin::Timers, public plugin::FileDescriptors
 	{
 	public:
-		explicit TimedPlugin(plugin::Host& host) : m_host(host) {}
+		// What the plugin unregistered in its destructor, for the test: the host's lists must still be alive then.
+		struct Unregistered
+		{
+			int timers = 0;
+			int files = 0;
+		};
+
+		TimedPlugin(plugin::Host& host, Unregistered& unregistered) : m_host(host), m_unregistered(unregistered) {}
+		// Many plugins unregister what they registered in their destructor, and that reaches the host's lists.
 		~TimedPlugin() override
 		{
+			if (m_timerId != 0)
+			{
+				if (auto* timers = plugin::extension<plugin::HostTimers>(m_host))
+					m_unregistered.timers += timers->unregisterTimer(m_timerId) ? 1 : 0;
+			}
 #ifndef _WIN32
 			if (m_pipe[0] >= 0)
+			{
+				if (auto* descriptors = plugin::extension<plugin::HostFileDescriptors>(m_host))
+					m_unregistered.files += descriptors->unregisterFileDescriptor(m_pipe[0]) ? 1 : 0;
 				::close(m_pipe[0]);
+			}
 			if (m_pipe[1] >= 0)
 				::close(m_pipe[1]);
 #endif
@@ -1911,6 +1928,7 @@ namespace
 
 	private:
 		plugin::Host& m_host;
+		Unregistered& m_unregistered;
 		plugin::Descriptor m_descriptor{"test:timed", "test", "org.gnubase.test.timed", "Timed", "GNUbase", "1", {}};
 		uint32_t m_timerId = 0;
 #ifndef _WIN32
@@ -1921,33 +1939,41 @@ namespace
 
 TEST_CASE("the host process serves the timers and file descriptor watches a plugin registers", "[unit]")
 {
-	plugin::remote::PluginStub stub;
-	auto owned = std::make_unique<TimedPlugin>(stub);
-	TimedPlugin& plugin = *owned;
-	REQUIRE(plugin.init()); // it registers with the stub before the stub gets it, as in the host process
-	stub.setPlugin(std::move(owned));
-	REQUIRE(stub.plugin() == &plugin);
-
-	const auto deadline = std::chrono::steady_clock::now() + 2s;
-	while (plugin.timerCallbacks == 0 && std::chrono::steady_clock::now() < deadline)
+	TimedPlugin::Unregistered unregistered;
 	{
-		stub.idle();
-		std::this_thread::sleep_for(1ms);
-	}
-	CHECK(plugin.timerCallbacks > 0);
-	CHECK(plugin.lastTimer == plugin.timerId());
+		plugin::remote::PluginStub stub;
+		auto owned = std::make_unique<TimedPlugin>(stub, unregistered);
+		TimedPlugin& plugin = *owned;
+		REQUIRE(plugin.init()); // it registers with the stub before the stub gets it, as in the host process
+		stub.setPlugin(std::move(owned));
+		REQUIRE(stub.plugin() == &plugin);
+
+		const auto deadline = std::chrono::steady_clock::now() + 2s;
+		while (plugin.timerCallbacks == 0 && std::chrono::steady_clock::now() < deadline)
+		{
+			stub.idle();
+			std::this_thread::sleep_for(1ms);
+		}
+		CHECK(plugin.timerCallbacks > 0);
+		CHECK(plugin.lastTimer == plugin.timerId());
 
 #ifndef _WIN32
-	const char byte = 'x';
-	REQUIRE(::write(plugin.writeFd(), &byte, 1) == 1);
-	const auto fdDeadline = std::chrono::steady_clock::now() + 2s;
-	while (plugin.fdCallbacks == 0 && std::chrono::steady_clock::now() < fdDeadline)
-	{
-		stub.idle();
-		std::this_thread::sleep_for(1ms);
+		const char byte = 'x';
+		REQUIRE(::write(plugin.writeFd(), &byte, 1) == 1);
+		const auto fdDeadline = std::chrono::steady_clock::now() + 2s;
+		while (plugin.fdCallbacks == 0 && std::chrono::steady_clock::now() < fdDeadline)
+		{
+			stub.idle();
+			std::this_thread::sleep_for(1ms);
+		}
+		CHECK(plugin.fdCallbacks > 0);
+		CHECK(plugin.lastFd == plugin.readFd());
+		CHECK((plugin.lastFlags & plugin::FileDescriptorRead) != 0);
+#endif
 	}
-	CHECK(plugin.fdCallbacks > 0);
-	CHECK(plugin.lastFd == plugin.readFd());
-	CHECK((plugin.lastFlags & plugin::FileDescriptorRead) != 0);
+	// The stub destroys the plugin first, so its destructor still reaches live lists when it unregisters.
+	CHECK(unregistered.timers == 1);
+#ifndef _WIN32
+	CHECK(unregistered.files == 1);
 #endif
 }
