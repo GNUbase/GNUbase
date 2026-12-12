@@ -50,25 +50,31 @@ control. Assignments are saved with the project.
   target on the track's copy of that insert, in the same undo step as the sound; `track.addFromPreset` and
   `track.import` bring them with the tracks, a plugin target on the copied insert and left empty when the insert stays
   behind.
-- **Inspector.** The Quick Controls section (`[section=quickControls]`, pp. 1007–1010) shows a row per slot: a
-  drop-down list of the track's parameters (No Parameter first) for the assignment — the list has a width of its own,
-  so that its selected text shows on one line — and the value, a drop-down list of the options for a stepped parameter
-  or a value field for the others. A drag, wheel turns or a held arrow key on the value are one undo step. A right
-  click on the section header opens its context menu with Remove All QC Assignments. The section is unavailable on
-  tracks without a channel. The slots and the parameter list are read with `quickControl.list` and `parameter.list`
-  whenever the track shown or the project read changes, so another client's changes show.
+- **Inspector.** The Quick Controls section (`[section=quickControls]`, pp. 1007–1010) shows a row per slot: a drop-down
+  list of the track's parameters (No Parameter first) for the assignment — the list has a width of its own, so that its
+  selected text shows on one line — and the value, a drop-down list of the options for a stepped parameter or a value
+  field for the others. A drag, wheel turns or a held arrow key on the value are one undo step. A right click on the
+  section header opens its context menu: the Presets submenu (pp. 1011, 244) lists the user's presets, of which a click
+  loads one onto the track (`quickControl.loadPreset`), then Save Preset..., which asks for a name
+  (`quick-control-preset.rml`) and saves the track's assignments under it (`quickControl.savePreset`), and Rename and
+  Remove, each with a submenu of the presets, Rename asking for the new name with the old one filled in
+  (`quickControl.renamePreset`, `quickControl.removePreset`); the submenu follows `quickControl.presetsChanged`. Then
+  Remove All QC Assignments. A Ctrl+click (Cmd+click on macOS) on a slot's list opens the selector of all automatable
+  parameters instead (p. 1012): No Parameter, the track's channel's parameters, and the Mixer folder with a submenu of
+  every other track with a channel, filled with its parameters from `parameter.list`; a click assigns one to the slot,
+  another track's with that track in its target. Such a slot's list shows the track's name before the parameter's. The
+  section is unavailable on tracks without a channel. The slots and the parameter list are read with `quickControl.list`
+  and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
 
 ## Not yet
 
-QC Learn Mode (assign a parameter by moving its control, p. 1009); the Presets submenu of the section header's context
-menu, with Save Preset, Rename and the presets to load (p. 1011), over `quickControl.savePreset`,
-`quickControl.renamePreset` and `quickControl.loadPreset`; factory quick control presets and resetting them to the
-default assignments (pp. 243–244); the inspector's way to another track's parameters (the mixer folder of the
-selector, Ctrl+click, p. 1012) and showing automated assignments; the Read/Write buttons in the section (p. 1007);
-assigning effect parameters from a plug-in panel's right click (p. 1009); the automatic assignment to an instrument,
-sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in (p. 1010); the Quick Controls section in
-the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote control: connecting a MIDI controller to
-the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the MIDI remote setup.
+QC Learn Mode (assign a parameter by moving its control, p. 1009); factory quick control presets and resetting them to
+the default assignments (pp. 243–244), which the maintainers left out until someone specifies them, as the manual
+doesn't say what they contain; Show Automated QC Assignments (pp. 1012–1013); the Read/Write buttons in the section
+(p. 1007); assigning effect parameters from a plug-in panel's right click (p. 1009); the automatic assignment to an
+instrument, sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in (p. 1010); the Quick Controls
+section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote control: connecting a MIDI
+controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the MIDI remote setup.
 
 ## Checks
 
@@ -95,6 +101,9 @@ the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the 
   with the refusals (unknown track, a track without a channel, a parameter its channel lacks).
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
-  and Remove All QC Assignments from the section header's context menu clear the slots, the section is unavailable on
+  and Remove All QC Assignments from the section header's context menu clear the slots, its Presets submenu saves a
+  track's assignments under the name given, loads them onto another track in one undo step, renames the preset with
+  the old name filled in and removes it, a Ctrl+click on a slot assigns another track's parameter from the Mixer
+  folder, which the slot shows with that track's name, and No Parameter there clears it, the section is unavailable on
   a marker track, assignments and values from another client show, and every assignment list's box is at least as
   wide as its selected text needs on one line.

@@ -257,8 +257,11 @@ no editor is displayed in the lower zone.
   to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
   `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
-  header opens its context menu with Remove All QC Assignments (`quickControl.clear`). The slots and the parameters are
-  read with `quickControl.list` and `parameter.list` whenever the track shown or the project read changes.
+  header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
+  Rename and Remove, p. 1011) and Remove All QC Assignments (`quickControl.clear`). A Ctrl+click on a slot's list opens
+  the selector of all automatable parameters, with the other tracks' in its Mixer folder (p. 1012). The slots and the
+  parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
+  changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
   (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, while the
   project has a chord track.
@@ -375,7 +378,8 @@ doesn't open, waits for #517.
   and another tool giving the info line back to the selected part with its own labels.
 - `tests/quickcontrols_ui_tests.cpp`: the Quick Controls section (#195, [quick-controls.md](quick-controls.md))
   assigning parameters to slots from the drop-down lists, its value field and options list changing them in one undo
-  step, No Parameter and Remove All QC Assignments clearing the slots, the section unavailable on a track without a
+  step, No Parameter and Remove All QC Assignments clearing the slots, the Presets submenu saving, loading, renaming and
+  removing a preset, a Ctrl+click assigning another track's parameter, the section unavailable on a track without a
   channel, and another client's assignments and values showing.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
 

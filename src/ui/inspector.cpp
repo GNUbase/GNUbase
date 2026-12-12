@@ -15,6 +15,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Event.h>
@@ -29,6 +30,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <optional>
@@ -786,7 +788,9 @@ namespace gnubase::ui
 						  sendExpressionInput({{"input", input}});
 					  }
 			  })),
-		  m_portsChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); }))
+		  m_portsChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); })),
+		  m_quickPresetsChanged(
+			  binding.on("quickControl.presetsChanged", [this](const engine::Event&) { readQuickPresets(); }))
 	{
 		root.SetClass("inspector", true);
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
@@ -866,12 +870,13 @@ namespace gnubase::ui
 				R"(<menuitem class="insert-menu-select">Select Effect...</menuitem>)"
 				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem></menu>)"
 				R"(<menu id="inspector-quickcontrols-menu">)"
+				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
-				R"(</menu><menu id="inspector-send-menu">)"
+				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
 				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
 			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu,
-					 &m_effectMenu, &m_insertMenu, &m_quickMenu, &m_sendMenu})
+					 &m_effectMenu, &m_insertMenu, &m_quickMenu, &m_quickTargetMenu, &m_sendMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -880,8 +885,9 @@ namespace gnubase::ui
 			}
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
-		root.AddEventListener(Rml::EventId::Mousedown, this); // for click and hold on S
-		root.AddEventListener(Rml::EventId::Mousemove, this); // the pointer over a step of the Arranger Chain list
+		root.AddEventListener(Rml::EventId::Click, this, true); // a Ctrl+click on a quick control slot, before its list
+		root.AddEventListener(Rml::EventId::Mousedown, this);   // for click and hold on S
+		root.AddEventListener(Rml::EventId::Mousemove, this);   // the pointer over a step of the Arranger Chain list
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Dblclick, this, true); // before a step name's own (showArranger)
 		root.AddEventListener(Rml::EventId::Blur, this, true);     // blur doesn't bubble
@@ -909,6 +915,7 @@ namespace gnubase::ui
 				}
 			});
 		readArrangerPlaying();
+		readQuickPresets();
 		// The MIDI devices are a user setting (reference manual p. 1109); the next update shows them.
 		m_binding.send("settings.get", {{"key", "midi.devices"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -1076,6 +1083,12 @@ namespace gnubase::ui
 
 	Inspector::~Inspector()
 	{
+		// Nothing is saved or renamed any more: the preset dialog goes too.
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_quickPresetDialog.get()))
+		{
+			dialog->RemoveEventListener(g_dialogCloseEvent, this);
+			closeDialog(*dialog, "cancel");
+		}
 		// MIDI Learn stops listening with the inspector. Sending may throw, which a destructor must not pass on.
 		try
 		{
@@ -1086,7 +1099,7 @@ namespace gnubase::ui
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
 		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get(), m_sendMenu.get()})
+				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -1097,6 +1110,7 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		m_root->RemoveEventListener(Rml::EventId::Click, this);
+		m_root->RemoveEventListener(Rml::EventId::Click, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Mousedown, this);
 		m_root->RemoveEventListener(Rml::EventId::Mousemove, this);
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
@@ -1986,8 +2000,17 @@ namespace gnubase::ui
 			const std::string prefix = "quickControl-" + std::to_string(slot);
 			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
 			const Json target = item.value("target", Json());
+			Options choices = assignments;
+			// Another track's parameter (p. 1012) shows with that track's name.
+			if (target.is_object() && target.contains("track"))
+			{
+				const Json* other = findIn(m_project, "tracks", target.at("track"));
+				choices.emplace_back(target.dump(),
+					(other != nullptr ? other->value("name", std::string()) : std::string("Removed Track")) + ": " +
+						item.value("name", std::string("No Parameter")));
+			}
 			if (Rml::Element* select = element("select[control=" + prefix + "]"))
-				widgets::fill(*select, assignments, target.is_null() ? "" : target.dump());
+				widgets::fill(*select, choices, target.is_null() ? "" : target.dump());
 			// The value control: a drop-down list for a stepped parameter with options, a value field for the others,
 			// none for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
 			std::string rml;
@@ -2051,6 +2074,137 @@ namespace gnubase::ui
 								widgets::format(static_cast<float>(item.value("value", 0.0)))));
 			}
 		}
+	}
+
+	void Inspector::readQuickPresets()
+	{
+		m_binding.send("quickControl.presets", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || !m_quickMenu)
+					return;
+				Rml::Element* menu = m_quickMenu->QuerySelector(".quickcontrols-presets");
+				if (menu == nullptr)
+					return;
+				std::string loads;
+				std::string renames;
+				std::string removes;
+				for (const Json& preset : result.value.at("presets"))
+				{
+					const std::string name = Rml::StringUtilities::EncodeRml(preset.at("name").get<std::string>());
+					for (auto [items, attribute] : {std::pair{&loads, "qc-preset"},
+							 std::pair{&renames, "qc-rename-preset"}, std::pair{&removes, "qc-remove-preset"}})
+						items->append("<menuitem ")
+							.append(attribute)
+							.append("=\"")
+							.append(name)
+							.append("\">")
+							.append(name)
+							.append("</menuitem>");
+				}
+				std::string rml = loads + (loads.empty() ? "" : "<menuseparator/>") +
+					R"(<menuitem class="quickcontrols-save-preset">Save Preset...</menuitem>)";
+				if (!renames.empty())
+					rml += R"(<menuitem submenu="rename">Rename<menu>)" + renames +
+						R"(</menu></menuitem><menuitem submenu="remove">Remove<menu>)" + removes + "</menu></menuitem>";
+				menu->SetInnerRML(rml);
+			});
+	}
+
+	void Inspector::openQuickTargets(int slot, Rml::Element& list)
+	{
+		Rml::Element* menu = m_quickTargetMenu.get();
+		const Json* tracks = m_project != nullptr && m_project->is_object() ? &m_project->at("tracks") : nullptr;
+		if (menu == nullptr || tracks == nullptr || m_track == 0)
+			return;
+		m_quickTargetSlot = slot;
+		const auto item = [](const std::string& name, const Json& target)
+		{
+			return R"(<menuitem qc-target=")" + Rml::StringUtilities::EncodeRml(target.dump()) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+		};
+		std::string rml = R"(<menuitem class="qc-no-parameter" qc-target="">No Parameter</menuitem>)";
+		for (const Json& parameter : m_quickParameters)
+			rml += item(parameter.at("name").get<std::string>(), parameter.at("target"));
+		rml += R"(<menuitem submenu="mixer">Mixer<menu>)";
+		std::vector<std::pair<uint64_t, uint64_t>> others; // track, channel
+		for (const Json& track : *tracks)
+			if (const auto id = track.at("id").get<uint64_t>(), channel = track.value("channel", uint64_t{0});
+				id != m_track && channel != 0)
+			{
+				others.emplace_back(id, channel);
+				rml += R"(<menuitem submenu="track" qc-track=")" + std::to_string(id) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(track.value("name", std::string())) + "<menu/></menuitem>";
+			}
+		menu->SetInnerRML(rml + "</menu></menuitem>");
+		// Each other track's parameters, in its submenu once parameter.list answers.
+		for (const auto& [track, channel] : others)
+			m_binding.sendQuietly("parameter.list", {{"channel", channel}},
+				[this, alive = std::weak_ptr<bool>(m_alive), track = track, item](const engine::Result& result)
+				{
+					Rml::Element* found = !alive.expired() && result.ok() && m_quickTargetMenu
+						? m_quickTargetMenu->QuerySelector("menuitem[qc-track=\"" + std::to_string(track) + "\"] menu")
+						: nullptr;
+					if (found == nullptr)
+						return;
+					std::string items;
+					for (const Json& parameter : result.value.at("parameters"))
+					{
+						Json target = parameter.at("target");
+						target["track"] = track;
+						items += item(parameter.at("name").get<std::string>(), target);
+					}
+					found->SetInnerRML(items);
+				});
+		openMenu(*menu, {list.GetAbsoluteLeft(), list.GetAbsoluteTop() + list.GetOffsetHeight()});
+	}
+
+	void Inspector::openQuickPresetDialog(const std::string& renaming)
+	{
+		if (m_quickPresetDialog || !m_root || m_root->GetContext() == nullptr)
+			return;
+		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("quick-control-preset.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The inspector can't open the dialog {}", path);
+			return;
+		}
+		m_quickRenaming = renaming;
+		if (!renaming.empty())
+			if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
+				title->SetInnerRML("Rename Preset");
+		if (auto* field =
+				dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("quick-control-preset-name")))
+		{
+			field->SetValue(renaming);
+			field->Focus();
+			field->Select();
+		}
+		m_quickPresetDialog = dialog->GetObserverPtr();
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
+	void Inspector::closedQuickPresetDialog(Rml::Event& event)
+	{
+		if (event.GetType() != g_dialogCloseEvent)
+			return;
+		Rml::Element* dialog = m_quickPresetDialog.get();
+		dialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_quickPresetDialog.reset();
+		const auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("quick-control-preset-name"));
+		if (event.GetParameter<Rml::String>("result", "") != "ok" || field == nullptr)
+			return;
+		const Rml::String name = field->GetValue();
+		if (name.empty())
+			return;
+		if (!m_quickRenaming.empty())
+			m_binding.send("quickControl.renamePreset", {{"name", m_quickRenaming}, {"newName", name}}, whenRefused());
+		else if (m_track != 0)
+			m_binding.send("quickControl.savePreset", {{"track", m_track}, {"name", name}}, whenRefused());
 	}
 
 	void Inspector::changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event)
@@ -2811,6 +2965,25 @@ namespace gnubase::ui
 			dropOnChain(event);
 			return;
 		}
+		if (m_quickPresetDialog && event.GetCurrentElement() == m_quickPresetDialog.get())
+		{
+			closedQuickPresetDialog(event);
+			return;
+		}
+		// The capture phase of a click: only a Ctrl+click on a quick control slot's assignment list, which opens the
+		// selector of all automatable parameters instead of the list (p. 1012).
+		if (event.GetId() == Rml::EventId::Click && event.GetPhase() == Rml::EventPhase::Capture)
+		{
+			Rml::Element* list = target->GetTagName() == "select" ? target : target->Closest("select");
+			const std::string control = list != nullptr ? list->GetAttribute<Rml::String>("control", "") : "";
+			if ((event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0) &&
+				control.rfind("quickControl-", 0) == 0 && control.find("-value") == std::string::npos)
+			{
+				event.StopPropagation();
+				openQuickTargets(std::stoi(control.substr(std::string("quickControl-").size())), *list);
+			}
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
 			m_shiftAlt = event.GetParameter("shift_key", false) && event.GetParameter("alt_key", false);
 		switch (event.GetId())
@@ -3064,6 +3237,26 @@ namespace gnubase::ui
 			// Remove All QC Assignments (p. 1010), from the Quick Controls section header's context menu.
 			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
 				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
+			// The selector of all automatable parameters (p. 1012): the target, empty for No Parameter.
+			if (target->HasAttribute("qc-target") && m_track != 0)
+			{
+				const auto chosen = target->GetAttribute<Rml::String>("qc-target", "");
+				m_binding.send("quickControl.assign",
+					{{"track", m_track}, {"slot", m_quickTargetSlot},
+						{"target", chosen.empty() ? Json() : Json::parse(chosen, nullptr, false)}},
+					whenRefused());
+			}
+			// The Presets submenu's items (pp. 1011, 244).
+			if (target->HasAttribute("qc-preset") && m_track != 0)
+				m_binding.send("quickControl.loadPreset",
+					{{"track", m_track}, {"name", target->GetAttribute<Rml::String>("qc-preset", "")}}, whenRefused());
+			if (target->IsClassSet("quickcontrols-save-preset") && m_track != 0)
+				openQuickPresetDialog("");
+			if (target->HasAttribute("qc-rename-preset"))
+				openQuickPresetDialog(target->GetAttribute<Rml::String>("qc-rename-preset", ""));
+			if (target->HasAttribute("qc-remove-preset"))
+				m_binding.send("quickControl.removePreset",
+					{{"name", target->GetAttribute<Rml::String>("qc-remove-preset", "")}}, whenRefused());
 			// A MIDI effect's edit button opens and closes its control panel.
 			if (target->IsClassSet("midi-effect-edit") && target->GetParentNode() != nullptr &&
 				target->GetParentNode()->GetParentNode() != nullptr)
