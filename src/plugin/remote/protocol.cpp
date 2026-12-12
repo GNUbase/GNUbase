@@ -37,6 +37,23 @@ namespace gnubase::plugin::remote
 			port.flags = reader.u32();
 		}
 
+		void write(Writer& writer, const NotePortInfo& port)
+		{
+			writer.u32(port.id);
+			writer.string(port.name);
+			writer.u32(port.dialects);
+			writer.u8(static_cast<uint8_t>(port.preferred));
+		}
+
+		void read(Reader& reader, NotePortInfo& port)
+		{
+			port.id = reader.u32();
+			port.name = reader.string();
+			port.dialects = reader.u32();
+			const uint8_t preferred = reader.u8();
+			port.preferred = static_cast<NotePortInfo::Dialect>(std::min<uint8_t>(preferred, 8));
+		}
+
 		void write(Writer& writer, const ParamInfo& param)
 		{
 			writer.u32(param.id);
@@ -239,8 +256,9 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), Params::extensionId(), State::extensionId(),
-				 Latency::extensionId(), Tail::extensionId(), KeySwitches::extensionId()})
+		for (const std::string_view id : {AudioPorts::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
+				 Params::extensionId(), State::extensionId(), Latency::extensionId(), Tail::extensionId(),
+				 Render::extensionId(), KeySwitches::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -255,6 +273,20 @@ namespace gnubase::plugin::remote
 				{
 					AudioPortInfo port;
 					if (ports->audioPortInfo(input, i, port))
+						list.push_back(std::move(port));
+				}
+			}
+		}
+		if (const auto* ports = extension<NotePorts>(plugin))
+		{
+			for (const bool input : {true, false})
+			{
+				std::vector<NotePortInfo>& list = input ? info.noteInputs : info.noteOutputs;
+				const uint32_t count = std::min(ports->notePortCount(input), g_maxNotePorts);
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					NotePortInfo port;
+					if (ports->notePortInfo(input, i, port))
 						list.push_back(std::move(port));
 				}
 			}
@@ -277,6 +309,8 @@ namespace gnubase::plugin::remote
 			info.latency = latency->latency();
 		if (const auto* tail = extension<Tail>(plugin))
 			info.tail = tail->tail();
+		if (const auto* render = extension<Render>(plugin))
+			info.hardRealtime = render->hasHardRealtimeRequirement();
 		return info;
 	}
 
@@ -297,6 +331,12 @@ namespace gnubase::plugin::remote
 			for (const AudioPortInfo& port : *ports)
 				write(writer, port);
 		}
+		for (const std::vector<NotePortInfo>* ports : {&info.noteInputs, &info.noteOutputs})
+		{
+			writer.u32(static_cast<uint32_t>(ports->size()));
+			for (const NotePortInfo& port : *ports)
+				write(writer, port);
+		}
 		writer.u32(static_cast<uint32_t>(info.params.size()));
 		for (size_t i = 0; i < info.params.size(); ++i)
 		{
@@ -305,6 +345,7 @@ namespace gnubase::plugin::remote
 		}
 		writer.u32(info.latency);
 		writer.u32(info.tail);
+		writer.u8(info.hardRealtime ? 1 : 0);
 	}
 
 	bool read(Reader& reader, PluginInfo& info)
@@ -328,6 +369,16 @@ namespace gnubase::plugin::remote
 			for (AudioPortInfo& port : *ports)
 				read(reader, port);
 		}
+		for (std::vector<NotePortInfo>* ports : {&info.noteInputs, &info.noteOutputs})
+		{
+			static const size_t portSize = shortest<NotePortInfo>();
+			const uint32_t count = reader.count(portSize);
+			if (count > g_maxNotePorts)
+				return false;
+			ports->resize(count);
+			for (NotePortInfo& port : *ports)
+				read(reader, port);
+		}
 		static const size_t paramSize = shortest<ParamInfo>() + sizeof(double); // and its value
 		const uint32_t params = reader.count(paramSize);
 		info.params.resize(params);
@@ -339,6 +390,7 @@ namespace gnubase::plugin::remote
 		}
 		info.latency = reader.u32();
 		info.tail = reader.u32();
+		info.hardRealtime = reader.u8() != 0;
 		return reader.ok() && channelsOf(info.inputs) <= 256 && channelsOf(info.outputs) <= 256;
 	}
 

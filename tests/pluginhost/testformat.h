@@ -13,8 +13,10 @@
 // test:paramstress, test:crash, test:hang, test:stateblob, with the parameters of tests/plugins/README.md, and
 // test:stall, which only this format has: it passes its input through, and setting its parameter Stall (id 1) to a
 // number of milliseconds makes it take that long once, e.g. to make one block late. Its parameter Value (id 2) does
-// nothing, Resets (id 3) counts its resets and Offline (id 5) is 1 while its process mode is offline, so its state
-// shows what reached it. The format has no files: it ignores plugin paths.
+// nothing, Resets (id 3) counts its resets, Offline (id 5) is 1 while its process mode is offline, Note Ports (id 6)
+// asks the host to read the note ports again with those plugin::HostNotePorts::Rescan flags, and Note Port Name
+// (id 7) renames its note port to "Notes B", so tests can see that the engine reads them again. Its state shows what
+// reached it. The format has no files: it ignores plugin paths.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

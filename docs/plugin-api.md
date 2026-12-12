@@ -256,11 +256,12 @@ What the proxy does with each call, and what crosses the process boundary:
 | `process`, `flushParams` while active, `startProcessing`, `stopProcessing`, `reset` | the instance's audio connection | per block, real-time, under the watchdog (#65); start, stop and flush are blocks without frames of their own, sent at once and answered with their status; reset is a flag of the next block |
 | `requestProcess`, `requestParamFlush` | audio connection | flags in the block's result |
 | `setAudioPortActiveWhileProcessing` | audio connection | a message before the block |
-| `init` | control connection | creates the instance; returns the descriptor, the supported extension ids, the audio ports, the note ports and the parameter infos with their values, which the proxy caches |
+| `init` | control connection | creates the instance; returns the descriptor, the supported extension ids, the audio ports, the note ports, the render requirement and the parameter infos with their values, which the proxy caches |
 | `setProcessMode`, `activate`, `deactivate` | control connection | `activate` first fetches the ports as they are (`Describe`), sizes the new audio connection for them, names it in the request and returns latency and tail |
 | `paramValue` | none | from the engine's mirror |
 | `paramValueToText`, `paramTextToValue` | control connection | cached by the proxy |
 | `keySwitches` | control connection | asked each time (`KeySwitches`), so they follow the instance's preset |
+| `noteNames` | control connection | asked each time (`NoteNames`), so they follow the instance's preset |
 | `flushParams` while inactive | control connection | the host refuses it until its audio thread has handled the last Stop: after a late Stop the flush waits for that within the query deadline, and a change the host still refuses goes with the next block |
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
 | `saveState`, `loadState`, presets, context menus | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
@@ -425,7 +426,7 @@ Each step comes with its tests first.
 
 1. **This spike (#61):** the note and the header draft in `src/plugin`, with a test that adapts a built-in processor through the API.
 2. **IPC transport (#62):** the audio and control connections carry `Event`, `Transport` and the plugin block record as fixed-layout records; the round-trip benchmark uses a plugin-shaped block. The plugin host's handshake checks `g_apiVersion` (#64).
-3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
+3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render` and `KeySwitches` follow; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.
