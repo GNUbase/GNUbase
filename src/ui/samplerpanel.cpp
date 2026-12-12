@@ -35,6 +35,8 @@ namespace gnubase::ui
 		constexpr int64_t g_maxPixels = 65536;  // media.peaks' limits
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press in the display selects a range
 		constexpr int64_t g_maxColumnValues = 262144;
+		// Manual slicing's markers (p. 720), as many as one less than the sampler's slices, which the display shows.
+		constexpr int g_maxSliceMarkers = 127;
 
 		// The sections and the parameters they show, by processor.list's names (reference manual pp. 718-722, 730).
 		struct Section
@@ -51,8 +53,8 @@ namespace gnubase::ui
 					{"Playback mode", "Quality", "Turntable", "Loop mode", "Start", "End", "Loop start", "Loop end",
 						"Loop crossfade", "Fade in", "Fade out"}},
 				{"voices", "",
-					{"Reverse", "One shot", "Monophonic", "Legato", "Slices", "Slice fade in", "Slice fade out",
-						"Sample gain"}},
+					{"Reverse", "One shot", "Monophonic", "Legato", "Slice mode", "Slices", "Sample tempo", "Grid",
+						"Slice fade in", "Slice fade out", "Sample gain"}},
 				{"pitch", "Pitch",
 					{"Fixed pitch", "Octave", "Coarse", "Fine", "Glide", "Fingered", "Pitch envelope amount",
 						"Pitch envelope mode", "Pitch envelope velocity", "Pitch LFO", "Pitch LFO depth"}},
@@ -226,6 +228,10 @@ namespace gnubase::ui
 				(std::string(marker).rfind("Loop", 0) == 0 ? " loop" : "") + (isLength(marker) ? " length" : "") +
 				R"(" marker=")" + marker + R"(" title=")" + marker +
 				R"("><div class="sampler-marker-line"/><div class="sampler-marker-flag"/></div>)";
+		std::string slices;
+		for (int index = 0; index < g_maxSliceMarkers; ++index)
+			slices += std::string(R"(<div class="sampler-slice off" slice=")") + std::to_string(index) +
+				R"(" title="Slice marker"><div class="sampler-slice-line"/></div>)";
 		element.SetInnerRML(
 			R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"
 			R"(<div class="sampler-hint">Select a sampler track</div>)"
@@ -250,7 +256,7 @@ namespace gnubase::ui
 			R"(<div class="sampler-view"><div class="sampler-display" id="sampler-display"><waveform class="sampler-wave"/>)"
 			R"(<div class="sampler-outside sampler-before"/><div class="sampler-outside sampler-after"/>)"
 			R"(<div class="sampler-loop"/><div class="sampler-selection off"/>)" +
-			markers +
+			markers + slices +
 			R"(</div><fader id="sampler-vertical-zoom" min="-6" max="0" default="0" step="0.1" title="Vertical Zoom"/>)"
 			R"(</div><div class="sampler-zoom"><slider id="sampler-scroll" min="0" max="1" default="0" step="0.01"/>)"
 			R"(<slider id="sampler-horizontal-zoom" min="0" max="1" default="0" step="0.01" title="Horizontal Zoom"/>)"
@@ -790,6 +796,25 @@ namespace gnubase::ui
 			selection->SetProperty(Rml::PropertyId::Width, percent(width));
 			setClass(selection, "off", !(m_selectedTo > m_selectedFrom));
 		}
+		// Manual slicing's markers (p. 720), where the user put them, while Manual mode makes them the slices.
+		const std::vector<double> manual = value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) == 2
+			? sliceMarkers()
+			: std::vector<double>();
+		Rml::ElementList slices;
+		display->QuerySelectorAll(slices, ".sampler-slice");
+		for (Rml::Element* element : slices)
+		{
+			const int index = element->GetAttribute<int>("slice", -1);
+			const bool shown = index >= 0 && index < static_cast<int>(manual.size());
+			setClass(element, "off", !shown);
+			if (!shown)
+				continue;
+			const double share = manual[static_cast<size_t>(index)];
+			const double left = viewed(reverse ? 1.0 - share : share);
+			element->SetProperty(Rml::PropertyId::Left, percent(left));
+			setClass(element, "out-of-view", left < 0.0 || left > 1.0);
+			setClass(element, "dragged", index == m_slice);
+		}
 	}
 
 	// Asks media.peaks for the part of the sample shown, a column per pixel of the display, unless it asked for that
@@ -1102,6 +1127,92 @@ namespace gnubase::ui
 			Json{{bar->from, first}, {bar->to, second}});
 	}
 
+	// Manual slicing's markers (p. 720), a share of the sample each: what the panel's drags of them showed, while they
+	// are on their way, else the channel's.
+	std::vector<double> SamplerPanel::sliceMarkers() const
+	{
+		std::vector<double> markers;
+		if (m_channel.is_object())
+			if (const Json* shown = m_binding.shown(sliceKey(), m_read); shown != nullptr && shown->is_array())
+			{
+				for (const Json& marker : *shown)
+					markers.push_back(marker.get<double>());
+				return markers;
+			}
+		const int count = std::clamp(static_cast<int>(std::lround(value("Slice marker count"))), 0, g_maxSliceMarkers);
+		for (int index = 0; index < count; ++index)
+			markers.push_back(std::clamp(value("Slice marker " + std::to_string(index + 1)), 0.0, 1.0));
+		return markers;
+	}
+
+	std::string SamplerPanel::sliceKey() const
+	{
+		return m_stepOwner + "channel " + m_channel.value("id", Json()).dump() + " slices";
+	}
+
+	// Sets the markers in one step of the gesture, as sampler.slices does (reference manual p. 720).
+	void SamplerPanel::sendSlices(const std::vector<double>& markers, int gesture, const std::string& description)
+	{
+		if (!m_channel.is_object())
+			return;
+		const Json list = markers;
+		const Json command = {{"command", "sampler.slices"}, {"parameters", {{"track", m_track}, {"markers", list}}}};
+		m_binding.sendStep(gesture, sliceKey(), description, Json::array({command}), {}, list);
+	}
+
+	// Moves the manual slice marker dragged to the mouse, between its neighbours and Start and End.
+	void SamplerPanel::dragSlice(const Rml::Event& event)
+	{
+		std::vector<double> markers = sliceMarkers();
+		if (m_slice < 0 || m_slice >= static_cast<int>(markers.size()))
+			return;
+		const double x = mouseShare(event.GetParameter<float>("mouse_x", 0.0F));
+		const double start = std::clamp(value("Start"), 0.0, 1.0);
+		const double end = std::clamp(value("End"), start, 1.0);
+		const double low = m_slice > 0 ? markers[static_cast<size_t>(m_slice) - 1] : start;
+		const double high =
+			m_slice + 1 < static_cast<int>(markers.size()) ? markers[static_cast<size_t>(m_slice) + 1] : end;
+		const double share = std::clamp(value("Reverse") >= 0.5 ? 1.0 - x : x, low, high);
+		if (std::abs(share - markers[static_cast<size_t>(m_slice)]) <= 1e-9)
+			return;
+		markers[static_cast<size_t>(m_slice)] = share;
+		sendSlices(markers, m_gesture, "Move slice marker");
+		showMarkers();
+	}
+
+	// An Alt-click in the display adds a slice marker where it is, or takes away the one near it (p. 720).
+	void SamplerPanel::addOrRemoveSlice(float mouseX)
+	{
+		Rml::Element* display = find("sampler-display");
+		const double start = std::clamp(value("Start"), 0.0, 1.0);
+		const double end = std::clamp(value("End"), start, 1.0);
+		const double share =
+			std::clamp(value("Reverse") >= 0.5 ? 1.0 - mouseShare(mouseX) : mouseShare(mouseX), start, end);
+		std::vector<double> markers = sliceMarkers();
+		// The marker within a few dp of the click is the one it takes away.
+		const float width = display == nullptr ? 0.0F : display->GetClientWidth();
+		const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();
+		const double ratio = context == nullptr ? 1.0 : context->GetDensityIndependentPixelRatio();
+		const double tolerance =
+			width > 0.0F ? (g_dragThreshold * ratio / static_cast<double>(width)) * m_viewWidth : 0.01;
+		int nearest = -1;
+		double distance = tolerance;
+		for (size_t index = 0; index < markers.size(); ++index)
+			if (const double each = std::abs(markers[index] - share); each <= distance)
+			{
+				nearest = static_cast<int>(index);
+				distance = each;
+			}
+		if (nearest >= 0)
+			markers.erase(markers.begin() + nearest);
+		else if (markers.size() < static_cast<size_t>(g_maxSliceMarkers) && share > start + 1e-6 && share < end - 1e-6)
+			markers.insert(std::upper_bound(markers.begin(), markers.end(), share), share);
+		else
+			return;
+		sendSlices(markers, 0, nearest >= 0 ? "Remove slice marker" : "Add slice marker");
+		showMarkers();
+	}
+
 	// Moves the keyboard's handle dragged to the key under the mouse: the key range's low key stays at or below its
 	// high one.
 	void SamplerPanel::dragKey(const Rml::Event& event)
@@ -1222,6 +1333,13 @@ namespace gnubase::ui
 				--m_gesture;
 				show();
 			}
+			else if (const Rml::Element* slice = withAttribute(target, "slice");
+				slice != nullptr && value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) == 2)
+			{
+				m_slice = slice->GetAttribute<int>("slice", -1);
+				--m_gesture;
+				showMarkers();
+			}
 			else if (target != nullptr && target->GetId() == "sampler-display" && m_length > 0)
 			{
 				// A drag elsewhere in the display selects a range for Trim Sample (p. 715), from where it was pressed.
@@ -1251,6 +1369,8 @@ namespace gnubase::ui
 				dragBar(event);
 			else if (!m_handle.empty())
 				dragKey(event);
+			else if (m_slice >= 0)
+				dragSlice(event);
 			return;
 		case Rml::EventId::Dragend:
 			m_selecting.reset();
@@ -1270,11 +1390,23 @@ namespace gnubase::ui
 				m_handle.clear();
 				show();
 			}
+			if (m_slice >= 0)
+			{
+				m_slice = -1;
+				showMarkers();
+			}
 			return;
 		case Rml::EventId::Click:
 		{
 			if (target == nullptr || m_track == 0)
 				return;
+			// An Alt-click in the display adds a manual slice marker there, or takes one away (p. 720).
+			if (event.GetParameter<int>("alt_key", 0) != 0 && value("Playback mode") >= 0.5 &&
+				std::lround(value("Slice mode")) == 2 && within(target, find("sampler-display")))
+			{
+				addOrRemoveSlice(m_pressX);
+				return;
+			}
 			if (target->GetId() == "sampler-import" && m_importSample)
 			{
 				m_importSample(m_track, m_lock);
