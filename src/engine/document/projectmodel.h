@@ -309,6 +309,10 @@ namespace gnubase::engine
 		// context with CommandContext::markProjectOpened, so that addEdit records no undo step for it. Only on the
 		// command thread.
 		void openUnsaved(Project project, CommandContext& context) { opened(std::move(project), {}, context); }
+		// Makes clipboard, with the project cursor, the range clipboard for range.paste and its notes the lane
+		// clipboard's, as range.copy does (eventedits.cpp), and announces rangeClipboard.changed with how many events
+		// and parts and automation lanes it holds, which it returns. Only on the command thread.
+		Json setRangeClipboard(RangeClipboard clipboard, CommandContext& context);
 		const std::shared_ptr<const LaneClipboard>& laneClipboard() const { return m_laneClipboard; }
 		void setLaneClipboard(std::shared_ptr<const LaneClipboard> clipboard)
 		{

@@ -710,7 +710,8 @@ namespace gnubase::engine
 			{"pitchbendGrid",
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
-			{"groupEditing", track.groupEditing}, {"lock", track.lock}};
+			{"groupEditing", track.groupEditing}, {"lock", track.lock},
+			{"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -978,6 +979,8 @@ namespace gnubase::engine
 	{
 		Json json = {
 			{"id", controller.id}, {"position", controller.position}, {"type", controllerTypeName(controller.type)}};
+		if (controller.muted)
+			json["muted"] = true;
 		switch (controller.type)
 		{
 		case ControllerType::Control:
@@ -1002,8 +1005,6 @@ namespace gnubase::engine
 		case ControllerType::Articulation:
 			json["articulation"] = controller.articulation;
 			json["reset"] = controller.value != 0;
-			if (controller.muted)
-				json["muted"] = true;
 			return json;
 		}
 		json["channel"] = controller.channel;
@@ -1017,6 +1018,7 @@ namespace gnubase::engine
 			controllerTypeFromName(json.value("type", std::string("controller"))).value_or(ControllerType::Control);
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
+		controller.muted = json.value("muted", false);
 		if (hasNumber(type))
 			controller.number = json.value("number", uint16_t{0});
 		if (type != ControllerType::SysEx && type != ControllerType::Articulation)
@@ -1025,7 +1027,6 @@ namespace gnubase::engine
 		{
 			controller.articulation = json.value("articulation", std::string());
 			controller.value = json.value("reset", false) ? 1 : 0;
-			controller.muted = json.value("muted", false);
 		}
 		else if (type == ControllerType::Program)
 		{
@@ -1341,7 +1342,8 @@ namespace gnubase::engine
 	Json toJson(const MixerView& view)
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
-			{"sectionHeight", view.sectionHeight}, {"lockedLeft", view.lockedLeft}, {"lockedRight", view.lockedRight}};
+			{"sectionHeight", view.sectionHeight}, {"channelCount", view.channelCount}, {"lockedLeft", view.lockedLeft},
+			{"lockedRight", view.lockedRight}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -2734,6 +2736,8 @@ namespace gnubase::engine
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)
@@ -3367,8 +3371,9 @@ namespace gnubase::engine
 		for (const auto& [name, view] : mixers.items())
 			project.mixers[name] = {view.value("hidden", std::vector<ObjectId>()),
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
-				zoom(view, "sectionHeight"), lockedIdsFromJson(view, "lockedLeft"),
-				lockedIdsFromJson(view, "lockedRight")};
+				zoom(view, "sectionHeight"),
+				std::clamp(view.value("channelCount", 0), 0, g_mixerMaxChannelCount), // before #542: none
+				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight")};
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none

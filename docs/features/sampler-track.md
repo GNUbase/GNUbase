@@ -11,7 +11,7 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 
 | Command | What it does | Reference |
 |---|---|---|
-| `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348) | pp. 143-144, 710-711 |
+| `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348), with the Event Type `eventType` as `track.set`'s | pp. 143-144, 710-711 |
 | `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade | pp. 710, 715-716 |
 | `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
@@ -152,8 +152,8 @@ manual slicing (and the phrase's notes at those slices), the envelope editors in
 shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's
 own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
 event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
-plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section, and the Add Track dialog's
-Event Type ([add-track.md](add-track.md)), are open too (#1122).
+plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section
+are open too (#1122).
 
 ## In the UI
 
@@ -161,7 +161,8 @@ Create Sampler Track is in the Audio menu (`audio.createSamplerTrack`), for the 
 sample editor's Range section (`#se-create-sampler`), for the selection range or else the whole event (p. 711). Add
 Sampler Track in the Project menu and the track list's context menu (`project.addSamplerTrack`, pp. 143-144, 711)
 opens the Add Track dialog on its Sampler page, with Input Routing (All MIDI Inputs, Chord Pads, Not Connected or one
-of the visible MIDI input ports, by the names they show as), Output Routing, Name and Count, which adds empty sampler
+of the visible MIDI input ports, by the names they show as), Output Routing, Event Type (MIDI Part or Pattern Event,
+`sampler.create`'s `eventType`, [pattern-editor.md](pattern-editor.md)), Name and Count, which adds empty sampler
 tracks with `sampler.create` ([add-track.md](add-track.md)).
 The Instrument page offers the Sampler among the instruments too.
 

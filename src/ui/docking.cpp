@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <stdexcept>
@@ -277,7 +278,8 @@ namespace gnubase::ui
 	Docking::Docking(engine::Engine& engine, EngineBinding& binding, Shell& shell, std::filesystem::path panelWindow,
 		bool hiddenWindows)
 		: m_binding(binding), m_shell(shell), m_panelWindow(std::move(panelWindow)), m_hiddenWindows(hiddenWindows),
-		  m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent), m_sectionsEvent(g_sectionsAddedEvent)
+		  m_reloadEvent(g_documentReloadEvent), m_closeEvent(g_dialogCloseEvent), m_sectionsEvent(g_sectionsAddedEvent),
+		  m_menuOpenEvent(g_menuOpenEvent)
 	{
 		const engine::Result layout = engine::Client(engine).call("settings.get", {{"key", "ui.layout"}});
 		if (layout.ok() && layout.value.at("value").is_object())
@@ -380,12 +382,14 @@ namespace gnubase::ui
 			document.AddEventListener(Rml::EventId::Focus, this, true);
 			document.AddEventListener(m_reloadEvent, this);
 			document.AddEventListener(m_sectionsEvent, this);
+			document.AddEventListener(m_menuOpenEvent, this);
 		}
 		else
 		{
 			document.RemoveEventListener(Rml::EventId::Focus, this, true);
 			document.RemoveEventListener(m_reloadEvent, this);
 			document.RemoveEventListener(m_sectionsEvent, this);
+			document.RemoveEventListener(m_menuOpenEvent, this);
 		}
 	}
 
@@ -559,12 +563,19 @@ namespace gnubase::ui
 				if (Rml::Element* element = container.get())
 					changed = fit(*element) || changed;
 		}
-		// A floating strip's window fits its sections to its room too (#1322).
+		// A floating strip's window fits its sections to its room too (#1322), and gets its bounds back once no menu
+		// is open in it that had it grown (#2443).
 		for (auto& [id, shown] : m_stripShown)
 		{
-			const Rml::Element* document = shown.document.get();
+			Rml::Element* document = shown.document.get();
 			if (document == nullptr || document->GetContext() != &context || !document->IsVisible())
 				continue;
+			if (shown.normal && document->QuerySelector("menu.open") == nullptr)
+			{
+				m_shell.setBounds(shown.window, *shown.normal);
+				shown.normal.reset();
+				changed = true;
+			}
 			for (const Rml::ObserverPtr<Rml::Element>& container : shown.fits)
 				if (Rml::Element* element = container.get())
 					changed = fit(*element) || changed;
@@ -907,7 +918,7 @@ namespace gnubase::ui
 		Json& entry = stripEntry(window, name);
 		// A window that is about to close keeps its bounds, for the next time the strip floats.
 		if (const StripShown& shown = m_stripShown[name]; shown.window != 0 && m_shell.find(shown.window) != nullptr)
-			keepBounds(entry, m_shell.bounds(shown.window), m_shell.displays());
+			keepBounds(entry, stripBounds(shown), m_shell.displays());
 		entry["place"] = place;
 		if (place != "floating")
 			m_stripDocked[window + "/" + name] = place;
@@ -1364,8 +1375,7 @@ namespace gnubase::ui
 		for (const auto& [id, shown] : m_stripShown)
 			if (shown.window != 0 && m_shell.find(shown.window) != nullptr)
 				if (const Strip* info = strip(id))
-					changed =
-						keepBounds(stripEntry(info->window, id), m_shell.bounds(shown.window), displays) || changed;
+					changed = keepBounds(stripEntry(info->window, id), stripBounds(shown), displays) || changed;
 		for (AppWindow& window : m_appWindows)
 		{
 			const WindowId id = window.current();
@@ -2073,6 +2083,41 @@ namespace gnubase::ui
 		return true;
 	}
 
+	// A menu that opens in a floating strip's window, a row high, gets the room it needs (#2443): the window grows
+	// down, as far as its monitor's usable area goes, and up for the rest, and gets its bounds back once no menu is
+	// open in it (fitSections). The menu opens where it would have: the window's pixels keep their place in it.
+	void Docking::growStripWindow(const Rml::Element& menu, float bottom)
+	{
+		for (auto& [id, shown] : m_stripShown)
+		{
+			if (shown.window == 0 || shown.document.get() != menu.GetOwnerDocument())
+				continue;
+			const Window* window = m_shell.find(shown.window);
+			const Rect bounds = m_shell.bounds(shown.window);
+			const float pixels = window != nullptr ? static_cast<float>(window->context().GetDimensions().y) : 0.0F;
+			if (pixels <= 0.0F || bounds.height <= 0 || bottom <= pixels)
+				return;
+			Rect grown = bounds;
+			grown.height = static_cast<int>(std::ceil(bottom * static_cast<float>(bounds.height) / pixels));
+			const std::vector<Display> displays = m_shell.displays();
+			if (const Display* display = displayOf(bounds, displays))
+			{
+				const Rect& usable = display->usable;
+				grown.height = std::min(grown.height, usable.height);
+				grown.y = std::max(usable.y, std::min(bounds.y, usable.y + usable.height - grown.height));
+			}
+			if (!shown.normal)
+				shown.normal = bounds;
+			m_shell.setBounds(shown.window, grown);
+			return;
+		}
+	}
+
+	Rect Docking::stripBounds(const StripShown& shown) const
+	{
+		return shown.normal ? *shown.normal : m_shell.bounds(shown.window);
+	}
+
 	void Docking::reload(Rml::ElementDocument& old, Rml::ElementDocument& loaded)
 	{
 		const auto attached =
@@ -2210,6 +2255,11 @@ namespace gnubase::ui
 					reload(*old, *loaded);
 					break;
 				}
+			return;
+		}
+		if (event.GetType() == m_menuOpenEvent)
+		{
+			growStripWindow(*target, event.GetParameter("bottom", 0.0F));
 			return;
 		}
 		if (event.GetType() == m_sectionsEvent)

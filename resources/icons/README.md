@@ -77,6 +77,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-color.svg` — Choose a color for the selected tracks or events.
 - `general-lock.svg` — Lock the selected item.
 - `general-link.svg` — Link selected items.
+- `general-rhombus.svg` — A controller that has events, in the controller lane menus.
 - `nudge-start-left.svg` — Nudge the start of the selected events or the selection range left.
 - `nudge-start-right.svg` — Nudge the start right.
 - `nudge-move-left.svg` — Move the selected events or the selection range left.

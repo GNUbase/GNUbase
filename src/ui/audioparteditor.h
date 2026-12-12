@@ -56,7 +56,9 @@ namespace gnubase::ui
 		AudioPartEditor(AudioPartEditor&&) = delete;
 		AudioPartEditor& operator=(AudioPartEditor&&) = delete;
 
-		void show(const engine::Json& project, const engine::Json& view);
+		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the nudge and
+		// snap settings that a later nudge.changed or snap.changed brought; 0 for the project shown already.
+		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
 
 		AudioPartTool tool() const { return m_tool; }
 		// The project as show() last had it.
@@ -206,6 +208,8 @@ namespace gnubase::ui
 		std::optional<engine::SnapSettings> m_nudgeSnap;
 		std::array<int, 2>
 			m_gridSettingsPending{}; // snap.set and nudge.set: keep the latest local choice until answered
+		std::array<uint64_t, 2>
+			m_gridHanded{}; // EngineBinding::handed() when the last snap.changed, nudge.changed came
 		std::vector<Subscription> m_gridSubscriptions;
 
 		Gesture m_gesture = Gesture::None;

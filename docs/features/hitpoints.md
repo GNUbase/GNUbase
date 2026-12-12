@@ -81,13 +81,16 @@ make such things as part of it (`ProjectModel::runEdit`), so that it is one undo
   Creation Rules add theirs (`addNeutralMarker`, [audio-quantize.md](audio-quantize.md)): warp quantizing or Free Warp
   ([warp.md](warp.md)) then moves them. None goes where there is one or where it wouldn't fit between its neighbors;
   it fails if none goes anywhere.
-- `midiNotes` adds a MIDI part as long as the event with a note at each, to `track` or a new MIDI track named after the
-  clip: Convert Hitpoints to MIDI Notes' `velocityMode` (`dynamic`: the loudest hitpoint velocity 1, the others less as
-  their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36) and `length` (ticks, default a sixteenth). Its
-  Destination (p. 647) is First Selected Track, the first MIDI or instrument track selected in the project window, as
-  `track`, or New MIDI Track, the default. The part is marked `fromHitpoints` (saved with the project), and a
-  conversion to a `track` removes the unlocked parts earlier ones made there, as the manual's note on First Selected
-  Track says (#753).
+- `midiNotes` adds a MIDI part as long as the event with a note at each, to `track`, a new MIDI track named after the
+  clip or, with `clipboard`, the range clipboard: Convert Hitpoints to MIDI Notes' `velocityMode` (`dynamic`: the
+  loudest hitpoint velocity 1, the others less as their peaks are quieter; `fixed`: `velocity`), `pitch` (default 36)
+  and `length` (ticks, default a sixteenth). Its Destination (p. 647) is First Selected Track, the first MIDI or
+  instrument track selected in the project window, as `track`, New MIDI Track, the default, or Project Clipboard, as
+  `clipboard`: the part goes to the range clipboard (`ProjectModel::setRangeClipboard`, as `range.copy` with `events`
+  puts parts there) on no track, and `range.paste` puts it onto a MIDI or instrument track; the project stays as it is,
+  with no undo step. The part is marked `fromHitpoints` (saved with the project, and kept by a paste), and a conversion
+  to a `track` removes the unlocked parts earlier ones made there, as the manual's note on First Selected Track says
+  (#753).
 
 `runEdit` validates the nested command's parameters and result against its registered schemas and refuses commands that
 are not document edits. It synchronizes shared MIDI parts before returning, so another nested edit sees the updated
@@ -154,7 +157,8 @@ disabled ones.
                                        button.se-create[create] per Create button; .se-midi-options (.off until
                                        MIDI Notes): button.se-velocity-mode[velocity-mode] (.checked),
                                        valuefield#se-midi-velocity (1-127), #se-midi-pitch, #se-midi-length
-                                       (sixteenths), button.se-destination[destination] (track, new; .checked),
+                                       (sixteenths), button.se-destination[destination] (track, new, clipboard;
+                                       .checked),
                                        #se-midi-ok, #se-midi-cancel
   .se-display .se-hitpoints            .se-hitpoint[hitpoint] per hitpoint (.locked, .disabled) with its
                                        .se-hitpoint-line and .se-hitpoint-handle at the top
@@ -196,9 +200,8 @@ the range selection tool selects ranges around with the Audio Segment Editing mo
 
 ## Not yet
 
-The Beats filter, which needs the clip's musical definition, and the MIDI notes' destination Project Clipboard. The
-detection is checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed,
-flams) are yet to come.
+The Beats filter, which needs the clip's musical definition. The detection is checked on synthesized loops only;
+recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to come.
 
 ## Checks
 
@@ -247,8 +250,9 @@ flams) are yet to come.
   and moved ones measured where they go, through the last frame the detection measures and relative to the detected
   ones; `clip.setHitpoints` and its errors; slices, events, regions, markers, warp markers where they change nothing
   and not twice, the groove and MIDI notes, to a track in place of an earlier conversion's part but not of another,
-  saved with the project; Delete Overlaps within a part, unchanged offsets, equal starts, part
-  boundaries, selection validation, locked events and undo/redo.
+  saved with the project, and to the range clipboard without changing the project, pasting onto a MIDI track only and
+  refusing a paste without one; Delete Overlaps within a part, unchanged offsets, equal starts, part boundaries,
+  selection validation, locked events and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Crossfade) preserving starts and offsets, musical warping, selection part and
   lane boundaries, duplicate and empty selections, locked events, insufficient source audio, requested crossfade length,
   its limit to half the next slice's played length, atomic rollback and undo/redo.
@@ -264,7 +268,7 @@ flams) are yet to come.
   hitpoints at their frames, the threshold slider's drag as one undo step, Remove All; Edit Hitpoints off and on during
   a detection, with the error of the detection that a hitpoint inserted meanwhile failed; the handle, Shift, Ctrl and
   Alt, Alt and the drag, playing a slice without stopping on release; MIDI Notes with its options, also to the first
-  selected MIDI track in place of the earlier conversion's part, Warp Markers and Slices.
+  selected MIDI track in place of the earlier conversion's part and to the Project Clipboard, Warp Markers and Slices.
 
 - `tests/hitpoints_tests.cpp`: with `editing.automaticHitpointDetection` on, its default, `audioFile.import` (with
   events, and `clipsOnly` into the pool) and `recording.add` each start a `clip.detectHitpoints` job, with the new clip

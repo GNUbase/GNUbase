@@ -1107,6 +1107,9 @@ namespace gnubase::engine
 		// any track's automatable parameter (p. 1012). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::array<ObjectId, g_maxQuickControls> quickControlTracks = {};
+		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
+		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
+		bool patternEvents = false;
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -1758,6 +1761,7 @@ namespace gnubase::engine
 
 	// The steps of a mixer's zoom palette (reference manual p. 448), from 1, and the default step.
 	inline constexpr int g_mixerZoomSteps = 5;
+	inline constexpr int g_mixerMaxChannelCount = 64; // Set Number of Channels' largest (reference manual p. 448)
 	inline constexpr int g_mixerZoomDefault = 2;
 
 	// What a mixer hides (#106, docs/features/mixer-window.md): channels and busses by id, and channel types; and its
@@ -1768,6 +1772,9 @@ namespace gnubase::engine
 		std::vector<std::string> hiddenTypes; // from g_mixerChannelTypes
 		int channelWidth = g_mixerZoomDefault;
 		int sectionHeight = g_mixerZoomDefault;
+		// Set Number of Channels (reference manual p. 448): the strips the fader section fits, each its width divided
+		// by the number, in place of channelWidth's step; 0 for none.
+		int channelCount = 0;
 		// The Zones tab's channels locked to the left or right of the fader section (reference manual pp. 436-437,
 		// 443): always shown, and left out of the scrolling.
 		std::vector<ObjectId> lockedLeft;
@@ -2466,11 +2473,11 @@ namespace gnubase::engine
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock, a.quickControls,
-				   a.quickControlTracks) ==
+				   a.quickControlTracks, a.patternEvents) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock, b.quickControls,
-				b.quickControlTracks);
+				b.quickControlTracks, b.patternEvents);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
