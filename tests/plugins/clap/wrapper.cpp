@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
-// audio-ports, note-ports, params, state, latency, tail and render extensions. Linked into every .clap test plugin.
+// audio-ports, note-ports, note-name, remote-controls, params, state, latency, tail and render extensions. Linked into
+// every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
@@ -302,6 +303,40 @@ namespace gnubase::testplugins
 				return true;
 			}
 
+			// The instrument names two keys; an effect has no note names, so it has no note-name extension.
+			static uint32_t noteNameCount(const clap_plugin_t* /*plugin*/) { return 2; }
+
+			static bool noteName(const clap_plugin_t* /*plugin*/, uint32_t index, clap_note_name_t* name)
+			{
+				if (index > 1)
+					return false;
+				*name = clap_note_name_t{};
+				name->port = -1;
+				name->channel = -1;
+				name->key = index == 0 ? 36 : 38;
+				copyName(name->name, sizeof(name->name), index == 0 ? "Kick" : "Snare");
+				return true;
+			}
+
+			// One page of the plugin's first parameters, as an editor would offer them to a hardware controller.
+			static uint32_t remoteControlsCount(const clap_plugin_t* /*plugin*/) { return 1; }
+
+			static bool remoteControlsPage(
+				const clap_plugin_t* plugin, uint32_t index, clap_remote_controls_page_t* page)
+			{
+				if (index != 0)
+					return false;
+				*page = clap_remote_controls_page_t{};
+				copyName(page->section_name, sizeof(page->section_name), "Main");
+				copyName(page->page_name, sizeof(page->page_name), "Macros");
+				page->page_id = 7;
+				page->is_for_preset = false;
+				const std::vector<ParamInfo>& params = self(plugin)->m_core->params();
+				for (size_t i = 0; i < CLAP_REMOTE_CONTROLS_COUNT; ++i)
+					page->param_ids[i] = i < params.size() ? params[i].id : CLAP_INVALID_ID;
+				return true;
+			}
+
 			static uint32_t paramCount(const clap_plugin_t* plugin)
 			{
 				return static_cast<uint32_t>(self(plugin)->m_core->params().size());
@@ -418,6 +453,9 @@ namespace gnubase::testplugins
 
 		const clap_plugin_audio_ports_t g_audioPorts = {ClapPlugin::audioPortCount, ClapPlugin::audioPortInfo};
 		const clap_plugin_note_ports_t g_notePorts = {ClapPlugin::notePortCount, ClapPlugin::notePortInfo};
+		const clap_plugin_note_name_t g_noteNames = {ClapPlugin::noteNameCount, ClapPlugin::noteName};
+		const clap_plugin_remote_controls_t g_remoteControls = {
+			ClapPlugin::remoteControlsCount, ClapPlugin::remoteControlsPage};
 		const clap_plugin_params_t g_params = {ClapPlugin::paramCount, ClapPlugin::paramInfo, ClapPlugin::paramValue,
 			ClapPlugin::valueToText, ClapPlugin::textToValue, ClapPlugin::flush};
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
@@ -431,6 +469,10 @@ namespace gnubase::testplugins
 				return &g_audioPorts;
 			if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0 && pluginDescriptor().instrument)
 				return &g_notePorts;
+			if (std::strcmp(id, CLAP_EXT_NOTE_NAME) == 0 && pluginDescriptor().instrument)
+				return &g_noteNames;
+			if (std::strcmp(id, CLAP_EXT_REMOTE_CONTROLS) == 0)
+				return &g_remoteControls;
 			if (std::strcmp(id, CLAP_EXT_PARAMS) == 0)
 				return &g_params;
 			if (std::strcmp(id, CLAP_EXT_STATE) == 0)

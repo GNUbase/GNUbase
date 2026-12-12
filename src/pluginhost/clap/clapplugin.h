@@ -58,7 +58,11 @@ namespace gnubase::pluginhost::clap
 							 public plugin::State,
 							 public plugin::Latency,
 							 public plugin::Tail,
-							 public plugin::Render
+							 public plugin::Render,
+							 public plugin::NoteNames,
+							 public plugin::RemoteControls,
+							 public plugin::Timers,
+							 public plugin::FileDescriptors
 	{
 	public:
 		// [main] The thread it is created on is its main thread. Creates the CLAP plugin, which init() initializes.
@@ -105,6 +109,12 @@ namespace gnubase::pluginhost::clap
 		uint32_t latency() const override;
 		uint32_t tail() const noexcept override;
 		bool hasHardRealtimeRequirement() const override;
+		// NoteNames, RemoteControls
+		std::vector<plugin::NoteName> noteNames() override;
+		std::vector<plugin::RemoteControlsPage> remoteControlsPages() override;
+		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
+		void timerFired(uint32_t timerId) noexcept override;
+		void fileDescriptorReady(int fd, uint32_t flags) noexcept override;
 
 		// clap_host_t's callbacks and extensions, for the plugin; ClapPlugin::host(clapHost) is the adapter.
 		static ClapPlugin& host(const clap_host_t* clapHost) { return *static_cast<ClapPlugin*>(clapHost->host_data); }
@@ -121,6 +131,12 @@ namespace gnubase::pluginhost::clap
 		void markStateDirty() noexcept;
 		void rescanAudioPorts(uint32_t flags) noexcept;
 		void rescanNotePorts(uint32_t flags) noexcept;
+		// The CLAP host extensions take the clap_host_t; the adapter passes the registration to its host's extensions.
+		bool registerTimer(uint32_t periodMs, clap_id& timerId) noexcept;
+		bool unregisterTimer(clap_id timerId) noexcept;
+		bool registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept;
+		bool modifyFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept;
+		bool unregisterFileDescriptor(int fd) noexcept;
 
 	private:
 		// An input event for the plugin, in CLAP's layout.
@@ -170,6 +186,8 @@ namespace gnubase::pluginhost::clap
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
+		plugin::HostTimers* m_hostTimers = nullptr;
+		plugin::HostFileDescriptors* m_hostFileDescriptors = nullptr;
 
 		clap_host_t m_clapHost{};
 		const clap_plugin_t* m_plugin = nullptr;
@@ -182,6 +200,10 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_latency_t* m_latency = nullptr;
 		const clap_plugin_tail_t* m_tail = nullptr;
 		const clap_plugin_render_t* m_render = nullptr;
+		const clap_plugin_note_name_t* m_noteNames = nullptr;
+		const clap_plugin_remote_controls_t* m_remoteControls = nullptr;
+		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
+		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
 
 		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
 		// parameters, which happens only while the plugin is inactive.

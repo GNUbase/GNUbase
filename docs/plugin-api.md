@@ -112,6 +112,8 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `KeySwitches` | plugin | GNUbase extension, see "GNUbase extensions" |
 | `Voices`, `HostVoices` | both | how many voices the plugin plays and can play, for per-note modulators (pp. 1049–1077); its changes |
 | `Gui`, `HostGui` | both | the editor, see below; key presses the editor didn't handle go to GNUbase's key commands |
+| `Timers`, `HostTimers` | both | periodic timers, fired on the main thread; the host process serves them |
+| `FileDescriptors`, `HostFileDescriptors` | both | POSIX file descriptor watches, level-triggered on the main thread; the host process serves them |
 | `RemoteControls` | plugin | pages of eight parameters for hardware controllers and the editor's remote controls (p. 1089) |
 | `ContextMenu` | plugin | the plugin's own entries for GNUbase's menus |
 | `HostContextMenu` | host | GNUbase's parameter menu (automation, remote controls) for a knob the user right-clicks in the editor |

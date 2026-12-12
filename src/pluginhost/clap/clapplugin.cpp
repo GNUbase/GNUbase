@@ -55,6 +55,31 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
+		// CLAP's file descriptor flags are the plugin API's, but keep the conversion in one place.
+		uint32_t fileDescriptorFlags(clap_posix_fd_flags_t flags) noexcept
+		{
+			uint32_t result = 0;
+			if ((flags & CLAP_POSIX_FD_READ) != 0)
+				result |= plugin::FileDescriptorRead;
+			if ((flags & CLAP_POSIX_FD_WRITE) != 0)
+				result |= plugin::FileDescriptorWrite;
+			if ((flags & CLAP_POSIX_FD_ERROR) != 0)
+				result |= plugin::FileDescriptorError;
+			return result;
+		}
+
+		clap_posix_fd_flags_t clapFileDescriptorFlags(uint32_t flags) noexcept
+		{
+			clap_posix_fd_flags_t result = 0;
+			if ((flags & plugin::FileDescriptorRead) != 0)
+				result |= CLAP_POSIX_FD_READ;
+			if ((flags & plugin::FileDescriptorWrite) != 0)
+				result |= CLAP_POSIX_FD_WRITE;
+			if ((flags & plugin::FileDescriptorError) != 0)
+				result |= CLAP_POSIX_FD_ERROR;
+			return result;
+		}
+
 		clap_event_header_t header(uint32_t size, uint32_t time, uint16_t type, uint32_t flags) noexcept
 		{
 			return {size, time, CLAP_CORE_EVENT_SPACE_ID, type, flags};
@@ -176,6 +201,33 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).rescanNotePorts(flags);
 		}
 
+		bool registerTimer(const clap_host_t* host, uint32_t periodMs, clap_id* timerId) noexcept
+		{
+			return timerId != nullptr && ClapPlugin::host(host).registerTimer(periodMs, *timerId);
+		}
+
+		bool unregisterTimer(const clap_host_t* host, clap_id timerId) noexcept
+		{
+			return ClapPlugin::host(host).unregisterTimer(timerId);
+		}
+
+#ifndef _WIN32
+		bool registerFileDescriptor(const clap_host_t* host, int fd, clap_posix_fd_flags_t flags) noexcept
+		{
+			return ClapPlugin::host(host).registerFileDescriptor(fd, flags);
+		}
+
+		bool modifyFileDescriptor(const clap_host_t* host, int fd, clap_posix_fd_flags_t flags) noexcept
+		{
+			return ClapPlugin::host(host).modifyFileDescriptor(fd, flags);
+		}
+
+		bool unregisterFileDescriptor(const clap_host_t* host, int fd) noexcept
+		{
+			return ClapPlugin::host(host).unregisterFileDescriptor(fd);
+		}
+#endif
+
 		const clap_host_thread_check_t g_threadCheck = {isMainThread, isAudioThread};
 		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
 		const clap_host_latency_t g_hostLatency = {latencyChanged};
@@ -183,6 +235,13 @@ namespace gnubase::pluginhost::clap
 		const clap_host_state_t g_hostState = {markStateDirty};
 		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
+#ifndef _WIN32
+		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
+		// there.
+		const clap_host_posix_fd_support_t g_hostFileDescriptors = {
+			registerFileDescriptor, modifyFileDescriptor, unregisterFileDescriptor};
+#endif
 	}
 
 	// ---- Module ----
@@ -283,6 +342,10 @@ namespace gnubase::pluginhost::clap
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
+		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
+#ifndef _WIN32
+		m_hostFileDescriptors = plugin::extension<plugin::HostFileDescriptors>(m_host);
+#endif
 		if (!m_plugin->init(m_plugin))
 			return false;
 		const auto find = [this](const char* id) { return m_plugin->get_extension(m_plugin, id); };
@@ -294,6 +357,14 @@ namespace gnubase::pluginhost::clap
 		m_latency = static_cast<const clap_plugin_latency_t*>(find(CLAP_EXT_LATENCY));
 		m_tail = static_cast<const clap_plugin_tail_t*>(find(CLAP_EXT_TAIL));
 		m_render = static_cast<const clap_plugin_render_t*>(find(CLAP_EXT_RENDER));
+		m_noteNames = static_cast<const clap_plugin_note_name_t*>(find(CLAP_EXT_NOTE_NAME));
+		m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS));
+		if (m_remoteControls == nullptr) // the draft id, before the extension's name was final
+			m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS_COMPAT));
+		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
+#ifndef _WIN32
+		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
+#endif
 		readParamCookies();
 		m_initialized = true;
 		return true;
@@ -372,11 +443,16 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
 			(id == plugin::Tail::extensionId() && m_tail == nullptr) ||
-			(id == plugin::Render::extensionId() && m_render == nullptr);
+			(id == plugin::Render::extensionId() && m_render == nullptr) ||
+			(id == plugin::NoteNames::extensionId() && m_noteNames == nullptr) ||
+			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
+			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
+			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr);
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Latency,
-			plugin::Tail, plugin::Render>(this, id);
+			plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Timers,
+			plugin::FileDescriptors>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -885,12 +961,16 @@ namespace gnubase::pluginhost::clap
 		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
 			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
-			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}};
+			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
 				return extension;
 		}
+#ifndef _WIN32
+		if (std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT) == 0)
+			return &g_hostFileDescriptors;
+#endif
 		return nullptr;
 	}
 
@@ -1010,5 +1090,138 @@ namespace gnubase::pluginhost::clap
 			what |= plugin::HostNotePorts::Names;
 		if (what != 0 && m_hostNotePorts != nullptr)
 			m_hostNotePorts->rescanNotePorts(what);
+	}
+
+	// ---- Note names and remote controls ----
+
+	std::vector<plugin::NoteName> ClapPlugin::noteNames()
+	{
+		std::vector<plugin::NoteName> names;
+		if (m_noteNames == nullptr || m_noteNames->count == nullptr || m_noteNames->get == nullptr)
+			return names;
+		const uint32_t count = m_noteNames->count(m_plugin);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			clap_note_name_t name{};
+			if (!m_noteNames->get(m_plugin, i, &name))
+				continue;
+			names.push_back(plugin::NoteName{text(name.name), name.port, name.channel, name.key});
+		}
+		return names;
+	}
+
+	std::vector<plugin::RemoteControlsPage> ClapPlugin::remoteControlsPages()
+	{
+		static_assert(CLAP_INVALID_ID == plugin::g_noParam);
+		static_assert(CLAP_REMOTE_CONTROLS_COUNT == 8);
+		std::vector<plugin::RemoteControlsPage> pages;
+		if (m_remoteControls == nullptr || m_remoteControls->count == nullptr || m_remoteControls->get == nullptr)
+			return pages;
+		const uint32_t count = m_remoteControls->count(m_plugin);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			clap_remote_controls_page_t page{};
+			if (!m_remoteControls->get(m_plugin, i, &page))
+				continue;
+			plugin::RemoteControlsPage each;
+			each.section = text(page.section_name);
+			each.name = text(page.page_name);
+			each.pageId = page.page_id;
+			each.forPreset = page.is_for_preset;
+			std::copy(std::begin(page.param_ids), std::end(page.param_ids), each.params.begin());
+			pages.push_back(std::move(each));
+		}
+		return pages;
+	}
+
+	// ---- Timers and file descriptors ----
+
+	void ClapPlugin::timerFired(uint32_t timerId) noexcept
+	{
+		if (m_timerSupport != nullptr && m_timerSupport->on_timer != nullptr)
+			m_timerSupport->on_timer(m_plugin, timerId);
+	}
+
+	void ClapPlugin::fileDescriptorReady(int fd, uint32_t flags) noexcept
+	{
+		if (m_fdSupport != nullptr && m_fdSupport->on_fd != nullptr)
+			m_fdSupport->on_fd(m_plugin, fd, clapFileDescriptorFlags(flags));
+	}
+
+	// No exception may pass from the host back into the plugin's C code: a failed registration is false.
+	bool ClapPlugin::registerTimer(uint32_t periodMs, clap_id& timerId) noexcept
+	{
+		// CLAP allows it on the main thread only, where the host's list is safe to change while idle() serves it.
+		if (!isMainThread() || m_hostTimers == nullptr)
+			return false;
+		try
+		{
+			const uint32_t id = m_hostTimers->registerTimer(periodMs);
+			if (id == 0)
+				return false;
+			timerId = id;
+			return true;
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ClapPlugin::unregisterTimer(clap_id timerId) noexcept
+	{
+		if (!isMainThread() || m_hostTimers == nullptr)
+			return false;
+		try
+		{
+			return m_hostTimers->unregisterTimer(timerId);
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
+	{
+		// As with the timers, CLAP allows it on the main thread only.
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
+			return false;
+		try
+		{
+			return m_hostFileDescriptors->registerFileDescriptor(fd, fileDescriptorFlags(flags));
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ClapPlugin::modifyFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
+	{
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
+			return false;
+		try
+		{
+			return m_hostFileDescriptors->modifyFileDescriptor(fd, fileDescriptorFlags(flags));
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ClapPlugin::unregisterFileDescriptor(int fd) noexcept
+	{
+		if (!isMainThread() || m_hostFileDescriptors == nullptr)
+			return false;
+		try
+		{
+			return m_hostFileDescriptors->unregisterFileDescriptor(fd);
+		}
+		catch (...)
+		{
+			return false;
+		}
 	}
 }

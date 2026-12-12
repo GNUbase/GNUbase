@@ -27,7 +27,9 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 
 - `common/testplugin.h`, `common/testplugin.cpp`: the format-independent plugin interface (parameters, events, process, state, latency) and its defaults.
 - `common/<name>.cpp`: one file per plugin, each defining `pluginDescriptor()` and `createPlugin()`.
-- `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, and the audio-ports, note-ports, params, state, latency, tail and render extensions (the synth's longest release, 0 for the others; none of them requires hard real time).
+- `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, and the
+  audio-ports, note-ports, note-name (instruments only), remote-controls, params, state, latency, tail and render
+  extensions (the synth's longest release, 0 for the others; none of them requires hard real time).
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of both formats.
 

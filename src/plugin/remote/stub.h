@@ -36,7 +36,9 @@ namespace gnubase::plugin::remote
 							 public HostParams,
 							 public HostState,
 							 public HostLatency,
-							 public HostTail
+							 public HostTail,
+							 public HostTimers,
+							 public HostFileDescriptors
 	{
 	public:
 		PluginStub() = default;
@@ -46,8 +48,9 @@ namespace gnubase::plugin::remote
 		PluginStub(PluginStub&&) = delete;
 		PluginStub& operator=(PluginStub&&) = delete;
 
-		// [main] The plugin, created with this stub as its host and initialized.
-		void setPlugin(std::unique_ptr<Plugin> plugin) { m_plugin = std::move(plugin); }
+		// [main] The plugin, created with this stub as its host and initialized. It registered its timers and file
+		// descriptor watches with the stub before, so the host process's main loop can serve them from now on.
+		void setPlugin(std::unique_ptr<Plugin> plugin);
 		Plugin* plugin() const { return m_plugin.get(); }
 
 		// [main] Handles a request for this instance: Activate, Deactivate, SaveState, LoadState, ParamToText,
@@ -55,8 +58,9 @@ namespace gnubase::plugin::remote
 		// `reply`, or returns false with the reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error);
 
-		// [main] Calls Plugin::onMainThread if the plugin asked for it, and returns what the plugin asked of the engine
-		// since the last call, each with its detail.
+		// [main] Calls Plugin::onMainThread if the plugin asked for it, fires the timers and ready file descriptor
+		// watches the plugin registered, and returns what the plugin asked of the engine since the last call, each with
+		// its detail.
 		std::vector<std::pair<Notification, uint32_t>> idle();
 
 		// [main] Ends the audio thread. False if it doesn't end in time: the plugin hangs in process(), and the stub
@@ -69,7 +73,12 @@ namespace gnubase::plugin::remote
 		void requestCallback() override { m_callback.store(true, std::memory_order_release); }
 		void* extension(std::string_view id) override
 		{
-			return provide<HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail>(this, id);
+#ifndef _WIN32
+			if (id == HostFileDescriptors::extensionId())
+				return static_cast<HostFileDescriptors*>(this);
+#endif
+			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail>(
+				this, id);
 		}
 
 		// Host extensions
@@ -80,9 +89,32 @@ namespace gnubase::plugin::remote
 		void markStateDirty() override { notify(Notification::StateDirty); }
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
+		// Timers and file descriptor watches are served by the host process's main loop (idle) and never cross to the
+		// engine.
+		uint32_t registerTimer(uint32_t periodMs) override;
+		bool unregisterTimer(uint32_t timerId) override;
+		bool registerFileDescriptor(int fd, uint32_t flags) override;
+		bool modifyFileDescriptor(int fd, uint32_t flags) override;
+		bool unregisterFileDescriptor(int fd) override;
 
 	private:
+		// One periodic timer, or one watched file descriptor, the plugin registered. Served on the main thread only.
+		struct PluginTimer
+		{
+			uint32_t id = 0;
+			std::chrono::milliseconds period{0};
+			std::chrono::steady_clock::time_point next;
+		};
+
+		struct WatchedFileDescriptor
+		{
+			int fd = -1;
+			uint32_t flags = 0;
+		};
+
 		void notify(Notification notification, uint32_t detail = 0) noexcept;
+		void serveTimers();
+		void serveFileDescriptors();
 		bool activate(Reader& request, Writer& reply, std::string& error);
 		void runAudio() noexcept;
 		bool processBlock(const ipc::AudioBlock& input) noexcept;
@@ -90,6 +122,13 @@ namespace gnubase::plugin::remote
 		bool validBlock(const ipc::AudioBlock& input, const ProcessInfo& info, uint32_t segments) const noexcept;
 
 		std::unique_ptr<Plugin> m_plugin;
+		Timers* m_timerCallbacks = nullptr;
+		FileDescriptors* m_fileDescriptorCallbacks = nullptr;
+		std::vector<PluginTimer> m_timers;
+		std::vector<WatchedFileDescriptor> m_fileDescriptors;
+		std::vector<uint32_t> m_dueTimers;                        // fired timers of one idle(), to allow unregistering
+		std::vector<std::pair<int, uint32_t>> m_readyDescriptors; // ready watches of one idle(), as above
+		uint32_t m_nextTimerId = 1;
 		bool m_active = false;
 		uint32_t m_minFrames = 0;
 		uint32_t m_maxFrames = 0;
