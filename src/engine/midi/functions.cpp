@@ -968,41 +968,6 @@ namespace gnubase::engine::midi
 			return true;
 		}
 
-		// Whether a note plays alike through the modifiers, which have the part's velocity in them as playback adds
-		// it, as through them without it and with the part's velocity added after, as a new part with the part's
-		// velocity plays what merge writes with Include Inserts (#1240): whether it plays and how loud, for every
-		// velocity its variance gives it and the random velocity playback draws for it.
-		bool velocityOnPart(const Modifiers& modifiers, uint64_t seed, const Note& note, int partVelocity)
-		{
-			// Pitches play no part: modifyNote then sees a key that passes.
-			Modifiers with = modifiers;
-			with.transpose = 0;
-			for (RandomModifier& random : with.random)
-				if (random.target == RandomTarget::Pitch)
-					random.target = RandomTarget::Off;
-			for (RangeModifier& range : with.range)
-				if (range.target == RangeTarget::NoteLimit || range.target == RangeTarget::NoteFilter)
-					range.target = RangeTarget::Off;
-			Modifiers without = with;
-			without.velocityShift -= partVelocity;
-			const double varied = std::clamp(std::round(note.velocity * (1.0 + note.velocityVariance)), 0.0,
-				static_cast<double>(std::numeric_limits<uint16_t>::max()));
-			const int first = velocityToMidi1(note.velocity);
-			const int last = velocityToMidi1(static_cast<uint16_t>(varied));
-			for (int velocity = std::min(first, last); velocity <= std::max(first, last); ++velocity)
-			{
-				uint8_t pitch = 60;
-				uint16_t played = velocityFromMidi1(static_cast<uint8_t>(velocity));
-				const bool plays = modifyNote(with, seed, pitch, played);
-				uint16_t kept = velocityFromMidi1(static_cast<uint8_t>(velocity));
-				const bool keptPlays = modifyNote(without, seed, pitch, kept);
-				if (plays != keptPlays ||
-					(plays && velocityToMidi1(played) != std::clamp(velocityToMidi1(kept) + partVelocity, 1, 127)))
-					return false;
-			}
-			return true;
-		}
-
 		// The root key and Global Transpose setting of a part (#888).
 		struct GlobalSetting
 		{
@@ -1557,16 +1522,22 @@ namespace gnubase::engine::midi
 						groupEvents.push_back({partFrom, false, group, reset});
 					}
 				}
-			// The notes as playback plays them with the modifiers given.
+			// The notes as playback plays them with the modifiers given, with their play probability and velocity
+			// variance applied as note.apply applies them (reference manual pp. 1171, 1173): a note playback leaves
+			// out is left out, and the others get the velocity playback varies them to.
 			const std::map<ObjectId, Note> played = playedNotes(project, part);
 			const auto collect = [&](const Modifiers& with, std::vector<Candidate>& into)
 			{
 				for (const auto& [noteId, note] : played)
 				{
-					if (partFrom + note.position >= partTo || sourcePitches.silent(note.pitch))
+					if (partFrom + note.position >= partTo || sourcePitches.silent(note.pitch) ||
+						!probabilityPlays(note, part.id))
 						continue;
 					const uint64_t seed = noteSeed(part.id, noteId);
 					Note copy = note;
+					copy.velocity = playedVelocity(note, part.id);
+					copy.probability = 1.0;
+					copy.velocityVariance = 0.0;
 					copy.pitch = static_cast<uint8_t>(sourcePitches.played(note.pitch, partFrom + note.position));
 					// On the channel it plays on: its drum sound's, else its track's, else its own.
 					copy.channel = sourcePitches.channel(
@@ -1773,22 +1744,9 @@ namespace gnubase::engine::midi
 					return found->second;
 				return velocities[key] = velocityInNote(destinationModifiers, key.first, key.second);
 			};
-			// With includeInserts the track's modifiers then play the notes without the part's velocity, so only where
-			// every note comes out alike.
-			const bool velocityKept = source->velocity != 0 &&
-				std::any_of(own.begin(), own.end(),
-					[&](const Candidate* candidate)
-					{
-						return candidate->note.velocityVariance != 0.0 ||
-							(!settings.includeInserts && !inNote(candidate));
-					}) &&
-				(!settings.includeInserts ||
-					std::all_of(own.begin(), own.end(),
-						[&](const Candidate* candidate)
-						{
-							return velocityOnPart(
-								candidate->modifiers, candidate->seed, candidate->note, source->velocity);
-						}));
+			// With includeInserts the track's modifiers have played the part's velocity into the notes already.
+			const bool velocityKept = !settings.includeInserts && source->velocity != 0 &&
+				std::any_of(own.begin(), own.end(), [&](const Candidate* candidate) { return !inNote(candidate); });
 			BouncedSetting setting{0, velocityKept ? source->velocity : 0, newSetting};
 			std::vector<Note> notes;
 			const auto writeAll = [&](bool pitchKept)

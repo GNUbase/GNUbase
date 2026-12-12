@@ -2663,18 +2663,6 @@ namespace
 		return found;
 	}
 
-	// The one note of a part.
-	Json onlyNoteOf(Client& client, ObjectId part)
-	{
-		Json found;
-		const Json project = run(client, "project.get");
-		for (const Json& each : project.at("midiParts"))
-			if (each.at("id") == part && each.at("notes").size() == 1)
-				found = each.at("notes").at(0);
-		REQUIRE(!found.is_null());
-		return found;
-	}
-
 	std::vector<int> storedPitches(const Json& part)
 	{
 		std::vector<int> pitches;
@@ -3959,28 +3947,20 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 				{"eraseDestination", true}});
 		return partsOn(client, track);
 	};
-	const auto velocities = [](const Json& part)
-	{
-		std::vector<double> each;
-		for (const Json& note : part.at("notes"))
-			each.push_back(note.at("velocity").get<double>());
-		std::sort(each.begin(), each.end());
-		return each;
-	};
-
-	SECTION("a note's velocity variance, which playback applies before the part's velocity, keeps it on the part")
+	SECTION("a note's velocity variance, which merge applies, goes into the note with the part's velocity")
 	{
 		run(client, "midiPart.set", {{"part", fixture.part}, {"velocity", 20}});
 		run(client, "note.set",
 			{{"part", fixture.part}, {"notes", {{{"id", fixture.notes[0]}, {"velocityVariance", -1.0}}}}});
-		const std::vector<double> stored = velocities(onlyPartJson(client, track));
+		const auto before = playedLoud(fixture.engine, track);
 		const bool includeInserts = GENERATE(false, true);
 		const Json merged = run(client, "midi.merge",
 			{{"start", 0}, {"end", g_eightQuarters}, {"tracks", {track}}, {"includeInserts", includeInserts}});
-		const std::vector<Json> parts = partsOn(client, merged.at("tracks").at(0).get<ObjectId>());
+		const ObjectId made = merged.at("tracks").at(0).get<ObjectId>();
+		CHECK(playedLoud(fixture.engine, made) == before);
+		const std::vector<Json> parts = partsOn(client, made);
 		REQUIRE(parts.size() == 1);
-		CHECK(parts[0].at("velocity") == 20);
-		CHECK(velocities(parts[0]) == stored);
+		CHECK(parts[0].at("velocity") == 0);
 	}
 
 	SECTION("with includeInserts, a velocity range of the track that the part's velocity changes puts it in the notes")
@@ -4114,8 +4094,8 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 
 	SECTION("a part of its own that no note goes into is left out")
 	{
-		// The later part keeps its velocity for its note's variance, but the note's pitch, 120 + 12, plays nowhere
-		// on a new track without the source track's transpose (#1491).
+		// The later part keeps its transpose, but the note's pitch, 120 + 12, plays nowhere on a new track without
+		// the source track's transpose (#1491).
 		const auto high =
 			run(client, "midiPart.add", {{"track", track}, {"position", 8 * g_quarter}, {"length", 4 * g_quarter}})
 				.at("part")
@@ -4136,42 +4116,24 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 		CHECK(storedPitches(parts[0]) == std::vector<int>{60, 64, 64});
 	}
 
-	SECTION("with includeInserts, a part of its own whose notes a Note Filter all leaves out is left out")
-	{
-		// The later part keeps its velocity for its note's variance, but the track's Note Filter leaves the note out.
-		const ObjectId low = addPartWith(client, track, 8 * g_quarter, 4 * g_quarter, {{0, 50}});
-		run(client, "midiPart.set", {{"part", low}, {"velocity", 20}});
-		const Json note = onlyNoteOf(client, low);
-		run(client, "note.set", {{"part", low}, {"notes", {{{"id", note.at("id")}, {"velocityVariance", -1.0}}}}});
-		setModifiers(client, track, Json{{"range", {{{"target", "noteFilter"}, {"minimum", 60}, {"maximum", 127}}}}});
-		const Json merged = run(client, "midi.merge",
-			{{"start", 0}, {"end", 2 * g_eightQuarters}, {"tracks", {track}}, {"includeInserts", true}});
-		const std::vector<Json> parts = partsOn(client, merged.at("tracks").at(0).get<ObjectId>());
-		REQUIRE(parts.size() == 1);
-		CHECK(parts[0].at("velocity") == 0);
-		CHECK(storedPitches(parts[0]) == std::vector<int>{60, 64, 64});
-	}
-
 	SECTION("a part of its own left out that would have come first leaves the first lane and the controllers to the "
 			"next")
 	{
-		// No part has the shared setting: each keeps its velocity for its note's variance. The earliest part, whose
-		// new part would come first with the controllers, has only a note the Note Filter leaves out.
+		// No part has the shared setting: each keeps its velocity, which the destination compresses first. The
+		// earliest part, whose new part would come first with the controllers, has only a note whose pitch, 120 + 12,
+		// plays nowhere on the destination.
 		const ObjectId other = addInstrumentTrack(client);
-		const ObjectId earliest = addPartWith(client, other, 0, 4 * g_quarter, {{0, 50}});
+		const ObjectId earliest = addPartWith(client, other, 0, 4 * g_quarter, {{0, 120}});
 		const ObjectId later = addPartWith(client, other, 4 * g_quarter, 4 * g_quarter, {{0, 70}});
-		for (const auto& [part, velocity] : {std::pair{earliest, 30}, std::pair{later, 20}})
-		{
-			run(client, "midiPart.set", {{"part", part}, {"velocity", velocity}});
-			const Json note = onlyNoteOf(client, part);
-			run(client, "note.set", {{"part", part}, {"notes", {{{"id", note.at("id")}, {"velocityVariance", -1.0}}}}});
-		}
+		run(client, "midiPart.set", {{"part", earliest}, {"velocity", 30}, {"transpose", 12}});
+		run(client, "midiPart.set", {{"part", later}, {"velocity", 20}});
 		run(client, "controller.add",
 			{{"part", earliest}, {"controllers", {{{"position", 10}, {"number", 7}, {"value", 0.5}}}}});
-		setModifiers(client, other, Json{{"range", {{{"target", "noteFilter"}, {"minimum", 60}, {"maximum", 127}}}}});
-		const Json merged = run(client, "midi.merge",
-			{{"start", 0}, {"end", 2 * g_eightQuarters}, {"tracks", {other}}, {"includeInserts", true}});
-		const std::vector<Json> parts = partsOn(client, merged.at("tracks").at(0).get<ObjectId>());
+		const ObjectId destination = addInstrumentTrack(client);
+		setModifiers(client, destination, Json{{"velocityCompression", {1, 2}}});
+		run(client, "midi.merge",
+			{{"start", 0}, {"end", 2 * g_eightQuarters}, {"tracks", {other}}, {"destination", destination}});
+		const std::vector<Json> parts = partsOn(client, destination);
 		REQUIRE(parts.size() == 1);
 		CHECK(parts[0].at("lane") == 0);
 		CHECK(parts[0].at("velocity") == 20);
@@ -4248,38 +4210,41 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 		REQUIRE(parts.size() == 1);
 		CHECK(parts[0].at("velocity") == 0);
 	}
+}
 
-	SECTION(
-		"with includeInserts, a velocity the variance gives a note that the part's velocity lets through puts it in "
-		"the notes")
-	{
-		// 64 passes a Velocity Filter of 30-127 with the part's 20 and without; the variance takes the note down to
-		// 0, and 20, say, passes only with it.
-		run(client, "midiPart.set", {{"part", fixture.part}, {"velocity", 20}});
-		run(client, "note.set",
-			{{"part", fixture.part}, {"notes", {{{"id", fixture.notes[0]}, {"velocityVariance", -1.0}}}}});
-		setModifiers(
-			client, track, Json{{"range", {{{"target", "velocityFilter"}, {"minimum", 30}, {"maximum", 127}}}}});
-		const Json merged = run(client, "midi.merge",
-			{{"start", 0}, {"end", g_eightQuarters}, {"tracks", {track}}, {"includeInserts", true}});
-		const std::vector<Json> parts = partsOn(client, merged.at("tracks").at(0).get<ObjectId>());
-		REQUIRE(parts.size() == 1);
-		CHECK(parts[0].at("velocity") == 0);
-	}
+TEST_CASE("merge applies the notes' play probability and velocity variance", "[integration]")
+{
+	// Reference manual pp. 1171, 1173: the merged notes are those playback plays, with the velocities it plays them
+	// with, and play so on a new track, whose new ids would draw anew.
+	Fixture fixture;
+	Client& client = fixture.client;
+	const ObjectId track = addInstrumentTrack(client);
+	std::vector<std::pair<Ticks, int>> each;
+	for (Ticks at = 0; at < 4 * g_quarter; at += g_quarter / 8)
+		each.emplace_back(at, 60);
+	const ObjectId part = addPartWith(client, track, 0, 4 * g_quarter, each);
+	Json changed = Json::array();
+	const Json added = onlyPartJson(client, track);
+	for (const Json& stored : added.at("notes"))
+		changed.push_back({{"id", stored.at("id")}, {"probability", 0.5}, {"velocityVariance", -0.5}});
+	run(client, "note.set", {{"part", part}, {"notes", changed}});
+	const auto before = playedLoud(fixture.engine, track);
+	// Some are left out and some varied, so the draws matter.
+	REQUIRE(!before.empty());
+	REQUIRE(before.size() < each.size());
+	REQUIRE(std::any_of(before.begin(), before.end(), [](const auto& played) { return played[3] != 64; }));
 
-	SECTION("with includeInserts, a velocity shift and a random velocity of the track keep the part's velocity on it")
+	const bool includeInserts = GENERATE(false, true);
+	const Json merged = run(client, "midi.merge",
+		{{"start", 0}, {"end", g_eightQuarters}, {"tracks", {track}}, {"includeInserts", includeInserts}});
+	const ObjectId made = merged.at("tracks").at(0).get<ObjectId>();
+	CHECK(playedLoud(fixture.engine, made) == before);
+	const Json stored = onlyPartJson(client, made);
+	CHECK(stored.at("notes").size() == before.size());
+	for (const Json& note : stored.at("notes"))
 	{
-		// They add the same before and after the part's velocity, as nothing clamps.
-		run(client, "midiPart.set", {{"part", fixture.part}, {"velocity", 20}});
-		run(client, "note.set",
-			{{"part", fixture.part}, {"notes", {{{"id", fixture.notes[0]}, {"velocityVariance", -0.5}}}}});
-		setModifiers(client, track,
-			Json{{"velocityShift", 10}, {"random", {{{"target", "velocity"}, {"minimum", -5}, {"maximum", 5}}}}});
-		const Json merged = run(client, "midi.merge",
-			{{"start", 0}, {"end", g_eightQuarters}, {"tracks", {track}}, {"includeInserts", true}});
-		const std::vector<Json> parts = partsOn(client, merged.at("tracks").at(0).get<ObjectId>());
-		REQUIRE(parts.size() == 1);
-		CHECK(parts[0].at("velocity") == 20);
+		CHECK(!note.contains("probability"));
+		CHECK(!note.contains("velocityVariance"));
 	}
 }
 

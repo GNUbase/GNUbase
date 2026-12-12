@@ -51,12 +51,11 @@ Functions that edit MIDI parts as a whole (#133, #838).
   between the part's transpose and the new part's global transpose, in an Independent part as it played; without, in a
   part with its part's transpose and root key and Global Transpose setting, where the destination's MIDI modifiers bring
   it back as the source track's did (one they don't bring back plays nowhere and is left out). The part's velocity:
-  where a note has velocity variance, which playback applies before the part's velocity, and without `includeInserts`
-  where the destination's modifiers compress the velocity, or bring back one beyond 1-127, before playback adds the
-  part's; with `includeInserts` such a note's variance then applies to the velocity the track's modifiers made, and the
-  part's velocity stays on the new part only where the track's modifiers play every note of the part alike with it added
-  after them (their compression, Velocity Limit and Velocity Filter and the clamp to 1-127 come before it in playback),
-  else it goes into the notes. With `includeInserts` a track's notes then also go through its MIDI insert effects
+  without `includeInserts`, where the destination's modifiers compress the velocity, or bring back one beyond 1-127,
+  before playback adds the part's; with `includeInserts` the track's modifiers have played it into the notes. Merge
+  applies the notes' play probability and velocity variance as `note.apply` does (pp. 1171, 1173): a note that playback
+  leaves out is left out, and the others get the velocity playback varies them to, so that the new notes, whose new ids
+  would draw anew, play as before. With `includeInserts` a track's notes then also go through its MIDI insert effects
   ([midi-effects.md](midi-effects.md)) below the divider, each playing what the one before it played, and with
   `includeSends` (Include Sends, p. 1120) through each of its MIDI send effects, which get the notes before the
   modifiers and the inserts with Pre, else after them; what the sends play is added, as playback plays both, that of a
