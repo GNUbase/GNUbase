@@ -123,7 +123,8 @@ namespace gnubase::ui
 			int channel = 0; // controller events' MIDI channel
 			bool editable = false;
 			bool selected = false;
-			std::string color; // a sound slot's color, empty for the theme's
+			std::string color;  // a sound slot's color, empty for the theme's
+			bool muted = false; // a controller event's mute, which playback skips
 		};
 
 		struct Lane
@@ -206,6 +207,9 @@ namespace gnubase::ui
 		void pressArticulation(Rml::Event& event);
 		void selectArticulation(const Rml::Element* item, bool add);
 		void muteArticulation(const Rml::Element* item);
+		// The mute tool on the lane (#2454, reference manual p. 1255): a click on an event, or a rectangle from beside
+		// them, toggles the mute of the controller events it hits, the events of several parts in one undo step.
+		void muteControllers(const std::vector<Item>& items);
 		// Whether a note's attribute shows selected on the lane: its note is selected, and the attribute is one pressed
 		// on the lane, or none of the note's was.
 		bool attributeSelected(uint64_t part, uint64_t note, const std::string& name) const;

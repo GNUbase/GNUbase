@@ -568,6 +568,108 @@ TEST_CASE("controller lanes come from the menus and the tools add, select, chang
 	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 4; }));
 }
 
+TEST_CASE("a muted controller event is dimmed, the value before it plays on, and the mute tool toggles it", "[ui]")
+{
+	// #2454: a muted event's step has the state class .muted (the themes dim it, as muted notes) and the event before
+	// it keeps playing past it, as in the Articulations lane (#1799). The mute tool toggles the events it clicks and
+	// those its rectangle encloses, the events of several parts in one undo step, as in the list editor (p. 1255).
+	Fixture f;
+	// A second part over the first one, so that a lane gesture reaches the events of both.
+	const uint64_t second = f.app.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const Json added = f.app
+						   .call("controller.add",
+							   {{"part", f.part},
+								   {"controllers",
+									   Json::array({{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+										   {{"position", 8 * g_sixteenth}, {"number", 1}, {"value", 0.8}},
+										   {{"position", 12 * g_sixteenth}, {"number", 1}, {"value", 0.5}}})}})
+						   .at("controllers");
+	const uint64_t first = added.at(0).at("id").get<uint64_t>();
+	const uint64_t middle = added.at(1).at("id").get<uint64_t>();
+	const uint64_t third = added.at(2).at("id").get<uint64_t>();
+	const Json others = f.app
+							.call("controller.add",
+								{{"part", second},
+									{"controllers",
+										Json::array({{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.3}},
+											{{"position", 12 * g_sixteenth}, {"number", 1}, {"value", 0.6}}})}})
+							.at("controllers");
+	const uint64_t otherFirst = others.at(0).at("id").get<uint64_t>();
+	const uint64_t otherThird = others.at(1).at("id").get<uint64_t>();
+	const auto event = [&](uint64_t part, uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				for (const Json& found : each.at("controllers"))
+					if (found.at("id") == id)
+						return found;
+		return Json::object();
+	};
+	const auto muted = [&](uint64_t part, uint64_t id) { return event(part, id).value("muted", false); };
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part, second})}});
+	f.choose("#controller-lane-create", R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="1"])");
+	const std::string step = Fixture::area(1) + " .controller-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(step).size() == 5; }));
+
+	// Muted through the engine, as the list editor does, the event's step is .muted, keeps its own span, and the
+	// step before it goes on through it to the next event that plays.
+	f.app.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", middle}, {"muted", true}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").size() == 1; }));
+	const auto selector = [&](uint64_t id)
+	{ return Fixture::area(1) + " .controller-step[controller=\"" + std::to_string(id) + "\"]"; };
+	const auto left = [&](uint64_t id) { return f.box(selector(id)).at("x").get<double>(); };
+	const auto right = [&](uint64_t id) { return left(id) + f.box(selector(id)).at("width").get<double>(); };
+	const Json area = f.box(Fixture::area(1));
+	const auto at = [&](double sixteenths)
+	{ return area.at("x").get<double>() + (sixteenths / 16.0 * area.at("width").get<double>()); };
+	CHECK(f.elements(Fixture::area(1) + " .controller-step.muted").at(0).at("attributes").at("controller") ==
+		std::to_string(middle));
+	CHECK(std::abs(left(middle) - at(8)) <= 1.0);
+	CHECK(std::abs(right(middle) - at(12)) <= 1.0);
+	CHECK(std::abs(left(first) - at(4)) <= 1.0);
+	CHECK(std::abs(right(first) - at(12)) <= 1.0);
+	CHECK(std::abs(right(third) - at(16)) <= 1.0);
+
+	// The mute tool's click toggles the event pressed, without selecting it, one undo step each way.
+	f.tool("mute");
+	const size_t clicking = f.steps();
+	f.click(f.at(1, 8.5, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return !muted(f.part, middle); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").empty(); }));
+	f.expectStep(clicking, "Change controllers");
+	f.click(f.at(1, 8.5, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return muted(f.part, middle); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").size() == 1; }));
+	f.expectStep(clicking + 1, "Change controllers");
+	CHECK(f.view().at("controllerSelection").empty());
+	// A click beside the events changes and selects nothing, and leaves a selection alone.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"controllerSelection", {{{"part", f.part}, {"controller", first}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	const size_t beside = f.steps();
+	f.click(f.at(1, 1, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.view().at("controllerSelection").size() == 1);
+	CHECK(f.steps() == beside);
+	f.app.call("editor.set", {{"editor", "window"}, {"controllerSelection", Json::array()}});
+
+	// A rectangle from beside the events toggles each event it encloses, those of both parts, in one undo step.
+	const size_t enclosing = f.steps();
+	f.drag(f.at(1, 1, 0.95), f.at(1, 14, 0.05));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return muted(f.part, first) && !muted(f.part, middle) && muted(f.part, third) &&
+				muted(second, otherFirst) && muted(second, otherThird);
+		}));
+	f.expectStep(enclosing, "Change controllers");
+	CHECK(f.view().at("controllerSelection").empty());
+}
+
 TEST_CASE("the line tool's modes draw lines, parabolas and periodic curves on a controller lane", "[ui]")
 {
 	Fixture f;
@@ -1438,7 +1540,9 @@ TEST_CASE("the tools show their pointers on the controller lanes where a press d
 	CHECK(over(emptyRow).empty());
 	f.tool("mute");
 	CHECK(over(of(direction)) == "tool-mute");
-	CHECK(over(of(step)).empty());
+	CHECK(over(of(step)) == "tool-mute");
+	CHECK(over(controller) == "tool-mute");
+	CHECK(over(velocity).empty()); // the mute tool toggles controller events, not the notes' bars
 	CHECK(over(emptyRow).empty());
 }
 

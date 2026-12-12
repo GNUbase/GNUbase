@@ -281,17 +281,16 @@ removed).
 
 ## Not yet
 
-The controller lanes' mute tool for controller events other than directions (#2454); the
-project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks,
-symbols, categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for
-the notes played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots'
-names and colors are typed or set through `articulationMap.set`), the keyboard preview and assigning triggers from a
-MIDI keyboard; the sound slot actions as a menu and Transpose All and Reassign All as dialogs of their own (they are
-rows of the setup); changing several maps' remote trigger mode and latch at once; Import Key Switches from the
-track's running instrument and from plugins, which waits for instrument tracks that host plugins (#73): the
-`KeySwitches` extension already reaches plugins in host processes and VST3's `IKeyswitchController` (#1988), but the
-import asks a new instance of the track's built-in instrument; the Add Map dialog with the map's name; importing the
-reference's own files and other applications' maps.
+The project window's info line for the in-place editor's notes; playback techniques, aliases and fallbacks, symbols,
+categories and Add Custom Articulation, articulation combinations beyond one per group; a slot's length for the notes
+played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots' names and colors
+are typed or set through `articulationMap.set`), the keyboard preview and assigning triggers from a MIDI keyboard; the
+sound slot actions as a menu and Transpose All and Reassign All as dialogs of their own (they are rows of the setup);
+changing several maps' remote trigger mode and latch at once; Import Key Switches from the track's running instrument
+and from plugins, which waits for instrument tracks that host plugins (#73): the `KeySwitches` extension already reaches
+plugins in host processes and VST3's `IKeyswitchController` (#1988), but the import asks a new instance of the track's
+built-in instrument; the Add Map dialog with the map's name; importing the reference's own files and other applications'
+maps.
 
 ## Checks
 
