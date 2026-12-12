@@ -527,10 +527,18 @@ namespace gnubase::engine::settings
 	{
 		static const Format format = []
 		{
+			// A curve drawn with points, as audioEvent.setFades takes it.
+			const Json fadePoints = {{"type", "array"}, {"maxItems", g_maxFadePoints},
+				{"items",
+					{{"type", "object"},
+						{"properties", {{"position", {{"type", "number"}}}, {"gain", {{"type", "number"}}}}},
+						{"required", {"position", "gain"}}, {"additionalProperties", false}}}};
+			const Json interpolation = {{"type", "string"}, {"enum", fadeInterpolationNames()}};
 			const Json defaultFade = {{"type", "object"},
 				{"properties",
 					{{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-						{"length", {{"type", "number"}, {"minimum", 0}}}}},
+						{"length", {{"type", "number"}, {"minimum", 0}}}, {"points", fadePoints},
+						{"interpolation", interpolation}}},
 				{"required", {"shape", "length"}}, {"additionalProperties", false}};
 			const Json gridMatchColors = defaultGridMatch();
 			const Json voiceColors = defaultVoice();
@@ -685,24 +693,30 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "color"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"editing.defaultCrossfade",
-					"The default crossfade (reference manual pp. 388, 391): its mode and the shapes of its fade in and "
-					"fade out, which new crossfades get (event.crossfade, and crossfade.set without a mode, as audio "
-					"quantize and closing gaps use it), and its length in seconds, by which event.crossfade makes "
-					"events overlap whose clips overlap; the crossfade editor's As Default sets it.",
+					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
+					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
+					"crossfade.set takes them (equal gain "
+					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
+					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
+					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
+					"editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
-								{"length", {{"type", "number"}, {"minimum", 0}}}}},
+								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}, {"points", fadePoints},
+								{"interpolation", interpolation}, {"outPoints", fadePoints},
+								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
-					"The default fade in (reference manual p. 385): its shape and length in seconds, which Apply "
+					"The default fade in (reference manual p. 385): its shape, plus the points and interpolation of a "
+					"curve drawn with points as audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade In gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeOut",
-					"The default fade out (reference manual p. 385): its shape and length in seconds, which Apply "
+					"The default fade out (reference manual p. 385): its shape, plus the points and interpolation of a "
+					"curve drawn with points as audioEvent.setFades takes them, and length in seconds, which Apply "
 					"Standard Fade Out gives the selected audio events; the fade dialog's As Default sets it.",
 					defaultFade, Json{{"shape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultTimeBase",
@@ -1125,7 +1139,9 @@ namespace gnubase::engine::settings
 					"Project Folder Name: the folder in hub.defaultLocation that the projects the start screen "
 					"creates go into; empty for Untitled.",
 					Json{{"type", "string"}}, ""},
-				{"hub.showFilePaths", "Display File Paths: the start screen shows the recent projects' files.",
+				{"hub.showFilePaths",
+					"Display File Paths and Template Descriptions: the start screen shows the files of the recent "
+					"projects and of the user locations' projects, and the templates' descriptions.",
 					Json{{"type", "boolean"}}, false},
 				{"hub.showProjectLocation",
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
@@ -1141,6 +1157,19 @@ namespace gnubase::engine::settings
 					"and Move Down. Lists that aren't in it show after them, the two fixed ones first, then the user "
 					"locations in hub.userLocations.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}}}}, Json::array({"templates", "recent"})},
+				{"hub.sorting",
+					"The Sorting Options of the Projects page's lists (reference manual pp. 122-123), by the keys of "
+					"hub.projectsPageOrder: \"name\" sorts a list by name, \"date\" the recent projects by when they "
+					"were opened and the other lists by when their files were written, the newest first each. Without "
+					"an entry, the recent projects go by date and the other lists by name.",
+					Json{
+						{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"enum", {"name", "date"}}}}},
+					Json::object()},
+				{"hub.templateCategory",
+					"The template category the Projects page's templates are filtered for (a category of "
+					"project.saveTemplate), or empty for all templates.",
+					Json{{"type", "string"}, {"enum", {"", "recording", "production", "scoring", "mastering", "more"}}},
+					""},
 				{"project.autoSave",
 					"Saves a copy of a project with unsaved changes every project.autoSaveInterval minutes into the "
 					"folder Auto Saves of its project folder (see project.autoSave).",

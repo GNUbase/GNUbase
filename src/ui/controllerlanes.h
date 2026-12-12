@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -77,6 +78,8 @@ namespace gnubase::ui
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
+		// What the lanes' values at the project cursor follow while playing (Engine::playbackPosition, p. 1166).
+		void setPlaybackPosition(std::function<int64_t()> read);
 		// Acoustic Feedback for velocity edits (reference manual p. 1259): while the view has acousticFeedback on, a
 		// gesture on the velocity lane calls it with the pitch and MIDI velocity of the note it edits, whenever they
 		// change, and with no pitch once it ends. The key editor plays them as its own feedback.
@@ -132,11 +135,12 @@ namespace gnubase::ui
 		enum class Gesture : uint8_t
 		{
 			None,
-			Value, // drags the values of the pressed item, and of the selected ones with it
-			Paint, // paints values or events
-			Line,  // draws a line in the line tool's mode
-			Range, // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
-			Smart, // drags one of the controller event editor's smart controls (p. 1187)
+			Value,   // drags the values of the pressed item, and of the selected ones with it
+			Paint,   // paints values or events
+			Line,    // draws a line in the line tool's mode
+			Range,   // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
+			Smart,   // drags one of the controller event editor's smart controls (p. 1187)
+			Divider, // drags the divider between the note display and the lanes (p. 1158), which sizes the lanes
 		};
 
 		// A rectangle on a lane: positions in project ticks and values from 0 to 1, the lane's bottom to its top. The
@@ -170,6 +174,7 @@ namespace gnubase::ui
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
+		void followPlayback(); // watches the playback position while playing
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
 		// The pitchbend lane's controls (reference manual pp. 1174-1175): Snap Pitchbend Events toggles the track's
@@ -179,6 +184,17 @@ namespace gnubase::ui
 		void openGridDialog();
 
 		void render();
+		// The lane menus' rhombus (pp. 1161-1162): .has-events on the items of the controllers that have events in the
+		// shown parts, and on the submenus' items that hold one.
+		void markEvents();
+		// Each lane's value at the project cursor under its name (p. 1166), as the info line shows values: the last
+		// event or note at or before the cursor in the part there, none outside the parts.
+		void showValues();
+		std::string valueAt(size_t lane, int64_t cursor) const;
+		// The lane list's height that the divider set (p. 1158), dp: the view's lanesHeight, 0 for the stylesheet's.
+		void placeDivider(int height);
+		// The lane list's height, dp, for a drag of the divider that is at the event's mouse now.
+		int dividerHeight(const Rml::Event& event) const;
 		// The Articulations lane's area (#1112, pp. 1287-1289): the sound slots lane, then a row per articulation of
 		// laneMap with its directions and attributes. Its items, in the order of the area's rows, go into items.
 		std::string articulationArea(std::vector<Item>& items) const;
@@ -286,6 +302,13 @@ namespace gnubase::ui
 		engine::Json m_parameterControllers = engine::Json::object(); // ui.parameterControllers
 		bool m_parametersKnown = false;
 		std::vector<Subscription> m_subscriptions;
+		TimeContext m_time;   // the project's, for the project cursor
+		int64_t m_cursor = 0; // the project cursor, samples (transport.changed), or while playing the playback position
+		bool m_playing = false; // transport.changed's
+		std::function<int64_t()> m_playbackPosition;
+		std::optional<Subscription> m_position; // while playing
+		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
+		std::pair<float, float> m_dividerFrom;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened
 		// The direction whose event pop-up menu opened on the Articulations lane: its part and id.

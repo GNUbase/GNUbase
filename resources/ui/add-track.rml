@@ -78,10 +78,10 @@
 		-- The settings of each page, in the order they show.
 		local pages = {
 			audio = {"input", "format", "output", "name", "count"},
-			instrument = {"instrument", "output", "name", "count"},
-			sampler = {"midiInput", "output", "name", "count"}, -- reference manual pp. 143-144
-			drum = {"output", "name", "count"}, -- reference manual pp. 145-146
-			midi = {"output", "name", "count"},
+			instrument = {"instrument", "output", "eventType", "name", "count"}, -- reference manual p. 142
+			sampler = {"midiInput", "output", "eventType", "name", "count"}, -- reference manual pp. 143-144
+			drum = {"output", "eventType", "name", "count"}, -- reference manual pp. 145-146
+			midi = {"output", "eventType", "name", "count"}, -- reference manual p. 149
 			group = {"format", "output", "projectFolder", "name", "count"},
 			effect = {"format", "output", "projectFolder", "name", "count"},
 			folder = {"groupChannel", "format", "output", "name", "count"},
@@ -215,6 +215,11 @@
 			output = function(project, type)
 				return field("Output Routing", dropdown("track-output", outputs(project, type)))
 			end,
+			-- Whether the parts drawn on the track are MIDI parts or pattern events (track.set's eventType).
+			eventType = function()
+				return field("Event Type", dropdown("track-event-type",
+					{option("midiPart", "MIDI Part", true), option("pattern", "Pattern Event")}))
+			end,
 			timeFormat = function()
 				local options = {}
 				for index, name in ipairs(dialog.timeFormats) do
@@ -323,6 +328,7 @@
 				result.format = valueOf(document, "track-format")
 			end
 			result.midiInput = valueOf(document, "track-midi-input")
+			result.eventType = valueOf(document, "track-event-type")
 			local instrument = valueOf(document, "track-instrument")
 			if instrument ~= nil and instrument ~= "" then
 				result.instrument = instrument

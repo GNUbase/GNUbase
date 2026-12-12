@@ -28,6 +28,11 @@ namespace gnubase::ui
 	// that a click with a modifier key opens. Returns false, and does nothing, if the element isn't a <menu>.
 	bool openMenu(Rml::Element& menu, Rml::Vector2f at);
 
+	// The event a <menu> sends when it opens, before it moves inside its window, with the parameter "bottom": how tall
+	// its window must be, in pixels, to show it whole where it opens. The window can grow then, as a floating strip's
+	// does (docs/features/docking.md, #2443).
+	inline constexpr const char* g_menuOpenEvent = "menuopen";
+
 	// The event a <listview> sends when the user expands or collapses a tree row, with the parameters "value" (the
 	// row's value) and "expanded".
 	inline constexpr const char* g_treeToggleEvent = "toggle";

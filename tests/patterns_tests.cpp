@@ -835,3 +835,72 @@ TEST_CASE("pattern events open in the pattern editor", "[unit]")
 	CHECK(f.call("editor.open", {{"editor", "window"}, {"parts", {plain}}}).at("content") == "key");
 	CHECK(f.call("editor.set", {{"editor", "window"}, {"content", "pattern"}}).at("content") == "pattern");
 }
+
+TEST_CASE("a track's Event Type makes the parts drawn on it pattern events, saved with the project", "[integration]")
+{
+	// Reference manual pp. 142-149, 173-178, 251, 934 (#1122).
+	Fixture f;
+	CHECK(f.call("project.get").at("tracks").at(0).at("eventType") == "midiPart");
+	const Json added = f.call("track.add", {{"type", "instrument"}, {"eventType", "pattern"}}).at("track");
+	CHECK(added.at("eventType") == "pattern");
+	const uint64_t track = added.at("id").get<uint64_t>();
+	const auto draw = [&](uint64_t on, Json more = Json::object())
+	{
+		more.update({{"track", on}, {"position", 0}, {"length", g_bar}, {"byEventType", true}});
+		return f.call("midiPart.add", std::move(more)).at("part");
+	};
+
+	// Without a pattern of its own the track gets a new one, in the same undo step.
+	const Json first = draw(track);
+	CHECK(first.at("pattern") != 0);
+	CHECK(f.namesOn(track) == std::vector<std::string>{"Pattern 1"});
+	f.call("history.undo");
+	CHECK(f.namesOn(track).empty());
+	CHECK(f.call("project.get").at("midiParts").size() == 1);
+	f.call("history.redo");
+	// The next plays the track's first pattern; a pattern given and a part without byEventType stay as they are.
+	f.call("pattern.add", {{"track", track}});
+	CHECK(draw(track).at("pattern") == first.at("pattern"));
+	const Json other = f.call("pattern.add", {{"track", track}}).at("pattern");
+	CHECK(draw(track, {{"pattern", other.at("id")}}).at("pattern") == other.at("id"));
+	CHECK(f.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}}).at("part").at("pattern") == 0);
+	// A track of MIDI parts draws ordinary ones.
+	CHECK(draw(f.track).at("pattern") == 0);
+
+	// track.set switches it, on MIDI and instrument tracks only.
+	f.call("track.set", {{"track", track}, {"eventType", "midiPart"}});
+	CHECK(draw(track).at("pattern") == 0);
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(draw(track).at("pattern") == first.at("pattern"));
+	const Json audio = f.call("track.add", {{"type", "audio"}}).at("track");
+	CHECK(audio.at("eventType") == "midiPart");
+	CHECK_THAT(f.fails("track.set", {{"track", audio.at("id")}, {"eventType", "pattern"}}),
+		ContainsSubstring("only MIDI and instrument tracks"));
+	CHECK_THAT(f.fails("track.add", {{"type", "audio"}, {"eventType", "pattern"}}),
+		ContainsSubstring("only MIDI and instrument tracks"));
+	f.call("track.set", {{"track", audio.at("id")}, {"eventType", "midiPart"}});
+
+	// Sampler and drum tracks take it when they are made (the Add Track dialog's Event Type, pp. 144, 146).
+	const Json sampler = f.call("sampler.create", {{"eventType", "pattern"}}).at("track");
+	CHECK(sampler.at("eventType") == "pattern");
+	CHECK(f.call("drum.create", {{"eventType", "pattern"}}).at("track").at("eventType") == "pattern");
+	CHECK(f.call("drum.create").at("track").at("eventType") == "midiPart");
+
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "event-type.dawproject").u8string();
+	const auto eventTypes = [&]
+	{
+		std::vector<std::string> types;
+		const Json project = f.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			types.push_back(each.at("eventType").get<std::string>());
+		return types;
+	};
+	const std::vector<std::string> before = eventTypes();
+	CHECK(std::count(before.begin(), before.end(), "pattern") == 3);
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(eventTypes() == before);
+}

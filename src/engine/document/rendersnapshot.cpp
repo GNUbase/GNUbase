@@ -346,7 +346,8 @@ namespace gnubase::engine
 			}
 			for (const auto& [id, controller] : part.controllers)
 			{
-				if (controller.position >= end - start || controller.type == ControllerType::Articulation)
+				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
+					controller.muted)
 					continue;
 				auto number = static_cast<uint8_t>(controller.number);
 				uint32_t output = 0;
