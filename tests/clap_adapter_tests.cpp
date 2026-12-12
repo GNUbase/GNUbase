@@ -1356,13 +1356,21 @@ TEST_CASE("the CLAP test plugins' note names and remote controls pass the adapte
 	CHECK(ext<plugin::RemoteControls>(*gain.clap).remoteControlsPages()[0].params[0] == 1);
 }
 
-TEST_CASE("a CLAP plugin asks its host for timers and file descriptor watches", "[integration]")
+namespace
 {
+	// Sets the recorder's wantTimer flag for a test and clears it however the test ends.
 	struct WantTimer
 	{
 		WantTimer() { recorder::g_record.wantTimer = true; }
 		~WantTimer() { recorder::g_record.wantTimer = false; }
-	} wantTimer;
+		WantTimer(const WantTimer&) = delete;
+		WantTimer& operator=(const WantTimer&) = delete;
+	};
+}
+
+TEST_CASE("a CLAP plugin asks its host for timers and file descriptor watches", "[integration]")
+{
+	const WantTimer wantTimer;
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		recorder::g_record.timerSupport = false;

@@ -198,12 +198,12 @@ namespace gnubase::plugin::remote
 			if (flags != 0)
 				m_readyDescriptors.emplace_back(watch.fd, flags);
 		}
-		for (const auto& [fd, flags] : m_readyDescriptors)
+		for (const auto& ready : m_readyDescriptors)
 		{
 			const auto found = std::find_if(m_fileDescriptors.begin(), m_fileDescriptors.end(),
-				[fd](const WatchedFileDescriptor& each) { return each.fd == fd; });
+				[&ready](const WatchedFileDescriptor& each) { return each.fd == ready.first; });
 			if (found != m_fileDescriptors.end() && m_fileDescriptorCallbacks != nullptr)
-				m_fileDescriptorCallbacks->fileDescriptorReady(fd, flags);
+				m_fileDescriptorCallbacks->fileDescriptorReady(ready.first, ready.second);
 		}
 #endif
 	}

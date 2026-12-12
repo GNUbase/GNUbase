@@ -539,7 +539,7 @@ namespace gnubase::plugin
 
 	// A periodic timer or a file descriptor watch the plugin asks its host for: CLAP's timer-support and
 	// posix-fd-support. The host process's main thread serves them; they never cross to the engine.
-	enum FileDescriptorFlags : uint32_t
+	enum FileDescriptorFlags : uint8_t
 	{
 		FileDescriptorRead = 1,
 		FileDescriptorWrite = 2,
