@@ -131,6 +131,12 @@ add_library(cpp-httplib INTERFACE)
 target_include_directories(cpp-httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/cpp-httplib)
 find_package(Threads REQUIRED)
 target_link_libraries(cpp-httplib INTERFACE Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
+# The CLAP SDK, header-only: the plugin host's CLAP adapter needs it in every build, the CLAP test plugins too.
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
+	message(FATAL_ERROR "The CLAP SDK is missing. Fetch it with\n  git submodule update --init ext/clap")
+endif()
+add_library(clap-sdk INTERFACE)
+target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
 # The VST3 SDK's interfaces, header-only: GNUbase implements and calls the interfaces itself. The SDK's C++ namespace
 # is read from its header and passed as GNUBASE_VST3_NS, so GNUbase code refers to it only through the alias in
 # src/pluginhost/vst3/vst3ns.h (docs/dependencies.md). The plugin host's VST3 adapter needs it in every build.

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
-// audio-ports, note-ports, params, state and latency extensions. Linked into every .clap test plugin.
+// audio-ports, note-ports, params, state, latency and tail extensions. Linked into every .clap test plugin.
 #include "../common/testplugin.h"
 
 #include <clap/clap.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -227,6 +228,7 @@ namespace gnubase::testplugins
 			// CLAP: a plugin whose latency changed tells the host during activate.
 			void activate(double sampleRate, uint32_t maxFrames)
 			{
+				m_sampleRate = sampleRate;
 				m_core->activate(sampleRate, maxFrames);
 				const uint32_t latency = m_core->latency();
 				if (latency != m_reportedLatency && m_hostLatency != nullptr && m_hostLatency->changed != nullptr)
@@ -390,12 +392,20 @@ namespace gnubase::testplugins
 
 			static uint32_t latency(const clap_plugin_t* plugin) { return self(plugin)->m_core->latency(); }
 
+			// The longest tail at the sample rate of the activation: the synth's longest release.
+			static uint32_t tail(const clap_plugin_t* plugin)
+			{
+				const double seconds = self(plugin)->m_core->tailSeconds();
+				return static_cast<uint32_t>(std::ceil(seconds * self(plugin)->m_sampleRate));
+			}
+
 		private:
 			clap_plugin_t m_plugin{};
 			const clap_host_t* m_host;
 			const clap_host_latency_t* m_hostLatency = nullptr;
 			const clap_host_params_t* m_hostParams = nullptr;
 			uint32_t m_reportedLatency = 0; // a CLAP host assumes no latency until it is told
+			double m_sampleRate = 0.0;
 			std::unique_ptr<TestPlugin> m_core;
 		};
 
@@ -405,6 +415,7 @@ namespace gnubase::testplugins
 			ClapPlugin::valueToText, ClapPlugin::textToValue, ClapPlugin::flush};
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
+		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
 
 		const void* ClapPlugin::extension(const char* id)
 		{
@@ -418,6 +429,8 @@ namespace gnubase::testplugins
 				return &g_state;
 			if (std::strcmp(id, CLAP_EXT_LATENCY) == 0)
 				return &g_latency;
+			if (std::strcmp(id, CLAP_EXT_TAIL) == 0)
+				return &g_tail;
 			return nullptr;
 		}
 

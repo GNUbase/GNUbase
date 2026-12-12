@@ -1,0 +1,1014 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "pluginhost/clap/clapplugin.h"
+
+#include "plugin/remote/protocol.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <exception>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <utility>
+
+namespace gnubase::pluginhost::clap
+{
+	namespace
+	{
+		// Room for the input events of one block or flush: the most a remote plugin's block carries, plus one
+		// transport event per further segment. Events beyond it are dropped.
+		constexpr size_t g_maxInputEvents = plugin::remote::g_maxEvents + plugin::remote::g_maxTransportSegments;
+		constexpr size_t g_textSize = 256;
+		constexpr uint32_t g_expressionCount = 7; // CLAP's note expressions: the common set, see plugin::NoteExpression
+
+		// The instance whose [audio] call runs on this thread, for CLAP's thread check.
+		thread_local const ClapPlugin* g_audioPlugin = nullptr;
+
+		template <size_t Size> std::string text(const char (&chars)[Size])
+		{
+			return {chars, static_cast<size_t>(std::find(chars, chars + Size, '\0') - chars)};
+		}
+
+		int64_t fixed(double value, int64_t factor) noexcept
+		{
+			return static_cast<int64_t>(std::llround(value * static_cast<double>(factor)));
+		}
+
+		uint32_t clapFlags(uint16_t flags) noexcept
+		{
+			uint32_t result = 0;
+			if ((flags & plugin::Event::Live) != 0)
+				result |= CLAP_EVENT_IS_LIVE;
+			if ((flags & plugin::Event::DontRecord) != 0)
+				result |= CLAP_EVENT_DONT_RECORD;
+			return result;
+		}
+
+		uint16_t eventFlags(uint32_t flags) noexcept
+		{
+			uint16_t result = 0;
+			if ((flags & CLAP_EVENT_IS_LIVE) != 0)
+				result |= plugin::Event::Live;
+			if ((flags & CLAP_EVENT_DONT_RECORD) != 0)
+				result |= plugin::Event::DontRecord;
+			return result;
+		}
+
+		clap_event_header_t header(uint32_t size, uint32_t time, uint16_t type, uint32_t flags) noexcept
+		{
+			return {size, time, CLAP_CORE_EVENT_SPACE_ID, type, flags};
+		}
+
+		template <typename Clap> bool fits(const clap_event_header_t& event) noexcept
+		{
+			return event.size >= sizeof(Clap);
+		}
+
+		// The plugin's output stream for its state: appends to a byte vector.
+		int64_t writeState(const clap_ostream_t* stream, const void* buffer, uint64_t size)
+		{
+			auto& data = *static_cast<std::vector<uint8_t>*>(stream->ctx);
+			const auto* bytes = static_cast<const uint8_t*>(buffer);
+			// No exception may pass the plugin's C code: a failed write is CLAP's -1.
+			try
+			{
+				data.insert(data.end(), bytes, bytes + size);
+			}
+			catch (const std::exception&)
+			{
+				return -1;
+			}
+			return static_cast<int64_t>(size);
+		}
+
+		struct StateReader
+		{
+			const uint8_t* data = nullptr;
+			size_t size = 0;
+			size_t position = 0;
+		};
+
+		int64_t readState(const clap_istream_t* stream, void* buffer, uint64_t size)
+		{
+			auto& reader = *static_cast<StateReader*>(stream->ctx);
+			const size_t count = static_cast<size_t>(std::min<uint64_t>(size, reader.size - reader.position));
+			if (count > 0)
+				std::memcpy(buffer, reader.data + reader.position, count);
+			reader.position += count;
+			return static_cast<int64_t>(count);
+		}
+
+		uint32_t stateContext(plugin::StateContext context)
+		{
+			switch (context)
+			{
+			case plugin::StateContext::Preset:
+				return CLAP_STATE_CONTEXT_FOR_PRESET;
+			case plugin::StateContext::Duplicate:
+				return CLAP_STATE_CONTEXT_FOR_DUPLICATE;
+			case plugin::StateContext::Project:
+				break;
+			}
+			return CLAP_STATE_CONTEXT_FOR_PROJECT;
+		}
+
+		// ---- The host's extensions, for every instance: each passes the call on to the instance's adapter ----
+
+		bool isMainThread(const clap_host_t* host) noexcept
+		{
+			return ClapPlugin::host(host).isMainThread();
+		}
+
+		bool isAudioThread(const clap_host_t* host) noexcept
+		{
+			return ClapPlugin::host(host).isAudioThread();
+		}
+
+		void rescanParams(const clap_host_t* host, clap_param_rescan_flags flags) noexcept
+		{
+			ClapPlugin::host(host).rescanParams(flags);
+		}
+
+		// The engine keeps no automation or modulation of its own for a parameter that goes away.
+		void clearParam(const clap_host_t* /*host*/, clap_id /*param*/, clap_param_clear_flags /*flags*/) noexcept
+		{
+		}
+
+		void requestParamFlush(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).requestParamFlush();
+		}
+
+		void latencyChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).latencyChanged();
+		}
+
+		void tailChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).tailChanged();
+		}
+
+		void markStateDirty(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).markStateDirty();
+		}
+
+		bool audioPortsRescanFlagSupported(const clap_host_t* /*host*/, uint32_t /*flag*/) noexcept
+		{
+			return true;
+		}
+
+		void rescanAudioPorts(const clap_host_t* host, uint32_t flags) noexcept
+		{
+			ClapPlugin::host(host).rescanAudioPorts(flags);
+		}
+
+		uint32_t supportedDialects(const clap_host_t* /*host*/) noexcept
+		{
+			return CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE |
+				CLAP_NOTE_DIALECT_MIDI2;
+		}
+
+		void rescanNotePorts(const clap_host_t* host, uint32_t flags) noexcept
+		{
+			ClapPlugin::host(host).rescanNotePorts(flags);
+		}
+
+		const clap_host_thread_check_t g_threadCheck = {isMainThread, isAudioThread};
+		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
+		const clap_host_latency_t g_hostLatency = {latencyChanged};
+		const clap_host_tail_t g_hostTail = {tailChanged};
+		const clap_host_state_t g_hostState = {markStateDirty};
+		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
+		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+	}
+
+	// ---- Module ----
+
+	Module::Module(std::shared_ptr<void> library, const clap_plugin_entry_t& entry, const std::string& path)
+		: m_library(std::move(library)), m_entry(entry)
+	{
+		if (!clap_version_is_compatible(entry.clap_version) || entry.init == nullptr || entry.deinit == nullptr ||
+			entry.get_factory == nullptr)
+			throw std::runtime_error("not a compatible CLAP plugin: " + path);
+		if (!entry.init(path.c_str()))
+			throw std::runtime_error("the CLAP plugin refused to initialize: " + path);
+		m_factory = static_cast<const clap_plugin_factory_t*>(entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+		if (m_factory == nullptr || m_factory->get_plugin_count == nullptr ||
+			m_factory->get_plugin_descriptor == nullptr || m_factory->create_plugin == nullptr)
+		{
+			entry.deinit();
+			throw std::runtime_error("the CLAP plugin has no plugin factory: " + path);
+		}
+	}
+
+	Module::~Module()
+	{
+		m_entry.deinit();
+	}
+
+	// ---- The thread check's audio thread ----
+
+	class ClapPlugin::AudioScope
+	{
+	public:
+		// Only if `audio`: a call that runs on the main thread while the plugin doesn't process leaves it as it is.
+		explicit AudioScope(const ClapPlugin& plugin, bool audio = true) noexcept : m_previous(g_audioPlugin)
+		{
+			if (audio)
+				g_audioPlugin = &plugin;
+		}
+		~AudioScope() { g_audioPlugin = m_previous; }
+		AudioScope(const AudioScope&) = delete;
+		AudioScope& operator=(const AudioScope&) = delete;
+		AudioScope(AudioScope&&) = delete;
+		AudioScope& operator=(AudioScope&&) = delete;
+
+	private:
+		const ClapPlugin* m_previous;
+	};
+
+	// ---- Lifecycle ----
+
+	ClapPlugin::ClapPlugin(std::shared_ptr<const Module> module, plugin::Descriptor descriptor, plugin::Host& host)
+		: m_module(std::move(module)), m_descriptor(std::move(descriptor)), m_host(host), m_in(g_maxInputEvents)
+	{
+		m_clapHost.clap_version = CLAP_VERSION;
+		m_clapHost.host_data = this;
+		m_clapHost.name = "GNUbase";
+		m_clapHost.vendor = "GNUbase";
+		m_clapHost.url = "https://github.com/GNUbase/GNUbase";
+		m_clapHost.version = GNUBASE_VERSION;
+		m_clapHost.get_extension = [](const clap_host_t* /*clapHost*/, const char* id) { return hostExtension(id); };
+		m_clapHost.request_restart = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestRestart(); };
+		m_clapHost.request_process = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestProcess(); };
+		m_clapHost.request_callback = [](const clap_host_t* clapHost) { ClapPlugin::host(clapHost).requestCallback(); };
+
+		m_inEvents.ctx = this;
+		m_inEvents.size = [](const clap_input_events_t* list)
+		{ return static_cast<ClapPlugin*>(list->ctx)->m_inCount; };
+		m_inEvents.get = [](const clap_input_events_t* list, uint32_t index) -> const clap_event_header_t*
+		{
+			const auto& self = *static_cast<ClapPlugin*>(list->ctx);
+			return index < self.m_inCount ? &self.m_in[index].header : nullptr;
+		};
+		m_outEvents.ctx = this;
+		m_outEvents.try_push = [](const clap_output_events_t* list, const clap_event_header_t* event)
+		{ return event != nullptr && static_cast<ClapPlugin*>(list->ctx)->takeOutput(*event); };
+
+		const clap_plugin_factory_t& factory = m_module->factory();
+		m_plugin = factory.create_plugin(&factory, &m_clapHost, m_descriptor.formatId.c_str());
+	}
+
+	ClapPlugin::~ClapPlugin()
+	{
+		if (m_plugin == nullptr)
+			return;
+		if (m_processing.load(std::memory_order_acquire))
+			stopProcessing();
+		deactivate();
+		m_plugin->destroy(m_plugin);
+	}
+
+	bool ClapPlugin::init()
+	{
+		if (m_plugin == nullptr || m_initialized)
+			return false;
+		// The plugin may ask for the host's extensions while it initializes.
+		m_hostParams = plugin::extension<plugin::HostParams>(m_host);
+		m_hostLatency = plugin::extension<plugin::HostLatency>(m_host);
+		m_hostTail = plugin::extension<plugin::HostTail>(m_host);
+		m_hostState = plugin::extension<plugin::HostState>(m_host);
+		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
+		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
+		if (!m_plugin->init(m_plugin))
+			return false;
+		const auto find = [this](const char* id) { return m_plugin->get_extension(m_plugin, id); };
+		m_audioPorts = static_cast<const clap_plugin_audio_ports_t*>(find(CLAP_EXT_AUDIO_PORTS));
+		m_notePorts = static_cast<const clap_plugin_note_ports_t*>(find(CLAP_EXT_NOTE_PORTS));
+		m_params = static_cast<const clap_plugin_params_t*>(find(CLAP_EXT_PARAMS));
+		m_state = static_cast<const clap_plugin_state_t*>(find(CLAP_EXT_STATE));
+		m_stateContext = static_cast<const clap_plugin_state_context_t*>(find(CLAP_EXT_STATE_CONTEXT));
+		m_latency = static_cast<const clap_plugin_latency_t*>(find(CLAP_EXT_LATENCY));
+		m_tail = static_cast<const clap_plugin_tail_t*>(find(CLAP_EXT_TAIL));
+		m_render = static_cast<const clap_plugin_render_t*>(find(CLAP_EXT_RENDER));
+		readParamCookies();
+		m_initialized = true;
+		return true;
+	}
+
+	bool ClapPlugin::setProcessMode(plugin::ProcessMode mode)
+	{
+		if (!m_initialized || m_active)
+			return false;
+		if (m_render == nullptr)
+			return true;
+		// Prefetch blocks come in time, so they are CLAP's real-time rendering too.
+		return m_render->set(
+			m_plugin, mode == plugin::ProcessMode::Offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME);
+	}
+
+	bool ClapPlugin::activate(double sampleRate, uint32_t minFrames, uint32_t maxFrames)
+	{
+		if (!m_initialized || m_active)
+			return false;
+		m_inputs.assign(audioPortCount(true), clap_audio_buffer_t{});
+		m_outputs.assign(audioPortCount(false), clap_audio_buffer_t{});
+		m_sampleRate = sampleRate;
+		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
+			return false;
+		m_active = true;
+		// The tail is in samples, so the host reads it again for each activation's sample rate.
+		if (tail() != 0 && m_hostTail != nullptr)
+			m_hostTail->tailChanged();
+		return true;
+	}
+
+	void ClapPlugin::deactivate()
+	{
+		if (!m_active)
+			return;
+		m_plugin->deactivate(m_plugin);
+		m_active = false;
+	}
+
+	bool ClapPlugin::startProcessing() noexcept
+	{
+		if (!m_active)
+			return false;
+		if (m_processing.load(std::memory_order_relaxed))
+			return true;
+		const AudioScope scope(*this);
+		if (!m_plugin->start_processing(m_plugin))
+			return false;
+		m_processing.store(true, std::memory_order_release);
+		return true;
+	}
+
+	void ClapPlugin::stopProcessing() noexcept
+	{
+		if (!m_processing.load(std::memory_order_relaxed))
+			return;
+		const AudioScope scope(*this);
+		m_plugin->stop_processing(m_plugin);
+		m_processing.store(false, std::memory_order_release);
+	}
+
+	void ClapPlugin::reset() noexcept
+	{
+		if (!m_active)
+			return;
+		const AudioScope scope(*this);
+		m_plugin->reset(m_plugin);
+	}
+
+	void* ClapPlugin::extension(std::string_view id)
+	{
+		const bool missing = (id == plugin::AudioPorts::extensionId() && m_audioPorts == nullptr) ||
+			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
+			(id == plugin::Params::extensionId() && m_params == nullptr) ||
+			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
+			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
+			(id == plugin::Tail::extensionId() && m_tail == nullptr) ||
+			(id == plugin::Render::extensionId() && m_render == nullptr);
+		if (missing)
+			return nullptr;
+		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Latency,
+			plugin::Tail, plugin::Render>(this, id);
+	}
+
+	void ClapPlugin::onMainThread()
+	{
+		// What the plugin asked for on other threads, now on the main thread.
+		if (const uint32_t flags = m_paramRescan.exchange(0, std::memory_order_acq_rel); flags != 0)
+			rescanParams(flags);
+		if (const uint32_t flags = m_audioPortRescan.exchange(0, std::memory_order_acq_rel); flags != 0)
+			rescanAudioPorts(flags);
+		if (const uint32_t flags = m_notePortRescan.exchange(0, std::memory_order_acq_rel); flags != 0)
+			rescanNotePorts(flags);
+		const uint32_t deferred = m_deferred.exchange(0, std::memory_order_acq_rel);
+		if ((deferred & DeferredLatency) != 0)
+			latencyChanged();
+		if ((deferred & DeferredTail) != 0)
+			tailChanged();
+		if ((deferred & DeferredDirty) != 0)
+			markStateDirty();
+		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
+			m_plugin->on_main_thread(m_plugin);
+	}
+
+	// ---- Processing ----
+
+	plugin::ProcessStatus ClapPlugin::process(const plugin::Process& process) noexcept
+	{
+		if (!m_processing.load(std::memory_order_relaxed))
+			return plugin::ProcessStatus::Error;
+		const AudioScope scope(*this);
+		fillInput(process.eventsIn, process.transport, process.transportCount, false);
+		clap_event_transport_t transport{};
+		if (process.transportCount > 0)
+			toClapTransport(process.transport[0], transport);
+
+		// The host's buffers as they are: CLAP's are not const, but a plugin doesn't write its inputs.
+		for (size_t i = 0; i < m_inputs.size(); ++i)
+		{
+			clap_audio_buffer_t& buffer = m_inputs[i];
+			const plugin::AudioBuffer* from = i < process.audioInputCount ? &process.audioInputs[i] : nullptr;
+			buffer.data32 = from != nullptr ? const_cast<float**>(from->channels) : nullptr;
+			buffer.channel_count = from != nullptr ? from->channelCount : 0;
+			buffer.constant_mask = from != nullptr ? from->constantMask : 0;
+		}
+		for (size_t i = 0; i < m_outputs.size(); ++i)
+		{
+			clap_audio_buffer_t& buffer = m_outputs[i];
+			const plugin::AudioBuffer* to = i < process.audioOutputCount ? &process.audioOutputs[i] : nullptr;
+			buffer.data32 = to != nullptr ? const_cast<float**>(to->channels) : nullptr;
+			buffer.channel_count = to != nullptr ? to->channelCount : 0;
+			buffer.constant_mask = 0;
+		}
+
+		const clap_process_t clapProcess{process.steadyTime, process.frames,
+			process.transportCount > 0 ? &transport : nullptr, m_inputs.data(), m_outputs.data(),
+			static_cast<uint32_t>(m_inputs.size()), static_cast<uint32_t>(m_outputs.size()), &m_inEvents, &m_outEvents};
+		m_out = &process.eventsOut;
+		const clap_process_status status = m_plugin->process(m_plugin, &clapProcess);
+		m_out = nullptr;
+		for (size_t i = 0; process.audioOutputs != nullptr && i < m_outputs.size() && i < process.audioOutputCount; ++i)
+			process.audioOutputs[i].constantMask = m_outputs[i].constant_mask;
+
+		switch (status)
+		{
+		case CLAP_PROCESS_CONTINUE:
+			return plugin::ProcessStatus::Continue;
+		case CLAP_PROCESS_CONTINUE_IF_NOT_QUIET:
+			return plugin::ProcessStatus::ContinueIfNotQuiet;
+		case CLAP_PROCESS_TAIL:
+			return plugin::ProcessStatus::Tail;
+		case CLAP_PROCESS_SLEEP:
+			return plugin::ProcessStatus::Sleep;
+		default:
+			return plugin::ProcessStatus::Error;
+		}
+	}
+
+	void ClapPlugin::fillInput(const plugin::EventList& events, const plugin::TransportSegment* segments,
+		uint32_t segmentCount, bool paramsOnly) noexcept
+	{
+		m_inCount = 0;
+		uint32_t segment = 1; // the first is the block's transport
+		for (const plugin::Event& event : events)
+		{
+			while (segment < segmentCount && segments[segment].offset <= event.offset)
+				addTransport(segments[segment++]);
+			const bool param = event.type == plugin::EventType::ParamValue || event.type == plugin::EventType::ParamMod;
+			if (!paramsOnly || param)
+				addEvent(event, events);
+		}
+		while (segment < segmentCount)
+			addTransport(segments[segment++]);
+	}
+
+	void ClapPlugin::addEvent(const plugin::Event& event, const plugin::EventList& list) noexcept
+	{
+		if (m_inCount >= m_in.size() || event.space != plugin::g_coreEventSpace)
+			return;
+		InEvent& to = m_in[m_inCount];
+		const uint32_t flags = clapFlags(event.flags);
+		switch (event.type)
+		{
+		case plugin::EventType::NoteOn:
+		case plugin::EventType::NoteOff:
+		case plugin::EventType::NoteChoke:
+		{
+			uint16_t type = CLAP_EVENT_NOTE_CHOKE;
+			if (event.type == plugin::EventType::NoteOn)
+				type = CLAP_EVENT_NOTE_ON;
+			else if (event.type == plugin::EventType::NoteOff)
+				type = CLAP_EVENT_NOTE_OFF;
+			to.note = {header(sizeof(clap_event_note_t), event.offset, type, flags), event.noteId, event.port,
+				event.channel, event.key, event.value};
+			break;
+		}
+		case plugin::EventType::NoteExpression:
+			if (event.expression >= g_expressionCount)
+				return; // GNUbase's MIDI expressions and plugins' own: CLAP has none of them
+			to.expression = {
+				header(sizeof(clap_event_note_expression_t), event.offset, CLAP_EVENT_NOTE_EXPRESSION, flags),
+				static_cast<clap_note_expression>(event.expression), event.noteId, event.port, event.channel, event.key,
+				event.value};
+			break;
+		case plugin::EventType::ParamValue:
+			to.value = {header(sizeof(clap_event_param_value_t), event.offset, CLAP_EVENT_PARAM_VALUE, flags),
+				event.param, cookieOf(event.param), event.noteId, event.port, event.channel, event.key, event.value};
+			break;
+		case plugin::EventType::ParamMod:
+			to.mod = {header(sizeof(clap_event_param_mod_t), event.offset, CLAP_EVENT_PARAM_MOD, flags), event.param,
+				cookieOf(event.param), event.noteId, event.port, event.channel, event.key, event.value};
+			break;
+		case plugin::EventType::Midi:
+			to.midi = {header(sizeof(clap_event_midi_t), event.offset, CLAP_EVENT_MIDI, flags),
+				static_cast<uint16_t>(notePort(event.port)),
+				{static_cast<uint8_t>(event.data[0] & 0xff), static_cast<uint8_t>((event.data[0] >> 8) & 0xff),
+					static_cast<uint8_t>((event.data[0] >> 16) & 0xff)}};
+			break;
+		case plugin::EventType::Midi2:
+			to.midi2 = {header(sizeof(clap_event_midi2_t), event.offset, CLAP_EVENT_MIDI2, flags),
+				static_cast<uint16_t>(notePort(event.port)),
+				{event.data[0], event.data[1], event.data[2], event.data[3]}};
+			break;
+		case plugin::EventType::Sysex:
+			to.sysex = {header(sizeof(clap_event_midi_sysex_t), event.offset, CLAP_EVENT_MIDI_SYSEX, flags),
+				static_cast<uint16_t>(notePort(event.port)), list.bytes(event), event.data[1]};
+			break;
+		default:
+			return; // outputs only: note ends and gestures
+		}
+		++m_inCount;
+	}
+
+	void ClapPlugin::addTransport(const plugin::TransportSegment& segment) noexcept
+	{
+		if (m_inCount >= m_in.size())
+			return;
+		toClapTransport(segment, m_in[m_inCount].transport);
+		++m_inCount;
+	}
+
+	void ClapPlugin::toClapTransport(
+		const plugin::TransportSegment& segment, clap_event_transport_t& transport) const noexcept
+	{
+		const plugin::Transport& from = segment.transport;
+		transport = clap_event_transport_t{};
+		transport.header = header(sizeof(clap_event_transport_t), segment.offset, CLAP_EVENT_TRANSPORT, 0);
+		uint32_t flags = 0;
+		if ((from.flags & plugin::Transport::TempoValid) != 0)
+			flags |= CLAP_TRANSPORT_HAS_TEMPO;
+		if ((from.flags & plugin::Transport::MusicalValid) != 0)
+			flags |= CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE;
+		// The seconds timeline includes the loop's, which needs the tempo map: a plugin learns it only without a cycle.
+		const bool cycle = (from.flags & plugin::Transport::Cycle) != 0;
+		if (m_sampleRate > 0.0 && !cycle)
+			flags |= CLAP_TRANSPORT_HAS_SECONDS_TIMELINE;
+		if ((from.flags & plugin::Transport::Playing) != 0)
+			flags |= CLAP_TRANSPORT_IS_PLAYING;
+		if ((from.flags & plugin::Transport::Recording) != 0)
+			flags |= CLAP_TRANSPORT_IS_RECORDING;
+		if (cycle)
+			flags |= CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+		transport.flags = flags;
+		transport.song_pos_beats = fixed(from.positionQuarters, CLAP_BEATTIME_FACTOR);
+		if ((flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE) != 0)
+			transport.song_pos_seconds = fixed(static_cast<double>(from.position) / m_sampleRate, CLAP_SECTIME_FACTOR);
+		transport.tempo = from.tempo;
+		transport.loop_start_beats = fixed(from.cycleStart, CLAP_BEATTIME_FACTOR);
+		transport.loop_end_beats = fixed(from.cycleEnd, CLAP_BEATTIME_FACTOR);
+		transport.bar_start = fixed(from.barStart, CLAP_BEATTIME_FACTOR);
+		transport.bar_number = from.bar;
+		transport.tsig_num = from.timeSignatureNumerator;
+		transport.tsig_denom = from.timeSignatureDenominator;
+	}
+
+	bool ClapPlugin::takeOutput(const clap_event_header_t& event) noexcept
+	{
+		if (m_out == nullptr)
+			return false;
+		if (event.space_id != CLAP_CORE_EVENT_SPACE_ID)
+			return true; // events of other spaces have no meaning for the engine
+		plugin::Event to;
+		to.offset = event.time;
+		to.flags = eventFlags(event.flags);
+		switch (event.type)
+		{
+		case CLAP_EVENT_NOTE_ON:
+		case CLAP_EVENT_NOTE_OFF:
+		case CLAP_EVENT_NOTE_CHOKE:
+		case CLAP_EVENT_NOTE_END:
+		{
+			if (!fits<clap_event_note_t>(event))
+				return false;
+			const auto& note = reinterpret_cast<const clap_event_note_t&>(event);
+			static constexpr plugin::EventType types[] = {plugin::EventType::NoteOn, plugin::EventType::NoteOff,
+				plugin::EventType::NoteChoke, plugin::EventType::NoteEnd};
+			to.type = types[event.type - CLAP_EVENT_NOTE_ON];
+			to.noteId = note.note_id;
+			to.port = note.port_index;
+			to.channel = note.channel;
+			to.key = note.key;
+			to.value = note.velocity;
+			break;
+		}
+		case CLAP_EVENT_NOTE_EXPRESSION:
+		{
+			if (!fits<clap_event_note_expression_t>(event))
+				return false;
+			const auto& expression = reinterpret_cast<const clap_event_note_expression_t&>(event);
+			if (expression.expression_id < 0 || static_cast<uint32_t>(expression.expression_id) >= g_expressionCount)
+				return false;
+			to.type = plugin::EventType::NoteExpression;
+			to.expression = static_cast<uint32_t>(expression.expression_id);
+			to.noteId = expression.note_id;
+			to.port = expression.port_index;
+			to.channel = expression.channel;
+			to.key = expression.key;
+			to.value = expression.value;
+			break;
+		}
+		case CLAP_EVENT_PARAM_VALUE:
+		case CLAP_EVENT_PARAM_MOD:
+		{
+			// Value and modulation events have the same layout, the value or amount last.
+			if (!fits<clap_event_param_value_t>(event))
+				return false;
+			const auto& value = reinterpret_cast<const clap_event_param_value_t&>(event);
+			to.type =
+				event.type == CLAP_EVENT_PARAM_VALUE ? plugin::EventType::ParamValue : plugin::EventType::ParamMod;
+			to.param = value.param_id;
+			to.noteId = value.note_id;
+			to.port = value.port_index;
+			to.channel = value.channel;
+			to.key = value.key;
+			to.value = value.value;
+			break;
+		}
+		case CLAP_EVENT_PARAM_GESTURE_BEGIN:
+		case CLAP_EVENT_PARAM_GESTURE_END:
+		{
+			if (!fits<clap_event_param_gesture_t>(event))
+				return false;
+			const auto& gesture = reinterpret_cast<const clap_event_param_gesture_t&>(event);
+			to.type = event.type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? plugin::EventType::ParamGestureBegin
+																   : plugin::EventType::ParamGestureEnd;
+			to.param = gesture.param_id;
+			break;
+		}
+		case CLAP_EVENT_MIDI:
+		{
+			if (!fits<clap_event_midi_t>(event))
+				return false;
+			const auto& midi = reinterpret_cast<const clap_event_midi_t&>(event);
+			to.type = plugin::EventType::Midi;
+			to.port = static_cast<int16_t>(midi.port_index);
+			to.data[0] = midi.data[0] | (uint32_t{midi.data[1]} << 8) | (uint32_t{midi.data[2]} << 16);
+			break;
+		}
+		case CLAP_EVENT_MIDI2:
+		{
+			if (!fits<clap_event_midi2_t>(event))
+				return false;
+			const auto& midi = reinterpret_cast<const clap_event_midi2_t&>(event);
+			to.type = plugin::EventType::Midi2;
+			to.port = static_cast<int16_t>(midi.port_index);
+			std::copy(std::begin(midi.data), std::end(midi.data), std::begin(to.data));
+			break;
+		}
+		case CLAP_EVENT_MIDI_SYSEX:
+		{
+			if (!fits<clap_event_midi_sysex_t>(event))
+				return false;
+			const auto& sysex = reinterpret_cast<const clap_event_midi_sysex_t&>(event);
+			if (sysex.buffer == nullptr && sysex.size > 0)
+				return false;
+			return m_out->pushSysex(event.time, static_cast<int16_t>(sysex.port_index), sysex.buffer, sysex.size);
+		}
+		default:
+			return true; // a transport event, which tells the engine nothing
+		}
+		return m_out->push(to);
+	}
+
+	int16_t ClapPlugin::notePort(int16_t port) noexcept
+	{
+		return port < 0 ? int16_t{0} : port;
+	}
+
+	// ---- Audio and note ports ----
+
+	uint32_t ClapPlugin::audioPortCount(bool input) const
+	{
+		return m_audioPorts != nullptr ? m_audioPorts->count(m_plugin, input) : 0;
+	}
+
+	bool ClapPlugin::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const
+	{
+		clap_audio_port_info_t port{};
+		if (m_audioPorts == nullptr || !m_audioPorts->get(m_plugin, index, input, &port))
+			return false;
+		info = plugin::AudioPortInfo{};
+		info.id = port.id;
+		info.name = text(port.name);
+		info.channelCount = port.channel_count;
+		if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_MONO) == 0)
+			info.layout = plugin::ChannelLayout::Mono;
+		else if (port.port_type != nullptr && std::strcmp(port.port_type, CLAP_PORT_STEREO) == 0)
+			info.layout = plugin::ChannelLayout::Stereo;
+		if ((port.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0)
+			info.flags |= plugin::AudioPortInfo::Main;
+		return true;
+	}
+
+	uint32_t ClapPlugin::notePortCount(bool input) const
+	{
+		return m_notePorts != nullptr ? m_notePorts->count(m_plugin, input) : 0;
+	}
+
+	bool ClapPlugin::notePortInfo(bool input, uint32_t index, plugin::NotePortInfo& info) const
+	{
+		clap_note_port_info_t port{};
+		if (m_notePorts == nullptr || !m_notePorts->get(m_plugin, index, input, &port))
+			return false;
+		// CLAP's dialect bits are GNUbase's.
+		constexpr uint32_t all = plugin::NotePortInfo::Notes | plugin::NotePortInfo::Midi |
+			plugin::NotePortInfo::MidiMpe | plugin::NotePortInfo::Midi2;
+		static_assert(uint32_t{CLAP_NOTE_DIALECT_CLAP} == plugin::NotePortInfo::Notes &&
+			uint32_t{CLAP_NOTE_DIALECT_MIDI} == plugin::NotePortInfo::Midi &&
+			uint32_t{CLAP_NOTE_DIALECT_MIDI_MPE} == plugin::NotePortInfo::MidiMpe &&
+			uint32_t{CLAP_NOTE_DIALECT_MIDI2} == plugin::NotePortInfo::Midi2);
+		info = plugin::NotePortInfo{};
+		info.id = port.id;
+		info.name = text(port.name);
+		info.dialects = port.supported_dialects & all;
+		const uint32_t preferred = port.preferred_dialect & all;
+		if (preferred != 0 && (preferred & (preferred - 1)) == 0)
+			info.preferred = static_cast<plugin::NotePortInfo::Dialect>(preferred);
+		return true;
+	}
+
+	// ---- Parameters ----
+
+	uint32_t ClapPlugin::paramCount() const
+	{
+		return m_params != nullptr ? m_params->count(m_plugin) : 0;
+	}
+
+	bool ClapPlugin::paramInfo(uint32_t index, plugin::ParamInfo& info) const
+	{
+		clap_param_info_t param{};
+		if (m_params == nullptr || !m_params->get_info(m_plugin, index, &param))
+			return false;
+		using Info = plugin::ParamInfo;
+		static constexpr std::pair<uint32_t, uint32_t> flags[] = {{CLAP_PARAM_IS_STEPPED, Info::Stepped},
+			{CLAP_PARAM_IS_PERIODIC, Info::Periodic}, {CLAP_PARAM_IS_HIDDEN, Info::Hidden},
+			{CLAP_PARAM_IS_READONLY, Info::ReadOnly}, {CLAP_PARAM_IS_BYPASS, Info::Bypass},
+			{CLAP_PARAM_IS_AUTOMATABLE, Info::Automatable},
+			{CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID | CLAP_PARAM_IS_AUTOMATABLE_PER_KEY |
+					CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL | CLAP_PARAM_IS_AUTOMATABLE_PER_PORT,
+				Info::AutomatablePerNote},
+			{CLAP_PARAM_IS_MODULATABLE, Info::Modulatable},
+			{CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID | CLAP_PARAM_IS_MODULATABLE_PER_KEY |
+					CLAP_PARAM_IS_MODULATABLE_PER_CHANNEL | CLAP_PARAM_IS_MODULATABLE_PER_PORT,
+				Info::ModulatablePerNote},
+			{CLAP_PARAM_REQUIRES_PROCESS, Info::RequiresProcess}};
+		info = Info{};
+		info.id = param.id;
+		for (const auto& [clapFlag, flag] : flags)
+		{
+			if ((param.flags & clapFlag) != 0)
+				info.flags |= flag;
+		}
+		info.name = text(param.name);
+		info.module = text(param.module);
+		info.minimum = param.min_value;
+		info.maximum = param.max_value;
+		info.defaultValue = param.default_value;
+		if ((info.flags & Info::Stepped) != 0)
+		{
+			// A stepped parameter's values are its integers from the minimum to the maximum.
+			info.stepCount = static_cast<uint32_t>(std::max(0L, std::lround(param.max_value - param.min_value)));
+			if ((param.flags & CLAP_PARAM_IS_ENUM) != 0)
+				info.flags |= Info::Enum;
+		}
+		return true;
+	}
+
+	bool ClapPlugin::paramValue(uint32_t param, double& value) const
+	{
+		return m_params != nullptr && m_params->get_value(m_plugin, param, &value);
+	}
+
+	bool ClapPlugin::paramValueToText(uint32_t param, double value, std::string& text) const
+	{
+		char buffer[g_textSize] = {};
+		if (m_params == nullptr || !m_params->value_to_text(m_plugin, param, value, buffer, g_textSize))
+			return false;
+		buffer[g_textSize - 1] = '\0';
+		text = buffer;
+		return true;
+	}
+
+	bool ClapPlugin::paramTextToValue(uint32_t param, std::string_view text, double& value) const
+	{
+		const std::string terminated(text);
+		return m_params != nullptr && m_params->text_to_value(m_plugin, param, terminated.c_str(), &value);
+	}
+
+	void ClapPlugin::flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept
+	{
+		if (m_params == nullptr)
+			return;
+		// CLAP's flush is an audio-thread call while the plugin is active, also when the host flushes an active plugin
+		// that doesn't process on its main thread, and a main-thread call while it is inactive.
+		const AudioScope scope(*this, m_active);
+		fillInput(in, nullptr, 0, true);
+		m_out = &out;
+		m_params->flush(m_plugin, &m_inEvents, &m_outEvents);
+		m_out = nullptr;
+	}
+
+	void ClapPlugin::readParamCookies()
+	{
+		m_cookies.clear();
+		const uint32_t count = paramCount();
+		m_cookies.reserve(count);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			clap_param_info_t param{};
+			if (m_params->get_info(m_plugin, i, &param))
+				m_cookies.emplace_back(param.id, param.cookie);
+		}
+		std::sort(m_cookies.begin(), m_cookies.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+	}
+
+	void* ClapPlugin::cookieOf(uint32_t param) const noexcept
+	{
+		const auto found = std::lower_bound(m_cookies.begin(), m_cookies.end(), param,
+			[](const std::pair<uint32_t, void*>& entry, uint32_t id) { return entry.first < id; });
+		return found != m_cookies.end() && found->first == param ? found->second : nullptr;
+	}
+
+	// ---- State, latency, tail, rendering ----
+
+	bool ClapPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
+	{
+		data.clear();
+		const clap_ostream_t stream{&data, writeState};
+		if (m_stateContext != nullptr)
+			return m_stateContext->save(m_plugin, &stream, stateContext(context));
+		return m_state != nullptr && m_state->save(m_plugin, &stream);
+	}
+
+	bool ClapPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
+	{
+		StateReader reader{data, size, 0};
+		const clap_istream_t stream{&reader, readState};
+		if (m_stateContext != nullptr)
+			return m_stateContext->load(m_plugin, &stream, stateContext(context));
+		return m_state != nullptr && m_state->load(m_plugin, &stream);
+	}
+
+	uint32_t ClapPlugin::latency() const
+	{
+		return m_latency != nullptr && m_active ? m_latency->get(m_plugin) : 0;
+	}
+
+	uint32_t ClapPlugin::tail() const noexcept
+	{
+		// CLAP: a tail of INT32_MAX or more is infinite. It is in samples, so known once the plugin is active.
+		if (m_tail == nullptr || !m_active)
+			return 0;
+		const uint32_t frames = m_tail->get(m_plugin);
+		return frames >= static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ? plugin::g_infiniteTail : frames;
+	}
+
+	bool ClapPlugin::hasHardRealtimeRequirement() const
+	{
+		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
+	}
+
+	// ---- What the plugin asks of its host ----
+
+	const void* ClapPlugin::hostExtension(const char* id)
+	{
+		if (id == nullptr)
+			return nullptr;
+		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
+			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
+			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
+			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}};
+		for (const auto& [name, extension] : extensions)
+		{
+			if (std::strcmp(id, name) == 0)
+				return extension;
+		}
+		return nullptr;
+	}
+
+	bool ClapPlugin::isAudioThread() const noexcept
+	{
+		return g_audioPlugin == this;
+	}
+
+	void ClapPlugin::requestRestart() noexcept
+	{
+		m_host.requestRestart();
+	}
+
+	void ClapPlugin::requestProcess() noexcept
+	{
+		m_host.requestProcess();
+	}
+
+	void ClapPlugin::requestCallback() noexcept
+	{
+		m_callback.store(true, std::memory_order_release);
+		m_host.requestCallback();
+	}
+
+	void ClapPlugin::defer(uint32_t what) noexcept
+	{
+		m_deferred.fetch_or(what, std::memory_order_acq_rel);
+		m_host.requestCallback();
+	}
+
+	void ClapPlugin::rescanParams(uint32_t flags) noexcept
+	{
+		if (!isMainThread())
+		{
+			m_paramRescan.fetch_or(flags, std::memory_order_acq_rel);
+			m_host.requestCallback();
+			return;
+		}
+		uint32_t what = 0;
+		if ((flags & CLAP_PARAM_RESCAN_VALUES) != 0)
+			what |= plugin::HostParams::Values;
+		if ((flags & CLAP_PARAM_RESCAN_TEXT) != 0)
+			what |= plugin::HostParams::Text;
+		if ((flags & CLAP_PARAM_RESCAN_INFO) != 0)
+			what |= plugin::HostParams::Info;
+		if ((flags & CLAP_PARAM_RESCAN_ALL) != 0 && !m_active)
+		{
+			what |= plugin::HostParams::All;
+			try
+			{
+				readParamCookies();
+			}
+			catch (const std::bad_alloc&)
+			{
+				m_cookies.clear();
+			}
+		}
+		if (what != 0 && m_hostParams != nullptr)
+			m_hostParams->rescanParams(what);
+	}
+
+	void ClapPlugin::requestParamFlush() noexcept
+	{
+		if (m_hostParams != nullptr)
+			m_hostParams->requestParamFlush();
+	}
+
+	void ClapPlugin::latencyChanged() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredLatency);
+		else if (m_hostLatency != nullptr)
+			m_hostLatency->latencyChanged();
+	}
+
+	void ClapPlugin::tailChanged() noexcept
+	{
+		// CLAP's plugins call it on the audio thread; the host reads the tail on the main thread.
+		if (!isMainThread())
+			defer(DeferredTail);
+		else if (m_hostTail != nullptr)
+			m_hostTail->tailChanged();
+	}
+
+	void ClapPlugin::markStateDirty() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredDirty);
+		else if (m_hostState != nullptr)
+			m_hostState->markStateDirty();
+	}
+
+	void ClapPlugin::rescanAudioPorts(uint32_t flags) noexcept
+	{
+		if (!isMainThread())
+		{
+			m_audioPortRescan.fetch_or(flags, std::memory_order_acq_rel);
+			m_host.requestCallback();
+			return;
+		}
+		if (flags != 0 && m_hostAudioPorts != nullptr)
+			m_hostAudioPorts->rescanAudioPorts();
+	}
+
+	void ClapPlugin::rescanNotePorts(uint32_t flags) noexcept
+	{
+		if (!isMainThread())
+		{
+			m_notePortRescan.fetch_or(flags, std::memory_order_acq_rel);
+			m_host.requestCallback();
+			return;
+		}
+		uint32_t what = 0;
+		if ((flags & CLAP_NOTE_PORTS_RESCAN_ALL) != 0)
+			what |= plugin::HostNotePorts::All;
+		if ((flags & CLAP_NOTE_PORTS_RESCAN_NAMES) != 0)
+			what |= plugin::HostNotePorts::Names;
+		if (what != 0 && m_hostNotePorts != nullptr)
+			m_hostNotePorts->rescanNotePorts(what);
+	}
+}
