@@ -16,6 +16,18 @@ control. Assignments are saved with the project.
   assigned slot's value from `value` or `text`, exactly as `parameter.set` does for the track's channel, including the
   link group pass-on; one undo step, and refused while the slot is empty. `quickControl.clear` removes all assignments
   (Remove All QC Assignments, p. 1010); one undo step.
+- **Default quick controls** (pp. 1007-1008, 1010). A track that plays a built-in instrument from the start — an
+  instrument track or rack return added with its instrument (`track.add` `instrument`, `sampler.create`,
+  `drum.create`, `instrument.createRack`), or a MIDI track added with such a channel as its output — gets the
+  instrument's default quick controls in the same undo step (`processors::defaultQuickControls`): the sampler's sound
+  parameters (Coarse, Fine, Cutoff, Resonance, Attack, Decay, Sustain, Release), the drum machine's global ones (Level,
+  the delay's time, feedback and level, the reverb's room size, time, damping and level), and any other instrument's
+  first 8, such as the test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the
+  instrument track's parameters, with that track in the targets, as its own channel has no instrument parameters. The
+  manual doesn't say which of its own instruments' parameters these are, so these are GNUbase's choice. An instrument
+  loaded later (`channel.set`) or another output assigns nothing, as in the reference; `quickControl.loadDefaults`
+  (Get Default QCs from Plug-in, p. 1010) then replaces all 8 slots with the defaults of the instrument the track plays,
+  one undo step, and refuses a track that plays none.
 - **Other tracks' parameters** (p. 1012). With `track` in its target, `quickControl.assign` assigns a parameter of that
   track's channel instead (`Track::quickControlTracks` keeps the track, 0 for the track's own), which the slot lists
   with its target and `quickControl.set` changes. A target with the track's own id is its own channel's. Quick control
@@ -80,6 +92,8 @@ control. Assignments are saved with the project.
   while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
   name; both send `quickControl.assign` with the plugin target as `parameter.list` names it. Elsewhere on the slot the
   two items are disabled.
+- **Get Default QCs from Plug-in** (p. 1010), on the section header's context menu, sends `quickControl.loadDefaults`;
+  it is disabled unless the track plays an instrument, its own or as a MIDI track the one of the channel it plays into.
 - **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
   list selects that slot (its row gets `.selected`, which the themes style) instead of opening the list, and the next
   parameter moved — set through `parameter.set` or `channel.set`, from any view or client — goes into it with
@@ -94,8 +108,8 @@ control. Assignments are saved with the project.
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
 than the built-in ones (#283) and of the MIDI effects and instruments from their panels' right click (p. 1009); the
-automatic assignment to an instrument, sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in
-(p. 1010); the Quick Controls section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote
+default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); the Quick
+Controls section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote
 control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the
 MIDI remote setup.
 
@@ -122,6 +136,10 @@ MIDI remote setup.
   track's copy of its insert) and `track.addFromPreset`; and another track's volume assigned, set through the slot,
   saved with the project, left out of both kinds of presets, and listed without a parameter once that track is gone,
   with the refusals (unknown track, a track without a channel, a parameter its channel lacks).
+  The default quick controls: a new instrument track with the test synth, a MIDI track added playing it (on the synth's
+  track), a sampler and a drum track getting theirs, and none for an audio, a MIDI and an instrument track added
+  without an instrument; `quickControl.loadDefaults` replacing the slots in one undo step, announced to every client,
+  for an instrument track and a MIDI track routed to it later, and refusing an audio track and an unknown one.
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, its Presets submenu saves a
@@ -134,4 +152,6 @@ MIDI remote setup.
   Show Automated QC Assignments opening a lane with points and volume unadded but not a lane without points; and QC
   Learn Mode assigning the next parameter moved to the slot clicked, through `parameter.set` and through another
   track's `channel.set` (with that track), and nothing once it is off; and a gain-and-pan insert's Gain added from its
-  control panel's context menu to the next empty slot and to the slot chosen, the items disabled off a parameter.
+  control panel's context menu to the next empty slot and to the slot chosen, the items disabled off a parameter; and
+  Get Default QCs from Plug-in disabled on an audio track and giving an instrument track its defaults back in one undo
+  step.

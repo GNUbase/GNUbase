@@ -902,6 +902,7 @@ namespace gnubase::ui
 				R"(<menu id="inspector-quickcontrols-menu">)"
 				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
 				R"(<menuitem class="quickcontrols-show-automated">Show Automated QC Assignments</menuitem>)"
+				R"(<menuitem class="quickcontrols-defaults">Get Default QCs from Plug-in</menuitem>)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
 				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
@@ -2042,6 +2043,19 @@ namespace gnubase::ui
 			checked(*button, writing);
 		if (Rml::Element* button = element("[control=quickControls-learn]"))
 			checked(*button, m_quickLearning);
+		// Get Default QCs from Plug-in (p. 1010) needs a track that plays an instrument: its own, or as a MIDI track
+		// the one of the channel it plays into.
+		if (Rml::Element* item = m_quickMenu ? m_quickMenu->QuerySelector(".quickcontrols-defaults") : nullptr)
+		{
+			const auto plays = [](const Json* channel)
+			{ return channel != nullptr && !channel->value("instrument", std::string()).empty(); };
+			const bool any = m_channel.is_object() &&
+				(plays(&m_channel) || plays(findIn(m_project, "channels", m_channel.value("output", Json()))));
+			if (any)
+				item->RemoveAttribute("disabled");
+			else
+				item->SetAttribute("disabled", "");
+		}
 		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by their targets as
 		// quickControl.assign takes them.
 		Options assignments = {{"", "No Parameter"}};
@@ -3446,6 +3460,9 @@ namespace gnubase::ui
 				showAutomatedQuickControls();
 			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
 				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
+			// Get Default QCs from Plug-in (p. 1010).
+			if (target->IsClassSet("quickcontrols-defaults") && !target->HasAttribute("disabled") && m_track != 0)
+				m_binding.send("quickControl.loadDefaults", {{"track", m_track}}, whenRefused());
 			// The selector of all automatable parameters (p. 1012): the target, empty for No Parameter.
 			if (target->HasAttribute("qc-target") && m_track != 0)
 			{

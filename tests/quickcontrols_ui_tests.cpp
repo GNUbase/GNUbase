@@ -748,3 +748,32 @@ TEST_CASE("an effect parameter's context menu adds it to the quick controls", "[
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.find("tracks", keys).at("quickControls") == before);
 }
+
+TEST_CASE("Get Default QCs from Plug-in gives an instrument track its instrument's quick controls again", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}, {"instrument", "testSynth"}});
+	const Json level = {{"type", "instrument"}, {"parameter", 0}};
+	REQUIRE(window.find("tracks", synth).at("quickControls").at(0) == level);
+	window.call("quickControl.clear", {{"track", synth}});
+
+	// The item is unavailable on a track that plays no instrument (p. 1010).
+	const std::string item = "#inspector-quickcontrols-menu .quickcontrols-defaults";
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Guitar"));
+	const auto disabled = [&]
+	{ return element(window.app, item).value("attributes", Json::object()).contains("disabled"); };
+	REQUIRE(window.app.waitUntil(disabled));
+
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	REQUIRE(window.app.waitUntil([&] { return !disabled(); }));
+	window.click(section() + ".section-header", ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-menu", "open"); }));
+	const int64_t history = window.call("history.get").at("position").get<int64_t>();
+	window.click(item);
+	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", synth).at("quickControls").at(0) == level; }));
+	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
+	CHECK(window.shows(section() + "select[control=quickControl-0]", level.dump()));
+}

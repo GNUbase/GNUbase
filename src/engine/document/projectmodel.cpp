@@ -1672,6 +1672,8 @@ namespace gnubase::engine
 				route(project, *channel, project.channels.at(channel->id), parameters);
 				channel = project.channels.at(channel->id);
 			}
+			// A track that plays an instrument from the start gets its default quick controls (p. 1007).
+			assignDefaultQuickControls(project, project.trackById.at(track.id));
 
 			Json result = {{"track", toJson(project.trackById.at(track.id))},
 				{"channel", channel ? toJson(*channel) : Json(nullptr)}};
@@ -4151,6 +4153,7 @@ namespace gnubase::engine
 			{"quickControl.assign", "Assign quick control"},
 			{"quickControl.set", "Change quick control"},
 			{"quickControl.clear", "Remove all quick control assignments"},
+			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},

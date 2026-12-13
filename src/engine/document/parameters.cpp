@@ -906,6 +906,23 @@ namespace gnubase::engine
 		}
 	}
 
+	bool assignDefaultQuickControls(const Project& project, Track& track)
+	{
+		const Channel* played = instrumentChannelOf(project, track);
+		if (played == nullptr || played->instrument.empty())
+			return false;
+		const std::vector<uint32_t> ids = processors::defaultQuickControls(played->instrument);
+		const ObjectId owner = played->track == track.id ? 0 : played->track;
+		track.quickControls = {};
+		track.quickControlTracks = {};
+		for (size_t slot = 0; slot < ids.size() && slot < g_maxQuickControls; ++slot)
+		{
+			track.quickControls.at(slot) = AutomationTarget{AutomationTargetType::Instrument, ids.at(slot), 0, 0, 0};
+			track.quickControlTracks.at(slot) = owner;
+		}
+		return true;
+	}
+
 	void ProjectModel::registerParameterCommands(Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
@@ -1151,6 +1168,26 @@ namespace gnubase::engine
 				"does.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
 			clearQuickControls);
+
+		add(engine,
+			{"quickControl.loadDefaults", 1,
+				"Gives a track the default quick controls of the built-in instrument it plays in place of its "
+				"assignments (Get Default QCs from Plug-in, reference manual p. 1010), as a new track gets them "
+				"(p. 1007): an instrument track's are its instrument's main parameters (the sampler's sound "
+				"parameters, the drum machine's global ones, another instrument's first 8), a MIDI track's those of "
+				"the "
+				"instrument track it plays, with that track in the targets. Refused for a track that plays no "
+				"instrument. One undo step. Emits track.changed. Returns the track's quick controls as "
+				"quickControl.list does.",
+				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
+			[](Project& project, CommandContext& context)
+			{
+				Track& track = quickControlTrack(project, context.parameters());
+				require(
+					assignDefaultQuickControls(project, track), "track " + idText(track.id) + " plays no instrument");
+				context.emit("track.changed", {{"track", toJson(track)}});
+				return quickControlSlots(project, track);
+			});
 
 		static const std::vector<QuickControlPreset> none;
 		const auto presets = std::make_shared<RulePresets<QuickControlPreset>>(

@@ -737,3 +737,73 @@ TEST_CASE("track.import carries the quick controls, a plugin target on the copy 
 			{"destinations", {{{"source", source}, {"track", target.track}}}}});
 	checkImported(target);
 }
+
+TEST_CASE("a new track that plays an instrument gets its default quick controls (p. 1007)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// An instrument track with the test synth: its 3 parameters, the other slots empty.
+	const Json synth = run(client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const auto synthTrack = synth.at("track").at("id").get<ObjectId>();
+	const Json slots = list(client, synthTrack);
+	CHECK(slot(slots, 0).at("target") == Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+	CHECK(slot(slots, 1).at("name") == "Attack");
+	CHECK(slot(slots, 2).at("name") == "Release");
+	CHECK(slot(slots, 3).at("target").is_null());
+	CHECK(synth.at("track").at("quickControls").at(0) ==
+		Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+
+	// A MIDI track playing it gets the synth's parameters on the synth's track (p. 1008).
+	const Json midi =
+		run(client, "track.add", {{"type", "midi"}, {"output", synth.at("channel").at("id")}}).at("track");
+	CHECK(slot(list(client, midi.at("id").get<ObjectId>()), 1).at("target") ==
+		Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Attack}, {"track", synthTrack}});
+
+	// The sampler's sound parameters and the drum machine's global ones fill all 8 slots.
+	const Json sampler = list(client, run(client, "sampler.create").at("track").at("id").get<ObjectId>());
+	CHECK(slot(sampler, 0).at("name") == "Coarse");
+	CHECK(slot(sampler, 7).at("name") == "Release");
+	const Json drums = list(client, run(client, "drum.create").at("track").at("id").get<ObjectId>());
+	CHECK(slot(drums, 0).at("name") == "Level");
+	CHECK(slot(drums, 7).at("name") == "Reverb level");
+
+	// A track that plays no instrument gets none, nor does one whose instrument is loaded later.
+	for (const char* type : {"audio", "midi", "instrument"})
+		for (const Json& each : list(client, addTrack(client, type).track))
+			CHECK(each.at("target").is_null());
+}
+
+TEST_CASE("quickControl.loadDefaults gets the default quick controls back in one undo step (p. 1010)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client other(engine);
+	const TestTrack synth = addSynth(client); // the instrument loaded later: no defaults yet
+	assign(client, synth.track, 4, {{"type", "volume"}});
+	const Json loaded = run(client, "quickControl.loadDefaults", {{"track", synth.track}}).at("quickControls");
+	CHECK(slot(loaded, 0).at("name") == "Level");
+	CHECK(slot(loaded, 2).at("name") == "Release");
+	CHECK(slot(loaded, 4).at("target").is_null());
+	bool announced = false;
+	while (const auto message = other.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			announced =
+				announced || (event->name == "track.changed" && event->data.at("track").at("id") == synth.track);
+	CHECK(announced);
+	run(client, "history.undo");
+	const Json undone = list(client, synth.track);
+	CHECK(slot(undone, 0).at("target").is_null());
+	CHECK(slot(undone, 4).at("target") == Json{{"type", "volume"}});
+
+	// A MIDI track routed to the synth afterwards gets them too, on the synth's track.
+	const TestTrack midi = addTrack(client, "midi");
+	run(client, "channel.set", {{"channel", midi.channel}, {"output", synth.channel}});
+	run(client, "quickControl.loadDefaults", {{"track", midi.track}});
+	CHECK(slot(list(client, midi.track), 0).at("target") ==
+		Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Level}, {"track", synth.track}});
+
+	const TestTrack audio = addTrack(client, "audio");
+	CHECK_THAT(reject(client, "quickControl.loadDefaults", {{"track", audio.track}}),
+		ContainsSubstring("plays no instrument"));
+	CHECK_THAT(reject(client, "quickControl.loadDefaults", {{"track", 9999}}), ContainsSubstring("9999"));
+}
