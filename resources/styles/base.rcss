@@ -93,7 +93,8 @@ event-lanes, waveform, curve, ruler
 }
 
 /* The fade display (ui/widgets.h): documents give it its size, code draws the curve and its points in two <curve>
-   elements over it, which leave the mouse to it. */
+   elements over it, and the waveform of the fade's stretch in two <waveform> elements behind them, which leave the
+   mouse to it. */
 fadedisplay
 {
 	display: block;
@@ -101,7 +102,7 @@ fadedisplay
 	drag: drag;
 }
 
-fadedisplay curve
+fadedisplay curve, fadedisplay waveform
 {
 	position: absolute;
 	left: 0;
@@ -109,6 +110,12 @@ fadedisplay curve
 	top: 0;
 	bottom: 0;
 	pointer-events: none;
+}
+
+/* The waveform as it is, in a lighter shade behind the waveform as the fade plays it (reference manual p. 386). */
+fadedisplay waveform.unfaded
+{
+	opacity: 0.4;
 }
 
 /* Buttons, also with an icon, and the small toggle buttons of tracks and channels (mute, solo, record, monitor). */

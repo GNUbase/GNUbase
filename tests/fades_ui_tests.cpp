@@ -4,12 +4,16 @@
 // the Fades menu's commands are in tests/eventediting_tests.cpp, the commands themselves in tests/fade_tests.cpp.
 #include "uiapp.h"
 
+#include "engine/audio/fades.h"
 #include "engine/engine.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -18,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <locale>
 #include <optional>
 #include <sstream>
@@ -1162,4 +1167,108 @@ TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the
 	click(app, "#crossfade-cancel");
 	closes(app, "#crossfade-editor");
 	CHECK(eventOf(app, events.second).at("position") == 36048);
+}
+
+namespace
+{
+	// An element of the main window's documents, for what the DOM tools don't show.
+	Rml::Element* rmlElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	const ui::Waveform* waveIn(test::UiApp& app, const std::string& selector)
+	{
+		return dynamic_cast<const ui::Waveform*>(rmlElement(app, selector));
+	}
+
+	// The highest peak of a fade display's waveform's first or last column, as a share of full scale.
+	double edgePeak(test::UiApp& app, const std::string& display, bool last)
+	{
+		const ui::Waveform* wave = waveIn(app, display + " waveform.unfaded");
+		REQUIRE(wave != nullptr);
+		REQUIRE(wave->channels().size() == 1);
+		const std::vector<int16_t>& high = wave->channels()[0].high;
+		REQUIRE(!high.empty());
+		return (last ? high.back() : high.front()) / 32767.0;
+	}
+
+	// The gain a fade display's faded waveform is drawn with at its left (0) or right (1) edge.
+	double fadedGain(test::UiApp& app, const std::string& display, double x)
+	{
+		const ui::Waveform* wave = waveIn(app, display + " waveform.faded");
+		REQUIRE(wave != nullptr);
+		const ui::VolumeLine& volume = wave->volume();
+		REQUIRE(volume.rate > 0.0);
+		return volume.gain * engine::curveGain(volume.points, x * volume.rate);
+	}
+}
+
+TEST_CASE("the fade dialog's and the crossfade editor's displays show the waveform the fade plays", "[ui]")
+{
+	// Reference manual pp. 386, 389: a fade display shows the waveform of the fade's stretch in a lighter shade, and
+	// over it the waveform as the fade plays it.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "ramp.wav";
+	std::vector<float> ramp(96000);
+	for (size_t i = 0; i < ramp.size(); ++i)
+		ramp[i] = static_cast<float>(i) / 96000.0F; // its level says which frame it is
+	test::writeWav(file, {ramp, 1, 48000});
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t first = addEvent(app, track, clip, 0);
+	const uint64_t second = addEvent(app, track, clip, 36000);
+	REQUIRE(app.waitUntil([&app, &media]
+		{ return app.call("media.peaks", {{"media", media}, {"pixels", 16}}).at("status") == "ready"; }));
+	app.call("audioEvent.setFades",
+		{{"event", first}, {"fadeIn", {{"length", 2400}, {"shape", "linear"}}},
+			{"fadeOut", {{"length", 9600}, {"shape", "linear"}}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+
+	// The fade in's stretch from the event's start, the fade out's up to its end; the faded waveform rises with the
+	// fade in and falls with the fade out.
+	display.select({first});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	REQUIRE(app.waitUntil([&app] { return waveIn(app, "#fade-in-display waveform.unfaded") != nullptr; }));
+	CHECK(edgePeak(app, "#fade-in-display", false) < 0.01);
+	CHECK(std::abs(edgePeak(app, "#fade-in-display", true) - (2400.0 / 96000.0)) < 0.002);
+	CHECK(std::abs(edgePeak(app, "#fade-out-display", false) - (38400.0 / 96000.0)) < 0.002);
+	CHECK(std::abs(edgePeak(app, "#fade-out-display", true) - 0.5) < 0.002);
+	CHECK(fadedGain(app, "#fade-in-display", 0.0) < 0.01);
+	CHECK(fadedGain(app, "#fade-in-display", 1.0) > 0.99);
+	CHECK(fadedGain(app, "#fade-out-display", 0.0) > 0.99);
+	CHECK(fadedGain(app, "#fade-out-display", 1.0) < 0.01);
+	// A length typed shows that stretch; a point drawn changes the faded waveform.
+	type(app, "#fade-in-length", "100");
+	CHECK(std::abs(edgePeak(app, "#fade-in-display", true) - (4800.0 / 96000.0)) < 0.002);
+	app.ui().click(std::nullopt, pointIn(app, "#fade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+	CHECK(std::abs(fadedGain(app, "#fade-in-display", 0.5) - 0.8) < 0.02);
+	click(app, "#fade-editor-cancel");
+	closes(app, "#fade-editor");
+
+	// The crossfade editor: the fade out's stretch of the event fading out, up to its end, and the fade in's of the
+	// event fading in, from its start, both over the whole overlap here.
+	app.call("event.crossfade", {{"events", {first, second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({first, second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	REQUIRE(app.waitUntil([&app] { return waveIn(app, "#crossfade-in-display waveform.unfaded") != nullptr; }));
+	CHECK(std::abs(edgePeak(app, "#crossfade-out-display", false) - (36000.0 / 96000.0)) < 0.002);
+	CHECK(std::abs(edgePeak(app, "#crossfade-out-display", true) - 0.5) < 0.002);
+	CHECK(edgePeak(app, "#crossfade-in-display", false) < 0.01);
+	CHECK(std::abs(edgePeak(app, "#crossfade-in-display", true) - (12000.0 / 96000.0)) < 0.002);
+	CHECK(fadedGain(app, "#crossfade-out-display", 0.0) > 0.99);
+	CHECK(fadedGain(app, "#crossfade-in-display", 0.0) < 0.01);
+	type(app, "#crossfade-in-length", "100");
+	CHECK(std::abs(edgePeak(app, "#crossfade-in-display", true) - (4800.0 / 96000.0)) < 0.002);
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
 }
