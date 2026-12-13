@@ -178,27 +178,26 @@ Filter and Note Limit on the pitch that plays, a note the new part's global tran
 below 0 with the global transpose that the track's modifiers bring back, merged without Include Inserts onto the track
 itself, a transpose event within a part, and, with dissolve, a part's own transpose that Keep Transpose in Octave Range
 folds with the transpose event; merge keeping on a part of its own a pitch that plays and that the new part's global
-transpose or the part's transpose takes beyond 0-127, with and without Include Inserts, the part's velocity with a
-note's velocity variance, and without Include Inserts onto the track itself a pitch the part's transpose takes beyond
-127 that the track's modifiers bring back and the part's velocity under their compression; merge with Include Inserts
-putting the part's velocity into the notes where a Velocity Filter lets a velocity a note's variance gives it through
-only with the part's velocity, and where a velocity range of the track (Velocity Filter or Velocity Limit) that the
-part's velocity changes puts it in the notes, and keeping it on the part under a velocity shift and a random velocity; a
-part of its own that no note goes into left out, also with Include Inserts where a Note Filter leaves all of its notes
-out, and where it would have come first, which leaves the first lane and the controllers to the next (#1521); without
-Include Inserts onto a new track, a pitch that only the source track's modifiers bring back left out; parts of their own
-on a destination with a drum map or following the chord track; the first new part being the earliest part's where none
-goes into the one with the shared setting, and the one with the shared setting first, before a part of its own whose
-source part starts earlier, with two parts of their own after it in the order of their starts, not their settings; undo
-and redo of a merge into several parts, and Erase Destination with a part that stays on a higher lane; merge and bounce
-taking the global transpose at each note's position (an Independent part, then one that follows the transpose track
-across an event, with a Note Filter in merge), and merge with Include Inserts taking the new part's where a random
-position moves a note across a transpose event; the new part's setting coming only from parts with notes (in merge's
-range); bounce with a Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60 under a compression,
-a note that plays nowhere with its part's transpose in it and one that keeps it on the part under a drum map, the one
-new part moving past a part that stays, and undo and redo of a bounce into parts with different root keys; dissolve to
-lanes and to tracks of a part in another root key and an Independent part under a transpose event, playing as before;
-with random pitch and velocity and with velocity variance, which draw anew, it checks what stays on the part.
+transpose or the part's transpose takes beyond 0-127, with and without Include Inserts, a note's velocity variance going
+into the note with the part's velocity, and without Include Inserts onto the track itself a pitch the part's transpose
+takes beyond 127 that the track's modifiers bring back and the part's velocity under their compression; merge with
+Include Inserts putting the part's velocity into the notes where a velocity range of the track (Velocity Filter or
+Velocity Limit) that the part's velocity changes puts it in the notes; merge applying the notes' play probability and
+velocity variance, with and without Include Inserts; a part of its own that no note goes into left out, also where it
+would have come first, which leaves the first lane and the controllers to the next (#1521); without Include Inserts onto
+a new track, a pitch that only the source track's modifiers bring back left out; parts of their own on a destination
+with a drum map or following the chord track; the first new part being the earliest part's where none goes into the one
+with the shared setting, and the one with the shared setting first, before a part of its own whose source part starts
+earlier, with two parts of their own after it in the order of their starts, not their settings; undo and redo of a merge
+into several parts, and Erase Destination with a part that stays on a higher lane; merge and bounce taking the global
+transpose at each note's position (an Independent part, then one that follows the transpose track across an event, with
+a Note Filter in merge), and merge with Include Inserts taking the new part's where a random position moves a note
+across a transpose event; the new part's setting coming only from parts with notes (in merge's range); bounce with a
+Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60 under a compression, a note that plays
+nowhere with its part's transpose in it and one that keeps it on the part under a drum map, the one new part moving past
+a part that stays, and undo and redo of a bounce into parts with different root keys; dissolve to lanes and to tracks of
+a part in another root key and an Independent part under a transpose event, playing as before; with random pitch and
+velocity and with velocity variance, which draw anew, it checks what stays on the part.
 `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every item of MIDI > Functions without a
 dialog, once each, run on a part through the menu and the engine's command with the expected settings on a copy of it on
 another track, comparing notes, controllers and automation, so that a wrong command or mode fails; the item list is

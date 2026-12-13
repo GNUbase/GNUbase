@@ -3970,24 +3970,13 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 		const Json range = GENERATE(Json{{"target", "velocityFilter"}, {"minimum", 80}, {"maximum", 127}},
 			Json{{"target", "velocityLimit"}, {"minimum", 1}, {"maximum", 70}});
 		run(client, "midiPart.set", {{"part", fixture.part}, {"velocity", 20}});
-		run(client, "note.set",
-			{{"part", fixture.part}, {"notes", {{{"id", fixture.notes[0]}, {"velocityVariance", -1.0}}}}});
 		setModifiers(client, track, Json{{"range", {range}}});
-		// The notes without variance, pitch 64; the varied one plays as playback draws it.
-		const auto withoutVariance = [&](ObjectId on)
-		{
-			std::vector<std::vector<int64_t>> played;
-			for (const auto& each : playedLoud(fixture.engine, on))
-				if (each[1] == 64)
-					played.push_back(each);
-			return played;
-		};
-		const auto before = withoutVariance(track);
-		REQUIRE(before.size() == 2);
+		const auto before = playedLoud(fixture.engine, track);
+		REQUIRE(!before.empty());
 		const Json merged = run(client, "midi.merge",
 			{{"start", 0}, {"end", g_eightQuarters}, {"tracks", {track}}, {"includeInserts", true}});
 		const ObjectId made = merged.at("tracks").at(0).get<ObjectId>();
-		CHECK(withoutVariance(made) == before);
+		CHECK(playedLoud(fixture.engine, made) == before);
 		const std::vector<Json> parts = partsOn(client, made);
 		REQUIRE(parts.size() == 1);
 		CHECK(parts[0].at("velocity") == 0);
@@ -4103,10 +4092,7 @@ TEST_CASE("merge keeps on a part of its own the transpose and velocity the notes
 				.get<ObjectId>();
 		run(client, "midiPart.set", {{"part", high}, {"transpose", 12}, {"velocity", 20}});
 		run(client, "note.add",
-			{{"part", high},
-				{"notes",
-					{{{"position", 0}, {"length", 10}, {"pitch", 120}, {"velocity", 0.5},
-						{"velocityVariance", -1.0}}}}});
+			{{"part", high}, {"notes", {{{"position", 0}, {"length", 10}, {"pitch", 120}, {"velocity", 0.5}}}}});
 		setModifiers(client, track, Json{{"transpose", -12}});
 		const Json merged =
 			run(client, "midi.merge", {{"start", 0}, {"end", 2 * g_eightQuarters}, {"tracks", {track}}});

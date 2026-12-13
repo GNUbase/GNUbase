@@ -1717,11 +1717,10 @@ namespace gnubase::engine::midi
 			return true;
 		};
 		// What a source part's notes can't hold stays on a new part with a setting that holds it, for each part on its
-		// own, as bounce does (#1240, #1253). Its velocity: where a note has velocity variance, which playback applies
-		// before the part's velocity, and without includeInserts where the destination's modifiers compress the
-		// velocity first. A pitch that plays and that the new part can't hold: with includeInserts, whose note ranges
-		// lie between the part's transpose and the new part's global transpose, in an Independent part as it played;
-		// without, in a part with its part's transpose and Global Transpose setting.
+		// own, as bounce does (#1240, #1253). Its velocity: without includeInserts, where the destination's modifiers
+		// compress the velocity first. A pitch that plays and that the new part can't hold: with includeInserts, whose
+		// note ranges lie between the part's transpose and the new part's global transpose, in an Independent part as
+		// it played; without, in a part with its part's transpose and Global Transpose setting.
 		std::map<BouncedSetting, std::vector<Note>> made;
 		std::map<BouncedSetting, Ticks> firstStart;   // of each new part's earliest source part
 		const BouncedSetting plain{0, 0, newSetting}; // of the parts that need none of their own
