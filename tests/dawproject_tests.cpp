@@ -4,7 +4,12 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/processors/builtinplugin.h"
 #include "engine/time/tempomap.h"
+#include "plugin/extensions.h"
+#include "plugin/remote/proxy.h"
+#include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -35,8 +40,42 @@ using gnubase::test::settlePeaks;
 using gnubase::test::writeZip;
 using gnubase::time::g_ticksPerQuarter;
 
+// CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file on
+// its own.
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
 namespace
 {
+	// What a plugin asks of its host in these tests.
+	class LocalHost final : public gnubase::plugin::Host
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view /*id*/) override { return nullptr; }
+	};
+
+	// A plugin's state as its State extension saves it.
+	std::vector<uint8_t> savedState(gnubase::plugin::Plugin& plugin)
+	{
+		std::vector<uint8_t> state;
+		REQUIRE(gnubase::plugin::extension<gnubase::plugin::State>(plugin)->saveState(
+			state, gnubase::plugin::StateContext::Project));
+		return state;
+	}
+
+	// The state of the state blob test plugin in the test process.
+	std::vector<uint8_t> testPluginState()
+	{
+		LocalHost host;
+		std::unique_ptr<gnubase::plugin::Plugin> plugin = gnubase::testformat::createTestPlugin("test:stateblob", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return savedState(*plugin);
+	}
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -2166,8 +2205,8 @@ TEST_CASE("built-in plugins in slots are devices in project.xml, and come back f
 			CHECK(!std::string(real.attribute("unit").as_string()).empty());
 	CHECK(!first.next_sibling("BuiltinDevice").attribute("loaded").as_bool(true));
 
-	// Another application's file: its own devices and ones this build doesn't have are left out, values stop at
-	// their parameter's range, and a channel takes at most 16.
+	// Another application's file: a built-in device this build doesn't have is left out, a plugin of another format is
+	// kept with its id, values stop at their parameter's range, and a channel takes at most 16.
 	pugi::xml_node unknown = devices.append_child("BuiltinDevice");
 	unknown.append_attribute("deviceID") = "builtin:nothing";
 	devices.append_child("Vst3Plugin").append_attribute("deviceID") = "0123456789ABCDEF0123456789ABCDEF";
@@ -2195,7 +2234,152 @@ TEST_CASE("built-in plugins in slots are devices in project.xml, and come back f
 	CHECK(slots[0].at("parameters") == Json::array({{{"parameter", 0}, {"value", -3.0}}}));
 	CHECK(slots[1].at("plugin") == "builtin:eq");
 	CHECK(slots[1].at("active") == false);
-	CHECK(slots[2].at("parameters") == Json::array({{{"parameter", 0}, {"value", 12.0}}}));
+	// A plugin of another format is kept, with its id, so that its state and its automation survive a load.
+	CHECK(slots[2].at("plugin") == "vst3:0123456789ABCDEF0123456789ABCDEF");
+	CHECK(slots[3].at("parameters") == Json::array({{{"parameter", 0}, {"value", 12.0}}}));
+}
+
+TEST_CASE("plugin states are state files in the DAWproject container and come back bit for bit", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}, {"name", "Audio"}});
+	const std::string first = utf8(dir.path() / "first.dawproject");
+	run(client, "project.save", {{"path", first}});
+
+	// A built-in plugin's state, and the state of the state blob test plugin in this process and through a host
+	// process in every hosting mode.
+	LocalHost host;
+	std::unique_ptr<gnubase::plugin::Plugin> builtin = processors::BuiltinFactory(2).create("builtin:eq", host);
+	REQUIRE(builtin != nullptr);
+	REQUIRE(builtin->init());
+	const std::vector<uint8_t> builtinState = savedState(*builtin);
+	const std::vector<uint8_t> testState = testPluginState();
+	std::vector<std::vector<uint8_t>> hosted;
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		plugins::HostManager manager;
+		manager.setExecutable(GNUBASE_PLUGINHOST);
+		manager.setMode(mode).get();
+		std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote =
+			manager.create({"test:stateblob", "", "GNUbase"});
+		REQUIRE(remote != nullptr);
+		REQUIRE(remote->init());
+		const std::vector<uint8_t> state = savedState(*remote);
+		CHECK(state == testState); // the same plugin has the same state however it is hosted
+		hosted.push_back(state);
+	}
+
+	// A project.xml that another application wrote: a built-in device and plugins of other formats, each with its
+	// state file in the container, and one plugin this build doesn't have. GNUbase's entry is gone, so the project is
+	// read from project.xml alone.
+	struct Device
+	{
+		std::string element;
+		std::string deviceId;
+		std::string extension;
+		std::vector<uint8_t> state;
+	};
+	const std::vector<Device> expected = {
+		{"BuiltinDevice", "builtin:eq", ".state", builtinState},
+		{"Vst3Plugin", "0123456789ABCDEF0123456789ABCDEF", ".vstpreset", testState},
+		{"ClapPlugin", "org.gnubase.test.stateblob", ".clap-preset", hosted[0]},
+		{"ClapPlugin", "org.gnubase.test.stateblob", ".clap-preset", hosted[1]},
+		{"ClapPlugin", "org.gnubase.test.stateblob", ".clap-preset", hosted[2]},
+		{"ClapPlugin", "org.gnubase.test.stateblob", ".clap-preset", hosted[3]},
+		{"ClapPlugin", "com.example.unknown", ".clap-preset", testState},
+	};
+
+	std::map<std::string, std::string> entries = readZip(first);
+	pugi::xml_document xml;
+	REQUIRE(xml.load_string(entries.at("project.xml").c_str()));
+	pugi::xml_node channel =
+		xml.child("Project").child("Structure").find_child_by_attribute("Track", "name", "Audio").child("Channel");
+	pugi::xml_node devices = channel.prepend_child("Devices");
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		const Device& device = expected[i];
+		pugi::xml_node node = devices.append_child(device.element.c_str());
+		node.append_attribute("id") = ("d" + std::to_string(i)).c_str();
+		node.append_attribute("name") = "Device";
+		node.append_attribute("deviceID") = device.deviceId.c_str();
+		node.append_attribute("deviceName") = ("Device " + std::to_string(i)).c_str();
+		node.append_attribute("deviceRole") = "audioFX";
+		node.append_attribute("loaded") = true;
+		node.append_child("Parameters");
+		pugi::xml_node enabled = node.append_child("Enabled");
+		enabled.append_attribute("id") = ("e" + std::to_string(i)).c_str();
+		enabled.append_attribute("value") = true;
+		const std::string path = "plugins/" + std::to_string(i) + device.extension;
+		node.append_child("State").append_attribute("path") = path.c_str();
+		entries[path] = std::string(device.state.begin(), device.state.end());
+	}
+	std::ostringstream changed;
+	xml.save(changed);
+	entries["project.xml"] = changed.str();
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	const std::string crafted = utf8(dir.path() / "crafted.dawproject");
+	writeZip(crafted, entries);
+
+	// The plugins of other formats are slots, even the one this build doesn't have, with what the file says.
+	run(client, "project.load", {{"path", crafted}});
+	const Json project = run(client, "project.get");
+	const Json list = run(client, "plugin.list", {{"channel", project.at("channels")[0].at("id")}});
+	REQUIRE(list.at("slots").size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		const std::string prefix = expected[i].element == "Vst3Plugin" ? "vst3:"
+			: expected[i].element == "ClapPlugin"                      ? "clap:"
+																	   : "";
+		CHECK(list.at("slots")[i].at("plugin") == prefix + expected[i].deviceId);
+	}
+
+	// Saving again writes each state as a file that project.xml refers to, byte for byte as it came in.
+	const auto saved = [&](const std::string& name)
+	{
+		const std::string file = utf8(dir.path() / name);
+		run(client, "project.save", {{"path", file}});
+		std::map<std::string, std::string> written = readZip(file);
+		pugi::xml_document document;
+		REQUIRE(document.load_string(written.at("project.xml").c_str()));
+		const pugi::xml_node savedDevices = document.child("Project")
+												.child("Structure")
+												.find_child_by_attribute("Track", "name", "Audio")
+												.child("Channel")
+												.child("Devices");
+		REQUIRE(savedDevices.child("BuiltinDevice") != pugi::xml_node());
+		size_t index = 0;
+		for (const pugi::xml_node node : savedDevices.children())
+		{
+			REQUIRE(index < expected.size());
+			INFO("device " << index);
+			CHECK(std::string(node.name()) == expected[index].element);
+			CHECK(std::string(node.attribute("deviceID").as_string()) == expected[index].deviceId);
+			CHECK(std::string(node.attribute("deviceRole").as_string()) == "audioFX");
+			const std::string path = node.child("State").attribute("path").as_string();
+			CHECK(path.rfind("plugins/", 0) == 0);
+			CHECK(path.size() >= expected[index].extension.size());
+			CHECK(path.compare(path.size() - expected[index].extension.size(), expected[index].extension.size(),
+					  expected[index].extension) == 0);
+			const auto entry = written.find(path);
+			REQUIRE(entry != written.end());
+			CHECK(std::vector<uint8_t>(entry->second.begin(), entry->second.end()) == expected[index].state);
+			++index;
+		}
+		CHECK(index == expected.size());
+		return written;
+	};
+	const std::map<std::string, std::string> written = saved("saved.dawproject");
+
+	// And a file saved this way with GNUbase's entry gone reads back the same states.
+	std::map<std::string, std::string> fallback = written;
+	REQUIRE(fallback.erase("gnubase.json") == 1);
+	const std::string again = utf8(dir.path() / "again.dawproject");
+	writeZip(again, fallback);
+	run(client, "project.load", {{"path", again}});
+	saved("resaved.dawproject");
 }
 
 TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allows, and comes back", "[integration]")
