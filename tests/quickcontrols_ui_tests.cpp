@@ -7,6 +7,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/processors/midieffects.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -747,4 +748,74 @@ TEST_CASE("an effect parameter's context menu adds it to the quick controls", "[
 	window.click(menu + ".insert-menu-add-qc");
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.find("tracks", keys).at("quickControls") == before);
+}
+
+TEST_CASE("Get Default QCs from Plug-in gives an instrument track its instrument's quick controls again", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}, {"instrument", "testSynth"}});
+	const Json level = {{"type", "instrument"}, {"parameter", 0}};
+	REQUIRE(window.find("tracks", synth).at("quickControls").at(0) == level);
+	window.call("quickControl.clear", {{"track", synth}});
+
+	// The item is unavailable on a track that plays no instrument (p. 1010).
+	const std::string item = "#inspector-quickcontrols-menu .quickcontrols-defaults";
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Guitar"));
+	const auto disabled = [&]
+	{ return element(window.app, item).value("attributes", Json::object()).contains("disabled"); };
+	REQUIRE(window.app.waitUntil(disabled));
+
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	REQUIRE(window.app.waitUntil([&] { return !disabled(); }));
+	window.click(section() + ".section-header", ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-menu", "open"); }));
+	const int64_t history = window.call("history.get").at("position").get<int64_t>();
+	window.click(item);
+	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", synth).at("quickControls").at(0) == level; }));
+	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
+	CHECK(window.shows(section() + "select[control=quickControl-0]", level.dump()));
+}
+
+TEST_CASE("a MIDI effect parameter's context menu adds it to the quick controls", "[ui]")
+{
+	// Reference manual p. 1009, from a MIDI insert's and a MIDI send's control panel.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const Json effect = {{"slots", {{{"effect", "arpeggiator"}}}}};
+	window.call(
+		"channel.set", {{"channel", window.channel(keys).at("id")}, {"midiInserts", effect}, {"midiSends", effect}});
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	for (const char* above : {"basics", "routing", "modifiers"})
+		window.click(".inspector [section=" + std::string(above) + "] .section-header");
+	const std::string menu = "#inspector-insert-menu ";
+	const auto gate = static_cast<int>(engine::processors::Arpeggiator::Gate);
+	// The insert's parameter goes into the first quick control slot, the send's into the second.
+	for (const int slot : {0, 1})
+	{
+		const std::string section = slot == 0 ? "midiInserts" : "midiSends";
+		const std::string box = ".inspector [section=" + section + "] .midi-effect-slot[slot=0]";
+		window.click(box + " .midi-effect-edit");
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, box, "open"); }));
+		std::string control = box;
+		control += " valuefield[control=";
+		control += section;
+		control += "-0-parameter-gate]";
+		REQUIRE(window.app.waitUntil([&] { return elements(window.app, control).size() == 1; }));
+		window.click(control, ui::MouseButton::Right);
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-insert-menu", "open"); }));
+		CHECK(
+			element(window.app, menu + ".insert-menu-add-qc .qc-label").at("text") == "Add \"Gate\" to Quick Controls");
+		// The items for an insert slot don't apply here.
+		CHECK(element(window.app, menu + ".insert-menu-select").at("attributes").contains("disabled"));
+		CHECK(element(window.app, menu + ".insert-menu-remove").at("attributes").contains("disabled"));
+		window.click(menu + ".insert-menu-add-qc");
+		// The send's slot comes after the 4 inserts.
+		const Json target = {{"type", "midiEffect"}, {"parameter", gate}, {"number", section == "midiSends" ? 4 : 0}};
+		REQUIRE(
+			window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(slot) == target; }));
+	}
 }

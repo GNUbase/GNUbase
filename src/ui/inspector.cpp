@@ -902,6 +902,7 @@ namespace gnubase::ui
 				R"(<menu id="inspector-quickcontrols-menu">)"
 				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
 				R"(<menuitem class="quickcontrols-show-automated">Show Automated QC Assignments</menuitem>)"
+				R"(<menuitem class="quickcontrols-defaults">Get Default QCs from Plug-in</menuitem>)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
 				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
@@ -2042,6 +2043,19 @@ namespace gnubase::ui
 			checked(*button, writing);
 		if (Rml::Element* button = element("[control=quickControls-learn]"))
 			checked(*button, m_quickLearning);
+		// Get Default QCs from Plug-in (p. 1010) needs a track that plays an instrument: its own, or as a MIDI track
+		// the one of the channel it plays into.
+		if (Rml::Element* item = m_quickMenu ? m_quickMenu->QuerySelector(".quickcontrols-defaults") : nullptr)
+		{
+			const auto plays = [](const Json* channel)
+			{ return channel != nullptr && !channel->value("instrument", std::string()).empty(); };
+			const bool any = m_channel.is_object() &&
+				(plays(&m_channel) || plays(findIn(m_project, "channels", m_channel.value("output", Json()))));
+			if (any)
+				item->RemoveAttribute("disabled");
+			else
+				item->SetAttribute("disabled", "");
+		}
 		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by their targets as
 		// quickControl.assign takes them.
 		Options assignments = {{"", "No Parameter"}};
@@ -3081,6 +3095,25 @@ namespace gnubase::ui
 						m_menuParameter = {{"type", "plugin"}, {"slot", slot}, {"parameter", id}};
 					}
 		}
+		// Or a MIDI effect's, in a MIDI insert or send slot's panel ("midiSends-1-parameter-rate"): its target names
+		// the slot as number, the sends after the 4 inserts.
+		const bool sends = !path.empty() && path[0] == "midiSends";
+		if (path.size() == 4 && (sends || path[0] == "midiInserts") && path[2] == "parameter")
+		{
+			const auto index = std::strtoul(path[1].c_str(), nullptr, 10);
+			const Json slots = m_channel.is_object() ? m_channel.at(path[0]).at("slots") : Json::array();
+			const std::string effect = index < slots.size() ? slots.at(index).value("effect", std::string()) : "";
+			for (const Json& info : m_midiEffects)
+				if (info.at("id") == effect)
+					for (const Json& parameter : info.at("parameters"))
+						if (parameter.at("key") == path[3])
+						{
+							name = parameter.at("name").get<std::string>();
+							m_menuParameter = {{"type", "midiEffect"},
+								{"number", index + (sends ? engine::midi::g_effectSlots : 0)},
+								{"parameter", parameter.at("id")}};
+						}
+		}
 		const std::string quoted =
 			name.empty() ? std::string(" ") : " \"" + Rml::StringUtilities::EncodeRml(name) + "\" ";
 		for (const auto& [item, label] : {std::make_pair(".insert-menu-add-qc", "Add" + quoted + "to Quick Controls"),
@@ -3111,13 +3144,13 @@ namespace gnubase::ui
 
 	void Inspector::insertMenuClick(Rml::Element& target)
 	{
-		if (m_insertMenu == nullptr || m_menuSlot < 0)
-			return;
 		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
 		{
 			assignMenuParameter(-1);
 			return;
 		}
+		if (m_insertMenu == nullptr || m_menuSlot < 0)
+			return;
 		if (target.IsClassSet("insert-menu-select"))
 		{
 			if (Rml::Element* box = m_root->QuerySelector(
@@ -3260,21 +3293,25 @@ namespace gnubase::ui
 							else
 								found->RemoveAttribute("disabled");
 						}
-				// A right click on an insert slot: its context menu's items act on that slot.
-				if (const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
-					box != nullptr && m_insertMenu.get() != nullptr)
+				// A right click on an insert slot: its context menu's items act on that slot. On a MIDI effect's panel
+				// the same menu only adds the parameter to the quick controls (p. 1009).
+				const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
+				const bool midiEffect = box == nullptr && target->Closest(".midi-effect-panel") != nullptr;
+				if ((box != nullptr || midiEffect) && m_insertMenu.get() != nullptr)
 				{
-					m_menuSlot = box->GetAttribute<int>("slot", -1);
+					m_menuSlot = box != nullptr ? box->GetAttribute<int>("slot", -1) : -1;
 					const bool loaded = m_menuSlot >= 0 &&
 						static_cast<size_t>(m_menuSlot) < m_channel.value("slots", Json::array()).size();
 					menuParameter(*target, loaded);
-					if (Rml::Element* remove = m_insertMenu->QuerySelector(".insert-menu-remove"))
-					{
-						if (loaded)
-							remove->RemoveAttribute("disabled");
-						else
-							remove->SetAttribute("disabled", "");
-					}
+					for (const auto& [item, off] : {std::make_pair(".insert-menu-select", midiEffect),
+							 std::make_pair(".insert-menu-remove", !loaded)})
+						if (Rml::Element* found = m_insertMenu->QuerySelector(item))
+						{
+							if (off)
+								found->SetAttribute("disabled", "");
+							else
+								found->RemoveAttribute("disabled");
+						}
 				}
 			}
 			break;
@@ -3446,6 +3483,9 @@ namespace gnubase::ui
 				showAutomatedQuickControls();
 			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
 				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
+			// Get Default QCs from Plug-in (p. 1010).
+			if (target->IsClassSet("quickcontrols-defaults") && !target->HasAttribute("disabled") && m_track != 0)
+				m_binding.send("quickControl.loadDefaults", {{"track", m_track}}, whenRefused());
 			// The selector of all automatable parameters (p. 1012): the target, empty for No Parameter.
 			if (target->HasAttribute("qc-target") && m_track != 0)
 			{

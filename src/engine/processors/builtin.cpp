@@ -461,6 +461,24 @@ namespace gnubase::engine::processors
 		return found != infos.end() ? &*found : nullptr;
 	}
 
+	std::vector<uint32_t> defaultQuickControls(const std::string& id)
+	{
+		// The sampler's sound parameters (p. 1007: Sampler Control's), and the drum machine's global ones (the Drum
+		// Machine's); any other instrument its first 8.
+		if (id == "sampler")
+			return {Sampler::Coarse, Sampler::Fine, Sampler::Cutoff, Sampler::Resonance, Sampler::Attack,
+				Sampler::Decay, Sampler::Sustain, Sampler::Release};
+		if (id == "drumMachine")
+			return {DrumMachine::MasterLevel, DrumMachine::DelayTime, DrumMachine::DelayFeedback,
+				DrumMachine::DelayLevel, DrumMachine::ReverbSize, DrumMachine::ReverbTime, DrumMachine::ReverbDamping,
+				DrumMachine::ReverbLevel};
+		std::vector<uint32_t> ids;
+		if (const BuiltinInfo* info = findBuiltin(id); info != nullptr && info->instrument)
+			for (size_t i = 0; i < info->parameters.size() && i < 8; ++i)
+				ids.push_back(info->parameters.at(i).id);
+		return ids;
+	}
+
 	const BuiltinInfo* findBuiltinPlugin(const std::string& plugin)
 	{
 		const std::string prefix = "builtin:";

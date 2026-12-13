@@ -247,7 +247,8 @@ no editor is displayed in the lower zone.
   or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
   control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
   with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
-  drag, wheel turns or a held arrow key on a value are one undo step.
+  drag, wheel turns or a held arrow key on a value are one undo step. A right click on a parameter of the panel adds it
+  to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)).
 - **Note Expression** (pp. 1300-1304, [note-expression-setup.md](note-expression-setup.md)): Bypass, the expressions
   with their visibility in the key editor and their inputs' short names in the In column, the selected one's Parameter
   Details: Input, MIDI Learn and its Max. and Min. Value, and Show Additional Functions: Show only used Expressions,
@@ -258,7 +259,8 @@ no editor is displayed in the lower zone.
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
   `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
-  Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013) and Remove All QC Assignments
+  Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013), Get Default QCs from Plug-in
+  (`quickControl.loadDefaults`, p. 1010, disabled on a track that plays no instrument) and Remove All QC Assignments
   (`quickControl.clear`). A Ctrl+click on a slot's list opens the selector of all automatable parameters, with the other
   tracks' in its Mixer folder (p. 1012). Above the slots, R and W switch reading and writing of the assigned
   parameters' automation lanes (p. 1007) and Learn turns on QC Learn Mode (p. 1009). The slots and the
@@ -384,8 +386,8 @@ doesn't open, waits for #517.
   assigning parameters to slots from the drop-down lists, its value field and options list changing them in one undo
   step, No Parameter and Remove All QC Assignments clearing the slots, the Presets submenu saving, loading, renaming and
   removing a preset, a Ctrl+click assigning another track's parameter, the section unavailable on a track without a
-  channel, another client's assignments and values showing, R and W, Show Automated QC Assignments, QC Learn Mode and an
-  effect parameter's Add to Quick Controls.
+  channel, another client's assignments and values showing, R and W, Show Automated QC Assignments, QC Learn Mode, an
+  effect parameter's Add to Quick Controls and Get Default QCs from Plug-in.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
 
 The channel-choice regression test in `tests/inspector_tests.cpp` holds the engine before an older project read and
