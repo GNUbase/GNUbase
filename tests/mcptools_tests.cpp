@@ -319,13 +319,13 @@ TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin pa
 {
 	Engine engine;
 	McpClient mcp(engine);
-	mcp.call("audio_setDevice",
-		{{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	mcp.call(
+		"audio_setDevice", {{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
 
 	// The plugin manager lists the built-in test effect, so an agent finds what plugin.insert takes.
 	const Json plugins = mcp.call("plugins_get").at("plugins");
-	const auto effect = std::find_if(plugins.begin(), plugins.end(),
-		[](const Json& plugin) { return plugin.at("id") == "builtin:gainPan"; });
+	const auto effect = std::find_if(
+		plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "builtin:gainPan"; });
 	REQUIRE(effect != plugins.end());
 	CHECK(effect->at("kind") == "effect");
 
@@ -345,8 +345,7 @@ TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin pa
 	REQUIRE(dry > 0.1);
 
 	// Insert the effect and wait until the audio engine runs it.
-	const Json slot =
-		mcp.call("plugin_insert", {{"channel", channel}, {"plugin", effect->at("id")}}).at("slot");
+	const Json slot = mcp.call("plugin_insert", {{"channel", channel}, {"plugin", effect->at("id")}}).at("slot");
 	const int64_t slotId = idOf(slot);
 	CHECK(slot.at("plugin") == "builtin:gainPan");
 	CHECK(slot.at("channel") == channel);

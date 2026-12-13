@@ -78,4 +78,6 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
   `plugins.setHidden`, and lists it again once it is shown.
+- `tests/mcptools_tests.cpp`: an MCP client lists the known plugins with `plugins.get` and inserts the built-in test
+  effect it finds; see [plugin-slots.md](plugin-slots.md).
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.
