@@ -1683,6 +1683,11 @@ namespace gnubase::engine
 					const std::string deviceId = device.attribute("deviceID").as_string("");
 					if (deviceId.empty() || channel.slots.size() >= g_maxSlots)
 						continue;
+					// A channel's Devices of an instrument or a note effect of another application aren't slots;
+					// instruments of other formats come later (#73).
+					const std::string_view role = device.attribute("deviceRole").as_string("");
+					if (role == "instrument" || role == "noteFX")
+						continue;
 					Slot slot;
 					const processors::BuiltinInfo* info = nullptr;
 					if (element == "BuiltinDevice")

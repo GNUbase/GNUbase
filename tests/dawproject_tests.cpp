@@ -2210,6 +2210,9 @@ TEST_CASE("built-in plugins in slots are devices in project.xml, and come back f
 	pugi::xml_node unknown = devices.append_child("BuiltinDevice");
 	unknown.append_attribute("deviceID") = "builtin:nothing";
 	devices.append_child("Vst3Plugin").append_attribute("deviceID") = "0123456789ABCDEF0123456789ABCDEF";
+	pugi::xml_node instrument = devices.append_child("ClapPlugin");
+	instrument.append_attribute("deviceID") = "com.example.instrument";
+	instrument.append_attribute("deviceRole") = "instrument"; // an instrument of another format isn't a slot
 	for (int i = 0; i < 20; ++i)
 	{
 		pugi::xml_node extra = devices.append_child("BuiltinDevice");
