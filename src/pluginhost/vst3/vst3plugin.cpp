@@ -1521,6 +1521,11 @@ namespace gnubase::pluginhost::vst3
 			apply(in, out);
 			readBuses();
 		}
+		else if (m_hostAudioPorts != nullptr)
+		{
+			// The host reads the ports again; a remote plugin's proxy keeps a cache of them.
+			m_hostAudioPorts->rescanAudioPorts();
+		}
 		return applied;
 	}
 

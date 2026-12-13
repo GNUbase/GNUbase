@@ -120,6 +120,8 @@ namespace gnubase::plugin::remote
 			m_hostState = plugin::extension<HostState>(*m_host);
 			m_hostLatency = plugin::extension<HostLatency>(*m_host);
 			m_hostTail = plugin::extension<HostTail>(*m_host);
+			m_hostVoices = plugin::extension<HostVoices>(*m_host);
+			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
 		}
 	}
 
@@ -222,12 +224,16 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot create the plugin {}: {}", m_id, error);
 			return false;
 		}
-		const std::scoped_lock lock(m_mutex);
-		m_descriptor = info.descriptor;
-		m_descriptor.id = m_id;
-		m_info = info;
-		m_tail = info.tail;
-		setParams(info);
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_descriptor = info.descriptor;
+			m_descriptor.id = m_id;
+			m_info = info;
+			m_tail = info.tail;
+			m_activatable = info.audioPortsActivatable;
+			setParams(info);
+		}
+		sendTrackInfo();
 		return true;
 	}
 
@@ -358,6 +364,12 @@ namespace gnubase::plugin::remote
 		current->audio = ipc::Connection();
 		current->active = false;
 		current->started = false;
+		{
+			const std::scoped_lock lock(m_mutex);
+			// Voices are only valid while active.
+			m_info.hasVoices = false;
+			m_info.voices = VoiceInfo{};
+		}
 	}
 
 	void RemotePlugin::release(Binding& binding)
@@ -444,7 +456,8 @@ namespace gnubase::plugin::remote
 		bool ok = true;
 		if ((has(Notification::RescanParams) || has(Notification::RescanAudioPorts) ||
 				(has(Notification::RescanNotePorts) && (notePortRescan & HostNotePorts::All) != 0) ||
-				has(Notification::LatencyChanged) || has(Notification::TailChanged)) &&
+				has(Notification::LatencyChanged) || has(Notification::TailChanged) ||
+				has(Notification::VoicesChanged)) &&
 			failure() == Failure::None)
 		{
 			const std::shared_ptr<Binding> current = binding();
@@ -481,6 +494,8 @@ namespace gnubase::plugin::remote
 			m_hostLatency->latencyChanged();
 		if (has(Notification::TailChanged) && m_hostTail != nullptr)
 			m_hostTail->tailChanged();
+		if (has(Notification::VoicesChanged) && m_hostVoices != nullptr)
+			m_hostVoices->voiceInfoChanged();
 		if (has(Notification::StateDirty) && m_hostState != nullptr)
 			m_hostState->markStateDirty();
 		return ok;
@@ -505,9 +520,12 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock lock(m_mutex);
 		const bool active = m_binding->active;
 		m_info.extensions = std::move(info.extensions);
+		m_activatable = info.audioPortsActivatable;
 		if (active)
 		{
 			m_info.latency = info.latency; // only valid while active
+			m_info.hasVoices = info.hasVoices;
+			m_info.voices = info.voices;
 		}
 		else
 		{
@@ -516,6 +534,8 @@ namespace gnubase::plugin::remote
 			m_info.outputs = std::move(info.outputs);
 			m_info.noteInputs = std::move(info.noteInputs);
 			m_info.noteOutputs = std::move(info.noteOutputs);
+			m_info.hasVoices = false;
+			m_info.voices = VoiceInfo{};
 		}
 		m_tail = info.tail;
 		m_info.hardRealtime = info.hardRealtime;
@@ -585,7 +605,8 @@ namespace gnubase::plugin::remote
 	{
 		if (!has(id))
 			return nullptr;
-		return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render, KeySwitches>(this, id);
+		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
+			Latency, Tail, Render, KeySwitches, Voices, ContextMenu, TrackInfoListener>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure) noexcept
@@ -901,7 +922,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; sent && i < info.transportCount; ++i, ++count)
 			sent = audio.sendEvent(static_cast<uint16_t>(AudioMessage::Transport), g_version, &process->transport[i],
 				sizeof(TransportSegment));
-		sent = sent && resync(binding, &in, count) && sendEvents(audio, in, count);
+		sent = sent && resync(binding, &in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
 			fail(Failure::Protocol);
@@ -1098,6 +1119,129 @@ namespace gnubase::plugin::remote
 		if (index >= ports.size())
 			return false;
 		info = ports[index];
+		return true;
+	}
+
+	bool RemotePlugin::applyAudioPortRequests(const std::vector<AudioPortRequest>& requests)
+	{
+		rt::assertNotRealtime("RemotePlugin::applyAudioPortRequests");
+		const std::scoped_lock calls(m_callMutex);
+		Writer writer;
+		write(writer, requests);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::ConfigureAudioPorts, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool applied = reader.u8() != 0;
+		return applied && reader.ok();
+	}
+
+	bool RemotePlugin::audioPortsActivatableWhileProcessing() const
+	{
+		return m_activatable.load(std::memory_order_relaxed);
+	}
+
+	bool RemotePlugin::setAudioPortActive(bool input, uint32_t index, bool active)
+	{
+		rt::assertNotRealtime("RemotePlugin::setAudioPortActive");
+		const std::scoped_lock calls(m_callMutex);
+		Writer writer;
+		writer.u8(input ? 1 : 0);
+		writer.u32(index);
+		writer.u8(active ? 1 : 0);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::SetAudioPortActive, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool switched = reader.u8() != 0;
+		return switched && reader.ok();
+	}
+
+	bool RemotePlugin::setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept
+	{
+		if (failure() != Failure::None || !m_processing.load(std::memory_order_relaxed) ||
+			!m_activatable.load(std::memory_order_relaxed) || m_activationCount >= m_activations.size())
+			return false;
+		m_activations[m_activationCount++] = PendingActivation{input, index, active};
+		return true;
+	}
+
+	bool RemotePlugin::voiceInfo(VoiceInfo& info) const
+	{
+		const std::scoped_lock lock(m_mutex);
+		if (!m_info.hasVoices)
+			return false;
+		info = m_info.voices;
+		return true;
+	}
+
+	bool RemotePlugin::populateContextMenu(uint32_t param, std::vector<MenuItem>& items)
+	{
+		rt::assertNotRealtime("RemotePlugin::populateContextMenu");
+		Writer writer;
+		writer.u32(param);
+		const HostConnection::Reply reply = call(*binding(), Message::ContextMenu, writer.data(), m_deadlines.query);
+		items.clear();
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		const bool found = reader.u8() != 0;
+		if (found && !read(reader, items))
+			return false;
+		return found && reader.ok();
+	}
+
+	bool RemotePlugin::performContextMenuAction(uint32_t param, uint32_t action)
+	{
+		rt::assertNotRealtime("RemotePlugin::performContextMenuAction");
+		Writer writer;
+		writer.u32(param);
+		writer.u32(action);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::ContextMenuAction, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool performed = reader.u8() != 0;
+		return performed && reader.ok();
+	}
+
+	void RemotePlugin::trackInfoChanged()
+	{
+		rt::assertNotRealtime("RemotePlugin::trackInfoChanged");
+		const std::scoped_lock calls(m_callMutex);
+		sendTrackInfo();
+	}
+
+	void RemotePlugin::sendTrackInfo()
+	{
+		if (m_hostTrackInfo == nullptr)
+			return;
+		TrackInfo info;
+		if (!m_hostTrackInfo->trackInfo(info))
+			return;
+		Writer writer;
+		write(writer, info);
+		call(*binding(), Message::TrackInfo, writer.data(), m_deadlines.query);
+	}
+
+	bool RemotePlugin::sendActivations(ipc::Connection& audio, uint32_t& count) noexcept
+	{
+		for (uint32_t i = 0; i < m_activationCount; ++i)
+		{
+			const PendingActivation& activation = m_activations[i];
+			std::array<uint8_t, 6> message{};
+			message[0] = activation.input ? 1 : 0;
+			std::memcpy(message.data() + 1, &activation.index, sizeof(activation.index));
+			message[5] = activation.active ? 1 : 0;
+			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::SetAudioPortActive), g_version, message.data(),
+					static_cast<uint32_t>(message.size())))
+				return false;
+			++count;
+		}
+		m_activationCount = 0;
 		return true;
 	}
 

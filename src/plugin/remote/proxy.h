@@ -7,6 +7,7 @@
 #include "plugin/remote/hostconnection.h"
 #include "plugin/remote/protocol.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -70,10 +71,13 @@ namespace gnubase::plugin::remote
 	// request goes to the engine's plugin::Host at once, everything else waits for refresh(), which fetches what
 	// changed and passes it on to the engine's host extensions.
 	//
-	// Extensions: AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render and KeySwitches, for the ids
-	// the remote plugin has. The others come with their tickets (#69 editors, #70 parameters, #72 presets).
+	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
+	// Latency, Tail, Render, KeySwitches, Voices and ContextMenu, for the ids the remote plugin has, and
+	// TrackInfoListener for the engine. The others come with their tickets (#69 editors, #70 parameters, #72 presets).
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
+							   public ConfigurableAudioPorts,
+							   public AudioPortsActivation,
 							   public NotePorts,
 							   public NoteNames,
 							   public Params,
@@ -81,7 +85,10 @@ namespace gnubase::plugin::remote
 							   public Latency,
 							   public Tail,
 							   public Render,
-							   public KeySwitches
+							   public KeySwitches,
+							   public Voices,
+							   public ContextMenu,
+							   public TrackInfoListener
 	{
 	public:
 		// The plugin `id` in the file `path`, to create in `host` on init(). `engineHost` is what the plugin asks of
@@ -109,6 +116,22 @@ namespace gnubase::plugin::remote
 		// AudioPorts
 		uint32_t audioPortCount(bool input) const override;
 		bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override;
+
+		// ConfigurableAudioPorts, AudioPortsActivation
+		bool applyAudioPortRequests(const std::vector<AudioPortRequest>& requests) override;
+		bool audioPortsActivatableWhileProcessing() const override;
+		bool setAudioPortActive(bool input, uint32_t index, bool active) override;
+		bool setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept override;
+
+		// Voices: the info the plugin reported while it was active.
+		bool voiceInfo(VoiceInfo& info) const override;
+
+		// ContextMenu
+		bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override;
+		bool performContextMenuAction(uint32_t param, uint32_t action) override;
+
+		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
+		void trackInfoChanged() override;
 
 		// NotePorts
 		uint32_t notePortCount(bool input) const override;
@@ -218,8 +241,10 @@ namespace gnubase::plugin::remote
 		void missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept;
 		void keep(Binding& binding, const EventList& in) noexcept;
 		bool sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept;
+		bool sendActivations(ipc::Connection& audio, uint32_t& count) noexcept;
 		bool readReply(Binding& binding, const ipc::AudioBlock& reply, const Process* process, EventList* out,
 			ProcessStatus& status) noexcept;
+		void sendTrackInfo(); // [main] under m_callMutex
 
 		const std::string m_id;
 		const std::string m_path;
@@ -232,6 +257,8 @@ namespace gnubase::plugin::remote
 		HostState* m_hostState = nullptr;
 		HostLatency* m_hostLatency = nullptr;
 		HostTail* m_hostTail = nullptr;
+		HostVoices* m_hostVoices = nullptr;
+		HostTrackInfo* m_hostTrackInfo = nullptr;
 		std::function<void()> m_onDestroy;
 
 		// Serializes the slow main-thread calls, which are never meant to overlap.
@@ -284,5 +311,17 @@ namespace gnubase::plugin::remote
 		const EventList m_noEvents;                        // the events of blocks without frames
 
 		std::atomic<Failure> m_failure{Failure::None};
+
+		// Port switches the engine asked for while the plugin processes. Only the audio thread touches them: it
+		// queues them and sends them with its next block, so they never cross on their own.
+		std::atomic<bool> m_activatable{false}; // AudioPortsActivation, cached for the audio thread
+		struct PendingActivation
+		{
+			bool input = false;
+			uint32_t index = 0;
+			bool active = false;
+		};
+		std::array<PendingActivation, 8> m_activations{};
+		uint32_t m_activationCount = 0; // audio thread only
 	};
 }

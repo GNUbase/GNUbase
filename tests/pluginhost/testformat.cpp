@@ -53,16 +53,16 @@ namespace gnubase::testformat
 		};
 
 		// test:stall's parameters.
-		constexpr uint32_t g_stallId = 1;        // Stall, in ms
-		constexpr uint32_t g_valueId = 2;        // Value, which does nothing
-		constexpr uint32_t g_resetsId = 3;       // Resets, which counts the plugin's resets
-		constexpr uint32_t g_rescanId = 4;       // Rescan: 1 makes every stall end with a values rescan
-		constexpr uint32_t g_offlineId = 5;      // Offline: 1 while the host's process mode is offline
-		constexpr uint32_t g_notePortsId = 6;    // Note Ports: 1 asks for a names rescan, 2 for all
-		constexpr uint32_t g_notePortNameId = 7; // Note Port Name: 1 adds " B" to the note port's name
-		constexpr uint32_t g_voiceCountId = 8;   // Voices: how many voices the plugin reports
+		constexpr uint32_t g_stallId = 1;         // Stall, in ms
+		constexpr uint32_t g_valueId = 2;         // Value, which does nothing
+		constexpr uint32_t g_resetsId = 3;        // Resets, which counts the plugin's resets
+		constexpr uint32_t g_rescanId = 4;        // Rescan: 1 makes every stall end with a values rescan
+		constexpr uint32_t g_offlineId = 5;       // Offline: 1 while the host's process mode is offline
+		constexpr uint32_t g_notePortsId = 6;     // Note Ports: 1 asks for a names rescan, 2 for all
+		constexpr uint32_t g_notePortNameId = 7;  // Note Port Name: 1 adds " B" to the note port's name
+		constexpr uint32_t g_voiceCountId = 8;    // Voices: how many voices the plugin reports
 		constexpr uint32_t g_trackChannelsId = 9; // Track Channels: what its TrackInfoListener read
-		constexpr uint32_t g_sidechainId = 10;   // Side-chain: 1 while its side-chain is active
+		constexpr uint32_t g_sidechainId = 10;    // Side-chain: 1 while its side-chain is active
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -72,10 +72,9 @@ namespace gnubase::testformat
 		{
 		public:
 			explicit Stall(testplugins::Host& host)
-				: TestPlugin({param(g_stallId, "Stall", 10000.0, "ms", 0.0),
-					  param(g_valueId, "Value", 1.0, "", 0.0), param(g_resetsId, "Resets", 1.0e9, "", 0.0),
-					  param(g_rescanId, "Rescan", 1.0, "", 0.0), param(g_offlineId, "Offline", 1.0, "", 0.0),
-					  param(g_notePortsId, "Note Ports", 2.0, "", 0.0),
+				: TestPlugin({param(g_stallId, "Stall", 10000.0, "ms", 0.0), param(g_valueId, "Value", 1.0, "", 0.0),
+					  param(g_resetsId, "Resets", 1.0e9, "", 0.0), param(g_rescanId, "Rescan", 1.0, "", 0.0),
+					  param(g_offlineId, "Offline", 1.0, "", 0.0), param(g_notePortsId, "Note Ports", 2.0, "", 0.0),
 					  param(g_notePortNameId, "Note Port Name", 1.0, "", 0.0),
 					  param(g_voiceCountId, "Voices", 32.0, "", 16.0),
 					  param(g_trackChannelsId, "Track Channels", 32.0, "", 0.0),
@@ -416,8 +415,7 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			bool setAudioPortActiveWhileProcessing(
-				bool /*input*/, uint32_t /*index*/, bool active) noexcept override
+			bool setAudioPortActiveWhileProcessing(bool /*input*/, uint32_t /*index*/, bool active) noexcept override
 			{
 				if (!m_entry.activatableWhileProcessing)
 					return false;

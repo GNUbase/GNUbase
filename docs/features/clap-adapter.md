@@ -36,7 +36,9 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 ## Not yet
 
 Editors (#69), preset discovery and loading, configurable ports, port activation, surround and ambisonic layouts, voice
-info, track info, the host's log and context menus. The engine's remote proxy passes no remote controls on yet (#283).
+info, track info, the host's log and context menus. The engine's remote proxy now carries configurable ports, port
+activation, voices, track info and context menus for the adapters that implement them (#283); remote controls are still
+to come.
 
 ## Tests
 
