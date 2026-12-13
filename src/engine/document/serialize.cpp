@@ -1926,13 +1926,12 @@ namespace gnubase::engine
 				}
 			};
 			read(item.at("points"), lane.points, minimum, maximum);
-			// The trim curve (#122) of a volume or send level lane: changes of at most the whole range. Files from
-			// before it have none.
+			// The trim curve (#122) of a volume lane: changes of at most the whole range. Files from before it have
+			// none.
 			const Json noTrim = Json::array();
 			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
-			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume &&
-				lane.target.type != AutomationTargetType::SendLevel)
-				throw std::invalid_argument(name + " has a trim curve, which only volume and send levels have");
+			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
+				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			return lane;
 		}

@@ -126,30 +126,33 @@ instrument.
   trim curve: where the control is moved, the change from the curve there; the lane plays the curve with the trim
   curve's values added (`trimmedCurve`, `src/engine/document/automationtrim.h`), so the curve keeps its shape and is
   raised or lowered as the cursor passes over it. At the punch out the trim ends per the write mode: touch returns to
-  the trim curve the pass started with (0 without one), latch and cross-over keep the last change up to the punch
-  out, and cross-over
-  punches out where a written value crosses the curve. The fill options spread the last change over their sections,
-  except Fill Gaps, which has no effect in trim mode (p. 891). Trim changes only existing automation: where the lane has
-  no points, or a gap, a pass in trim mode writes nothing, and a gap stays a gap. Wherever the trim curve holds one
-  value, the curve keeps its points as they are, shifted by that value with their ids, shapes and bends: before the trim
-  curve's first point and after its last one, and between two of its points whose segment holds one value (a step, or
-  equal values at both ends), which with the fill options are the stretches outside the pass and inside the loop range;
-  a bent segment the trim curve's points cut keeps its bend, scaled to the part on each side of the cut. Where the trim
-  varies between its points, the curve is rebuilt there: bent segments become eight straight pieces.
+  the trim curve the pass started with (0 without one), latch and cross-over keep the last change up to the punch out,
+  and cross-over punches out where a written value crosses the curve as it played, trimmed by the trim curve the pass
+  started with. The fill options spread the last change over their sections, except Fill Gaps, which has no effect in
+  trim mode (p. 891). Trim changes only existing automation: where the lane has no points, or a gap, a pass in trim mode
+  writes nothing, and a gap stays a gap. Wherever the trim curve holds one value, the curve keeps its points as they
+  are, shifted by that value with their ids, shapes and bends: before the trim curve's first point and after its last
+  one, and between two of its points whose segment holds one value (a step, or equal values at both ends), which with
+  the fill options are the stretches outside the pass and inside the loop range; a bent segment the trim curve's points
+  cut keeps its bend, scaled to the part on each side of the cut. Where the trim varies between its points, the curve is
+  rebuilt there: bent segments become eight straight pieces.
 
   The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved
   with the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in
   trim mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a
-  pass replaces a curve's points. `automationLane.set`'s `trim` replaces a volume or send level lane's trim curve, which
-  is how it is edited in stop mode (p. 888). The automation panel's Freeze Trim setting (`automation.set`'s
-  `freezeTrim`, pp. 889, 894) says when it freezes: `manually` (the default) with `automation.freezeTrim`, for a lane,
-  the lanes of tracks (Freeze Trim Automation of Selected Tracks) or the whole project (Freeze All Trim Automation in
-  Project); `onPassEnd` as a pass in trim mode writes, so the lane's points show the trimmed curve while it runs; and
-  `onLeavingTrimMode` when `automation.set` switches trim off, an undo step of its own. DAWproject's automation gets the
-  curve as it plays, with the trim. Edits of a lane's points (moving, copying, automation following events) leave its
-  trim curve as it is, and the automation track shows the points without the trim, which the reference shows in a
-  lighter color than the trimmed curve. Trim mode switched per track, the Freeze Trim items of the automation panel and
-  of a parameter's menu, and trimming the cue send levels come later.
+  pass replaces a curve's points. `automationLane.set`'s `trim` replaces a volume lane's trim curve, which is how it is
+  edited in stop mode (p. 888). The automation panel's Freeze Trim setting (`automation.set`'s `freezeTrim`, pp. 889,
+  894) says when it freezes: `manually` (the default) with `automation.freezeTrim`, for a lane, the lanes of tracks
+  (Freeze Trim Automation of Selected Tracks) or the whole project (Freeze All Trim Automation in Project); `onPassEnd`
+  as a pass in trim mode writes, so the lane's points show the trimmed curve while it runs; and `onLeavingTrimMode` when
+  `automation.set` switches trim off while a lane keeps a trim curve, an undo step of its own; with nothing to freeze,
+  neither changes the project. DAWproject's automation gets the curve as it plays, with the trim, and so does Combine
+  Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The trim curve's
+  positions change with the points' when the track's time base or the project's sample rate changes, and a lower
+  `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation following
+  events) leave its trim curve as it is, and the automation track shows the points without the trim, which the reference
+  shows in a lighter color than the trimmed curve. Trim mode switched per track, the Freeze Trim items of the automation
+  panel and of a parameter's menu, and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is

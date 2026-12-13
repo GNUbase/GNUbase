@@ -669,6 +669,139 @@ TEST_CASE("a trim curve stays apart from the curve until it is frozen", "[integr
 		CHECK(trim[4].value == 1.0);
 		CHECK(pass.points().size() == 2);
 	}
+
+	SECTION("crossover: the pass ends where it crosses the curve trimmed by the trim curve it started with")
+	{
+		TrimPass pass(stepCurve(), "manually");
+		run(pass.client, "automation.set", {{"writeMode", "crossover"}});
+		run(pass.client, "automationLane.set",
+			{{"lane", pass.lane}, {"trim", Json::array({{{"position", 0}, {"value", 2.0}, {"shape", "step"}}})}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-1.0); // above the trimmed step at -4 dB
+		REQUIRE(waitPast(pass.client, 9600));
+		CHECK(pass.writing());
+		pass.write(-5.0); // below -4 dB, though still above the step without its trim at -6 dB: crossed
+		CHECK(!pass.writing());
+	}
+}
+
+namespace
+{
+	// An audio track in samples with a volume lane on stepCurve(); its id and the lane's.
+	std::pair<ObjectId, ObjectId> volumeLane(Client& client)
+	{
+		const ObjectId track =
+			run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+		const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+								  .at("lane")
+								  .at("id")
+								  .get<ObjectId>();
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", stepCurve()}});
+		return {track, lane};
+	}
+
+	Json laneJson(Client& client, ObjectId lane)
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("id") == lane)
+				return each;
+		FAIL("no lane " << lane);
+	}
+
+	// The value from a position on of a lane as automationLane.list gives it: its last point there.
+	std::optional<double> valueAt(const Json& lane, int64_t position)
+	{
+		std::optional<double> value;
+		for (const Json& point : lane.at("points"))
+			if (point.at("position") == position)
+				value = point.at("value").get<double>();
+		return value;
+	}
+
+	void setTrim(Client& client, ObjectId lane, int64_t position, double value)
+	{
+		run(client, "automationLane.set",
+			{{"lane", lane}, {"trim", Json::array({{{"position", position}, {"value", value}, {"shape", "step"}}})}});
+	}
+}
+
+TEST_CASE("automation.freezeTrim freezes the lanes of the tracks given, and freezing nothing changes nothing", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [first, firstLane] = volumeLane(client);
+	const auto [second, secondLane] = volumeLane(client);
+	setTrim(client, firstLane, 48000, -4.5);
+	setTrim(client, secondLane, 48000, 3.0);
+	const auto revision = [&client]() { return run(client, "project.revision"); };
+
+	// Freeze Trim Automation of Selected Tracks (reference manual p. 889): only the first track's lane.
+	CHECK(run(client, "automation.freezeTrim", {{"tracks", {first}}}).at("lanes") == Json::array({firstLane}));
+	const Json frozen = laneJson(client, firstLane);
+	CHECK(frozen.at("trim").empty());
+	CHECK(valueAt(frozen, 48000) == -10.5);
+	CHECK(valueAt(frozen, 960000) == -22.5);
+	CHECK(laneJson(client, secondLane).at("trim").size() == 1);
+	CHECK(laneJson(client, secondLane).at("points").size() == 2);
+
+	// Nothing to freeze: the project stays as it is.
+	const Json before = revision();
+	CHECK(run(client, "automation.freezeTrim", {{"lane", firstLane}}).at("lanes").empty());
+	CHECK(run(client, "automation.freezeTrim", {{"tracks", {first}}}).at("lanes").empty());
+	CHECK(revision() == before);
+
+	// On Leaving Trim Mode (p. 894): switching trim off freezes the second lane, one undo step.
+	run(client, "automation.set", {{"trim", true}, {"freezeTrim", "onLeavingTrimMode"}});
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(laneJson(client, secondLane).at("trim").empty());
+	CHECK(valueAt(laneJson(client, secondLane), 960000) == -15.0);
+	run(client, "history.undo");
+	CHECK(laneJson(client, secondLane).at("trim").size() == 1);
+	CHECK(laneJson(client, secondLane).at("points").size() == 2);
+	CHECK(run(client, "automation.get").at("freezeTrim") == "onLeavingTrimMode");
+	run(client, "history.redo");
+	CHECK(laneJson(client, secondLane).at("trim").empty());
+
+	// With no trim curve left, switching trim on and off changes nothing.
+	const Json unfrozen = revision();
+	run(client, "automation.set", {{"trim", true}});
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(revision() == unfrozen);
+}
+
+TEST_CASE("a trim curve moves with the points and stays in range when the project changes", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [track, lane] = volumeLane(client);
+	setTrim(client, lane, 960000, -4.5); // where the step's second point is
+	const auto positions = [&client, lane = lane]()
+	{
+		const Json each = laneJson(client, lane);
+		return std::make_pair(
+			each.at("points")[1].at("position").get<int64_t>(), each.at("trim")[0].at("position").get<int64_t>());
+	};
+
+	// Another time base and a new sample rate keep the trim curve at the same time as the points.
+	run(client, "track.set", {{"track", track}, {"timeBase", "musical"}});
+	CHECK(positions().second == positions().first);
+	CHECK(positions().first != 960000);
+	run(client, "track.set", {{"track", track}, {"timeBase", "linear"}});
+	CHECK(positions() == std::pair<int64_t, int64_t>{960000, 960000});
+	run(client, "project.set", {{"sampleRate", 96000.0}});
+	CHECK(positions() == std::pair<int64_t, int64_t>{1920000, 1920000});
+
+	// A lower fader top limits the trim curve's changes to the smaller range, so the saved project opens.
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	setTrim(client, lane, 0, 155.0);
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	CHECK(laneJson(client, lane).at("trim")[0].at("value") == 150.0);
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "range.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	CHECK(laneJson(client, lane).at("trim")[0].at("value") == 150.0);
 }
 
 TEST_CASE("automationLane.set edits a volume lane's trim curve, which is saved with the project", "[unit]")

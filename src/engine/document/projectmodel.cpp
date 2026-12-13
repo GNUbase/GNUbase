@@ -627,10 +627,11 @@ namespace gnubase::engine
 			context.emit("chord.changed", chordJson(project));
 		}
 		for (auto& [id, lane] : project.automation)
-			if (lane.track == track.id && !lane.points.empty())
+			if (lane.track == track.id && (!lane.points.empty() || !lane.trim.empty()))
 			{
-				for (auto& [pointId, point] : lane.points)
-					point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
+				for (auto* points : {&lane.points, &lane.trim}) // and the trim curve kept apart (#122)
+					for (auto& [pointId, point] : *points)
+						point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			}
 		syncStashedSharedParts(track);
@@ -675,12 +676,13 @@ namespace gnubase::engine
 		for (auto& [id, lane] : project.automation)
 		{
 			bool changed = false;
-			for (auto& [pointId, point] : lane.points)
-				if (point.position.base == time::TimeBase::Linear)
-				{
-					point.position.value = rescale(point.position.value, factor);
-					changed = true;
-				}
+			for (auto* points : {&lane.points, &lane.trim}) // and the trim curve kept apart (#122)
+				for (auto& [pointId, point] : *points)
+					if (point.position.base == time::TimeBase::Linear)
+					{
+						point.position.value = rescale(point.position.value, factor);
+						changed = true;
+					}
 			if (context != nullptr && changed)
 				context->emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
@@ -1206,9 +1208,7 @@ namespace gnubase::engine
 			if (parameters.contains("trim"))
 			{
 				// The trim curve, edited in stop mode (reference manual p. 888): changes of at most the whole range.
-				require(lane.target.type == AutomationTargetType::Volume ||
-						lane.target.type == AutomationTargetType::SendLevel,
-					"only volume and send level lanes have a trim curve");
+				require(lane.target.type == AutomationTargetType::Volume, "only volume lanes have a trim curve");
 				const std::pair<double, double> range = automationRange(project, lane);
 				const double span = range.second - range.first;
 				const Track& track = project.trackById.at(lane.track);
@@ -4054,7 +4054,9 @@ namespace gnubase::engine
 				if (!(channel == before))
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
-			// And volume automation (#961): the project's file checks it against the fader top.
+			// And volume automation (#961): the project's file checks it against the fader top, and a trim curve
+			// (#122) against the whole range either way.
+			const double span = maxVolume - g_minChannelVolume;
 			for (auto& [id, lane] : project.automation)
 			{
 				if (lane.target.type != AutomationTargetType::Volume &&
@@ -4065,6 +4067,12 @@ namespace gnubase::engine
 					if (point.value > maxVolume)
 					{
 						point.value = maxVolume;
+						lowered = true;
+					}
+				for (auto& [pointId, point] : lane.trim)
+					if (std::abs(point.value) > span)
+					{
+						point.value = std::clamp(point.value, -span, span);
 						lowered = true;
 					}
 				if (lowered)
@@ -4640,8 +4648,12 @@ namespace gnubase::engine
 			: m_automationSettings.writeMode;
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && original)
+		{
+			// In trim mode the previous curve is the one trimmed by the trim curve the pass started with.
+			const double previous = pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original;
 			crossed = written != pass.lastValue &&
-				((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
+				((pass.lastValue - previous) * (written - previous) < 0.0 || written == previous);
+		}
 		pass.lastAt = at;
 		pass.lastValue = written;
 		pass.lap = laps;
@@ -6781,12 +6793,11 @@ namespace gnubase::engine
 				"linked, which on a track whose channel is in a link group that links the automation read/write "
 				"(linkGroup.add) passes read on to the linked channels' lanes for the same target. Turning write off, "
 				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892). trim "
-				"replaces the trim curve of a volume or send level lane (reference manual p. 888), which write passes "
-				"in trim mode write and which the lane keeps apart from its points until it is frozen "
-				"(automation.freezeTrim): points as automationPoint.add takes them, without terminators, whose values "
-				"are changes in dB, at most the fader's whole range either way. The lane plays its points with the "
-				"trim "
-				"curve's values added, 0 before its first point and its last point's value after its last one.",
+				"replaces the trim curve of a volume lane (reference manual p. 888), which write passes in trim mode "
+				"write and which the lane keeps apart from its points until it is frozen (automation.freezeTrim): "
+				"points as automationPoint.add takes them, without terminators, whose values are changes in dB, at "
+				"most the fader's whole range either way. The lane plays its points with the trim curve's values "
+				"added, 0 before its first point and its last point's value after its last one.",
 				objectSchema(
 					{{"lane", idSchema}, {"read", booleanSchema}, {"write", booleanSchema},
 						{"suspendRead", booleanSchema}, {"suspendWrite", booleanSchema}, {"linked", booleanSchema},
@@ -6991,7 +7002,9 @@ namespace gnubase::engine
 				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
 				// curves, an undo step of its own.
 				if (trim && !m_automationSettings.trim &&
-					m_project.automationSettings.freezeTrim == "onLeavingTrimMode")
+					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" &&
+					std::any_of(m_project.automation.begin(), m_project.automation.end(),
+						[](const auto& entry) { return !entry.second.trim.empty(); }))
 					context.call("automation.freezeTrim");
 				return result;
 			});
@@ -7083,6 +7096,8 @@ namespace gnubase::engine
 					context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 					frozen.push_back(id);
 				}
+				if (frozen.empty())
+					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
 				return Json{{"lanes", std::move(frozen)}};
 			});
 	}
