@@ -1593,6 +1593,11 @@ TEST_CASE("automationLane.combined gives the volume curve a channel plays throug
 	REQUIRE(points.size() >= 2);
 	CHECK(points.front().at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // 0 - 6 + 2
 	CHECK(points.back().at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));   // 0 + 0 + 2
+	// A nested VCA fader's through the one above.
+	points = combined(vca);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // -6 + 2
+	CHECK(points.at(1).at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));
 	// No curve for a channel no VCA fader controls, or for a MIDI channel, which has no volume.
 	CHECK(combined(free).empty());
 	CHECK(combined(midi).empty());

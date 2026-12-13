@@ -208,8 +208,9 @@ namespace gnubase::engine
 			require(track != project.trackById.end(), "no track " + idText(id));
 			Json points = Json::array();
 			const ObjectId channel = track->second.channel;
-			if (channel == 0 || project.channels.at(channel).format == ChannelFormat::None)
-				return {{"points", std::move(points)}}; // no volume, or a VCA fader's own
+			if (channel == 0 ||
+				(project.channels.at(channel).format == ChannelFormat::None && track->second.type != TrackType::Vca))
+				return {{"points", std::move(points)}}; // a MIDI channel has no volume
 			const std::vector<ObjectId> chain = vcaChain(project, channel);
 			if (chain.empty())
 				return {{"points", std::move(points)}};
@@ -491,7 +492,7 @@ namespace gnubase::engine
 				"its own volume automation, or its fader where it has none, combined with each VCA fader's. Positions "
 				"in the track's time base, values in dB; where several curves move at once, straight pieces about "
 				"every 5 ms. Empty when no VCA fader controls the channel, none of the curves has automation that "
-				"plays, or the channel has no volume (a MIDI or VCA channel's own).",
+				"plays, or the channel has no volume (a MIDI channel's).",
 				{{"type", "object"}, {"properties", {{"track", idSchema}}}, {"required", {"track"}},
 					{"additionalProperties", false}},
 				{{"type", "object"}, {"properties", {{"points", {{"type", "array"}}}}}, {"required", {"points"}}},
