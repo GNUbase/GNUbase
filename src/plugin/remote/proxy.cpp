@@ -1260,6 +1260,12 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(std::move(info), false);
+		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
+		if (data != nullptr)
+			m_lastState.assign(data, data + size);
+		else
+			m_lastState.clear();
+		m_hasState = true;
 		return true;
 	}
 

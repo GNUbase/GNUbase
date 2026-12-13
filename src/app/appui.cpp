@@ -2139,22 +2139,29 @@ namespace gnubase::app
 		// One notice at a time; a newer failure replaces what the old one showed.
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_pluginFailed.get());
 			open != nullptr && open->GetParentNode() != nullptr)
+		{
 			open->Close();
+		}
 		Rml::ElementDocument& dialog = openDialog(m_main, "plugin-failed.rml");
 		m_pluginFailed = dialog.GetObserverPtr();
 		m_pluginFailedInstance = instance;
 		m_pluginFailedName = name;
 		if (Rml::Element* message = dialog.GetElementById("plugin-failed-message"))
 		{
+			const std::string reasonText = m_strings.text(std::string("plugin.reason.") + reason);
 			const std::string text = m_strings.text(blocklisted ? "plugin.failedBlocked" : "plugin.failedMessage",
-				{{"name", name}, {"reason", m_strings.text("plugin.reason." + reason)}});
+				{{"name", name}, {"reason", reasonText}});
 			message->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
 		}
 		// A blocklisted plugin isn't offered for reloading: the plugin manager lists it for reactivation.
 		if (blocklisted)
+		{
 			if (Rml::Element* reload = dialog.GetElementById("plugin-failed-reload");
 				reload != nullptr && reload->GetParentNode() != nullptr)
+			{
 				reload->GetParentNode()->RemoveChild(reload);
+			}
+		}
 		std::function<void()> reload;
 		if (!blocklisted)
 			reload = [this, instance] { m_binding.send("pluginhost.reload", {{"instance", instance}}); };

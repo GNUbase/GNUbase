@@ -26,9 +26,9 @@ again on its job thread, in a new host process, and the proxy takes the instance
 keeps playing. `plugin.recovered` follows with the `instance` and plugin id when the plugin runs again, or
 `plugin.reloadFailed` with the `error` when it can't be reloaded; the plugin stays failed then.
 
-`RemotePlugin` keeps the bytes of the last state the engine saved of every remote plugin: the state a move between
-host processes saved, and every state that `State::saveState` returned. Reloading loads those bytes, so the plugin
-comes back where it was when the state was saved, not at its defaults. Parameter changes made after that state was
+`RemotePlugin` keeps the bytes of the last state the engine knew of every remote plugin: the state a plugin was loaded
+with, the state a move between host processes saved, and every state that `State::saveState` returned. Reloading
+loads those bytes, so the plugin comes back where it was when the state was saved, not at its defaults. Parameter changes made after that state was
 saved are dropped, because the state has their values. If the engine never saved a state, the reloaded plugin gets
 the parameter values the engine's mirror last knew, with its first block. A reloaded plugin gets a reset with its
 first block, so no note hangs.
