@@ -87,6 +87,12 @@ namespace gnubase::engine
 				"droppedFrames", "playbackDropouts", "processing", "lost", "failed", "testSignal"]})");
 		}
 
+		// Whether the test signal can play on the bus as the main mix: a stereo output bus of its own.
+		bool playsTestSignal(const RenderBus& bus)
+		{
+			return bus.direction == BusDirection::Output && bus.format == ChannelFormat::Stereo && bus.parent < 0;
+		}
+
 		bool supports(const audio::DeviceInfo& info, double sampleRate)
 		{
 			return std::find(info.sampleRates.begin(), info.sampleRates.end(), sampleRate) != info.sampleRates.end();
@@ -1000,7 +1006,10 @@ namespace gnubase::engine
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
+			{
 				program->mainPorts = ports[b];
+				program->stereoMain = playsTestSignal(snapshot.busses[b]);
+			}
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			if (snapshot.busses[b].parent >= 0 || snapshot.busses[b].parentChannel != 0)
@@ -2253,7 +2262,7 @@ namespace gnubase::engine
 		m_playback.endBlock();
 		output(block, program);
 		m_audition.process(block.outputs, format.outputChannels, program.mainPorts, block.frames);
-		playTestSignal(block, program.mainPorts);
+		playTestSignal(block, program.mainPorts, program.stereoMain);
 		meterMainMix(block, program.mainPorts, transport.playing);
 
 		const std::chrono::duration<double> busy = std::chrono::steady_clock::now() - start;
@@ -2317,9 +2326,10 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports) noexcept
+	void AudioEngine::playTestSignal(
+		const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept
 	{
-		if (!m_testSignal.load(std::memory_order_relaxed))
+		if (!stereo || !m_testSignal.load(std::memory_order_relaxed))
 		{
 			m_testSignalPhase = 0.0;
 			return;
@@ -3184,12 +3194,8 @@ namespace gnubase::engine
 	bool AudioEngine::stereoMainMix() const
 	{
 		const std::vector<RenderBus>& busses = m_snapshots.latest().busses;
-		return std::any_of(busses.begin(), busses.end(),
-			[](const RenderBus& bus)
-			{
-				return bus.mainMix && bus.direction == BusDirection::Output && bus.format == ChannelFormat::Stereo &&
-					bus.parent < 0;
-			});
+		return std::any_of(
+			busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix && playsTestSignal(bus); });
 	}
 
 	void AudioEngine::publishPerformance(const PerformanceData& data)

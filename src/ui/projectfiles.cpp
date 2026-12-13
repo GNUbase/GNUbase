@@ -1154,6 +1154,8 @@ namespace gnubase::ui
 		{
 			m_outputLevel.reset();
 			m_outputShows.reset();
+			for (int c = 0; meter != nullptr && c < meter->GetNumChildren(); ++c)
+				meter->GetChild(c)->SetAttribute("value", meterValue(0.0F)); // silent while nothing plays
 			return;
 		}
 		if (m_outputLevel)

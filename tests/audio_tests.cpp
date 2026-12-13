@@ -423,8 +423,12 @@ TEST_CASE("audio.testSignal plays a sine on the main mix's device outputs while 
 
 	// 1 kHz at -20 dBFS on both channels of the stereo main mix, the device's first two outputs (reference manual
 	// p. 122); audio.changed says that it plays.
+	while (client.wait(std::chrono::milliseconds(0))) // audio.setDevice's own audio.changed
+		;
 	Json status = run(client, "audio.testSignal", {{"enabled", true}});
 	CHECK(status.at("testSignal").at("playing") == true);
+	CHECK(waitForEvent(
+		client, "audio.changed", [](const Json& data) { return data.at("testSignal").at("playing") == true; }));
 	run(client, "audio.render", {{"frames", 4800}});
 	for (const int channel : {0, 1})
 	{
@@ -443,12 +447,19 @@ TEST_CASE("audio.testSignal plays a sine on the main mix's device outputs while 
 	const std::vector<float> after = capture(client, 0, 4864);
 	CHECK(std::vector<float>(after.begin() + 4800, after.end()) == std::vector<float>(64, 0.0f));
 
-	// Only while a stereo output is the main mix.
+	// Only while a stereo output is the main mix: one that plays stays silent while a 5.1 bus is the main mix.
+	run(client, "audio.testSignal", {{"enabled", true}});
 	const Json surround = run(client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
 	run(client, "bus.set", {{"bus", surround}, {"mainMix", true}});
-	CHECK(run(client, "audio.get").at("testSignal").at("available") == false);
-	CHECK_THAT(reject(client, "audio.testSignal", {{"enabled", true}}), ContainsSubstring("stereo"));
+	CHECK(run(client, "audio.get").at("testSignal") == Json{{"playing", true}, {"available", false}});
+	run(client, "audio.render", {{"frames", 64}});
+	for (const int channel : {0, 1, 2, 3})
+	{
+		const std::vector<float> played = capture(client, channel, 4928);
+		CHECK(std::vector<float>(played.begin() + 4864, played.end()) == std::vector<float>(64, 0.0f));
+	}
 	CHECK(run(client, "audio.testSignal", {{"enabled", false}}).at("testSignal").at("playing") == false);
+	CHECK_THAT(reject(client, "audio.testSignal", {{"enabled", true}}), ContainsSubstring("stereo"));
 }
 
 TEST_CASE("audio.get reports the device, and audio commands check what they can do", "[unit]")

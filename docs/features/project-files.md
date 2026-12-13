@@ -203,11 +203,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   disabled while the current driver has no control panel, and Play Test Signal with the Output Level meter (p. 122).
   `audio.testSignal` plays the test signal, a 1 kHz sine at -20 dBFS (the manual doesn't say which signal), on the main
   mix's device outputs, added after the auditions and before the master meter measures them, while the transport
-  stands too; it only switches on while a stereo output bus is the main mix, and `audio.get`'s `testSignal` says
-  whether it plays and whether it is available. Play Test Signal is checked while it plays and disabled while it isn't
-  available; while it plays, the Output Level meter shows the peaks of the main mix's first two channels, read once a
-  frame through the UI's meter reader, which reads nothing while no test signal plays. Closing the start screen
-  switches the test signal off.
+  stands too; it only switches on, and only plays, while a stereo output bus is the main mix, and `audio.get`'s
+  `testSignal` says whether it plays and whether it is available. Play Test Signal is checked while it plays and
+  disabled while it isn't available; while it plays, the Output Level meter shows the peaks of the main mix's first two
+  channels, read once a frame through the UI's meter reader, which reads nothing while no test signal plays, and silence
+  once it is off. Closing the start screen switches the test signal off.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -221,9 +221,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
   category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's icon
-  (p. 123, `resources/icons/template-*.svg`, and `general-more.svg` for More). Save as Template (`save-template.rml`) asks for the template's Description and
-  Category besides its name; the start screen's Rename... hides them. Sorting or filtering a list again keeps its
-  selected row on the same file, or selects none when that file is filtered out.
+  (p. 123, `resources/icons/template-*.svg`, and `general-more.svg` for More). Save as Template (`save-template.rml`)
+  asks for the template's Description and Category besides its name; the start screen's Rename... hides them. Sorting or
+  filtering a list again keeps its selected row on the same file, or selects none when that file is filtered out.
 - **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
   (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
   Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
@@ -291,8 +291,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
 sorting, template descriptions and categories, its audio driver and control panel, and its test signal (the audio
 settings' Select Stereo Output, project previews, web content, Open Hub When Closing Projects); Recent Projects in the
-File menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
-Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
+File menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with
+Activate Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on
+Startup.
 
 Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
 shutdown or a `kill` nobody may answer it before SIGKILL: whether a signal should rather quit after an auto save is
@@ -335,26 +336,27 @@ and filtering its lists, a user location's too, with the selected row kept on it
 select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
 driver without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it,
 closing the start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp`
-renders the signal of `audio.testSignal` on its own), the templates' category icons, Show in File Explorer in the lists' menus showing the row's file, its context menus removing recent
-projects and renaming and deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on
-their own), a failed rename's error opening before the start screen again and quitting while they ask not opening it
-again, Save as Template and Back up Project, and the error dialog for a failed save and backup, and for failed auto
-saves: once per reason and again after File > Save, in place of the open error when the reason changes, at the next
-failure if another project dialog kept it from showing, once the auto fades dialog and the studio setup over it closed
-or a modal document hid, without another failure, not in place of a newer failure's error that came in the step the
-dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save succeeded or the
-project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of either, not kept
-away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed save's error took
-its place, the unsaved changes question and a failed save's error waiting for the start screen and Save as Template and
-opening in the order they came, an open dialog that goes with its window letting the next one open, a question that
-waited not asking once the project was saved meanwhile, an error whose window closed while it waited showing in the main
-window, a quit request dropping the questions and start screens that wait so that its own question is next, a quit
-question that waits behind an error and goes with its window leaving the next quit request to ask again, a quit question
-that opens after a newer question came still answering, so that Cancel there leaves quitting working, a quit question
-cancelled before the engine answered its second look letting the next quit request ask (the engine held by a test
-command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it open,
-and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`,
-`tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp`
-`ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their own.
+renders the signal of `audio.testSignal` on its own), the templates' category icons, Show in File Explorer in the lists'
+menus showing the row's file, its context menus removing recent projects and renaming and deleting templates (with the
+engine's `project.renameTemplate` and `project.deleteTemplate` on their own), a failed rename's error opening before the
+start screen again and quitting while they ask not opening it again, Save as Template and Back up Project, and the error
+dialog for a failed save and backup, and for failed auto saves: once per reason and again after File > Save, in place of
+the open error when the reason changes, at the next failure if another project dialog kept it from showing, once the
+auto fades dialog and the studio setup over it closed or a modal document hid, without another failure, not in place of
+a newer failure's error that came in the step the dialog closed, before or after it, nor when the app ends while it
+waits, but not after an auto save succeeded or the project was saved or reverted meanwhile, nor when a success follows
+the failure before the UI heard of either, not kept away by a modal dialog in a panel's own window, again after the
+unsaved changes question or a failed save's error took its place, the unsaved changes question and a failed save's error
+waiting for the start screen and Save as Template and opening in the order they came, an open dialog that goes with its
+window letting the next one open, a question that waited not asking once the project was saved meanwhile, an error whose
+window closed while it waited showing in the main window, a quit request dropping the questions and start screens that
+wait so that its own question is next, a quit question that waits behind an error and goes with its window leaving the
+next quit request to ask again, a quit question that opens after a newer question came still answering, so that Cancel
+there leaves quitting working, a quit question cancelled before the engine answered its second look letting the next
+quit request ask (the engine held by a test command), and with the quit question: the error makes way for it, an auto
+save failing while it is open leaves it open, and the error shows at the next failure after Cancel.
+`tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question
+through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's
+ticks and `advance` on their own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

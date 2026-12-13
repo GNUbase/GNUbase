@@ -3161,6 +3161,7 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	REQUIRE(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-20.0", "-20.0"}; }));
 	click(app, "#hub-test-signal");
 	REQUIRE(app.waitUntil([&] { return !playing() && !checked(); }));
+	CHECK(levels() == std::vector<std::string>{"-200", "-200"}); // silence once it is off
 
 	// Closing the start screen switches it off.
 	click(app, "#hub-test-signal");

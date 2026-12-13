@@ -300,6 +300,7 @@ namespace gnubase::engine
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the main mix's device channels, for auditioning and listening
 			int mainOutput = -1;        // the main mix's index in outputs, or -1
+			bool stereoMain = false;    // the main mix is a stereo output bus, the only one the test signal plays on
 			int listenNode = -1;        // the listen bus (graph::NodeKind::ListenBus), or -1
 			bool listening = false;     // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
@@ -512,8 +513,9 @@ namespace gnubase::engine
 		void stopMonitoringDirectly();
 		// Audio thread: the master meter and the loudness meter on the main mix's device channels.
 		void meterMainMix(const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept;
-		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on.
-		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports) noexcept;
+		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on and the
+		// main mix is stereo.
+		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept;
 		// Command thread: whether a stereo output bus is the main mix, which the test signal needs.
 		bool stereoMainMix() const;
 		// Audio thread: the device's input where recording places it (audio.captureInput).
