@@ -780,6 +780,11 @@ namespace gnubase::engine::plugins
 			bool found = false;
 			{
 				const std::scoped_lock lock(m_shared->mutex);
+				// A crash counts against a plugin only if its process ran no other plugin's instances: a process that
+				// runs several plugins can't say which one crashed it.
+				std::map<uint32_t, std::set<std::string>> pluginsOfProcess;
+				for (const auto& [id, instance] : m_shared->instances)
+					pluginsOfProcess[instance.host->processId()].insert(instance.ref.id);
 				// One crash of a host with several instances of the plugin counts once for the blocklist.
 				std::set<std::string> counted;
 				for (auto& [id, instance] : m_shared->instances)
@@ -796,16 +801,21 @@ namespace gnubase::engine::plugins
 					report.path = instance.ref.path;
 					report.process = instance.host->processId();
 					report.reason = "crashed";
+					// A hang counts for the instance whose own block missed the deadline, a protocol break for the
+					// instance that saw it; the other plugins of a hung host fail without being counted.
+					bool attributable = pluginsOfProcess[report.process].size() == 1;
 					if (failure == Failure::Deadline)
 					{
 						report.reason = "hung";
 						instance.host->markHung();
+						attributable = instance.plugin->causedFailure();
 					}
 					else if (failure == Failure::Protocol)
 					{
 						report.reason = "protocol";
+						attributable = true;
 					}
-					if (counted.insert(report.plugin).second)
+					if (attributable && counted.insert(report.plugin).second)
 						++m_shared->failureCounts[report.plugin];
 					report.repeat = m_shared->failureCounts[report.plugin];
 					report.blocklisted = report.repeat >= g_blockAfterFailures;

@@ -26,8 +26,10 @@
 #include <fstream>
 #include <future>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -312,6 +314,24 @@ namespace
 			std::this_thread::sleep_for(5ms);
 		}
 		return true;
+	}
+
+	// The plugin.failed events for `instances`, by instance, once all arrived. Events for others are dropped.
+	std::map<uint64_t, Json> waitForFailures(Client& client, std::set<uint64_t> instances)
+	{
+		std::map<uint64_t, Json> failures;
+		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		while (!instances.empty() && std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(100ms);
+			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event == nullptr || event->name != "plugin.failed")
+				continue;
+			const uint64_t instance = event->data.at("instance").get<uint64_t>();
+			if (instances.erase(instance) != 0)
+				failures[instance] = event->data;
+		}
+		return failures;
 	}
 
 	// Renders `input` until the remote graph answers in time with the reference's output.
@@ -1386,6 +1406,150 @@ TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
 	}
 	CHECK(listed);
 	CHECK(client.call("engine.version").ok());
+}
+
+TEST_CASE("a crash of a host that runs several plugins is counted against none of them", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> crashingRemote = createRemote(manager, {"test:crash", "", "GNUbase"});
+	std::unique_ptr<plugin::remote::RemotePlugin> otherRemote = createRemote(manager, {"test:gain", "", "GNUbase"});
+	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
+	const uint64_t crashingInstance = manager.instanceOf(*crashingRemote);
+	const uint64_t otherInstance = manager.instanceOf(*otherRemote);
+	plugin::remote::RemotePlugin* crashingProxy = crashingRemote.get();
+	plugin::remote::RemotePlugin* otherProxy = otherRemote.get();
+	// The reload restores the state saved before the trigger, so the plugin doesn't crash at once.
+	stateOf(*crashingProxy);
+	stateOf(*otherProxy);
+	SlotGraph crashing(std::move(crashingRemote), plugin::ProcessMode::Realtime);
+	SlotGraph other(std::move(otherRemote), plugin::ProcessMode::Offline);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	// A process that runs two plugins can't say which one crashed it: both fail, and neither is counted.
+	const auto crash = [&]
+	{
+		crashing.render(input, {parameter(0, g_crash, 1.0)});
+		REQUIRE(eventually(
+			[&]
+			{
+				crashing.render(input);
+				other.render(input);
+				return crashingProxy->failure() != plugin::remote::Failure::None &&
+					otherProxy->failure() != plugin::remote::Failure::None;
+			},
+			10s));
+	};
+	crash();
+	std::map<uint64_t, Json> failures = waitForFailures(client, {crashingInstance, otherInstance});
+	REQUIRE(failures.size() == 2);
+	CHECK(failures.at(crashingInstance).at("plugin") == "test:crash");
+	CHECK(failures.at(crashingInstance).at("reason") == "crashed");
+	CHECK(failures.at(crashingInstance).at("repeat") == 0);
+	CHECK(failures.at(crashingInstance).at("blocklisted") == false);
+	CHECK(failures.at(otherInstance).at("plugin") == "test:gain");
+	CHECK(failures.at(otherInstance).at("reason") == "crashed");
+	CHECK(failures.at(otherInstance).at("repeat") == 0);
+	CHECK(failures.at(otherInstance).at("blocklisted") == false);
+
+	// The same twice: neither plugin is put on the blocklist.
+	REQUIRE(client.call("pluginhost.reload", {{"instance", crashingInstance}}).ok());
+	REQUIRE(client.call("pluginhost.reload", {{"instance", otherInstance}}).ok());
+	REQUIRE(eventually(
+		[&]
+		{
+			return crashingProxy->failure() == plugin::remote::Failure::None &&
+				otherProxy->failure() == plugin::remote::Failure::None;
+		},
+		10s));
+	REQUIRE(crashingProxy->host() == otherProxy->host());
+	crash();
+	failures = waitForFailures(client, {crashingInstance, otherInstance});
+	REQUIRE(failures.size() == 2);
+	CHECK(failures.at(crashingInstance).at("repeat") == 0);
+	CHECK(failures.at(crashingInstance).at("blocklisted") == false);
+	CHECK(failures.at(otherInstance).at("repeat") == 0);
+	CHECK(failures.at(otherInstance).at("blocklisted") == false);
+	const Result state = client.call("plugins.get");
+	REQUIRE(state.ok());
+	CHECK(state.value.at("blocklist").empty());
+}
+
+TEST_CASE("a hang counts against the plugin that caused it, not the others of its host", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> hangingRemote = createRemote(manager, {"test:hang", "", "GNUbase"});
+	std::unique_ptr<plugin::remote::RemotePlugin> otherRemote = createRemote(manager, {"test:gain", "", "GNUbase"});
+	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
+	const uint64_t hangingInstance = manager.instanceOf(*hangingRemote);
+	const uint64_t otherInstance = manager.instanceOf(*otherRemote);
+	plugin::remote::RemotePlugin* hangingProxy = hangingRemote.get();
+	plugin::remote::RemotePlugin* otherProxy = otherRemote.get();
+	// The reload restores the state saved before the trigger, so the plugin doesn't hang at once.
+	stateOf(*hangingProxy);
+	stateOf(*otherProxy);
+	SlotGraph hanging(std::move(hangingRemote), plugin::ProcessMode::Realtime);
+	SlotGraph other(std::move(otherRemote), plugin::ProcessMode::Offline);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	// The other plugin fails with the host, but only the instance whose own block missed the deadline is counted.
+	const auto hang = [&]
+	{
+		CHECK(silent(hanging.render(input, {parameter(0, g_hang, 1.0)})));
+		REQUIRE(eventually(
+			[&]
+			{
+				hanging.render(input);
+				return hangingProxy->failure() != plugin::remote::Failure::None;
+			},
+			30s));
+		CHECK(silent(other.render(input)));
+		REQUIRE(otherProxy->failure() != plugin::remote::Failure::None);
+	};
+	hang();
+	std::map<uint64_t, Json> failures = waitForFailures(client, {hangingInstance, otherInstance});
+	REQUIRE(failures.size() == 2);
+	CHECK(failures.at(hangingInstance).at("plugin") == "test:hang");
+	CHECK(failures.at(hangingInstance).at("reason") == "hung");
+	CHECK(failures.at(hangingInstance).at("repeat") == 1);
+	CHECK(failures.at(hangingInstance).at("blocklisted") == false);
+	CHECK(failures.at(otherInstance).at("plugin") == "test:gain");
+	CHECK(failures.at(otherInstance).at("reason") == "hung");
+	CHECK(failures.at(otherInstance).at("repeat") == 0);
+	CHECK(failures.at(otherInstance).at("blocklisted") == false);
+
+	// Reloaded into one new process and hung again, only the culprit is blocklisted.
+	REQUIRE(client.call("pluginhost.reload", {{"instance", hangingInstance}}).ok());
+	REQUIRE(client.call("pluginhost.reload", {{"instance", otherInstance}}).ok());
+	REQUIRE(eventually(
+		[&]
+		{
+			return hangingProxy->failure() == plugin::remote::Failure::None &&
+				otherProxy->failure() == plugin::remote::Failure::None;
+		},
+		10s));
+	REQUIRE(hangingProxy->host() == otherProxy->host());
+	hang();
+	failures = waitForFailures(client, {hangingInstance, otherInstance});
+	REQUIRE(failures.size() == 2);
+	CHECK(failures.at(hangingInstance).at("repeat") == 2);
+	CHECK(failures.at(hangingInstance).at("blocklisted") == true);
+	CHECK(failures.at(otherInstance).at("repeat") == 0);
+	CHECK(failures.at(otherInstance).at("blocklisted") == false);
+	const Result state = client.call("plugins.get");
+	REQUIRE(state.ok());
+	std::set<std::string> blocklisted;
+	for (const Json& entry : state.value.at("blocklist"))
+		blocklisted.insert(entry.at("id").get<std::string>());
+	CHECK(blocklisted.count("test:hang") == 1);
+	CHECK(blocklisted.count("test:gain") == 0);
 }
 
 TEST_CASE("a block's deadline follows the block period", "[unit]")

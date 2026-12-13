@@ -588,10 +588,11 @@ namespace gnubase::plugin::remote
 		return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render, KeySwitches>(this, id);
 	}
 
-	void RemotePlugin::fail(Failure failure) noexcept
+	void RemotePlugin::fail(Failure failure, bool caused) noexcept
 	{
-		Failure expected = Failure::None;
-		m_failure.compare_exchange_strong(expected, failure, std::memory_order_acq_rel);
+		const uint8_t desired = static_cast<uint8_t>(failure) | (caused ? g_failureCaused : 0);
+		uint8_t expected = 0;
+		m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::startProcessing() noexcept
@@ -819,7 +820,7 @@ namespace gnubase::plugin::remote
 		m_lastSent = sent;
 		if (std::chrono::steady_clock::now() - m_lateSince >= m_deadlines.hang)
 		{
-			fail(Failure::Deadline);
+			fail(Failure::Deadline, true);
 			binding.host->markHung();
 		}
 	}
@@ -871,7 +872,7 @@ namespace gnubase::plugin::remote
 			}
 			if (drained == ipc::WaitResult::Ready) // an answer to a block that was never sent
 			{
-				fail(Failure::Protocol);
+				fail(Failure::Protocol, true);
 				return result;
 			}
 		}
@@ -904,7 +905,7 @@ namespace gnubase::plugin::remote
 		sent = sent && resync(binding, &in, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			return result;
 		}
 
@@ -970,14 +971,14 @@ namespace gnubase::plugin::remote
 		ipc::AudioBlock reply;
 		if (audio.receiveBlock(reply) != ipc::ReadStatus::Ok)
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			return result;
 		}
 		const bool valid = readReply(binding, reply, process, out, result.status);
 		audio.releaseBlock();
 		if (!valid)
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			result.status = ProcessStatus::Error;
 		}
 		return result;

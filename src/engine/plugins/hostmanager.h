@@ -68,8 +68,8 @@ namespace gnubase::engine::plugins
 		std::string name;
 		std::string path;
 		uint32_t process = 0;
-		std::string reason;       // "crashed", "hung" or "protocol"
-		uint32_t repeat = 0;      // how often the plugin failed since the engine started, from 1
+		std::string reason;  // "crashed", "hung" or "protocol"
+		uint32_t repeat = 0; // how often the plugin itself failed and was counted since the engine started; 0 if not
 		bool blocklisted = false; // it failed often enough to be put on the blocklist
 	};
 

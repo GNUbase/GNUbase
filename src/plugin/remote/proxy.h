@@ -56,6 +56,10 @@ namespace gnubase::plugin::remote
 
 	const char* toString(Failure failure);
 
+	// In the stored failure state: the instance itself caused the failure (its own block missed the deadline, or the
+	// host broke the protocol during one of its calls), rather than following another plugin's hang or a host crash.
+	inline constexpr uint8_t g_failureCaused = 0x80;
+
 	// The engine's side of a plugin that runs in a plugin host process (docs/plugin-api.md, "Split across the engine
 	// and the host process"). It implements plugin::Plugin by sending each call to its instance in the host:
 	// main-thread calls as requests over the host's control connection, blocks over an audio connection of its own,
@@ -158,7 +162,7 @@ namespace gnubase::plugin::remote
 		bool reload(std::shared_ptr<HostConnection> host, std::string& error);
 		// [main] Clears a failure after reload() replaced the instance. The manager calls it once its record points at
 		// the new host, so its monitor never sees a live plugin with a failed instance.
-		void recover() noexcept { m_failure.store(Failure::None, std::memory_order_release); }
+		void recover() noexcept { m_failure.store(0, std::memory_order_release); }
 
 		// [main] Fetches what the plugin's notifications said changed (parameters, ports, latency, tail, state) and
 		// passes the notifications on to the engine's host extensions. Returns false if the host doesn't answer.
@@ -169,9 +173,18 @@ namespace gnubase::plugin::remote
 		void onNotification(std::function<void()> callback);
 
 		// [any]
-		Failure failure() const noexcept { return m_failure.load(std::memory_order_acquire); }
-		// [any] Bypasses the plugin for good; the first failure is kept.
-		void fail(Failure failure) noexcept;
+		Failure failure() const noexcept
+		{
+			return static_cast<Failure>(m_failure.load(std::memory_order_acquire) & 0x7F);
+		}
+		// [any] Whether the instance itself caused the failure, rather than following another plugin's hang or a host
+		// crash: only such a failure counts against the plugin for the blocklist.
+		bool causedFailure() const noexcept
+		{
+			return (m_failure.load(std::memory_order_acquire) & g_failureCaused) != 0;
+		}
+		// [any] Bypasses the plugin for good; the first failure is kept. `caused` says the instance itself saw it.
+		void fail(Failure failure, bool caused = false) noexcept;
 
 		// [main] Called when the proxy is destroyed, before it releases its instance, e.g. to unregister it.
 		void onDestroy(std::function<void()> callback) { m_onDestroy = std::move(callback); }
@@ -295,6 +308,7 @@ namespace gnubase::plugin::remote
 		std::vector<std::byte> m_message;                  // one audio message, sent or read back
 		const EventList m_noEvents;                        // the events of blocks without frames
 
-		std::atomic<Failure> m_failure{Failure::None};
+		// The first failure and whether this instance caused it: a Failure in the low bits, g_failureCaused above them.
+		std::atomic<uint8_t> m_failure{0};
 	};
 }
