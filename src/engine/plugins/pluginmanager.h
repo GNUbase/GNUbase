@@ -80,7 +80,6 @@ namespace gnubase::engine::plugins
 		// What the scan jobs found, shared with them because a job may outlive this manager while the engine shuts
 		// down.
 		struct PendingScans;
-		std::shared_ptr<PendingScans> m_pendingScans;
 		// [command thread] Takes the blocklist's entries for a file that just loaded off the list, as the scan for new
 		// and blocked plug-ins does, and emits plugins.changed for them. Returns whether there were any.
 		bool unblocklist(CommandContext& context, const std::string& path);
@@ -98,5 +97,6 @@ namespace gnubase::engine::plugins
 		HostManager& m_hosts;
 		mutable std::mutex m_mutex;           // guards m_known, which the job thread adds to
 		std::map<std::string, Known> m_known; // by plugin id
+		std::shared_ptr<PendingScans> m_pendingScans;
 	};
 }

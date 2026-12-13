@@ -71,8 +71,8 @@ namespace
 		CHECK(started.at("started") == true);
 		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
 		INFO("plugins.scanned did not arrive");
-		REQUIRE(scanned);
-		return *scanned;
+		REQUIRE(scanned.has_value());
+		return scanned.value();
 	}
 
 	void writeFile(const std::filesystem::path& path, const std::string& content)
@@ -192,8 +192,8 @@ TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "
 	const Json reactivated = run(client, "plugins.reactivate", {{"plugins", Json::array({"test:gain"})}});
 	CHECK(reactivated.at("reactivated") == Json::array({"test:gain"}));
 	const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
-	REQUIRE(scanned);
-	CHECK((*scanned).at("blocklisted").size() == 1);
+	REQUIRE(scanned.has_value());
+	CHECK(scanned.value().at("blocklisted").size() == 1);
 	const Json state = run(client, "plugins.get");
 	CHECK(findPlugin(state, "test:gain").at("blocklisted") == false);
 	REQUIRE(!findBlocked(state, path).is_null());
@@ -226,9 +226,9 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 		message = client.poll();
 	}
 	const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
-	REQUIRE(scanned);
-	REQUIRE((*scanned).at("blocklisted").size() == 1);
-	CHECK((*scanned).at("blocklisted").at(0).at("reason") == "hung");
+	REQUIRE(scanned.has_value());
+	REQUIRE(scanned.value().at("blocklisted").size() == 1);
+	CHECK(scanned.value().at("blocklisted").at(0).at("reason") == "hung");
 	const Json blocked = findBlocked(run(client, "plugins.get"), hang);
 	REQUIRE(!blocked.is_null());
 	CHECK(blocked.at("reason") == "hung");
