@@ -361,7 +361,16 @@ namespace gnubase::ui
 		// showQuickControls fills: a drop-down list for a stepped parameter with options, a value field for the others.
 		std::string quickControlsRml()
 		{
-			std::string rml = R"(<button class="section-header">Quick Controls</button><div class="section-body">)";
+			// Read and Write for the assigned parameters' automation (p. 1007), and QC Learn Mode (p. 1009).
+			std::string rml =
+				R"(<button class="section-header">Quick Controls</button><div class="section-body">)"
+				R"(<div class="inspector-buttons"><button type="toggle" class="toggle automation-read")"
+				R"( control="quickControls-read" title="Read Automation">)"
+				R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+				R"(<button type="toggle" class="toggle automation-write" control="quickControls-write")"
+				R"( title="Write Automation"><svg class="icon" src="../icons/track-write-automation.svg"/>)"
+				R"(</button><button type="toggle" class="toggle" control="quickControls-learn")"
+				R"( title="QC Learn Mode">Learn</button></div>)";
 			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 			{
 				rml += R"(<div class="inspector-row quick-control" slot=")" + std::to_string(slot) +
@@ -373,6 +382,19 @@ namespace gnubase::ui
 					std::to_string(slot) + R"("/></div>)";
 			}
 			return rml + "</div>";
+		}
+
+		// A plugin parameter's Add to Quick Controls, into the next empty slot, and Add to Quick Controls Slot, with a
+		// submenu of the slots (p. 1009), on the insert slots' context menu; their labels name the parameter.
+		std::string quickSlotsMenuRml()
+		{
+			std::string rml =
+				R"(<menuitem class="insert-menu-add-qc"><span class="qc-label"/></menuitem>)"
+				R"(<menuitem class="insert-menu-qc-slot" submenu="qc-slot"><span class="qc-label"/><menu>)";
+			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+				rml += R"(<menuitem qc-insert-slot=")" + std::to_string(slot) + R"(">Quick Control )" +
+					std::to_string(slot + 1) + "</menuitem>";
+			return rml + "</menu></menuitem>";
 		}
 
 		// The MIDI Inserts and MIDI Sends sections (pp. 1104-1106): their controls are named after the channel's
@@ -790,7 +812,13 @@ namespace gnubase::ui
 			  })),
 		  m_portsChanged(binding.on("midi.changed", [this](const engine::Event& event) { readPorts(event.data); })),
 		  m_quickPresetsChanged(
-			  binding.on("quickControl.presetsChanged", [this](const engine::Event&) { readQuickPresets(); }))
+			  binding.on("quickControl.presetsChanged", [this](const engine::Event&) { readQuickPresets(); })),
+		  m_quickTouchedEvent(binding.on("automation.touched",
+			  [this](const engine::Event& event)
+			  {
+				  const Json& touched = event.data.at("touched");
+				  learnQuickControl(touched.empty() ? Json() : touched.at(0));
+			  }))
 	{
 		root.SetClass("inspector", true);
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
@@ -868,9 +896,12 @@ namespace gnubase::ui
 				R"(<input type="text" class="insert-search" placeholder="Search"/></menu>)"
 				R"(<menu id="inspector-insert-menu">)"
 				R"(<menuitem class="insert-menu-select">Select Effect...</menuitem>)"
-				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem></menu>)"
+				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem>)" +
+				quickSlotsMenuRml() +
+				R"(</menu>)"
 				R"(<menu id="inspector-quickcontrols-menu">)"
 				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
+				R"(<menuitem class="quickcontrols-show-automated">Show Automated QC Assignments</menuitem>)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
 				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
@@ -1157,6 +1188,8 @@ namespace gnubase::ui
 		if (m_track != m_quickTrack)
 		{
 			m_quickTrack = m_track;
+			m_quickLearnSlot = -1;
+			m_quickLearned = Json();
 			m_quickControls = Json::array();
 			m_quickParameters = Json::array();
 			m_quickLoads = 0;
@@ -1990,6 +2023,25 @@ namespace gnubase::ui
 			return;
 		Rml::Element& root = *m_root.get();
 		const auto element = [&root](const std::string& selector) { return root.QuerySelector(selector); };
+		// R lit while the assigned parameters' lanes all read, W while every assigned parameter's lane writes (p.
+		// 1007).
+		const std::vector<QuickLane> lanes = quickLanes();
+		bool anyLane = false;
+		bool reading = true;
+		bool writing = !lanes.empty();
+		for (const QuickLane& each : lanes)
+		{
+			anyLane = anyLane || each.lane != nullptr;
+			reading = reading && (each.lane == nullptr || each.lane->at("read") == true);
+			writing = writing && each.lane != nullptr && each.lane->at("write") == true;
+		}
+		reading = reading && anyLane;
+		if (Rml::Element* button = element("[control=quickControls-read]"))
+			checked(*button, reading);
+		if (Rml::Element* button = element("[control=quickControls-write]"))
+			checked(*button, writing);
+		if (Rml::Element* button = element("[control=quickControls-learn]"))
+			checked(*button, m_quickLearning);
 		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by their targets as
 		// quickControl.assign takes them.
 		Options assignments = {{"", "No Parameter"}};
@@ -2011,6 +2063,9 @@ namespace gnubase::ui
 			}
 			if (Rml::Element* select = element("select[control=" + prefix + "]"))
 				widgets::fill(*select, choices, target.is_null() ? "" : target.dump());
+			// The slot QC Learn Mode assigns (p. 1009).
+			if (Rml::Element* row = element(".quick-control[slot=" + std::to_string(slot) + "]"))
+				row->SetClass("selected", m_quickLearning && static_cast<int>(slot) == m_quickLearnSlot);
 			// The value control: a drop-down list for a stepped parameter with options, a value field for the others,
 			// none for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
 			std::string rml;
@@ -2256,6 +2311,85 @@ namespace gnubase::ui
 		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
 		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
 			"Change Quick Control", Json::array({step}));
+	}
+
+	std::vector<Inspector::QuickLane> Inspector::quickLanes() const
+	{
+		std::vector<QuickLane> result;
+		for (const Json& slot : m_quickControls)
+		{
+			// A slot that lists no parameter (its track or plugin is gone) has no lane to read or write, and a
+			// parameter in two slots has one lane.
+			Json target = slot.value("target", Json());
+			if (!target.is_object() || !slot.contains("name"))
+				continue;
+			QuickLane lane{m_track, target, nullptr};
+			if (target.contains("track")) // another track's parameter (p. 1012) is on its lane there
+			{
+				lane.track = target.at("track").get<uint64_t>();
+				lane.target.erase("track");
+			}
+			if (m_project != nullptr)
+				for (const Json& each : m_project->at("automation"))
+					if (each.at("track") == lane.track && each.at("target") == lane.target)
+						lane.lane = &each;
+			if (std::none_of(result.begin(), result.end(), [&lane](const QuickLane& other)
+					{ return other.track == lane.track && other.target == lane.target; }))
+				result.push_back(std::move(lane));
+		}
+		return result;
+	}
+
+	void Inspector::sendQuickAutomation(bool write, bool on)
+	{
+		// R and W of the Quick Controls section (p. 1007): the assigned parameters' lanes read or write, in one undo
+		// step; W adds the lane a parameter lacks, writing, as reading needs points that only a lane can have.
+		const char* flag = write ? "write" : "read";
+		Json commands = Json::array();
+		for (const QuickLane& each : quickLanes())
+			if (each.lane != nullptr)
+				commands.push_back(
+					{{"command", "automationLane.set"}, {"parameters", {{"lane", each.lane->at("id")}, {flag, on}}}});
+			else if (write && on)
+				commands.push_back({{"command", "automationLane.add"},
+					{"parameters", {{"track", each.track}, {"target", each.target}, {"write", true}}}});
+		if (!commands.empty())
+			m_binding.send("history.transaction",
+				{{"description", write ? "Write Automation" : "Read Automation"}, {"commands", std::move(commands)}},
+				whenRefused());
+	}
+
+	void Inspector::showAutomatedQuickControls()
+	{
+		// The automation tracks of the slots' parameters that have automation, and volume's always (pp. 1012-1013).
+		std::map<uint64_t, std::vector<Json>> shown;
+		for (const QuickLane& each : quickLanes())
+			if (each.target.at("type") == "volume" || (each.lane != nullptr && !each.lane->at("points").empty()))
+				shown[each.track].push_back(each.target);
+		if (m_showAutomation)
+			for (const auto& [track, targets] : shown)
+				m_showAutomation(track, targets);
+	}
+
+	void Inspector::learnQuickControl(const Json& touched)
+	{
+		// Every automation.touched is a touch (parameter.set and channel.set announce each): its parameter goes into
+		// the selected slot unless the slot has it already or it just went there, so that a drag assigns once.
+		if (!m_quickLearning || m_quickLearnSlot < 0 || m_track == 0 || !touched.is_object())
+			return;
+		const auto track = touched.value("track", uint64_t{0});
+		if (track == 0)
+			return;
+		Json target = touched.at("target");
+		if (track != m_track)
+			target["track"] = track;
+		const auto slot = static_cast<size_t>(m_quickLearnSlot);
+		if (target == m_quickLearned ||
+			(slot < m_quickControls.size() && m_quickControls.at(slot).value("target", Json()) == target))
+			return;
+		m_quickLearned = target;
+		m_binding.send(
+			"quickControl.assign", {{"track", m_track}, {"slot", m_quickLearnSlot}, {"target", target}}, whenRefused());
 	}
 
 	void Inspector::learn(bool on)
@@ -2922,10 +3056,68 @@ namespace gnubase::ui
 			});
 	}
 
+	void Inspector::menuParameter(const Rml::Element& target, bool loaded)
+	{
+		// The plugin parameter whose control in the slot's panel was right-clicked, for Add to Quick Controls (p.
+		// 1009).
+		m_menuParameter = Json();
+		std::string name;
+		const Rml::Element* control = target.HasAttribute("control") ? &target : target.Closest("[control]");
+		const std::vector<std::string> path = control != nullptr
+			? midiEffectPath(control->GetAttribute<Rml::String>("control", ""))
+			: std::vector<std::string>();
+		if (loaded && path.size() == 4 && path[0] == "inserts" && path[2] == "parameter")
+		{
+			const Json slot = m_channel.at("slots").at(m_menuSlot);
+			const auto id = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
+			const Json* current = findIn(m_project, "slots", slot);
+			if (const Json* plugin = current != nullptr
+					? builtinEffect(m_processors, current->at("plugin").get<std::string>())
+					: nullptr)
+				for (const Json& parameter : plugin->at("parameters"))
+					if (parameter.at("id") == id)
+					{
+						name = parameter.at("name").get<std::string>();
+						m_menuParameter = {{"type", "plugin"}, {"slot", slot}, {"parameter", id}};
+					}
+		}
+		const std::string quoted =
+			name.empty() ? std::string(" ") : " \"" + Rml::StringUtilities::EncodeRml(name) + "\" ";
+		for (const auto& [item, label] : {std::make_pair(".insert-menu-add-qc", "Add" + quoted + "to Quick Controls"),
+				 std::make_pair(".insert-menu-qc-slot", "Add" + quoted + "to Quick Controls Slot")})
+			if (Rml::Element* found = m_insertMenu->QuerySelector(item))
+			{
+				if (Rml::Element* text = found->QuerySelector(".qc-label"))
+					text->SetInnerRML(label);
+				if (m_menuParameter.is_null())
+					found->SetAttribute("disabled", "");
+				else
+					found->RemoveAttribute("disabled");
+			}
+	}
+
+	void Inspector::assignMenuParameter(int slot)
+	{
+		// Into the slot given, or the next empty one (-1): none when all 8 are taken.
+		if (m_menuParameter.is_null() || m_track == 0)
+			return;
+		for (size_t each = 0; slot < 0 && each < m_quickControls.size(); ++each)
+			if (m_quickControls.at(each).value("target", Json()).is_null())
+				slot = static_cast<int>(each);
+		if (slot >= 0)
+			m_binding.send("quickControl.assign", {{"track", m_track}, {"slot", slot}, {"target", m_menuParameter}},
+				whenRefused());
+	}
+
 	void Inspector::insertMenuClick(Rml::Element& target)
 	{
 		if (m_insertMenu == nullptr || m_menuSlot < 0)
 			return;
+		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
+		{
+			assignMenuParameter(-1);
+			return;
+		}
 		if (target.IsClassSet("insert-menu-select"))
 		{
 			if (Rml::Element* box = m_root->QuerySelector(
@@ -2976,11 +3168,21 @@ namespace gnubase::ui
 		{
 			Rml::Element* list = target->GetTagName() == "select" ? target : target->Closest("select");
 			const std::string control = list != nullptr ? list->GetAttribute<Rml::String>("control", "") : "";
-			if ((event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0) &&
-				control.rfind("quickControl-", 0) == 0 && control.find("-value") == std::string::npos)
+			if (control.rfind("quickControl-", 0) != 0 || control.find("-value") != std::string::npos)
+				return;
+			const int slot = std::stoi(control.substr(std::string("quickControl-").size()));
+			if (event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0)
 			{
 				event.StopPropagation();
-				openQuickTargets(std::stoi(control.substr(std::string("quickControl-").size())), *list);
+				openQuickTargets(slot, *list);
+			}
+			else if (m_quickLearning)
+			{
+				// QC Learn Mode (p. 1009): a click selects the slot that the next control moved goes into.
+				event.StopPropagation();
+				m_quickLearnSlot = slot;
+				m_quickLearned = Json();
+				m_stale = true; // the slot shows selected
 			}
 			return;
 		}
@@ -3065,6 +3267,7 @@ namespace gnubase::ui
 					m_menuSlot = box->GetAttribute<int>("slot", -1);
 					const bool loaded = m_menuSlot >= 0 &&
 						static_cast<size_t>(m_menuSlot) < m_channel.value("slots", Json::array()).size();
+					menuParameter(*target, loaded);
 					if (Rml::Element* remove = m_insertMenu->QuerySelector(".insert-menu-remove"))
 					{
 						if (loaded)
@@ -3234,7 +3437,13 @@ namespace gnubase::ui
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
-			// Remove All QC Assignments (p. 1010), from the Quick Controls section header's context menu.
+			// Add "x" to Quick Controls Slot (p. 1009), from an insert slot's context menu: the slot of its submenu.
+			if (target->HasAttribute("qc-insert-slot") && !target->HasAttribute("disabled"))
+				assignMenuParameter(target->GetAttribute<int>("qc-insert-slot", -1));
+			// Show Automated QC Assignments (pp. 1012-1013) and Remove All QC Assignments (p. 1010), from the Quick
+			// Controls section header's context menu.
+			if (target->IsClassSet("quickcontrols-show-automated") && m_track != 0)
+				showAutomatedQuickControls();
 			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
 				m_binding.send("quickControl.clear", {{"track", m_track}}, whenRefused());
 			// The selector of all automatable parameters (p. 1012): the target, empty for No Parameter.
@@ -3642,6 +3851,20 @@ namespace gnubase::ui
 		if (name.rfind("quickControl-", 0) == 0)
 		{
 			changeQuickControl(name, control, event);
+			return;
+		}
+		if (name == "quickControls-read" || name == "quickControls-write")
+		{
+			sendQuickAutomation(name == "quickControls-write", event.GetParameter<bool>("value", false));
+			m_stale = true; // the button shows the lanes' state again
+			return;
+		}
+		if (name == "quickControls-learn")
+		{
+			m_quickLearning = event.GetParameter<bool>("value", false);
+			m_quickLearnSlot = -1;
+			m_quickLearned = Json();
+			m_stale = true; // no slot shows selected
 			return;
 		}
 		if (name.rfind("modifiers-", 0) == 0)

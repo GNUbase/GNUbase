@@ -4377,9 +4377,24 @@ TEST_CASE("channel.set records the fader's, pan's and mute button's parameters a
 {
 	Engine engine;
 	Client client(engine);
+	std::vector<Event> heard;
+	std::mutex mutex;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			heard.push_back(event);
+		});
+	const auto announced = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return std::count_if(
+			heard.begin(), heard.end(), [](const Event& event) { return event.name == "automation.touched"; });
+	};
 	const ObjectId track = linearAudioTrack(client);
 	const ObjectId channel = channelOf(client, track);
 	CHECK(run(client, "automation.touched").at("touched").empty());
+	const auto before = announced();
 
 	// As the mixer's fader, pan knob and mute button send them.
 	run(client, "channel.set", {{"channel", channel}, {"volume", -20.0}});
@@ -4392,10 +4407,15 @@ TEST_CASE("channel.set records the fader's, pan's and mute button's parameters a
 	CHECK(touched.at(2).at("target") == Json{{"type", "volume"}});
 	CHECK(touched.at(0).at("track") == track);
 	CHECK(touched.at(0).at("channel") == channel);
+	// Each call announced the list, also one that touches the last touched parameter again (QC Learn Mode, p. 1009).
+	CHECK(announced() == before + 3);
+	run(client, "channel.set", {{"channel", channel}, {"mute", false}});
+	CHECK(announced() == before + 4);
 
 	// A key that automates nothing touches nothing.
 	run(client, "channel.set", {{"channel", channel}, {"solo", true}});
 	CHECK(run(client, "automation.touched").at("touched").size() == 3);
+	CHECK(announced() == before + 4);
 }
 
 namespace

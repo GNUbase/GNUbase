@@ -222,8 +222,7 @@ namespace gnubase::ui
 
 	void EventDisplay::requestTouched()
 	{
-		// channel.set records the last touched parameters without announcing (#123), so the list is read anew with
-		// every project read too.
+		// The list is read anew with every project read too, e.g. after a project was loaded.
 		m_binding.send("automation.touched", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -319,7 +318,7 @@ namespace gnubase::ui
 		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
 			lane = lane->second.empty() ? m_selectedPoints.erase(lane) : std::next(lane);
 		requestChangedTargets();
-		requestTouched(); // the last touched parameters, which channel.set records without announcing (#123)
+		requestTouched(); // the last touched parameters (#123)
 	}
 
 	void EventDisplay::requestChangedTargets()
@@ -425,6 +424,32 @@ namespace gnubase::ui
 					open.push_back(id);
 		for (const auto& [track, lanes] : m_openAutomation)
 			requestTargets(track);
+		reload();
+	}
+
+	void EventDisplay::showAutomationTargets(uint64_t track, const std::vector<Json>& targets)
+	{
+		if (targets.empty())
+			return;
+		std::vector<uint64_t>& open = m_openAutomation[track];
+		for (const Json& target : targets)
+		{
+			const auto shows = [&](uint64_t lane)
+			{
+				const auto found = m_automation.find(lane);
+				const Json* unadded = unaddedLane(lane);
+				return found != m_automation.end() ? found->second.target == target
+												   : unadded != nullptr && unadded->at("target") == target;
+			};
+			if (std::any_of(open.begin(), open.end(), shows))
+				continue;
+			uint64_t lane = 0;
+			for (const auto& [id, known] : m_automation)
+				if (known.track == track && known.target == target)
+					lane = id;
+			open.push_back(lane != 0 ? lane : addUnaddedLane(track, target));
+		}
+		requestTargets(track);
 		reload();
 	}
 

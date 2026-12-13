@@ -467,6 +467,8 @@ namespace gnubase::ui
 		bool automationShown(uint64_t track) const { return m_openAutomation.count(track) != 0; }
 		void showAutomation(uint64_t track, bool shown);
 		void showUsedAutomation(); // every track's lanes with points
+		// Shows the automation tracks of the targets on the track, with their lanes or unadded, below those that show.
+		void showAutomationTargets(uint64_t track, const std::vector<engine::Json>& targets);
 		void hideAllAutomation();
 		// Shows one more automation track below the track's last one: the next parameter in automationLane.targets'
 		// order that none shows, with its lane, or unadded if the track has none for it.
