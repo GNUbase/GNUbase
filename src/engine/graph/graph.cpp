@@ -537,8 +537,11 @@ namespace gnubase::engine::graph
 		{
 			Node& node = m_nodes[static_cast<size_t>(index)];
 			uint32_t latency = 0;
-			for (const int input : node.audioInputs)
-				latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
+			// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows that
+			// channel by an event connection, so both kinds of input count.
+			for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
+				for (const int input : *inputs)
+					latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
 			node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
 		}
 

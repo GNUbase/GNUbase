@@ -25,9 +25,10 @@ namespace
 	// How the two monitored tracks reach the main mix.
 	enum class Route
 	{
-		Direct, // both tracks play into the main mix
-		Group,  // both play into a group channel, which plays into the main mix
-		Effect, // the first track sends to an effect channel; the second plays into the main mix
+		Direct,    // both tracks play into the main mix
+		Group,     // both play into a group channel, which plays into the main mix
+		Effect,    // the first track sends to an effect channel; the second plays into the main mix
+		EffectPre, // the same, with a pre-fader send
 	};
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -82,12 +83,13 @@ namespace
 			break;
 		}
 		case Route::Effect:
+		case Route::EffectPre:
 		{
 			const ObjectId effect =
 				run(client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
-			run(client, "channel.set",
-				{{"channel", first},
-					{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}}}});
+			const Json send = {{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0},
+				{"preFader", route == Route::EffectPre}};
+			run(client, "channel.set", {{"channel", first}, {"sends", Json::array({send})}});
 			if (limiter)
 				insertLimiter(client, effect);
 			break;
@@ -109,7 +111,7 @@ namespace
 
 TEST_CASE("a plugin's latency on one path is compensated where the paths merge", "[integration]")
 {
-	for (const Route route : {Route::Direct, Route::Group, Route::Effect})
+	for (const Route route : {Route::Direct, Route::Group, Route::Effect, Route::EffectPre})
 	{
 		CAPTURE(static_cast<int>(route));
 		const std::vector<float> plain = render(route, false, 1);

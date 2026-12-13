@@ -23,7 +23,8 @@ namespace gnubase::rt
 // The real-time audio processing graph. The command thread describes it from a render snapshot (describe), adds
 // processors and compiles it (CompiledGraph), and hands it to the audio thread with rt::SnapshotPublisher. The audio
 // thread processes one block at a time: every node after the nodes it receives from, on its own or with a worker
-// pool (#212). Latency compensation follows in #71.
+// pool (#212). At each node, the audio inputs whose paths are shorter than its longest one are delayed so that all of
+// them line up (#71).
 namespace gnubase::engine::graph
 {
 	enum class NodeKind : uint8_t
@@ -118,15 +119,17 @@ namespace gnubase::engine::graph
 	// std::invalid_argument if a connection refers to a missing node or the connections form a cycle.
 	std::vector<int> processingOrder(const GraphDesc& graph);
 
-	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and prepares
-	// the processors; processing one block then neither allocates, locks nor blocks. The structure is immutable;
-	// audio and event buffers are the audio thread's scratch memory, so they can be used through a const graph, as
-	// rt::SnapshotPublisher hands it out.
+	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and the input
+	// delays and prepares the processors; processing one block then neither allocates, locks nor blocks. The structure
+	// is immutable; audio, delay and event buffers are the audio thread's scratch memory, so they can be used through a
+	// const graph, as rt::SnapshotPublisher hands it out.
 	//
 	// A node's input is the sum of its audio inputs, added in the order of their node indices once all of them are
 	// done, so the output is bit-identical for the same graph and input, however many threads process it. Each input
 	// is converted to the node's format with conversionGains: speakers that both formats have connect one to one, the
-	// others are mixed down or up; mono reaches L and R at the graph's centerGain where there is no C.
+	// others are mixed down or up; mono reaches L and R at the graph's centerGain where there is no C. An input whose
+	// path latency is shorter than the node's longest one first passes a delay line of that difference, so all of them
+	// arrive at the same time (#71).
 	class CompiledGraph
 	{
 	public:
