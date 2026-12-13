@@ -296,7 +296,8 @@ namespace gnubase::ui
 		engine::Json m_stereoOutputs = engine::Json::array();
 		engine::Json m_mainMix;
 		engine::Json m_mainMixPorts;
-		engine::Json m_startProject; // project.revision's project at the UI's start, and after setStereoOutput's
+		// project.revision's project at the UI's start, and after setStereoOutput's project.new
+		engine::Json m_startProject;
 		std::shared_ptr<std::vector<uint64_t>> m_outputShows; // while the Output Level meter shows the main mix
 		std::optional<Subscription> m_outputLevel;
 		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them

@@ -3241,6 +3241,27 @@ TEST_CASE("the start screen's Select Stereo Output sets the main mix's ports, of
 	click(app, "#start-screen button[result=cancel]");
 }
 
+TEST_CASE("the start screen's Select Stereo Output skips hidden ports and shows the ports' Show As names", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	app.call("audio.setPort", {{"input", false}, {"name", "Output 1"}, {"showAs", "Main L"}});
+	app.call("audio.setPort", {{"input", false}, {"name", "Output 4"}, {"visible", false}});
+
+	// The pair with the hidden port isn't offered, so the options' values count the listed pairs only.
+	openWithStereoOutputs(app, 2);
+	std::vector<std::string> texts;
+	for (const Json& option : test::selectOptions(app, "#hub-stereo-output"))
+		texts.push_back(option.at("text").get<std::string>());
+	CHECK(texts == std::vector<std::string>{"Main L - Output 2", "Output 5 - Output 6"});
+	CHECK(stereoOutput(app) == "0");
+	choose(app, "#hub-stereo-output", "1");
+	const Json last = Json::array({"Output 5", "Output 6"});
+	REQUIRE(app.waitUntil([&] { return mainMixPorts(app) == last && stereoOutput(app) == "1"; }));
+	click(app, "#start-screen button[result=cancel]");
+}
+
 TEST_CASE("the start screen's Select Stereo Output changes the Default output preset that new projects take", "[ui]")
 {
 	test::UiApp app({900, 640});
