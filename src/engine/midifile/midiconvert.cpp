@@ -429,6 +429,15 @@ namespace gnubase::engine::midifile
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
 					break;
+				case ControllerType::Text: // ranked as the events around them, so that a type 0 file has them too
+					events.push_back({Rank::Other, metaEvent(tick, g_metaText, controller.data)});
+					break;
+				case ControllerType::Lyrics:
+					events.push_back({Rank::Other, metaEvent(tick, g_metaLyric, controller.data)});
+					break;
+				case ControllerType::Smf:
+					events.push_back({Rank::Other, metaEvent(tick, number, controller.data)});
+					break;
 				case ControllerType::Registered:
 				case ControllerType::Assignable:
 					for (const auto& [control, value] : midi::parameterControls(
@@ -574,6 +583,15 @@ namespace gnubase::engine::midifile
 					{
 						sysEx(event);
 					}
+					else if (event.status == g_statusMeta && (event.meta == g_metaText || event.meta == g_metaLyric))
+					{
+						Controller controller;
+						controller.position = toProject(event.tick);
+						controller.type = event.meta == g_metaText ? ControllerType::Text : ControllerType::Lyrics;
+						const std::string text = fileText(event.data);
+						controller.data.assign(text.begin(), text.end());
+						target(0).controllers.push_back(std::move(controller));
+					}
 					else if (event.status >= 0x80 && event.status < 0xF0)
 					{
 						channelMessage(event);
@@ -594,7 +612,10 @@ namespace gnubase::engine::midifile
 				std::vector<ImportedTrack> tracks;
 				for (auto& [key, track] : m_tracks)
 				{
-					if (track.notes.empty() && track.controllers.empty())
+					// Text alone, such as a conductor track's, makes no track.
+					if (track.notes.empty() &&
+						std::all_of(track.controllers.begin(), track.controllers.end(),
+							[](const Controller& controller) { return isMeta(controller.type); }))
 						continue;
 					if (m_byChannel)
 					{

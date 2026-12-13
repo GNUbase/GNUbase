@@ -14,6 +14,7 @@ namespace gnubase::engine::midifile
 	// Meta event types.
 	inline constexpr uint8_t g_metaText = 0x01;
 	inline constexpr uint8_t g_metaTrackName = 0x03;
+	inline constexpr uint8_t g_metaLyric = 0x05;
 	inline constexpr uint8_t g_metaMarker = 0x06;
 	inline constexpr uint8_t g_metaEndOfTrack = 0x2F;
 	inline constexpr uint8_t g_metaTempo = 0x51;

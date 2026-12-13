@@ -45,6 +45,7 @@
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
+#include "engine/midifile/smf.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
@@ -3818,7 +3819,7 @@ namespace gnubase::engine
 		if (!parsed.has_value())
 			throw CommandError(name +
 				".type must be controller, pitchBend, channelPressure, polyPressure, program, sysEx, articulation, "
-				"registered or assignable");
+				"registered, assignable, text, lyrics or smf");
 		const ControllerType type = *parsed;
 		const auto needs = [&](const char* key) { require(item.contains(key), name + "." + key + " is required"); };
 		if (hasNumber(type))
@@ -3831,6 +3832,20 @@ namespace gnubase::engine
 		{
 			needs("articulation");
 			require(!item.at("articulation").get<std::string>().empty(), name + ".articulation must not be empty");
+		}
+		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
+		{
+			needs("text");
+		}
+		else if (type == ControllerType::Smf)
+		{
+			needs("number");
+			const int64_t meta = item.at("number").get<int64_t>();
+			requireRange(meta, 0, 127, name + ".number");
+			require(meta != midifile::g_metaEndOfTrack, name + ".number can't be the end of track, 47");
+			const auto data = item.value("data", std::vector<int64_t>());
+			require(std::all_of(data.begin(), data.end(), [](int64_t byte) { return byte >= 0 && byte < 0x100; }),
+				name + ".data bytes must be 0 to 255");
 		}
 		else if (type != ControllerType::Program && type != ControllerType::SysEx)
 		{
@@ -6586,15 +6601,15 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context)
 			{ return removeFromPart(project, context, &MidiPart::notes, "notes", "note"); });
 
-		const Json controller =
-			objectSchema({{"position", integerSchema},
-							 {"type",
-								 enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program",
-									 "sysEx", "articulation", "registered", "assignable"})},
-							 {"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema},
-							 {"bank", integerSchema}, {"data", arraySchema(integerSchema)},
-							 {"articulation", stringSchema}, {"reset", booleanSchema}, {"muted", booleanSchema}},
-				{"position"});
+		const Json controller = objectSchema(
+			{{"position", integerSchema},
+				{"type",
+					enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
+						"articulation", "registered", "assignable", "text", "lyrics", "smf"})},
+				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
+				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
+				{"text", stringSchema}, {"muted", booleanSchema}},
+			{"position"});
 		add(engine,
 			{"controller.add", 1,
 				"Adds controller events to a MIDI part: position from the part's start in ticks, MIDI channel 0-15 "
@@ -6606,7 +6621,12 @@ namespace gnubase::engine
 				"directions of its group instead; it plays nothing itself, and a muted one selects no sound slot. "
 				"registered and assignable: MIDI 2.0's registered (RPN) and assignable (NRPN) controllers, number "
 				"0-16383 (bank * 128 + index) and value 0-1; they play as the MIDI 1.0 control changes of their "
-				"parameter number and data entry. A pitchBend event snaps to its track's semitones grid (track.set "
+				"parameter number and data entry. text and lyrics: a MIDI file's text and lyrics meta events, text "
+				"their "
+				"text; smf: any other meta event of a MIDI file, number its meta type 0-127 (not 47, the end of "
+				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; MIDI "
+				"files keep them (midiFile.export, midiFile.import). A pitchBend event snaps to its track's semitones "
+				"grid (track.set "
 				"pitchbendGrid) while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",

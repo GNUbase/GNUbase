@@ -256,3 +256,64 @@ TEST_CASE("the MIDI SysEx Editor reads the first message of a .syx file and writ
 	CHECK_THAT(f.fails("midiFile.writeSysex", {{"path", written.u8string()}, {"data", {0xF0, 0x80, 0xF7}}}),
 		ContainsSubstring("0 to 127"));
 }
+
+TEST_CASE("text, lyrics and SMF events hold their text or bytes, have no channel and play nothing", "[unit]")
+{
+	// #719, reference manual pp. 1251-1253: the list editor's Text, Lyrics and SMF events, whose Attributes are their
+	// text or bytes.
+	Fixture f;
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "text"}, {"text", "Intro"}, {"channel", 3}},
+					{{"position", 240}, {"type", "lyrics"}, {"text", ""}},
+					{{"position", 960}, {"type", "smf"}, {"number", 0x7F}, {"data", {0x00, 0xFF}}}}}});
+	const Json& events = added.at("controllers");
+	const uint64_t text = events.at(0).at("id").get<uint64_t>();
+	const uint64_t smf = events.at(2).at("id").get<uint64_t>();
+	CHECK(events.at(0) == Json{{"id", text}, {"position", 0}, {"type", "text"}, {"text", "Intro"}});
+	CHECK(events.at(1).at("text") == "");
+	CHECK(events.at(2) == Json{{"id", smf}, {"position", 960}, {"type", "smf"}, {"number", 0x7F}, {"data", {0, 255}}});
+	const engine::RenderSnapshot& snapshot = f.engine.renderSnapshots().acquire();
+	size_t played = 0;
+	for (const engine::RenderChannel& channel : snapshot.channels)
+		played += channel.controllers.size();
+	CHECK(played == 2); // the volume and the SysEx message
+
+	// What controller.add refuses.
+	const auto refused = [&f](const Json& controller)
+	{ return f.fails("controller.add", {{"part", f.part}, {"controllers", Json::array({controller})}}); };
+	CHECK_THAT(refused({{"position", 0}, {"type", "text"}}), ContainsSubstring("text is required"));
+	CHECK_THAT(refused({{"position", 0}, {"type", "smf"}}), ContainsSubstring("number is required"));
+	CHECK_THAT(refused({{"position", 0}, {"type", "smf"}, {"number", 0x2F}}), ContainsSubstring("end of track"));
+	CHECK_THAT(refused({{"position", 0}, {"type", "smf"}, {"number", 128}}), ContainsSubstring("number"));
+	CHECK_THAT(
+		refused({{"position", 0}, {"type", "smf"}, {"number", 1}, {"data", {256}}}), ContainsSubstring("0 to 255"));
+
+	// controller.set changes the text, the meta type and the bytes, and refuses what the type doesn't have.
+	f.call("controller.set",
+		{{"part", f.part},
+			{"controllers", {{{"id", text}, {"text", "Chorus"}}, {{"id", smf}, {"number", 0x21}, {"data", {1}}}}}});
+	const Json project = f.call("project.get");
+	const Json& controllers = project.at("midiParts").at(0).at("controllers");
+	const auto find = [&controllers](uint64_t id)
+	{
+		for (const Json& each : controllers)
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+	CHECK(find(text).at("text") == "Chorus");
+	CHECK(find(smf).at("number") == 0x21);
+	CHECK(find(smf).at("data") == Json{1});
+	CHECK_THAT(f.fails("controller.set", {{"part", f.part}, {"controllers", {{{"id", text}, {"channel", 2}}}}}),
+		ContainsSubstring("doesn't apply to text events"));
+
+	// Saved and loaded, they stay.
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "text.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.call("project.get").at("midiParts") == project.at("midiParts"));
+}
