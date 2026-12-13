@@ -767,6 +767,17 @@ TEST_CASE("a new track that plays an instrument gets its default quick controls 
 	CHECK(slot(drums, 0).at("name") == "Level");
 	CHECK(slot(drums, 7).at("name") == "Reverb level");
 
+	// A rack instrument's return track gets the synth's defaults, its MIDI track them on the return track (p. 1007).
+	const Json rack = run(client, "instrument.createRack", {{"instrument", "testSynth"}});
+	const auto rackTrack = rack.at("track").at("id").get<ObjectId>();
+	CHECK(slot(list(client, rackTrack), 0).at("target") ==
+		Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Level}});
+	CHECK(slot(list(client, rackTrack), 3).at("target").is_null());
+	const Json rackMidi = list(client, rack.at("midiTrack").get<ObjectId>());
+	CHECK(slot(rackMidi, 2).at("target") ==
+		Json{{"type", "instrument"}, {"parameter", processors::TestSynth::Release}, {"track", rackTrack}});
+	CHECK(slot(rackMidi, 3).at("target").is_null());
+
 	// A track that plays no instrument gets none, nor does one whose instrument is loaded later.
 	for (const char* type : {"audio", "midi", "instrument"})
 		for (const Json& each : list(client, addTrack(client, type).track))

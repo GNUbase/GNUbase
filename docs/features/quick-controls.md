@@ -24,10 +24,12 @@ control. Assignments are saved with the project.
   the delay's time, feedback and level, the reverb's room size, time, damping and level), and any other instrument's
   first 8, such as the test synth's Level, Attack and Release; the other slots stay empty. A MIDI track's are the
   instrument track's parameters, with that track in the targets, as its own channel has no instrument parameters. The
-  manual doesn't say which of its own instruments' parameters these are, so these are GNUbase's choice. An instrument
-  loaded later (`channel.set`) or another output assigns nothing, as in the reference; `quickControl.loadDefaults`
-  (Get Default QCs from Plug-in, p. 1010) then replaces all 8 slots with the defaults of the instrument the track plays,
-  one undo step, and refuses a track that plays none.
+  manual doesn't say which of its own instruments' parameters these are, so these are GNUbase's choice. A MIDI track
+  routed to an instrument by hand (`channel.set` `output`) gets none (p. 1010). An instrument loaded later
+  (`channel.set` `instrument`) assigns nothing either: p. 1007 doesn't tie the defaults to creation, but the ticket
+  limits them to new tracks, so this is GNUbase's choice. `quickControl.loadDefaults` (Get Default QCs from Plug-in,
+  p. 1010) then replaces all 8 slots with the defaults of the instrument the track plays, one undo step, and refuses a
+  track that plays none.
 - **Other tracks' parameters** (p. 1012). With `track` in its target, `quickControl.assign` assigns a parameter of that
   track's channel instead (`Track::quickControlTracks` keeps the track, 0 for the track's own), which the slot lists
   with its target and `quickControl.set` changes. A target with the track's own id is its own channel's. Quick control
