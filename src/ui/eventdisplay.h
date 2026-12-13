@@ -544,6 +544,8 @@ namespace gnubase::ui
 			engine::Json info;              // its entry of automationLane.targets, null until it is in
 			std::vector<uint64_t> ids;      // the points', by position
 			std::vector<CurvePoint> points; // in seconds and display values
+			// The curve it plays, with the trim curve it keeps apart added (#122), empty without one; like points.
+			std::vector<CurvePoint> trimmed;
 		};
 		// What a press on an automation track does while dragging.
 		enum class AutomationGesture : uint8_t

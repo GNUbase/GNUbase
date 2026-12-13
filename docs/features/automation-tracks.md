@@ -30,6 +30,7 @@ the project or its undo history.
     .automation-lane[lane=<id>]        at its lane; .off while it doesn't read
       curve.static-value               the static value line, dashed
       curve.automation-curve           the curve with its points, selected ones larger
+      curve.trimmed-curve              the curve it plays with its trim curve; .trimmed on the lane while it has one
   .automation-editor                   around the selected points, .shown
 #track-list listitem
   button.automation-toggle             Show/Hide Automation, .checked while shown
@@ -148,6 +149,6 @@ Open Plugin Editor, and automation of the channel strip's sections (#658).
   scrubbing its track there, Show All Used Automation keeping an unused automation track open, and selecting a track
   with the keys that reveals its automation track; Show Only Automation Tracks of a plugin; a new project without the
   old one's open automation tracks and selected points; the curve's terminators and virgin territory following
-  `automation.set`.
+  `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is frozen.
 - `tests/canvas_tests.cpp`: a curve's lines with a terminator in the middle and at the end, with virgin territory,
   and scrolled to start after a terminator.

@@ -156,9 +156,10 @@ instrument.
   Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The trim curve's
   positions change with the points' when the track's time base or the project's sample rate changes, and a lower
   `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation following
-  events) leave its trim curve as it is, and the automation track shows the points without the trim, which the reference
-  shows in a lighter color than the trimmed curve. A switch for a track's trim mode in the UI, the Freeze Trim items of
-  the automation panel and of a parameter's menu, and trimming the cue send levels come later.
+  events) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the points lighter
+  (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`, p. 888); the
+  points stay what its tools edit. A switch for a track's trim mode in the UI, the Freeze Trim items of the automation
+  panel and of a parameter's menu, and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is

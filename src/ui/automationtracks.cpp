@@ -4,6 +4,8 @@
 // engine as automationLane.* and automationPoint.* commands, one undo step each.
 #include "ui/eventdisplay.h"
 
+#include "engine/document/automationtrim.h"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -252,15 +254,41 @@ namespace gnubase::ui
 				for (const Json& info : targets->second)
 					if (info.at("target") == lane.target)
 						lane.info = info;
+			const auto seconds = [&](int64_t position)
+			{
+				return lane.linear ? static_cast<double>(position) / m_time.sampleRate
+								   : m_time.tempo.toSeconds(position);
+			};
 			for (const Json& point : json.at("points"))
 			{
-				const auto position = point.at("position").get<int64_t>();
-				const double seconds =
-					lane.linear ? static_cast<double>(position) / m_time.sampleRate : m_time.tempo.toSeconds(position);
 				lane.ids.push_back(point.at("id").get<uint64_t>());
-				lane.points.push_back({seconds, displayValue(lane.info, point.at("value").get<double>()),
+				lane.points.push_back({seconds(point.at("position").get<int64_t>()),
+					displayValue(lane.info, point.at("value").get<double>()),
 					shapeOf(point.at("shape").get<std::string>()), point.value("curve", 0.0), false,
 					point.value("terminator", false)});
+			}
+			// The trimmed curve, as the engine plays it (reference manual p. 888).
+			if (!json.value("trim", Json::array()).empty() && lane.info.is_object())
+			{
+				const auto curveOf = [](const Json& list)
+				{
+					std::map<engine::ObjectId, engine::AutomationPoint> curve;
+					for (const Json& point : list)
+					{
+						engine::AutomationPoint& added = curve[point.at("id").get<engine::ObjectId>()];
+						added.position.value = point.at("position").get<int64_t>();
+						added.value = point.at("value").get<double>();
+						added.shape = shapeOf(point.at("shape").get<std::string>());
+						added.curve = point.value("curve", 0.0);
+						added.terminator = point.value("terminator", false);
+					}
+					return curve;
+				};
+				for (const engine::AutomationPoint& point : engine::trimmedCurve(curveOf(json.at("points")),
+						 curveOf(json.at("trim")), project.value("virginTerritory", false),
+						 lane.info.at("minimum").get<double>(), lane.info.at("maximum").get<double>()))
+					lane.trimmed.push_back({seconds(point.position.value), displayValue(lane.info, point.value),
+						point.shape, point.curve, false, point.terminator});
 			}
 			lanes[lane.id] = std::move(lane);
 		};
@@ -664,6 +692,7 @@ namespace gnubase::ui
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("static-value", true);
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))
 				->SetClass("automation-curve", true);
+			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("trimmed-curve", true);
 			m_automationArea->AppendChild(std::move(lane));
 		}
 		for (size_t k = 0; k < shown.size(); ++k)
@@ -671,7 +700,8 @@ namespace gnubase::ui
 			const AutomationView& lane = *automationAt(shown[k]);
 			Rml::Element* element = m_automationArea->GetChild(static_cast<int>(k));
 			element->SetAttribute("lane", std::to_string(lane.id));
-			element->SetClass("off", !lane.read); // the curve is grayed out (reference manual p. 870)
+			element->SetClass("off", !lane.read);                // the curve is grayed out (reference manual p. 870)
+			element->SetClass("trimmed", !lane.trimmed.empty()); // the curve lighter, the trimmed one darker (p. 888)
 			// The static value line: while the lane has no points or doesn't read.
 			if (auto* line = dynamic_cast<Curve*>(element->GetChild(0)))
 			{
@@ -688,6 +718,11 @@ namespace gnubase::ui
 					points[i].selected = selected != m_selectedPoints.end() && selected->second.count(lane.ids[i]) != 0;
 				curve->setPoints(std::move(points), true);
 				curve->setVirginTerritory(m_project.is_object() && m_project.value("virginTerritory", false));
+			}
+			if (auto* trimmed = dynamic_cast<Curve*>(element->GetChild(2)))
+			{
+				trimmed->setPoints(lane.trimmed);
+				trimmed->setVirginTerritory(m_project.is_object() && m_project.value("virginTerritory", false));
 			}
 		}
 		showPointSelection();

@@ -1038,8 +1038,13 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-top-width": f"{widths['hairline']}dp",
                                              "border-top-color": c["border"]}),
         (".event-display .automation-curve", {"color": c["text"], "stroke-color": c["accent2"]}),
+        # A lane with a trim curve kept apart (reference manual p. 888): its curve lighter, the trimmed one darker
+        (".event-display .automation-lane.trimmed .automation-curve", {"stroke-color": c["accent2"] + "66"}),
+        (".event-display .trimmed-curve", {"stroke-color": c["accent2"]}),
         (".event-display .automation-lane.off .automation-curve", {"color": c["textMuted"],
                                                                    "stroke-color": c["textMuted"]}),
+        (".event-display .automation-lane.off .trimmed-curve", {"stroke-color": c["textMuted"]}),
+        (".event-display .automation-lane.off.trimmed .automation-curve", {"stroke-color": c["textMuted"] + "66"}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
