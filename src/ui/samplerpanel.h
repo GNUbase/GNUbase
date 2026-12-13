@@ -32,11 +32,12 @@ namespace gnubase::ui
 	// Snap to Zero Crossing, Import Audio File, the sample's file name, Normalize Sample, Trim Sample, Revert to Full
 	// Sample, Drag MIDI Phrase to Project, which the event display hears dropped on a track's lane (p. 720), Lock
 	// Parameter Settings and MIDI Reset), the waveform display with the markers of the sample's start and
-	// end, the loop, the fades and the loop crossfade and the bars between start and end and between the loop's ends,
-	// with its ruler and zoom sliders (p. 717), the Playback, Pitch, Filter and Amp sections with a control per sampler
-	// parameter (from processor.list) and the keyboard section with the pitchbend range, the root key and the key range
-	// above a keyboard that shows them, with a handle for each (p. 730). The root gets the class empty while the
-	// selected track isn't a sampler track.
+	// end, the loop, the fades and the loop crossfade, the bars between start and end and between the loop's ends and,
+	// in Manual slice mode, the slice markers that an Alt-click adds or removes and a drag moves (p. 720), with its
+	// ruler and zoom sliders (p. 717), the Playback, Pitch, Filter, Amp and LFO sections with a control per sampler
+	// parameter (from processor.list), among them the slicing modes' Slice mode, Slices, Sample tempo and Grid, and the
+	// keyboard section with the pitchbend range, the root key and the key range above a keyboard that shows them, with
+	// a handle for each (p. 730). The root gets the class empty while the selected track isn't a sampler track.
 	//
 	// Controls, markers, bars and handles set the sampler's parameters (parameter.set), a drag or a widget's gesture
 	// one undo step (EngineBinding::sendStep); a click on a key sets the root key. A file dropped on the panel, or
@@ -118,6 +119,11 @@ namespace gnubase::ui
 		void trim(bool full);
 		void dragKey(const Rml::Event& event);
 		void dragBar(const Rml::Event& event);
+		std::vector<double> sliceMarkers() const;
+		std::string sliceKey() const;
+		void sendSlices(const std::vector<double>& markers, int gesture, const std::string& description);
+		void dragSlice(const Rml::Event& event);
+		void addOrRemoveSlice(float mouseX);
 		void setBar(const std::string& id, double first, double second, int gesture);
 		void showMessage(const std::string& text);
 		void applySettings(const engine::Json& settings);
@@ -152,6 +158,7 @@ namespace gnubase::ui
 		std::string m_dragged;     // the marker a drag moves: the parameter's name
 		std::string m_handle;      // the keyboard's handle a drag moves: root, low or high
 		std::string m_bar;         // the bar a drag moves: range (Start and End) or loop
+		int m_slice = -1;          // the manual slice marker a drag moves (p. 720)
 		float m_barMouse = 0.0F;   // where its drag began
 		double m_barFrom = 0.0;    // and its markers' values then
 		double m_barTo = 0.0;

@@ -12,8 +12,8 @@ returns it to the right zone. The docking system keeps its layout and handles li
 The rack shows a Track section followed by a Rack section in both windows (reference manual p. 94). Track instruments
 belong to Track and standalone returns belong to Rack, each in project track order. Each entry shows its track's name
 and the loaded instrument's name from `processor.list`. An unloaded return stays in the rack as No Instrument, with Edit
-disabled; unloaded regular instrument tracks have no entry. The instrument selector offers the manager's offered
-built-in instruments, retains the loaded one if hidden in the manager, and changes or unloads it through `channel.set`.
+disabled; unloaded regular instrument tracks have no entry. Select Instrument opens the instrument selector for that
+slot, which changes or unloads its instrument through `channel.set`.
 The rack follows changes from every engine client, including renaming tracks, changing their instruments, removing
 tracks, undo, redo and replacing the project.
 
@@ -47,6 +47,20 @@ is one undo step. Value replies update controls in place, keeping a gesture ahea
 query expanded slots without reading the full project. Closing the section stops these queries. These are track
 assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
 
+## Instrument selector
+
+The instrument selector (reference manual p. 984) lists No Instrument, then the built-in instruments of the plugin
+manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` marks
+`offered`, in the collection's order, with its folders as headers and its separators; the loaded one is checked.
+Third-party plugins in a collection are left out until they can be loaded (M05). The search field keeps the
+instruments whose name or category (the plugin's features from `plugins.get`) has the text, in any case, and the
+headers with a kept instrument under them; the collection's separators show only without a search. Plug-in
+Collections and Options lists the instrument collections and activates the one chosen
+(`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group its
+instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting is
+local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
+Collapse are left out: its folders and groups are flat headers.
+
 ## Adding tracks
 
 Add Track Instrument opens the existing add-track dialog on its Instrument page, in the rack's window. Its choices,
@@ -68,7 +82,30 @@ managed through its own track controls; it is not a separate incoming route in t
 
 The input menu reads the rack's cached project. Channel-only steps update that cache and its menu without another full
 project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
-Per-instrument MIDI activity indication is still pending.
+
+## MIDI activity
+
+The light in each slot's Input Options button and the Event Received Indicator in the instrument panel's toolbar light
+up while the instrument receives MIDI (reference manual pp. 982, 987): for 100 ms of audio after each note-on or
+controller that reaches it, from its own track's input and parts or from the MIDI tracks and sends routed to a
+standalone return. Note-offs and other messages don't light them. The engine measures this per instrument channel on
+the audio thread: the channel strip whose source is the instrument (`ChannelStrip::playsInstrument`) looks at what
+its `InstrumentChannel` played in the block and publishes through an atomic in the channel's `ChannelState`, without
+allocating or locking, as the level meters do. `meter.get` returns it as each channel's `midiActivity`, false for
+channels without a built-in instrument, and `Engine::readMeters` in the meter frame's `midi`, which the UI reads once
+a frame.
+
+`ui::MidiActivityLights` sets `.lit` on the lights through the UI's one meter reader while a rack or a panel is open;
+the panels' lights stop reading the meters when the last panel closes. The lights use the themed event received
+indicator the sampler's panel uses too (`.event-indicator`).
+
+## Plug-in windows
+
+Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual p. 983) minimizes every open instrument
+panel, the plug-in windows of GNUbase's built-in instruments, and is checked while they are hidden; choosing it again
+(Show Plug-in Windows) restores them. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them all.
+Both are disabled while no panel is open, and hiding ends when the last panel closes. A panel opened while the others
+are hidden opens normally. They are UI commands, which the MCP UI tools reach (`ui.command`).
 
 Freeze on a track-instrument or standalone-return slot opens the existing Freeze Channel Options dialog in that rack's
 window (reference manual pp. 991–993). It targets that instrument independently of the project track-list selection.
@@ -154,15 +191,20 @@ Presets on a rack slot or in its generic panel opens Instrument Sound Presets in
 988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
 browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
 that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
-Saving adds no undo step; loading is one undo step. Missing sample files are named after saving. An unloaded slot
-disables Presets. Removing the target or replacing its instrument/project closes the browser. The docked rack, floating
-rack and panel share the same library.
+Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
+with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
+Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
+instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
 
-`instrument.savePreset` takes `channel` and `name`. It stores the current instrument parameter values, a sampler's
-sample and drum pads with their names, settings and samples as `Instrument Presets/<name>.dawproject` in the settings
-folder. Sample media is embedded through the same file and clip-copying helpers as track presets. Missing media remains
-referenced and is returned in `missing`; the result also names `file`. The preset contains the current sound,
-independently of whether its source is a regular instrument track or a standalone return.
+`instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
+`subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving
+replaces those the name had. They are kept by preset name in `Preset Attributes.json` next to the presets, which
+renaming follows and removing clears, and `instrument.presets` returns them as each preset's `attributes`. It stores
+the current instrument parameter values, a sampler's sample and drum pads with their names, settings and samples as
+`Instrument Presets/<name>.dawproject` in the settings folder. Sample media is embedded through the same file and
+clip-copying helpers as track presets. Missing media remains referenced and is returned in `missing`; the result also
+names `file`. The preset contains the current sound, independently of whether its source is a regular instrument track
+or a standalone return.
 
 `instrument.presets` lists readable presets with `name`, `file` and `instrument`, sorted by file name. Optional
 `channel` limits it to that loaded instrument and returns its `track` and `instrument`; without it these are 0 and
@@ -243,11 +285,11 @@ Third-party instrument selection and native editors are waiting on M05 plugin co
 the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
 API.
 
-Per-instrument MIDI activity remains. Current built-in instruments expose one output and no side-chain input, so the
-conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for
-those controls on future hosted instruments waits on M05. Global quick-control defaults and remote focus remain separate
-from the track assignments exposed in the rack. Preset attributes (the Attribute Inspector, p. 989) wait on a preset
-attribute model shared with track presets.
+Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
+Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted
+instruments waits on M05. Global quick-control defaults and remote focus remain separate from the track assignments
+exposed in the rack. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing
+searches or filters by them before the media browser.
 
 ## Checks
 
@@ -334,3 +376,15 @@ The UI tests rename, set, clear and remove presets in the docked rack's browser 
 at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.
+
+The selector test searches by name and category, loads an instrument in one undo step, sorts the Default collection
+by vendor, activates another collection with a folder and only its instruments, where the sort options are disabled,
+and returns to the Default. The attribute test shows the Attribute Inspector, saves a preset with two attributes and
+reads them back; the engine test in `tests/instrumentpresets_tests.cpp` covers empty, unknown and non-text attributes,
+replacing them by saving again, renaming, removing and a restart.
+
+`tests/meter_tests.cpp` checks `midiActivity` for an instrument track's input and a return's MIDI track: on after a
+note-on and a controller, off 100 ms of audio later and after a note-off, and false for an audio channel. The UI tests
+light the slot's Input Options light and the panel's indicator for both instrument types, leave another instrument's
+light dark, and put them out again, rendering the audio offline, so no wall-clock time decides. The Window menu test
+hides, shows and closes two panels through the menu commands and checks their checked and disabled states.

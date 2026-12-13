@@ -346,7 +346,8 @@ namespace gnubase::ui
 		std::vector<time::SignatureChange> signatures;
 		for (const engine::Json& change : project.at("signatures"))
 			signatures.push_back({change.at("bar").get<int64_t>(),
-				{change.at("numerator").get<int>(), change.at("denominator").get<int>()}});
+				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
+				change.value("clickPattern", std::vector<uint8_t>())}); // its own click pattern, if any
 		try
 		{
 			context.tempo = time::TempoMap(tempo);

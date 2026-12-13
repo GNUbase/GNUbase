@@ -300,8 +300,7 @@ namespace gnubase::engine::midi
 			for (const ObjectId id : ids)
 			{
 				Controller& event = part.controllers.at(id);
-				require(event.type != ControllerType::SysEx && event.type != ControllerType::Articulation,
-					"a SysEx or articulation event can't be transformed");
+				require(hasChannel(event.type), "a SysEx, articulation or meta event can't be transformed");
 				require(event.position >= from && event.position <= to,
 					"every named event must lie in the range from " + std::to_string(from) + " to " +
 						std::to_string(to) + ", not at " + std::to_string(event.position));

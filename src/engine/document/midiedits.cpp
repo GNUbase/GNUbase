@@ -608,6 +608,11 @@ namespace gnubase::engine
 				return key == "data";
 			case ControllerType::Articulation:
 				return key == "articulation" || key == "reset";
+			case ControllerType::Text:
+			case ControllerType::Lyrics:
+				return key == "text";
+			case ControllerType::Smf:
+				return key == "number" || key == "data";
 			}
 			return false;
 		}
@@ -850,7 +855,8 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset), and muted, which every type has. A field the type "
+				"value, channel, bank, data, articulation, reset, text), and muted, which every type has. A field the "
+				"type "
 				"doesn't have is an error, such as value on a program change; a null bank removes it. A new type keeps "
 				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
 				"value of an event made a pitchBend one, snaps to its "
@@ -863,11 +869,11 @@ namespace gnubase::engine
 							{{"type", "string"},
 								{"enum",
 									{"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-										"articulation", "registered", "assignable"}}}},
+										"articulation", "registered", "assignable", "text", "lyrics", "smf"}}}},
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
-						{"muted", {{"type", "boolean"}}}}),
+						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}}}),
 				resultSchema("controllers"), false},
 			setControllers);
 

@@ -718,6 +718,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".arranger-row.current", {"decorator": skin("list-item-selected")}),
         # The chain steps selected, for Remove Selected
         (".arranger-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
+        # The quick control slot QC Learn Mode assigns (docs/features/quick-controls.md)
+        (".inspector-row.quick-control.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
         ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
         # Tabs
@@ -923,6 +925,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-left-width": f"{widths['hairline']}dp",
                                              "border-left-color": c["accent2"]}),
         (".signature-row .signature-event.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        # Show Click Patterns (reference manual p. 163): an event's clicks, a muted one dim, and its plus sign
+        (".signature-row .click", {"background-color": c["accent2"]}),
+        (".signature-row .click.accent-0", {"background-color": c["textMuted"]}),
+        (".signature-row .click-pattern-open", {"color": c["accent2"]}),
+        (".signature-row .click-pattern-open:hover", {"color": c["text"]}),
         # The bars in the signature track's background (reference manual p. 163)
         (".signature-row .signature-bar", {"border-left-width": f"{widths['hairline']}dp",
                                            "border-left-color": c["border"]}),
@@ -1039,6 +1046,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-lane.off .automation-curve", {"color": c["textMuted"],
                                                                    "stroke-color": c["textMuted"]}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
+        # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
+        (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
@@ -1130,6 +1139,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-bar.selected, .controller-step.selected", {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
+        # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
+        (".controller-step.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55)}),
+        (".controller-step.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".controller-step.muted.inactive", {"background-color": mix(c["surface"], c["textMuted"], .12)}),
         # Play probability and velocity variance bars are dashed (reference manual pp. 1169, 1171), in the same colors
         *[(", ".join(f".controller-lane[lane-kind={kind}] .controller-bar{state}"
                      for kind in ("probability", "velocityVariance")),
@@ -1228,6 +1241,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["accent2"]}),
         (".sampler-marker.dragged .sampler-marker-line, .sampler-marker.dragged .sampler-marker-flag",
          {"background-color": c["text"]}),
+        # Its manual slice markers, muted and the one dragged lit
+        (".sampler-slice-line", {"background-color": c["textMuted"]}),
+        (".sampler-slice.dragged .sampler-slice-line", {"background-color": c["text"]}),
         (".sampler-bar:hover, .sampler-bar.dragged", {"background-color": c["accent"] + "80"}),
         (".sampler-bar.loop:hover, .sampler-bar.loop.dragged", {"background-color": c["accent2"] + "80"}),
         (".sampler-section-title, .sampler-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
@@ -1243,10 +1259,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".sampler-handle.root", {"background-color": c["accent"]}),
         (".sampler-handle.dragged", {"background-color": c["text"]}),
         (".sampler-message.error", {"color": c["danger"]}),
-        # Its event received indicator, lit in the accent at incoming notes and controllers
-        (".sampler-received", {"background-color": c["textMuted"],
-                               "border-radius": f"{theme['radii']['round']}dp"}),
-        (".sampler-received.lit", {"background-color": c["accent"]}),
+        # The event received indicator of the sampler and the instruments' rack slots and panels, lit in the accent
+        # at incoming notes and controllers
+        (".event-indicator", {"background-color": c["textMuted"],
+                              "border-radius": f"{theme['radii']['round']}dp"}),
+        (".event-indicator.lit", {"background-color": c["accent"]}),
         # The drum machine panel (docs/features/drum-track.md): pads raised when they play something, the selected
         # one framed, muted and soloed-out ones dimmed, soloed ones in the second accent; the selected group and page
         # in the accent, and the toolbar's message standing out

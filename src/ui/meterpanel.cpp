@@ -6,6 +6,7 @@
 #include "engine/analysis/analysis.h"
 #include "ui/widgetutils.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
@@ -319,6 +320,39 @@ namespace gnubase::ui
 		return found != m_frame.channels.end() && m_frame.levels.size() == m_frame.channels.size()
 			? &m_frame.levels[static_cast<size_t>(found - m_frame.channels.begin())]
 			: nullptr;
+	}
+
+	bool MeterReader::midiActivity(uint64_t channel) const
+	{
+		const auto found = std::find(m_frame.channels.begin(), m_frame.channels.end(), channel);
+		return found != m_frame.channels.end() && m_frame.midi.size() == m_frame.channels.size() &&
+			m_frame.midi[static_cast<size_t>(found - m_frame.channels.begin())] != 0;
+	}
+
+	MidiActivityLights::MidiActivityLights(
+		MeterReader& meters, EngineBinding& binding, std::function<std::vector<Rml::Element*>()> lights)
+		: m_shows(meters.show()),
+		  m_watch(binding.watch<uint64_t>(
+			  nullptr,
+			  [&meters, shows = m_shows.get(), lights = std::move(lights), changes = uint64_t{0}]() mutable
+			  {
+				  shows->clear();
+				  for (Rml::Element* light : lights())
+				  {
+					  const auto channel = light->GetAttribute<uint64_t>("channel", 0);
+					  shows->push_back(channel);
+					  const bool lit = meters.midiActivity(channel);
+					  if (light->IsClassSet("lit") == lit)
+						  continue;
+					  light->SetClass("lit", lit);
+					  ++changes;
+					  if (Rml::Context* context = light->GetContext())
+						  context->RequestNextUpdate(0);
+				  }
+				  return changes;
+			  },
+			  [](uint64_t) {}))
+	{
 	}
 
 	MeterPanel::MeterPanel(MeterReader& meters, EngineBinding& binding, Rml::Element& element)

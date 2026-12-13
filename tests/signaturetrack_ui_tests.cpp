@@ -22,6 +22,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -567,4 +568,334 @@ TEST_CASE("the signature track's lane shows bars in its background, whatever the
 	REQUIRE(app.waitUntil([&] { return bars().size() > 1 && bars()[1]->GetAttribute<int64_t>("bar", 0) > 1; }));
 	app.shell().step(milliseconds(0));
 	CHECK(bars()[1]->GetAbsoluteLeft() - bars()[0]->GetAbsoluteLeft() >= 7.0F);
+}
+
+TEST_CASE("the signature lane copies, pastes, applies and resets the time signature events' click patterns", "[unit]")
+{
+	Fixture fixture;
+	fixture.call("track.add", {{"type", "signature"}});
+	// 4/4 at the first bar, a 3/4 event with a pattern of its own, two more 3/4 events and a 5/8 one; the project
+	// clicks 5/8 in a pattern of its own.
+	Json first = change(2, 3, 4);
+	first["clickPattern"] = {1, 0, 3};
+	fixture.call("signature.add", first);
+	fixture.call("signature.add", change(4, 3, 4));
+	fixture.call("signature.add", change(6, 3, 4));
+	fixture.call("signature.add", change(8, 5, 8));
+	fixture.call("metronome.setPattern", {{"numerator", 5}, {"denominator", 8}, {"accents", {1, 3, 3, 2, 3}}});
+	ui::SignatureRow& row = fixture.lane.row();
+	REQUIRE(fixture.waitUntil([&row] { return row.time().signatures.changes().size() == 5; }));
+	// Each event's own pattern by bar, empty without one.
+	const auto patterns = [&fixture]
+	{
+		std::vector<std::pair<int64_t, Json>> found;
+		for (const Json& event : fixture.signatures())
+			found.emplace_back(event.at("bar").get<int64_t>(), event.value("clickPattern", Json::array()));
+		return found;
+	};
+	const auto steps = [&fixture] { return fixture.call("history.get").at("steps").size(); };
+	const Json none = Json::array();
+	const Json own = {1, 0, 3};
+	// Waits for the patterns, then for the lane to have them.
+	const auto expect = [&](const std::vector<std::pair<int64_t, Json>>& expected)
+	{
+		REQUIRE(fixture.waitUntil([&] { return patterns() == expected; }));
+		REQUIRE(fixture.waitUntil(
+			[&]
+			{
+				const std::vector<time::SignatureChange> changes = row.time().signatures.changes();
+				return std::equal(changes.begin(), changes.end(), expected.begin(), expected.end(),
+					[](const time::SignatureChange& change, const std::pair<int64_t, Json>& event)
+					{ return Json(change.clickPattern) == event.second; });
+			}));
+	};
+	expect({{0, none}, {2, own}, {4, none}, {6, none}, {8, none}});
+
+	// Copy Click Pattern to Clipboard copies the selected event's pattern; Paste Click Pattern to Selected Signatures
+	// gives it to the selected events, in one undo step.
+	row.setSelection({2});
+	fixture.lane.clickPatternOption("copyClickPattern");
+	row.setSelection({4, 6});
+	const size_t before = steps();
+	fixture.lane.clickPatternOption("pasteClickPattern");
+	expect({{0, none}, {2, own}, {4, own}, {6, own}, {8, none}});
+	CHECK(steps() == before + 1);
+
+	// Only into events of the copied event's signature: a 5/8 event among the selected ones pastes nowhere.
+	row.setSelection({8});
+	fixture.lane.clickPatternOption("resetClickPattern"); // nothing of its own to reset: no step
+	row.setSelection({4, 8});
+	fixture.lane.clickPatternOption("pasteClickPattern");
+	fixture.step();
+	CHECK(steps() == before + 1);
+
+	// Reset Click Pattern to Default: the selected events click the project's pattern again.
+	row.setSelection({4});
+	fixture.lane.clickPatternOption("resetClickPattern");
+	expect({{0, none}, {2, own}, {4, none}, {6, own}, {8, none}});
+
+	// Apply Click Pattern to Equal Signatures: every event of the copied signature, whatever is selected.
+	row.setSelection({});
+	fixture.lane.clickPatternOption("applyClickPattern");
+	expect({{0, none}, {2, own}, {4, own}, {6, own}, {8, none}});
+
+	// An event without a pattern of its own copies the one it clicks: the project's for its signature, else the
+	// default one.
+	row.setSelection({8});
+	fixture.lane.clickPatternOption("copyClickPattern");
+	fixture.lane.clickPatternOption("pasteClickPattern");
+	expect({{0, none}, {2, own}, {4, own}, {6, own}, {8, {1, 3, 3, 2, 3}}});
+	row.setSelection({0});
+	fixture.lane.clickPatternOption("copyClickPattern");
+	fixture.lane.clickPatternOption("pasteClickPattern");
+	expect({{0, {1, 2, 2, 2}}, {2, own}, {4, own}, {6, own}, {8, {1, 3, 3, 2, 3}}});
+
+	// Reset without a selection resets every event, in one undo step.
+	row.setSelection({});
+	const size_t resetting = steps();
+	fixture.lane.clickPatternOption("resetClickPattern");
+	expect({{0, none}, {2, none}, {4, none}, {6, none}, {8, none}});
+	CHECK(steps() == resetting + 1);
+}
+
+TEST_CASE("Signature Track Options in the track list copy and paste click patterns and say why they don't", "[ui]")
+{
+	test::UiApp app{{1000, 600}};
+	const ui::EventDisplay& display = app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "signature"}}).at("track").at("id");
+	Json own = change(2, 3, 4);
+	own["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", own);
+	app.call("signature.add", change(4, 3, 4));
+	app.call("signature.add", change(6, 5, 8));
+	ui::SignatureRow& row = app.appUi().signatureLane()->row();
+	REQUIRE(app.waitUntil([&row] { return row.time().signatures.changes().size() == 4; }));
+	Rml::ElementDocument& document = *display.eventArea().GetOwnerDocument();
+	const auto options = [&document]
+	{ return dynamic_cast<Rml::ElementFormControl*>(document.QuerySelector("select[control=signatureOptions]")); };
+	REQUIRE(app.waitUntil([&options] { return options() != nullptr; }));
+	// Chooses an option as the user does: opens the list and clicks the option.
+	const auto choose = [&](const std::string& option)
+	{
+		app.ui().click(
+			std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(milliseconds(0));
+		// An open drop-down lays its options out when drawn, also in a hidden test window.
+		app.ui().screenshot(std::nullopt, {});
+		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(options());
+		REQUIRE(list != nullptr);
+		Rml::Element* item = nullptr;
+		for (int i = 0; i < list->GetNumOptions(); ++i)
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == option)
+				item = list->GetOption(i);
+		REQUIRE(item != nullptr);
+		app.ui().click(std::nullopt, centre(*item), ui::MouseButton::Left, 1, {});
+		app.shell().step(milliseconds(0));
+	};
+	const auto pattern = [&app](size_t event)
+	{ return app.call("project.get").at("signatures").at(event).value("clickPattern", Json::array()); };
+	const Rml::Element* refusal = document.GetElementById("edit-refused");
+	REQUIRE(refusal != nullptr);
+	const auto refused = [refusal](const std::string& text)
+	{ return refusal->GetAttribute<Rml::String>("text", "").find(text) != Rml::String::npos; };
+
+	// The arrow keys only move over the options while the list is open: none of them runs, not even Reset, which
+	// without a selection would take every event's own pattern.
+	row.setSelection({});
+	const size_t steps = app.call("history.get").at("steps").size();
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	for (int i = 0; i < 4; ++i)
+	{
+		app.ui().key(std::nullopt, "Down");
+		app.shell().step(milliseconds(0));
+	}
+	CHECK(options()->GetValue() == "resetClickPattern");
+	CHECK(pattern(1) == Json{1, 0, 3});
+	CHECK(app.call("history.get").at("steps").size() == steps);
+	// Back up to the list's name, and the click that closes the list chooses nothing.
+	for (int i = 0; i < 4; ++i)
+		app.ui().key(std::nullopt, "Up");
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
+	CHECK(pattern(1) == Json{1, 0, 3});
+	CHECK(app.call("history.get").at("steps").size() == steps);
+
+	// Enter chooses the option the list is on: Copy without a selected event says why.
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.ui().key(std::nullopt, "Enter");
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return refused("Select the time signature event"); }));
+	CHECK(options()->GetValue().empty());
+
+	// A click elsewhere closes the list without a choice, and it shows its name again: here a click on the lane, which
+	// selects the 3/4 event with a pattern. Then the option the arrow keys left it on still chooses when clicked.
+	const auto events = [&row]
+	{
+		Rml::ElementList found;
+		row.element()->QuerySelectorAll(found, ".signature-event");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&events] { return events().size() == 4; }));
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue() == "copyClickPattern");
+	app.ui().click(std::nullopt, centre(*events()[1]), ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
+	REQUIRE(row.selection() == std::vector<int64_t>{2});
+
+	// A click on the option the arrow keys left the list on chooses it too: copy from that event, paste into the other
+	// 3/4 event; the list shows its name again.
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(milliseconds(0));
+	REQUIRE(options()->GetValue() == "copyClickPattern");
+	auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(options());
+	REQUIRE(list != nullptr);
+	Rml::Element* copy = nullptr;
+	for (int i = 0; i < list->GetNumOptions(); ++i)
+		if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "copyClickPattern")
+			copy = list->GetOption(i);
+	REQUIRE(copy != nullptr);
+	app.ui().screenshot(std::nullopt, {}); // lays the open list's options out, as in choose
+	app.ui().click(std::nullopt, centre(*copy), ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
+	row.setSelection({4});
+	choose("pasteClickPattern");
+	REQUIRE(app.waitUntil([&] { return pattern(2) == Json{1, 0, 3}; }));
+	CHECK(options()->GetValue().empty());
+
+	// Into a 5/8 event: refused, with the reason in the event display.
+	row.setSelection({6});
+	choose("pasteClickPattern");
+	REQUIRE(app.waitUntil([&] { return refused("3/4"); }));
+	CHECK(pattern(3) == Json::array());
+
+	// While the signature track is locked, the engine refuses it.
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	row.setSelection({4});
+	choose("resetClickPattern");
+	REQUIRE(app.waitUntil([&] { return refused("locked"); }));
+	CHECK(pattern(2) == Json{1, 0, 3});
+}
+
+TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus signs open them in the editor", "[ui]")
+{
+	// Reference manual pp. 163, 322: Show Click Patterns in Signature Track Options shows each time signature event's
+	// click pattern; a double click on an event's plus sign opens the Click Pattern Editor on its own pattern.
+	test::UiApp app{{1000, 600}};
+	const ui::EventDisplay& display = app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "signature"}}).at("track").at("id");
+	Json own = change(1, 3, 4);
+	own["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", own);
+	app.call("signature.add", change(2, 3, 4));
+	app.call("metronome.setPattern", {{"numerator", 3}, {"denominator", 4}, {"accents", {1, 3, 3}}});
+	ui::SignatureLane& lane = *app.appUi().signatureLane();
+	ui::SignatureRow& row = lane.row();
+	REQUIRE(app.waitUntil([&row] { return row.time().signatures.changes().size() == 3; }));
+	const auto found = [&row](Rml::Element* in, const std::string& selector)
+	{
+		Rml::ElementList elements;
+		(in != nullptr ? in : row.element())->QuerySelectorAll(elements, selector);
+		return elements;
+	};
+	const auto event = [&found](size_t index) { return found(nullptr, ".signature-event").at(index); };
+	// The classes of an event's clicks.
+	const auto clicks = [&found, &event](size_t index)
+	{
+		std::vector<std::string> classes;
+		for (const Rml::Element* click : found(event(index), ".click"))
+			classes.push_back(click->GetClassNames());
+		return classes;
+	};
+	Rml::ElementDocument& document = *display.eventArea().GetOwnerDocument();
+	const auto optionText = [&document]
+	{
+		auto* list =
+			dynamic_cast<Rml::ElementFormControlSelect*>(document.QuerySelector("select[control=signatureOptions]"));
+		for (int i = 0; list != nullptr && i < list->GetNumOptions(); ++i)
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "showClickPatterns")
+				return list->GetOption(i)->GetInnerRML();
+		return Rml::String();
+	};
+	REQUIRE(app.waitUntil([&optionText] { return optionText() == "Show Click Patterns"; }));
+	CHECK(found(nullptr, ".click-pattern").empty());
+
+	// Shown: the event's own pattern, else the project's for its signature, else the default one, as wide as the bar.
+	lane.clickPatternOption("showClickPatterns");
+	REQUIRE(app.waitUntil([&found] { return found(nullptr, ".click-pattern").size() == 3; }));
+	CHECK(
+		clicks(0) == std::vector<std::string>{"click accent-1", "click accent-2", "click accent-2", "click accent-2"});
+	CHECK(clicks(1) == std::vector<std::string>{"click accent-1", "click accent-0", "click accent-3"});
+	CHECK(clicks(2) == std::vector<std::string>{"click accent-1", "click accent-3", "click accent-3"});
+	REQUIRE(app.waitUntil([&optionText] { return optionText() == "Hide Click Patterns"; }));
+	app.shell().step(milliseconds(0));
+	const float ratio = document.GetContext()->GetDensityIndependentPixelRatio();
+	CHECK(found(event(1), ".click-pattern").at(0)->GetOffsetWidth() / ratio ==
+		Approx(1.5 / display.view().scale).margin(1.0)); // 3/4 at 120 BPM
+
+	// A double click on the plus sign of the event without a pattern of its own opens it; an edit gives it one, in
+	// one undo step, and the project's pattern for 3/4 stays.
+	const size_t steps = app.call("history.get").at("steps").size();
+	app.ui().click(std::nullopt, centre(*found(event(2), ".click-pattern-open").at(0)), ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	CHECK(app.ui().dom(std::nullopt, "#click-pattern-heading", 0).at("elements").at(0).value("text", "") ==
+		"Click Pattern Editor: 3/4, bar 3");
+	app.ui().click(std::nullopt, {"#click-pattern-beat-2-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("signatures").at(2).value("clickPattern", Json()) == Json{1, 1, 3}; }));
+	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
+	REQUIRE(app.waitUntil([&clicks]
+		{ return clicks(2) == std::vector<std::string>{"click accent-1", "click accent-1", "click accent-3"}; }));
+	const auto ownPattern = [&app]
+	{ return app.call("project.get").at("signatures").at(2).value("clickPattern", Json()); };
+	const auto checked = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).at("attributes").contains("checked"); };
+
+	// While the signature track is locked, the engine refuses an edit: the editor says why, and it and the event keep
+	// the pattern.
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	// Time for the lane to read the locked project, so that only the refusal can put the pattern back.
+	app.waitUntil([] { return false; }, milliseconds(300));
+	app.ui().click(std::nullopt, {"#click-pattern-beat-3-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.ui()
+					   .dom(std::nullopt, "#click-pattern-error", 0)
+					   .at("elements")
+					   .at(0)
+					   .value("text", "")
+					   .find("locked") != std::string::npos;
+		}));
+	REQUIRE(app.waitUntil([&checked] { return checked("#click-pattern-beat-3-3"); }));
+	CHECK_FALSE(checked("#click-pattern-beat-3-1"));
+	CHECK(ownPattern() == Json{1, 1, 3});
+
+	// Unlocked, an edit and its undo: the editor follows the undo.
+	app.call("track.set", {{"track", track}, {"lock", false}});
+	app.ui().click(std::nullopt, {"#click-pattern-beat-3-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&ownPattern] { return ownPattern() == Json{1, 1, 1}; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&ownPattern] { return ownPattern() == Json{1, 1, 3}; }));
+	REQUIRE(app.waitUntil([&checked] { return checked("#click-pattern-beat-3-3"); }));
+	CHECK_FALSE(checked("#click-pattern-beat-3-1"));
+
+	// It closes when its event goes; hidden again, the patterns go.
+	app.call("signature.remove", {{"bars", {2}}});
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	lane.clickPatternOption("showClickPatterns");
+	REQUIRE(app.waitUntil([&found] { return found(nullptr, ".click-pattern").empty(); }));
 }

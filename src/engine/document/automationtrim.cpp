@@ -291,4 +291,20 @@ namespace gnubase::engine
 				copy(*point, offsets.back()->value);
 		return result;
 	}
+
+	double trimValueAt(const std::map<ObjectId, AutomationPoint>& trim, int64_t at)
+	{
+		return sample(sorted(trim), at, true, false).at.value_or(0.0);
+	}
+
+	std::vector<AutomationPoint> playedCurve(const Project& project, const AutomationLane& lane)
+	{
+		if (!lane.trim.empty())
+			return trimmedCurve(lane.points, lane.trim, project.virginTerritory, g_minChannelVolume, project.maxVolume);
+		std::vector<AutomationPoint> points;
+		points.reserve(lane.points.size());
+		for (const AutomationPoint* point : sorted(lane.points))
+			points.push_back(*point);
+		return points;
+	}
 }

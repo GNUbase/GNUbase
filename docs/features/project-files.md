@@ -199,8 +199,25 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `hub.projectsPageOrder`: one per list, in that order. Its audio settings section (reference manual p. 121) has the
   Audio Driver select, filled from `audio.devices` with the current device of `audio.get` selected, which sends
   `audio.setDevice` for the chosen one with `remember`, so that it becomes the settings `audio.backend` and
-  `audio.device` the app opens at its start, and the Control Panel button, which sends `audio.controlPanel` and is
-  disabled while the current driver has no control panel.
+  `audio.device` the app opens at its start, the Control Panel button, which sends `audio.controlPanel` and is
+  disabled while the current driver has no control panel, and Play Test Signal with the Output Level meter (p. 122).
+  `audio.testSignal` plays the test signal, a 1 kHz sine at -20 dBFS (the manual doesn't say which signal), on the main
+  mix's device outputs, added after the auditions and before the master meter measures them, while the transport
+  stands too; it only switches on, and only plays, while a stereo output bus is the main mix, and `audio.get`'s
+  `testSignal` says whether it plays and whether it is available. Play Test Signal is checked while it plays and
+  disabled while it isn't available; while it plays, the Output Level meter shows the peaks of the main mix's first two
+  channels, read once a frame through the UI's meter reader, which reads nothing while no test signal plays, and silence
+  once it is off. Closing the start screen switches the test signal off. Select Stereo Output (pp. 121-122) lists the
+  device's outputs in pairs from the first, as the hardware bus presets pair them, without hidden ports, and selects
+  the pair of the main mix (`audio.ports`' `mainMix` and its `busses`), or an empty option when the main mix is on
+  none; like Play Test Signal it is disabled without a stereo output as the main mix, and it only picks stereo pairs,
+  other output configurations being the bus commands' work. Choosing a pair gives the main mix those ports
+  (`bus.set`). With a project open that is one undo step of the project. Without one, as when GNUbase starts (the
+  engine's project is still the one the UI started with, without a file and unchanged), it sets the output that new
+  empty projects take (p. 120): the change also goes into the user's Default output preset if there is one
+  (`bus.savePreset`), and `project.new` starts the project over with it, so that it stays unchanged and creating a
+  project doesn't ask to save it; the busses of the project `project.new` replaces are the last used bus
+  configuration, which new empty projects take without a Default preset.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -213,10 +230,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Sorting Options and templates.** Each list of the start screen has its Sorting Options select at its foot, after
   its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
-  category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's name in
-  place of the reference's icon. Save as Template (`save-template.rml`) asks for the template's Description and
-  Category besides its name; the start screen's Rename... hides them. Sorting or filtering a list again keeps its
-  selected row on the same file, or selects none when that file is filtered out.
+  category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's icon
+  (p. 123, `resources/icons/template-*.svg`, and `general-more.svg` for More). Save as Template (`save-template.rml`)
+  asks for the template's Description and Category besides its name; the start screen's Rename... hides them. Sorting or
+  filtering a list again keeps its selected row on the same file, or selects none when that file is filtered out.
 - **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
   (none of them preferences): Use Default Location, Default Location (Browse... asks for it in a folder dialog), Project
   Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
@@ -282,10 +299,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, and its audio driver and control panel (the audio settings' stereo
-output, test signal with its output meter, project previews, web content); category icons; Recent Projects in the File
-menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
-Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
+sorting, template descriptions and categories, project previews, web content and Open Hub When Closing Projects; Recent
+Projects in the File menu; asking whether to keep audio recorded since the last save on Revert; Close and several open
+projects with Activate Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open
+Last Project on Startup.
 
 Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
 shutdown or a `kill` nobody may answer it before SIGKILL: whether a signal should rather quit after an auto save is
@@ -321,31 +338,37 @@ screen's Project Location fields, hidden until Show Project Location is on, sett
 Settings' user locations added, moved and removed and their projects opened, renamed and deleted from the start screen
 (with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the
 lists of the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own),
-Save as Template's description and category, the start screen's Sorting Options and template category filter sorting
-and filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in
-`hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
-(with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
-select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
-driver without one, Show in File Explorer in the lists' menus showing the row's file, its context menus removing recent
-projects and renaming and deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on
-their own), a failed rename's error opening before the start screen again and quitting while they ask not opening it
-again, Save as Template and Back up Project, and the error dialog for a failed save and backup, and for failed auto
-saves: once per reason and again after File > Save, in place of the open error when the reason changes, at the next
-failure if another project dialog kept it from showing, once the auto fades dialog and the studio setup over it closed
-or a modal document hid, without another failure, not in place of a newer failure's error that came in the step the
-dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save succeeded or the
-project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of either, not kept
-away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed save's error took
-its place, the unsaved changes question and a failed save's error waiting for the start screen and Save as Template and
-opening in the order they came, an open dialog that goes with its window letting the next one open, a question that
-waited not asking once the project was saved meanwhile, an error whose window closed while it waited showing in the main
-window, a quit request dropping the questions and start screens that wait so that its own question is next, a quit
-question that waits behind an error and goes with its window leaving the next quit request to ask again, a quit question
-that opens after a newer question came still answering, so that Cancel there leaves quitting working, a quit question
-cancelled before the engine answered its second look letting the next quit request ask (the engine held by a test
-command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it open,
-and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`,
-`tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp`
-`ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their own.
+Save as Template's description and category, the start screen's Sorting Options and template category filter sorting and
+filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
+and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
+`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
+choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
+without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
+start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
+signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
+an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
+offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
+`audio.ports`' `mainMix` on its own), the templates' category icons, Show in File Explorer in the lists' menus showing
+the row's file, its context menus removing recent projects and renaming and deleting templates (with the engine's
+`project.renameTemplate` and `project.deleteTemplate` on their own), a failed rename's error opening before the start
+screen again and quitting while they ask not opening it again, Save as Template and Back up Project, and the error
+dialog for a failed save and backup, and for failed auto saves: once per reason and again after File > Save, in place of
+the open error when the reason changes, at the next failure if another project dialog kept it from showing, once the
+auto fades dialog and the studio setup over it closed or a modal document hid, without another failure, not in place of
+a newer failure's error that came in the step the dialog closed, before or after it, nor when the app ends while it
+waits, but not after an auto save succeeded or the project was saved or reverted meanwhile, nor when a success follows
+the failure before the UI heard of either, not kept away by a modal dialog in a panel's own window, again after the
+unsaved changes question or a failed save's error took its place, the unsaved changes question and a failed save's error
+waiting for the start screen and Save as Template and opening in the order they came, an open dialog that goes with its
+window letting the next one open, a question that waited not asking once the project was saved meanwhile, an error whose
+window closed while it waited showing in the main window, a quit request dropping the questions and start screens that
+wait so that its own question is next, a quit question that waits behind an error and goes with its window leaving the
+next quit request to ask again, a quit question that opens after a newer question came still answering, so that Cancel
+there leaves quitting working, a quit question cancelled before the engine answered its second look letting the next
+quit request ask (the engine held by a test command), and with the quit question: the error makes way for it, an auto
+save failing while it is open leaves it open, and the error shows at the next failure after Cancel.
+`tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question
+through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's
+ticks and `advance` on their own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

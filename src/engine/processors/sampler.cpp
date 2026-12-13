@@ -162,13 +162,25 @@ namespace gnubase::engine::processors
 				modulations.envelopes[envelope] = envelopeShape(values, envelope);
 			modulations.trimStart = std::clamp(valueOr(values, g_samplerTrimStart), 0.0, 1.0);
 			modulations.trimEnd = std::clamp(valueOr(values, g_samplerTrimEnd), modulations.trimStart, 1.0);
+			// The manual slice markers, sorted and without duplicates, as the sampler cuts the sample (p. 720).
+			const int markers = std::clamp(
+				static_cast<int>(std::lround(valueOr(values, g_samplerSliceMarkerCount))), 0, g_samplerMaxSliceMarkers);
+			for (int index = 0; index < markers; ++index)
+				modulations.sliceMarkers.push_back(std::clamp(valueOr(values, samplerSliceMarker(index)), 0.0, 1.0));
+			std::sort(modulations.sliceMarkers.begin(), modulations.sliceMarkers.end());
+			modulations.sliceMarkers.erase(std::unique(modulations.sliceMarkers.begin(), modulations.sliceMarkers.end(),
+											   [](double x, double y) { return std::abs(x - y) <= 1e-9; }),
+				modulations.sliceMarkers.end());
 			return modulations;
 		}
 
 		bool same(const Modulations& a, const Modulations& b)
 		{
-			if (a.trimStart != b.trimStart || a.trimEnd != b.trimEnd)
+			if (a.trimStart != b.trimStart || a.trimEnd != b.trimEnd || a.sliceMarkers.size() != b.sliceMarkers.size())
 				return false;
+			for (size_t marker = 0; marker < a.sliceMarkers.size(); ++marker)
+				if (a.sliceMarkers[marker] != b.sliceMarkers[marker])
+					return false;
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{
 				const EnvelopeShape& x = a.envelopes[envelope];
@@ -317,6 +329,8 @@ namespace gnubase::engine::processors
 		for (Lfo& lfo : m_lfo)
 			lfo.phase = 0.0;
 		m_lastNote = -1;
+		m_playing = nullptr;
+		m_current = nullptr;
 	}
 
 	int Sampler::activeVoices() const
@@ -354,12 +368,16 @@ namespace gnubase::engine::processors
 		voice.to = end;
 		if (m_values[PlaybackMode] >= 0.5)
 		{
-			const double slices = std::max(std::round(m_values[Slices]), 1.0);
-			const double index = static_cast<double>(note) - std::round(m_values[RootKey]);
-			const double length = (end - start) / slices;
-			voice.slice = true;
-			voice.from = start + (index * length);
-			voice.to = voice.from + length;
+			// The slice the note plays (p. 720): its boundaries are shares of the sample, like Start and End.
+			std::array<double, g_samplerMaxSlices + 1> boundaries{};
+			const int count = sliceBoundaries(boundaries);
+			const int index = static_cast<int>(note) - static_cast<int>(std::lround(m_values[RootKey]));
+			if (index >= 0 && index < count)
+			{
+				voice.slice = true;
+				voice.from = boundaries[static_cast<size_t>(index)] * frames;
+				voice.to = boundaries[static_cast<size_t>(index) + 1] * frames;
+			}
 		}
 		glide(voice, from);
 		m_lastNote = note;
@@ -438,6 +456,22 @@ namespace gnubase::engine::processors
 		voice.key = from;
 	}
 
+	// The slices of the sample that runs (p. 720): equal parts, a grid at the sample's tempo, or the manual markers.
+	int Sampler::sliceBoundaries(std::array<double, g_samplerMaxSlices + 1>& boundaries) const noexcept
+	{
+		const double seconds = m_playing != nullptr && m_playing->sampleRate > 0.0
+			? static_cast<double>(m_trim.frames) / m_playing->sampleRate
+			: 0.0;
+		const auto& notes = dsp::Delay::noteValues();
+		const int grid =
+			std::clamp(static_cast<int>(std::lround(m_values[Grid])), 0, static_cast<int>(notes.size()) - 1);
+		const int markers = m_current != nullptr ? static_cast<int>(m_current->sliceMarkers.size()) : 0;
+		return samplerSliceBoundaries(static_cast<int>(std::lround(m_values[SliceMode])),
+			static_cast<int>(std::lround(m_values[Slices])), notes[static_cast<size_t>(grid)].quarters,
+			m_values[SampleTempo], m_current != nullptr ? m_current->sliceMarkers.data() : nullptr, markers,
+			m_values[Start], m_values[End], seconds, boundaries.data());
+	}
+
 	void Sampler::noteOn(uint8_t channel, uint8_t note, uint16_t velocity) noexcept
 	{
 		if (velocity == 0)
@@ -449,9 +483,17 @@ namespace gnubase::engine::processors
 			return;
 		const bool slices = m_values[PlaybackMode] >= 0.5;
 		const auto root = static_cast<int>(std::round(m_values[RootKey]));
-		if (slices ? (note < root || note - root >= static_cast<int>(std::round(m_values[Slices])))
-				   : (note < std::round(m_values[KeyLow]) || note > std::round(m_values[KeyHigh])))
+		if (slices)
+		{
+			std::array<double, g_samplerMaxSlices + 1> boundaries{};
+			const int count = sliceBoundaries(boundaries);
+			if (note < root || note - root >= count)
+				return;
+		}
+		else if (note < std::round(m_values[KeyLow]) || note > std::round(m_values[KeyHigh]))
+		{
 			return;
+		}
 
 		// A note retriggers the LFOs (p. 729): each note, or the first one while no other key is held.
 		const bool firstNote =
@@ -1044,6 +1086,7 @@ namespace gnubase::engine::processors
 		const Sample& sample = *m_sample.acquire();
 		m_playing = &sample;
 		const Modulations& modulations = *m_modulations.acquire();
+		m_current = &modulations;
 		m_trim = trimmedFrames(modulations.trimStart, modulations.trimEnd, sample.frames());
 		splitAtEvents(
 			context,

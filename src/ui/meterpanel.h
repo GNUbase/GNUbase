@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -66,6 +67,9 @@ namespace gnubase::ui
 		const engine::MeterFrame& frame() const { return m_frame; }
 		// A channel's level in the last frame, or null if no view showed it then.
 		const engine::LevelReading* level(uint64_t channel) const;
+		// Whether a note-on or controller reached the channel in the 100 ms before the last frame (meter.get's
+		// midiActivity); false if no view showed it then.
+		bool midiActivity(uint64_t channel) const;
 
 	private:
 		void read();
@@ -76,6 +80,21 @@ namespace gnubase::ui
 		std::vector<std::weak_ptr<std::vector<uint64_t>>> m_views;
 		std::optional<Subscription> m_reading; // while views show meters
 		uint64_t m_reads = 0;
+	};
+
+	// MIDI activity lights (#118, reference manual pp. 982, 987): each element that lights returns, once a frame, has
+	// the class "lit" while the channel its "channel" attribute names received a note-on or controller in the last
+	// 100 ms of audio (MeterReader::midiActivity). The elements may change from frame to frame; their channels are read
+	// from the next frame on. Use it on the UI thread; the reader and the binding must outlive it.
+	class MidiActivityLights
+	{
+	public:
+		MidiActivityLights(
+			MeterReader& meters, EngineBinding& binding, std::function<std::vector<Rml::Element*>()> lights);
+
+	private:
+		std::shared_ptr<std::vector<uint64_t>> m_shows; // before m_watch, so the reader reads first
+		Subscription m_watch;
 	};
 
 	// The right zone's meter display (#590, docs/features/metering.md, reference manual pp. 533-538): the master meter,

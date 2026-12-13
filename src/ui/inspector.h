@@ -33,8 +33,8 @@ namespace gnubase::ui
 	// Project, Track and, while it is on, Open Panel...), MIDI modifiers (MIDI and instrument tracks: bypass, value
 	// fields and the random generators' and ranges' targets), MIDI inserts and sends (MIDI and instrument tracks: their
 	// slots' effects and control panels), note expression (MIDI and instrument tracks: bypass, input assignments, MIDI
-	// Learn and ranges), quick controls (#195: a row per slot with the parameter assigned to it and its value, and
-	// Remove All QC Assignments on the section header's context menu), Arranger Track (the arranger track: its chain
+	// Learn and ranges), quick controls (#195: R, W and QC Learn Mode, a row per slot with the parameter assigned to it
+	// and its value, and the section header's context menu), Arranger Track (the arranger track: its chain
 	// and events lists and jump mode, see
 	// showArranger), inserts (the channel's plugin slots) and notepad (the channel's
 	// notes in a <textarea>). A click on a section's header closes or opens it (.collapsed); what a track doesn't have
@@ -79,6 +79,12 @@ namespace gnubase::ui
 		{
 			m_addEffectTrack = std::move(add);
 		}
+		// What the Quick Controls section's Show Automated QC Assignments runs (reference manual pp. 1012-1013): shows
+		// the automation tracks of the targets (as automation lanes name them) on the track.
+		void setShowAutomation(std::function<void(uint64_t track, const std::vector<engine::Json>& targets)> show)
+		{
+			m_showAutomation = std::move(show);
+		}
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -106,6 +112,8 @@ namespace gnubase::ui
 		void fillEffectMenu();
 		void effectMenuClick(Rml::Event& event);
 		void insertMenuClick(Rml::Element& target);
+		void menuParameter(const Rml::Element& target, bool loaded);
+		void assignMenuParameter(int slot); // Add to Quick Controls (p. 1009): -1 for the next empty slot
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
@@ -125,6 +133,19 @@ namespace gnubase::ui
 		// saving the track's assignments when it is empty.
 		void openQuickPresetDialog(const std::string& renaming);
 		void closedQuickPresetDialog(Rml::Event& event);
+		// The automation lanes of the assigned slots' parameters, for the section's R and W (p. 1007): each slot's
+		// track and target as automation lanes name them, with its lane from the project or null.
+		struct QuickLane
+		{
+			uint64_t track = 0;
+			engine::Json target;
+			const engine::Json* lane = nullptr;
+		};
+		std::vector<QuickLane> quickLanes() const;
+		void sendQuickAutomation(bool write, bool on);
+		void showAutomatedQuickControls(); // Show Automated QC Assignments (pp. 1012-1013)
+		// QC Learn Mode (p. 1009): the parameter touched (automation.touched's first) goes into the selected slot.
+		void learnQuickControl(const engine::Json& touched);
 		// Input without the controllers of ui.hiddenControllers (#2120).
 		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);
@@ -255,9 +276,10 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_insertMenu;     // an insert slot's context menu
 		int m_effectMenuSlot = -1;                       // the slot the selector acts on: replaces, or fills at the end
 		int m_menuSlot = -1;                             // the slot the context menu's items act on
-		bool m_refillEffectMenu = false;                 // a favorite changed while the selector is open
-		std::set<uint64_t> m_openPanels;                 // the slots whose control panels are open
-		int m_touchedStep = -1;                          // the step right-clicked, for Remove Touched
+		engine::Json m_menuParameter;     // the plugin parameter right-clicked in its panel, for Add to Quick Controls
+		bool m_refillEffectMenu = false;  // a favorite changed while the selector is open
+		std::set<uint64_t> m_openPanels;  // the slots whose control panels are open
+		int m_touchedStep = -1;           // the step right-clicked, for Remove Touched
 		std::vector<int> m_selectedSteps; // the steps selected, by index, for Remove Selected; a chain edit clears them
 		int m_stepAnchor = -1;            // the step clicked last, where Shift selects from
 		// A step or an arranger event pressed in the lists, which a release over the chain list drops there.
@@ -279,6 +301,10 @@ namespace gnubase::ui
 		int m_quickTargetSlot = 0;                          // the slot it assigns
 		Rml::ObserverPtr<Rml::Element> m_quickPresetDialog; // quick-control-preset.rml while it is open
 		std::string m_quickRenaming;                        // the preset it renames, empty when it saves one
+		bool m_quickLearning = false;                       // QC Learn Mode is on
+		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected
+		engine::Json m_quickLearned;                        // the target it assigned last, since the slot was selected
+		std::function<void(uint64_t, const std::vector<engine::Json>&)> m_showAutomation;
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
 		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
 		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
@@ -293,6 +319,7 @@ namespace gnubase::ui
 		bool m_shiftAlt = false;
 		Subscription m_portsChanged;        // midi.changed, for them
 		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
+		Subscription m_quickTouchedEvent;   // automation.touched, for QC Learn Mode
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

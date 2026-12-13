@@ -276,10 +276,20 @@ namespace gnubase::ui
 
 	void AutomationPanel::function(const std::string& name)
 	{
-		// What a menu item runs: nothing, for the document command the panel sends itself, or a UI command that
-		// runs in the project window (reference manual p. 889).
+		// What a menu item runs (reference manual p. 889): a document command the panel sends itself without
+		// parameters, or a UI command that runs in the project window, which has the selected tracks, the locators
+		// and the automation clipboard.
+		const std::pair<const char*, const char*> documentFunctions[] = {
+			{"deleteAll", "automation.delete"},
+			{"freezeTrimAll", "automation.freezeTrim"},
+		};
+		for (const auto& [item, command] : documentFunctions)
+			if (name == item)
+			{
+				m_binding.send(command, Json::object());
+				return;
+			}
 		const std::pair<const char*, const char*> functions[] = {
-			{"deleteAll", nullptr},
 			{"deleteSelectedTracks", "automation.deleteSelectedTracks"},
 			{"deleteInRange", "automation.deleteInRange"},
 			{"fillGapsSelectedTracks", "automation.fillGapsSelectedTracks"},
@@ -294,10 +304,7 @@ namespace gnubase::ui
 		for (const auto& [item, command] : functions)
 			if (name == item)
 			{
-				if (command == nullptr) // Delete All Automation in Project is a document command
-					m_binding.send("automation.delete", Json::object());
-				else
-					m_runCommand(command);
+				m_runCommand(command);
 				return;
 			}
 	}

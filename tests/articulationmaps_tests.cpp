@@ -1081,10 +1081,10 @@ TEST_CASE(
 	"Merge MIDI in Loop gives every new part the directions, and the track's key switches stay as they were", "[unit]")
 {
 	Fixture f;
-	f.strings();
-	// Part A, bar 1, plays Arco; part B, bar 2, plays Pizzicato with a velocity of 20 and a note with velocity
-	// variance, which merge keeps on a new part of its own (#1240); part C, bar 3, plays Arco again, in the new part
-	// with A's notes, after B's part of its own sent C#0 (#1491).
+	const auto map = f.strings();
+	// Part A, bar 1, plays Arco; part B, bar 2, plays Pizzicato with a velocity of 20, which merge keeps on a new part
+	// of its own, as the destination compresses the velocity before playback adds the part's (#1240); part C, bar 3,
+	// plays Arco again, in the new part with A's notes, after B's part of its own sent C#0 (#1491).
 	f.call("note.add",
 		{{"part", f.part}, {"notes", {{{"position", 0}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5}}}}});
 	const Json b =
@@ -1092,10 +1092,7 @@ TEST_CASE(
 	f.call("midiPart.set", {{"part", b}, {"velocity", 20}});
 	f.call("controller.add",
 		{{"part", b}, {"controllers", {{{"position", 0}, {"type", "articulation"}, {"articulation", "Pizzicato"}}}}});
-	f.call("note.add",
-		{{"part", b},
-			{"notes",
-				{{{"position", 0}, {"length", 60}, {"pitch", 62}, {"velocity", 0.5}, {"velocityVariance", 0.5}}}}});
+	f.call("note.add", {{"part", b}, {"notes", {{{"position", 0}, {"length", 60}, {"pitch", 62}, {"velocity", 0.5}}}}});
 	const Json c =
 		f.call("midiPart.add", {{"track", f.track}, {"position", 2 * g_bar}, {"length", g_bar}}).at("part").at("id");
 	f.call("note.add", {{"part", c}, {"notes", {{{"position", 0}, {"length", 60}, {"pitch", 64}, {"velocity", 0.5}}}}});
@@ -1113,10 +1110,16 @@ TEST_CASE(
 	};
 	const auto before = keySwitches(f.track);
 	REQUIRE(before.size() == 3); // C0 for Arco, C#0 for Pizzicato, C0 for Arco
-	// At 120 BPM and 48 kHz a bar is 96000 samples: bars 1 to 3, onto a new track.
-	const Json changes = f.call("midi.merge", {{"start", 0}, {"end", 288000}});
+	const Json destination = f.call("track.add", {{"type", "instrument"}});
+	const auto other = destination.at("track").at("id").get<uint64_t>();
+	f.call("track.set", {{"track", other}, {"articulationMap", map}});
+	f.call("channel.set",
+		{{"channel", destination.at("channel").at("id")}, {"modifiers", {{"velocityCompression", {1, 2}}}}});
+	// At 120 BPM and 48 kHz a bar is 96000 samples: bars 1 to 3.
+	const Json changes =
+		f.call("midi.merge", {{"start", 0}, {"end", 288000}, {"tracks", {f.track}}, {"destination", other}});
 	REQUIRE(changes.at("parts").size() == 2);
-	CHECK(keySwitches(changes.at("tracks").at(0).get<uint64_t>()) == before);
+	CHECK(keySwitches(other) == before);
 }
 
 TEST_CASE("Merge MIDI in Loop shares one lane between the tracks' directions", "[unit]")

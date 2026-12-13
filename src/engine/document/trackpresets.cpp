@@ -23,6 +23,7 @@
 #include "platform/files.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -443,6 +444,17 @@ namespace gnubase::engine
 						points[renumbered.id] = renumbered;
 					}
 					lane.points = std::move(points);
+					// The trim curve kept apart (#122), its changes limited to the target's range as project.set does.
+					const double span = m_to.maxVolume - g_minChannelVolume;
+					std::map<ObjectId, AutomationPoint> trim;
+					for (const auto& [pointId, point] : lane.trim)
+					{
+						AutomationPoint renumbered = point;
+						renumbered.id = m_to.newId();
+						renumbered.value = std::clamp(renumbered.value, -span, span);
+						trim[renumbered.id] = renumbered;
+					}
+					lane.trim = std::move(trim);
 					m_to.automation[lane.id] = std::move(lane);
 				}
 			}
@@ -1222,6 +1234,38 @@ namespace gnubase::engine
 			files::writeAtomically(defaultPresetsFile(engine), defaults.dump(1, '\t'));
 		}
 
+		// The attributes a preset was saved with (the Attribute Inspector, reference manual pp. 795, 989), by preset
+		// name, in a JSON object next to the presets, as the default presets are.
+		constexpr std::array<const char*, 7> g_presetAttributes = {
+			"category", "subCategory", "style", "subStyle", "character", "author", "comment"};
+
+		fs::path presetAttributesFile(const Engine& engine)
+		{
+			return engine.settingsDirectory() / "Instrument Presets" / "Preset Attributes.json";
+		}
+
+		Json presetAttributes(const Engine& engine)
+		{
+			if (engine.settingsDirectory().empty())
+				return Json::object();
+			const std::optional<std::string> text = files::readFile(presetAttributesFile(engine));
+			const Json attributes = text ? Json::parse(*text, nullptr, false) : Json::object();
+			return attributes.is_object() ? attributes : Json::object();
+		}
+
+		// Sets or, with an empty object, drops one preset's attributes.
+		void setPresetAttributes(const Engine& engine, const std::string& name, const Json& attributes)
+		{
+			Json all = presetAttributes(engine);
+			if (attributes.empty() && !all.contains(name))
+				return;
+			if (attributes.empty())
+				all.erase(name);
+			else
+				all[name] = attributes;
+			files::writeAtomically(presetAttributesFile(engine), all.dump(1, '\t'));
+		}
+
 		const Channel& presetInstrument(const Project& preset)
 		{
 			require(preset.tracks.size() == 1, "not a single instrument preset");
@@ -1283,6 +1327,9 @@ namespace gnubase::engine
 					require(!fs::exists(renamed, error) || fs::equivalent(file, renamed, error),
 						"there already is an instrument preset " + newName);
 					fs::rename(file, renamed);
+					const Json attributes = presetAttributes(engine).value(name, Json::object());
+					setPresetAttributes(engine, name, Json::object());
+					setPresetAttributes(engine, newName, attributes);
 					Json defaults = defaultPresets(engine);
 					bool changed = false;
 					for (Json& preset : defaults) // each instrument's default preset name
@@ -1306,6 +1353,7 @@ namespace gnubase::engine
 				{
 					const auto name = context.parameters().at("name").get<std::string>();
 					fs::remove(existingPresetFile(engine, name));
+					setPresetAttributes(engine, name, Json::object());
 					Json defaults = defaultPresets(engine);
 					const auto size = defaults.size();
 					for (auto entry = defaults.begin(); entry != defaults.end();)
@@ -1376,14 +1424,24 @@ namespace gnubase::engine
 			const Json id = {{"type", "integer"}};
 			const Json string = {{"type", "string"}};
 			const Json channelAndName = objectSchema({{"channel", id}, {"name", string}}, {"channel", "name"});
+			Json attributeProperties = Json::object();
+			for (const char* attribute : g_presetAttributes)
+				attributeProperties[attribute] = string;
+			const Json attributes = objectSchema(attributeProperties);
+			Json saveParameters = channelAndName;
+			saveParameters["properties"]["attributes"] = attributes;
 			engine.registerCommand(
 				{"instrument.savePreset", 1,
 					"Saves the loaded built-in instrument's current parameter values, sampler sample and drum pads "
 					"as a named user sound preset (reference manual pp. 988-990), replacing that name. Embeds sample "
 					"media in a DAWproject file in Instrument Presets in the settings folder; missing files are "
 					"reported. Includes neither channel/track settings nor activation, automation or the other A/B "
-					"bank. Changes no project or history. Announces instrument.presetsChanged with name.",
-					channelAndName,
+					"bank. Optional attributes describe the preset (the Attribute Inspector, reference manual pp. 795, "
+					"989): "
+					"category, subCategory, style, subStyle, character, author and comment, as text; empty ones are "
+					"left out, and saving replaces the ones the name had. Changes no project or history. Announces "
+					"instrument.presetsChanged with name.",
+					saveParameters,
 					objectSchema(
 						{{"file", string}, {"missing", {{"type", "array"}, {"items", string}}}}, {"file", "missing"}),
 					false},
@@ -1411,13 +1469,18 @@ namespace gnubase::engine
 					source.channels[channel.id] = std::move(channel);
 					source.busses.clear();
 					Json missing = save(tracksFile(source, {track.id}, {false, true, false}), file, true);
+					Json attributes = context.parameters().value("attributes", Json::object());
+					for (auto entry = attributes.begin(); entry != attributes.end();)
+						entry = entry->get<std::string>().empty() ? attributes.erase(entry) : std::next(entry);
+					setPresetAttributes(engine, name, attributes);
 					context.emit("instrument.presetsChanged", {{"name", name}});
 					return Json{{"file", file.u8string()}, {"missing", std::move(missing)}};
 				});
 			engine.registerCommand(
 				{"instrument.presets", 1,
-					"Lists readable user instrument sound presets by name with file, instrument and default (the "
-					"instrument's default preset, instrument.setDefaultPreset). Optional channel "
+					"Lists readable user instrument sound presets by name with file, instrument, default (the "
+					"instrument's default preset, instrument.setDefaultPreset) and the attributes they were saved "
+					"with (instrument.savePreset). Optional channel "
 					"filters to that loaded instrument and returns its track and instrument; without it track is 0 "
 					"and instrument empty. Unreadable files are skipped. readOnly is true without a settings folder.",
 					objectSchema({{"channel", id}}),
@@ -1440,6 +1503,7 @@ namespace gnubase::engine
 								files.push_back(entry.path());
 					std::sort(files.begin(), files.end());
 					const Json defaults = defaultPresets(engine);
+					const Json attributes = presetAttributes(engine);
 					Json presets = Json::array();
 					for (const fs::path& file : files)
 						try
@@ -1451,7 +1515,8 @@ namespace gnubase::engine
 								const std::string name = file.stem().u8string();
 								presets.push_back(
 									{{"name", name}, {"file", file.u8string()}, {"instrument", sound.instrument},
-										{"default", defaults.value(sound.instrument, std::string()) == name}});
+										{"default", defaults.value(sound.instrument, std::string()) == name},
+										{"attributes", attributes.value(name, Json::object())}});
 							}
 						}
 						catch (const std::exception&)

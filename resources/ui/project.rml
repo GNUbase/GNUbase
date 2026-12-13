@@ -680,6 +680,8 @@
 		<menuitem function="fillGapsSelectedTracks">Fill Gaps on Selected Tracks</menuitem>
 		<menuitem function="fillGapsCurrentValue">Fill Gaps with Current Value (Selected Tracks)</menuitem>
 		<menuseparator/>
+		<menuitem function="freezeTrimAll">Freeze All Trim Automation in Project</menuitem>
+		<menuseparator/>
 		<menuitem function="copyAll">Copy Automation of All Tracks</menuitem>
 		<menuitem function="copySelected">Copy Automation of Selected Tracks</menuitem>
 		<menuitem function="copySelectedParameters">Copy Automation of Selected Parameters</menuitem>
@@ -786,6 +788,9 @@
 	</menu>
 
 	<menu id="window-menu">
+		<menuitem command="window.hidePluginWindows">Hide Plug-in Windows</menuitem>
+		<menuitem command="window.closePluginWindows">Close All Plug-in Windows</menuitem>
+		<menuseparator/>
 		<menuitem command="window.windows">Windows...</menuitem>
 	</menu>
 

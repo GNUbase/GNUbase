@@ -202,9 +202,12 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	f.open();
 	CHECK(f.elements("#sampler-file").at(0).value("text", "") == "sine");
 	// Every parameter has a control, in its section.
-	CHECK(f.elements("#sampler-panel [parameter]").size() == 75);
+	CHECK(f.elements("#sampler-panel [parameter]").size() == 78);
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Quality")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice fade in")).empty());
+	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice mode")).empty());
+	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Sample tempo")).empty());
+	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Grid")).empty());
 	CHECK(!f.elements(".sampler-section[section=keyboard] " + f.control("Root key")).empty());
 	CHECK(!f.elements(".sampler-section[section=pitch] " + f.control("Glide")).empty());
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Loop crossfade")).empty());
@@ -1565,4 +1568,68 @@ TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dr
 	// 1 s is two quarter notes at 120 BPM; the drop lies within a pixel of it.
 	const double quarters = 2.0 * shown.scale;
 	CHECK_THAT(parts[0].at("position").get<double>() / 1720320.0, WithinAbs(2.0, quarters));
+}
+
+TEST_CASE("manual slicing adds, moves and removes slice markers in the display", "[ui]")
+{
+	// Reference manual p. 720 (#1122): Alt-click adds or removes a slice marker, and dragging one moves it, each in
+	// one undo step; the panel's Slice mode says when the markers are the slices.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.set("Playback mode", 1.0);
+	f.set("Slice mode", 2.0); // Manual
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Playback mode") == 1.0 && f.parameter("Slice mode") == 2.0; }));
+	f.open();
+	// The controls show what the sampler plays before the display is clicked.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json controls = f.elements(f.control("Slice mode"));
+			return !controls.empty() && controls[0].at("value") == "2";
+		}));
+	const Json display = f.box("#sampler-display");
+	const double x = display.at("x").get<double>();
+	const double width = display.at("width").get<double>();
+	const double y = display.at("y").get<double>() + (display.at("height").get<double>() / 2);
+	CHECK(f.has(".sampler-slice[slice=\"0\"]", "off"));
+
+	// An Alt-click at a quarter adds a marker there, and it shows on the waveform.
+	f.app.ui().click(std::nullopt, {"", 0, ui::Point{static_cast<int>(x + (width * 0.25)), static_cast<int>(y)}},
+		ui::MouseButton::Left, 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.parameter("Slice marker 1") - 0.25) < 0.02; }));
+	CHECK(f.parameter("Slice marker count") == 1.0);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-slice[slice=\"0\"]", "off"); }));
+	const Json marker = f.box(".sampler-slice[slice=\"0\"]");
+	CHECK_THAT(
+		marker.at("x").get<double>() + (marker.at("width").get<double>() / 2), WithinAbs(x + (width * 0.25), 3.0));
+
+	// A drag moves it, in one undo step.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.app.ui().drag(std::nullopt, of(".sampler-slice[slice=\"0\"]"),
+		{"", 0, ui::Point{static_cast<int>(x + (width * 0.75)), static_cast<int>(y)}});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker 1") > 0.6; }));
+	CHECK_THAT(f.parameter("Slice marker 1"), WithinAbs(0.75, 0.03));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json moved = f.box(".sampler-slice[slice=\"0\"]");
+			return std::abs(moved.at("x").get<double>() + (moved.at("width").get<double>() / 2) -
+					   (x + (width * 0.75))) < 3.0;
+		}));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+
+	// An Alt-click on the marker takes it away again.
+	f.app.ui().click(std::nullopt, of(".sampler-slice[slice=\"0\"]"), ui::MouseButton::Left, 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker count") == 0.0; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-slice[slice=\"0\"]", "off"); }));
+
+	// The grid's controls set the sample's tempo and note value; the markers stay out of sight in Grid mode.
+	f.set("Slice mode", 1.0); // Grid
+	f.set("Sample tempo", 90.0);
+	f.set("Grid", 7.0); // 1/8
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Sample tempo") == 90.0; }));
+	CHECK(f.parameter("Grid") == 7.0);
+	f.app.call("sampler.slices", {{"track", f.track}, {"markers", {0.5}}});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker count") == 1.0; }));
+	CHECK(f.has(".sampler-slice[slice=\"0\"]", "off"));
 }

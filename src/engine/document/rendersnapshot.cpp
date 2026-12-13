@@ -3,6 +3,7 @@
 
 #include "engine/audio/automation.h"
 #include "engine/audio/fades.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/stripparameters.h"
@@ -347,7 +348,7 @@ namespace gnubase::engine
 			for (const auto& [id, controller] : part.controllers)
 			{
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
-					controller.muted)
+					isMeta(controller.type) || controller.muted)
 					continue;
 				auto number = static_cast<uint8_t>(controller.number);
 				uint32_t output = 0;
@@ -708,12 +709,12 @@ namespace gnubase::engine
 		// gapValue where it has gaps (reference manual p. 881): gap points, unless gapsPlay gives them gapValue.
 		Points playedPoints(const Project& project, const AutomationLane& lane, double gapValue, bool gapsPlay)
 		{
+			// With its trim curve, while the lane keeps one apart (#122).
+			const std::vector<AutomationPoint> curve = playedCurve(project, lane);
 			std::vector<const AutomationPoint*> sorted;
-			sorted.reserve(lane.points.size());
-			for (const auto& [pointId, point] : lane.points)
+			sorted.reserve(curve.size());
+			for (const AutomationPoint& point : curve)
 				sorted.push_back(&point);
-			std::stable_sort(sorted.begin(), sorted.end(), [](const AutomationPoint* a, const AutomationPoint* b)
-				{ return a->position.value < b->position.value; });
 			const auto gapAt = [gapValue, gapsPlay](time::Samples position)
 			{ return RenderAutomationPoint{position, gapValue, AutomationShape::Step, 0.0, !gapsPlay}; };
 			Points played;
@@ -926,11 +927,14 @@ namespace gnubase::engine
 		return decibels <= g_minChannelVolume ? 0.0 : std::pow(10.0, decibels / 20.0);
 	}
 
-	std::vector<RenderAutomationPoint> volumeWithVca(const Project& project, ObjectId channel, ObjectId vca)
+	std::vector<RenderAutomationPoint> volumeWithVca(
+		const Project& project, ObjectId channel, const std::vector<ObjectId>& vcas)
 	{
 		std::vector<Points> curves;
 		double factor = 1.0;
-		for (const ObjectId id : {channel, vca})
+		std::vector<ObjectId> ids{channel};
+		ids.insert(ids.end(), vcas.begin(), vcas.end());
+		for (const ObjectId id : ids)
 		{
 			const Channel& each = project.channels.at(id);
 			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),

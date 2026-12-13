@@ -79,6 +79,9 @@ namespace gnubase::engine
 			{ControllerType::Articulation, "articulation"},
 			{ControllerType::Registered, "registered"},
 			{ControllerType::Assignable, "assignable"},
+			{ControllerType::Text, "text"},
+			{ControllerType::Lyrics, "lyrics"},
+			{ControllerType::Smf, "smf"},
 		};
 
 		constexpr struct
@@ -710,8 +713,8 @@ namespace gnubase::engine
 			{"pitchbendGrid",
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
-			{"groupEditing", track.groupEditing}, {"lock", track.lock}, {"writeAutomation", track.writeAutomation},
-			{"eventType", track.patternEvents ? "pattern" : "midiPart"}};
+			{"groupEditing", track.groupEditing}, {"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
+			{"writeAutomation", track.writeAutomation}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -1006,6 +1009,14 @@ namespace gnubase::engine
 			json["articulation"] = controller.articulation;
 			json["reset"] = controller.value != 0;
 			return json;
+		case ControllerType::Text:
+		case ControllerType::Lyrics:
+			json["text"] = std::string(controller.data.begin(), controller.data.end());
+			return json;
+		case ControllerType::Smf:
+			json["number"] = controller.number;
+			json["data"] = controller.data;
+			return json;
 		}
 		json["channel"] = controller.channel;
 		return json;
@@ -1019,9 +1030,9 @@ namespace gnubase::engine
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
 		controller.muted = json.value("muted", false);
-		if (hasNumber(type))
+		if (hasNumber(type) || type == ControllerType::Smf)
 			controller.number = json.value("number", uint16_t{0});
-		if (type != ControllerType::SysEx && type != ControllerType::Articulation)
+		if (hasChannel(type))
 			controller.channel = json.value("channel", uint8_t{0});
 		if (type == ControllerType::Articulation)
 		{
@@ -1032,13 +1043,20 @@ namespace gnubase::engine
 		{
 			controller.value = json.value("bank", g_noBank);
 		}
-		else if (type != ControllerType::SysEx && json.contains("value"))
+		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
+		{
+			const std::string text = json.value("text", std::string());
+			controller.data.assign(text.begin(), text.end());
+		}
+		else if (hasChannel(type) && json.contains("value"))
 		{
 			controller.value =
 				static_cast<uint32_t>(std::llround(json.at("value").get<double>() * g_maxControllerValue));
 		}
 		if (type == ControllerType::SysEx)
 			controller.data = json.at("data").get<std::vector<uint8_t>>();
+		if (type == ControllerType::Smf)
+			controller.data = json.value("data", std::vector<uint8_t>());
 		return controller;
 	}
 
@@ -1302,18 +1320,22 @@ namespace gnubase::engine
 
 	Json toJson(const AutomationLane& lane)
 	{
-		std::vector<const AutomationPoint*> points;
-		points.reserve(lane.points.size());
-		for (const auto& [id, point] : lane.points)
-			points.push_back(&point);
-		std::stable_sort(points.begin(), points.end(),
-			[](const AutomationPoint* a, const AutomationPoint* b) { return a->position.value < b->position.value; });
-		Json list = Json::array();
-		for (const AutomationPoint* point : points)
-			list.push_back(toJson(*point));
+		const auto sortedJson = [](const std::map<ObjectId, AutomationPoint>& map)
+		{
+			std::vector<const AutomationPoint*> points;
+			points.reserve(map.size());
+			for (const auto& [id, point] : map)
+				points.push_back(&point);
+			std::stable_sort(points.begin(), points.end(), [](const AutomationPoint* a, const AutomationPoint* b)
+				{ return a->position.value < b->position.value; });
+			Json list = Json::array();
+			for (const AutomationPoint* point : points)
+				list.push_back(toJson(*point));
+			return list;
+		};
 		return {{"id", lane.id}, {"track", lane.track}, {"target", toJson(lane.target)}, {"read", lane.read},
 			{"write", lane.write}, {"suspendRead", lane.suspendRead}, {"suspendWrite", lane.suspendWrite},
-			{"points", std::move(list)}};
+			{"points", sortedJson(lane.points)}, {"trim", sortedJson(lane.trim)}};
 	}
 
 	Json toJson(const std::vector<ProjectColor>& colors)
@@ -1898,24 +1920,37 @@ namespace gnubase::engine
 			if (!fits)
 				throw std::invalid_argument(name + " has a target that track " + std::to_string(track.id) + " lacks");
 
-			for (const Json& p : item.at("points"))
+			const auto read =
+				[&](const Json& list, std::map<ObjectId, AutomationPoint>& points, double low, double high)
 			{
-				AutomationPoint point;
-				point.id = p.at("id").get<ObjectId>();
-				const std::string pointName = name + " point " + std::to_string(point.id);
-				point.position = {track.timeBase, p.at("position").get<int64_t>()};
-				if (point.position.value < 0)
-					throw std::invalid_argument(pointName + " has a negative position");
-				point.value = checkedNumber(p.at("value"), minimum, maximum, pointName + " value");
-				const std::optional<AutomationShape> shape = automationShapeFromName(p.at("shape").get<std::string>());
-				if (!shape.has_value())
-					throw std::invalid_argument(pointName + " has an unknown shape " + p.at("shape").dump());
-				point.shape = *shape;
-				if (point.shape == AutomationShape::Curve)
-					point.curve = checkedNumber(p.value("curve", Json(0.0)), -1.0, 1.0, pointName + " curve");
-				point.terminator = p.value("terminator", false);
-				lane.points[point.id] = point;
-			}
+				for (const Json& p : list)
+				{
+					AutomationPoint point;
+					point.id = p.at("id").get<ObjectId>();
+					const std::string pointName = name + " point " + std::to_string(point.id);
+					point.position = {track.timeBase, p.at("position").get<int64_t>()};
+					if (point.position.value < 0)
+						throw std::invalid_argument(pointName + " has a negative position");
+					point.value = checkedNumber(p.at("value"), low, high, pointName + " value");
+					const std::optional<AutomationShape> shape =
+						automationShapeFromName(p.at("shape").get<std::string>());
+					if (!shape.has_value())
+						throw std::invalid_argument(pointName + " has an unknown shape " + p.at("shape").dump());
+					point.shape = *shape;
+					if (point.shape == AutomationShape::Curve)
+						point.curve = checkedNumber(p.value("curve", Json(0.0)), -1.0, 1.0, pointName + " curve");
+					point.terminator = p.value("terminator", false);
+					points[point.id] = point;
+				}
+			};
+			read(item.at("points"), lane.points, minimum, maximum);
+			// The trim curve (#122) of a volume lane: changes of at most the whole range. Files from before it have
+			// none.
+			const Json noTrim = Json::array();
+			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
+			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
+				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			return lane;
 		}
 	}
@@ -2656,61 +2691,8 @@ namespace gnubase::engine
 			return result;
 		}
 
-	}
-
-	Project projectFromJson(const Json& json)
-	{
-		Project project;
-		project.name = json.at("name").get<std::string>();
-		project.sampleRate = json.at("sampleRate").get<double>();
-		if (project.sampleRate < g_lowestSampleRate || project.sampleRate > g_highestSampleRate)
-			throw std::invalid_argument("the sample rate must be from " +
-				std::to_string(static_cast<int>(g_lowestSampleRate)) + " to " +
-				std::to_string(static_cast<int>(g_highestSampleRate)) + " Hz");
-		project.tempo = tempoFromJson(json.at("tempo"));
-		// Files from before tempo modes (#155) follow their tempo changes, if they have any.
-		project.tempoTrackActive = json.value("tempoTrackActive", project.tempo.points().size() > 1);
-		if (project.tempoTrackActive)
-			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
-		else
-			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
-		std::vector<time::SignatureChange> signatures;
-		for (const Json& change : json.at("signatures"))
-			signatures.push_back({change.at("bar").get<int64_t>(),
-				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
-				metronome::clickPatternFromJson(change.value("clickPattern", Json::array()))});
-		project.signatures = time::SignatureMap(signatures);
-		// Files from before fades have none of them.
-		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
-		// Files from before #178 have no project input transformer.
-		if (json.contains("inputTransformer"))
-			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
-		// Files from before pan laws and maximum volumes have the defaults.
-		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
-		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
-			project.panLaw = *law;
-		else
-			throw std::invalid_argument("unknown pan law " + panLaw);
-		project.maxVolume = json.value("maxVolume", 6.0);
-		if (project.maxVolume != 6.0 && project.maxVolume != 12.0)
-			throw std::invalid_argument("maxVolume must be 6 or 12");
-		if (json.contains("colors")) // files from before #94 have the factory colors
-			project.colors = colorsFromJson(json.at("colors"));
-		// Files from before the project setup have its defaults.
-		project.setup = projectSetupFromJson(json);
-
-		// Files from before ports have only the first four.
-		for (const Json& item : json.at("busses"))
-			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
-				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
-				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
-				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-				item.value("volume", 0.0), sectionsFromJson(item)});
-		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
-			throw std::invalid_argument("more than one bus is the main mix");
-		keepMainMix(project);
-		// Tracks come from top to bottom, folders before what they contain.
-		for (const Json& item : json.at("tracks"))
+		// A track as projectFromJson reads it, without its place in the project.
+		Track trackFromJson(const Json& item)
 		{
 			Track track;
 			track.id = item.at("id").get<ObjectId>();
@@ -2736,7 +2718,9 @@ namespace gnubase::engine
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
-			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false);        // #122
+			track.showClickPatterns =
+				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
+			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
 			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
 			// Files from before #195 have no quick controls.
@@ -2794,6 +2778,66 @@ namespace gnubase::engine
 				if (track.versions.size() == 1 && track.versions.front() == TrackVersion())
 					track.versions.clear();
 			}
+			return track;
+		}
+
+	}
+
+	Project projectFromJson(const Json& json)
+	{
+		Project project;
+		project.name = json.at("name").get<std::string>();
+		project.sampleRate = json.at("sampleRate").get<double>();
+		if (project.sampleRate < g_lowestSampleRate || project.sampleRate > g_highestSampleRate)
+			throw std::invalid_argument("the sample rate must be from " +
+				std::to_string(static_cast<int>(g_lowestSampleRate)) + " to " +
+				std::to_string(static_cast<int>(g_highestSampleRate)) + " Hz");
+		project.tempo = tempoFromJson(json.at("tempo"));
+		// Files from before tempo modes (#155) follow their tempo changes, if they have any.
+		project.tempoTrackActive = json.value("tempoTrackActive", project.tempo.points().size() > 1);
+		if (project.tempoTrackActive)
+			project.otherTempo = time::TempoMap(json.value("fixedTempo", project.tempo.points().front().bpm));
+		else
+			project.otherTempo = json.contains("tempoTrack") ? tempoFromJson(json.at("tempoTrack")) : project.tempo;
+		std::vector<time::SignatureChange> signatures;
+		for (const Json& change : json.at("signatures"))
+			signatures.push_back({change.at("bar").get<int64_t>(),
+				{change.at("numerator").get<int>(), change.at("denominator").get<int>()},
+				metronome::clickPatternFromJson(change.value("clickPattern", Json::array()))});
+		project.signatures = time::SignatureMap(signatures);
+		// Files from before fades have none of them.
+		project.autoFades = autoFadesFromJson(json.value("autoFades", Json::object()));
+		// Files from before #178 have no project input transformer.
+		if (json.contains("inputTransformer"))
+			project.inputTransformer = midi::inputTransformerModulesFromJson(json.at("inputTransformer"), {});
+		// Files from before pan laws and maximum volumes have the defaults.
+		const std::string panLaw = json.value("panLaw", panLawName(PanLaw::Minus3));
+		if (const std::optional<PanLaw> law = panLawFromName(panLaw))
+			project.panLaw = *law;
+		else
+			throw std::invalid_argument("unknown pan law " + panLaw);
+		project.maxVolume = json.value("maxVolume", 6.0);
+		if (project.maxVolume != 6.0 && project.maxVolume != 12.0)
+			throw std::invalid_argument("maxVolume must be 6 or 12");
+		if (json.contains("colors")) // files from before #94 have the factory colors
+			project.colors = colorsFromJson(json.at("colors"));
+		// Files from before the project setup have its defaults.
+		project.setup = projectSetupFromJson(json);
+
+		// Files from before ports have only the first four.
+		for (const Json& item : json.at("busses"))
+			project.busses.push_back({item.at("id").get<ObjectId>(), item.at("name").get<std::string>(),
+				item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
+				item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
+				parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
+				item.value("volume", 0.0), sectionsFromJson(item)});
+		if (std::count_if(project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
+			throw std::invalid_argument("more than one bus is the main mix");
+		keepMainMix(project);
+		// Tracks come from top to bottom, folders before what they contain.
+		for (const Json& item : json.at("tracks"))
+		{
+			const Track track = trackFromJson(item);
 			(track.parent == 0 ? project.tracks : project.trackById.at(track.parent).children).push_back(track.id);
 			project.trackById[track.id] = track;
 		}
@@ -3449,6 +3493,8 @@ namespace gnubase::engine
 		{
 			see(id);
 			for (const auto& [pointId, point] : lane.points)
+				see(pointId);
+			for (const auto& [pointId, point] : lane.trim)
 				see(pointId);
 		}
 		for (const ArrangerEvent& event : project.arranger.events)

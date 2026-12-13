@@ -17,9 +17,13 @@ at first, and `showStatusLine`, false at first, which closing the editor keeps. 
 state: no undo steps, not saved.
 
 Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `controller.add`, `controller.set` and
-`controller.remove` (SysEx with its whole message as `data`). The MIDI SysEx Editor's files are `midiFile.readSysex`,
-which returns the first message of a .syx file at `path` (from its first F0 to the F7 that ends it), and
-`midiFile.writeSysex`, which writes a message as `data` into one (p. 1258).
+`controller.remove` (SysEx with its whole message as `data`). A MIDI file's text, lyrics and other meta events (#719,
+pp. 1251-1253) are controller events of the types `text` and `lyrics`, with their `text`, and `smf`, with the meta type
+as `number` (0-127, not 47, the end of track) and its bytes as `data`. They have no channel and play nothing;
+`midiFile.export` writes them as meta events, and `midiFile.import` reads text and lyrics events, but no track of
+nothing but text from a type 1 file's first track, the conductor track ([midi-files.md](midi-files.md)). The MIDI SysEx
+Editor's files are `midiFile.readSysex`, which returns the first message of a .syx file at `path` (from its first F0 to
+the F7 that ends it), and `midiFile.writeSysex`, which writes a message as `data` into one (p. 1258).
 
 ## In the UI
 
@@ -94,16 +98,20 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 | Pitchbend | bend -8192 to 8191 | | | bend | |
 | SysEx | | | | | the bytes in hexadecimal; a click opens the MIDI SysEx Editor |
 | Articulation | | | | | the direction's name, with (Reset) for a reset |
+| Text, Lyrics | | | | | the text |
+| SMF | meta type 0-127 | | | | the bytes in hexadecimal |
 
 Start, end and length are in the ruler's time format (below), and are typed in it; end and length only for notes. The
-channel is 1-16, SysEx and directions (Articulation, [articulation-maps.md](articulation-maps.md)) have none. A program
-change's bank select, which the reference manual's list leaves out (p. 1253), is in its Main Value: typed for a selected
-one, every selected program change takes it, by as much where both have a bank, with Ctrl (Cmd) the same, at most 16383;
-typed empty, the banks go. A note's Attributes are its attributes of the track's articulation map, names separated by
-commas; typed, they replace them, and typed empty, they go (p. 1291). A direction's name can be typed there too; the
-Insert Event Type menu has no Articulation, as a direction needs a name: the Articulations lane draws them. A click on
-the column opens the pop-up menu of the map's attributes or directions under it (#1658, p. 1291), a right click at the
-mouse, and a warning sign shows names the map doesn't have (#1580).
+channel is 1-16, SysEx, directions (Articulation, [articulation-maps.md](articulation-maps.md)) and the meta events have
+none. Text typed into a text or lyrics event's Attributes is its text, bytes typed into an SMF event's, two hexadecimal
+digits each separated by spaces, are its bytes (p. 1252). A program change's bank select, which the reference manual's
+list leaves out (p. 1253), is in its Main Value: typed for a selected one, every selected program change takes it, by as
+much where both have a bank, with Ctrl (Cmd) the same, at most 16383; typed empty, the banks go. A note's Attributes are
+its attributes of the track's articulation map, names separated by commas; typed, they replace them, and typed empty,
+they go (p. 1291). A direction's name can be typed there too; the Insert Event Type menu has no Articulation, as a
+direction needs a name: the Articulations lane draws them. A click on the column opens the pop-up menu of the map's
+attributes or directions under it (#1658, p. 1291), a right click at the mouse, and a warning sign shows names the map
+doesn't have (#1580).
 
 - **Event list** (pp. 1251-1252, 1254). A click on a row selects its event, Ctrl (Cmd) or Shift and a click adds or
   removes it, a click in the empty rest deselects; a click also activates the event's part, as `MidiEditor` handles
@@ -149,7 +157,8 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   deselects, one on a row's empty lane selects its event. Draw: a click draws an event of the Insert Event Type at the
   snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
-  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message. Erase: a click deletes the event, also
+  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, an SMF
+  event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
   on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
   empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as the
   object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes have
@@ -242,10 +251,10 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysEx Editor's main display, which takes it
-in its hexadecimal field instead; the project cursor in the event display (p. 1245); text, lyrics and SMF events, which
-the project has no type for; key commands other than Delete and Backspace, such as zooming with H and G; the zoom tool's
-rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent track loop yet; and
-windows of their own for the key and list editors, which share the editor window.
+in its hexadecimal field instead; the project cursor in the event display (p. 1245); key commands other than Delete
+and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's Track
+Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list editors, which
+share the editor window; and SMF events other than text and lyrics read from MIDI files.
 
 ## Checks
 
@@ -257,7 +266,11 @@ windows of their own for the key and list editors, which share the editor window
   removed events, a change of the editing mode and closing; `midiFile.readSysex` reading a .syx file's first message,
   past bytes before it, and refusing a file without one, `midiFile.writeSysex` writing a message that it reads back, and
   refusing one without its F0 and F7; controller events of every type muted by `controller.add` and `controller.set`, a
-  muted one playing nothing, keeping its mute as its type changes, and left behind by Merge MIDI in Loop;
+  muted one playing nothing, keeping its mute as its type changes, and left behind by Merge MIDI in Loop; text, lyrics
+  and SMF events with their text or bytes and no channel, playing nothing, refused without their text or meta type, as
+  the end of track or with bytes above 255, changed by `controller.set` and kept by a saved project;
+  `tests/midifile_tests.cpp`: `midiFile.export` writing them as meta events and `midiFile.import` reading text and
+  lyrics back, text that isn't UTF-8 as Windows-1252, and no track of nothing but text;
   `tests/logical_tests.cpp`: `midi.findByRules` with a user preset saved by `midiRules.savePreset` finding what its
   filters find and changing nothing, and refusing a removed preset, as the Focus menu's User Presets apply one.
 - `tests/listeditor_ui_tests.cpp` drives the app with `ui::Automation`: the ruler time format menu's arrow button and a
@@ -267,8 +280,10 @@ windows of their own for the key and list editors, which share the editor window
   menu item) lists a note and a controller event of each type in playback order, with their columns, the events at their
   time and the velocity as a bar, and once closed Open/Close Editor opens the key editor; registered and assignable
   events listed with their parameter number and data entry, hidden by the filters bar, drawn from the Insert Event Type
-  menu and their subtype and value typed; typing values for two selected notes keeps their distance, with Ctrl sets the
-  same value, a pitch typed as a name, a start that sorts the list again and a pitch bend; the filters hiding a type,
+  menu and their subtype and value typed; text and SMF events listed with their text, meta type and bytes, without
+  channel and value bar, their text, bytes and meta type typed, and a lyrics event drawn and hidden by the filters bar;
+  typing values for two selected notes keeps their distance, with Ctrl sets the same value, a pitch typed as a name, a
+  start that sorts the list again and a pitch bend; the filters hiding a type,
   Ctrl showing one type and all again, and the Focus menu's subtype and channel; the Focus menu's User Presets listing a
   preset saved with `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it
   finds showing as the project changes, a removed preset clearing the filter so that all events show and the Focus

@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,8 @@ namespace Rml
 // Project handling in the UI (#77). docs/features/project-files.md describes it.
 namespace gnubase::ui
 {
+	class MeterReader;
+
 	// What a save's result (project.save, track.export and the like) says of the media files that were missing, which
 	// the file refers to where they were instead of having them in it (#1614): a message for the user, or empty if
 	// none was.
@@ -46,12 +49,13 @@ namespace gnubase::ui
 	// file, whose window went while it waited shows in the main window. A backup shows its progress, which Cancel
 	// stops, and whether it couldn't read files or open the backup. Quitting asks however it is asked for: File > Quit,
 	// the main window's close button or the OS (Shell::onQuitRequest). The dialogs' text that it writes comes from the
-	// string table. Use it on the UI thread; the key commands, the binding, the shell and the strings must outlive it.
+	// string table. Use it on the UI thread; the key commands, the binding, the meter reader, the shell and the strings
+	// must outlive it.
 	class ProjectFiles final : private Rml::EventListener
 	{
 	public:
-		ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, const StringTable& strings,
-			std::filesystem::path folder);
+		ProjectFiles(KeyCommands& keys, EngineBinding& binding, MeterReader& meters, Shell& shell,
+			const StringTable& strings, std::filesystem::path folder);
 		~ProjectFiles() override;
 		ProjectFiles(const ProjectFiles&) = delete;
 		ProjectFiles& operator=(const ProjectFiles&) = delete;
@@ -213,6 +217,22 @@ namespace gnubase::ui
 		void showAudioDriver(Rml::ElementDocument& dialog, const engine::Json& devices, const engine::Json& current);
 		void selectAudioDriver(Rml::ElementDocument& dialog, const engine::Json& current);
 		void setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select);
+		// Play Test Signal and the Output Level meter (p. 122): showTestSignal sets the button from audio.get's
+		// testSignal, checked while it plays and disabled while it isn't available, and shows the main mix's levels
+		// in the meter while it plays. toggleTestSignal switches it with audio.testSignal, and stopTestSignal switches
+		// it off as the start screen closes.
+		void showTestSignal(Rml::ElementDocument& dialog, const engine::Json& current);
+		void toggleTestSignal(Rml::ElementDocument& dialog);
+		void stopTestSignal();
+		// Select Stereo Output (pp. 121-122): showStereoOutput fills it with the device's output ports in pairs from
+		// audio.ports, selects the main mix's pair and disables it, as Play Test Signal, while audio.get's testSignal
+		// isn't available. setStereoOutput gives the main mix the pair the select chose (bus.set): one undo step of
+		// the open project or, while no project is open, the output that new empty projects take (p. 120). No project
+		// is open, as at GNUbase's start, while the engine's project is still the one the UI started with
+		// (m_startProject), without a file or changes: then the change also goes into the Default output preset, if
+		// the user has one, and project.new starts that project over with it, so that it stays unchanged.
+		void showStereoOutput(Rml::ElementDocument& dialog, const engine::Json& current);
+		void setStereoOutput(Rml::ElementDocument& dialog, const Rml::Element* select);
 		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
 		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
 		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
@@ -238,6 +258,7 @@ namespace gnubase::ui
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;
+		MeterReader& m_meters;
 		Shell& m_shell;
 		const StringTable& m_strings;
 		std::filesystem::path m_folder;
@@ -270,6 +291,15 @@ namespace gnubase::ui
 		// device (audio.get), which setAudioDriver doesn't send again.
 		std::vector<std::pair<std::string, std::string>> m_audioDevices;
 		std::pair<std::string, std::string> m_audioDevice;
+		bool m_testSignal = false; // the test signal plays, as the start screen last heard
+		// Select Stereo Output's options, the output port pairs by name; the main mix (bus id) and its ports.
+		engine::Json m_stereoOutputs = engine::Json::array();
+		engine::Json m_mainMix;
+		engine::Json m_mainMixPorts;
+		// project.revision's project at the UI's start, and after setStereoOutput's project.new
+		engine::Json m_startProject;
+		std::shared_ptr<std::vector<uint64_t>> m_outputShows; // while the Output Level meter shows the main mix
+		std::optional<Subscription> m_outputLevel;
 		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them
 		std::filesystem::path m_newProjectFolder;    // the folder createProject made the project in, until a reset
 		std::function<void(const std::filesystem::path&)> m_reveal; // revealWith

@@ -4,7 +4,8 @@
    Sample, the keyboard, and the sections side by side. Code places the markers, the loop, the shades and the selected
    range in percent of the part of the sample shown. The root gets .empty without a sampler track, the loop and its
    markers .off without a loop mode, the selected range .off without one, the loop's markers .loop, markers outside
-   the part shown .out-of-view, the marker or bar being dragged .dragged, the loop's bar .loop and .off, keys .black,
+   the part shown .out-of-view, the marker or bar being dragged .dragged, the manual slice markers .off where the
+   mode doesn't use them, the loop's bar .loop and .off, keys .black,
    .root and .outside (the key range), the keyboard's handles .root (the root key's, the others the key range's) and
    .dragged, the toolbar's message .error and its event received indicator .lit; the themes color them. Code places
    the handles on their keys in percent of the keyboard. Above the display lies its ruler with the format's drop-down
@@ -63,13 +64,6 @@
 .sampler-level
 {
 	width: 64dp;
-}
-
-.sampler-received
-{
-	flex-shrink: 0;
-	width: 8dp;
-	height: 8dp;
 }
 
 /* The vertical zoom and the format's list keep 6dp off the display and the ruler, where the End marker's flag reaches
@@ -174,10 +168,34 @@
 	left: 0;
 }
 
-/* Markers outside the part of the sample shown (.out-of-view) are out of sight too. */
-.sampler-loop.off, .sampler-selection.off, .sampler-marker.off, .sampler-marker.out-of-view
+/* Markers outside the part of the sample shown (.out-of-view) are out of sight too, and so are the manual slice
+   markers where the mode doesn't use them. */
+.sampler-loop.off, .sampler-selection.off, .sampler-marker.off, .sampler-marker.out-of-view,
+.sampler-slice.off, .sampler-slice.out-of-view
 {
 	display: none;
+}
+
+/* Manual slicing's markers (reference manual p. 720): their drag ends wherever the button goes up, outside the window
+   too. */
+.sampler-slice
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 7dp;
+	margin-left: -3dp;
+	cursor: resize;
+	drag: drag;
+}
+
+.sampler-slice-line
+{
+	position: absolute;
+	left: 3dp;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
 }
 
 .sampler-marker

@@ -393,7 +393,7 @@ namespace gnubase::ui
 			});
 	}
 
-	std::array<std::pair<const char*, std::string>, 5> ControllerLanes::menus() const
+	std::array<std::pair<const char*, std::string>, 6> ControllerLanes::menus() const
 	{
 		return {{
 			{"controller-lane-menu",
@@ -418,6 +418,8 @@ namespace gnubase::ui
 					actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
+			// A poly pressure lane's pitch menu (p. 1180), which render fills.
+			{"controller-pitch-menu", ""},
 		}};
 	}
 
@@ -455,10 +457,10 @@ namespace gnubase::ui
 		}
 		if (parameters != values.end())
 			m_parameterControllers = *parameters;
-		// The setup menu, which render fills, stays.
+		// The setup and pitch menus, which render fills, stay.
 		const auto items = menus();
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
-			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2)
+			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2 && i != 5)
 				menu->SetInnerRML(items.at(i).second);
 		markEvents(); // the new items' rhombus
 	}
@@ -558,6 +560,7 @@ namespace gnubase::ui
 	void ControllerLanes::show(
 		const Json& project, const Json& view, int64_t from, int64_t to, const std::vector<bool>& shown)
 	{
+		const bool opened = m_view.empty();
 		m_view = view;
 		m_from = from;
 		m_to = std::max(to, from + 1);
@@ -638,7 +641,41 @@ namespace gnubase::ui
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
 			m_editor.reset();
+		// A newly selected note sets the pitch of the topmost poly pressure lane (p. 1179), not the selection the
+		// editor opens with; once the note is in the project, which can come after the view.
+		const Json selection = m_view.value("selection", Json::array());
+		const std::optional<int> pitch = selectedPitch();
+		if (opened || selection.empty())
+		{
+			m_followedSelection = selection;
+		}
+		else if (pitch && selection != m_followedSelection)
+		{
+			m_followedSelection = selection;
+			std::vector<Lane> lanes = m_lanes;
+			const auto topmost =
+				std::find_if(lanes.begin(), lanes.end(), [](const Lane& lane) { return lane.type == "polyPressure"; });
+			if (topmost != lanes.end() && topmost->number != *pitch)
+			{
+				topmost->number = *pitch;
+				Json json = Json::array();
+				for (const Lane& lane : lanes)
+					json.push_back(laneSpec(lane));
+				setView({{"lanes", json}});
+			}
+		}
 		render();
+	}
+
+	std::optional<int> ControllerLanes::selectedPitch() const
+	{
+		const Json selection = m_view.value("selection", Json::array());
+		if (!selection.empty())
+			if (const Json* part = partJson(selection.at(0).at("part").get<uint64_t>()))
+				for (const Json& note : part->at("notes"))
+					if (note.at("id") == selection.at(0).at("note"))
+						return note.at("pitch").get<int>();
+		return std::nullopt;
 	}
 
 	const Json* ControllerLanes::partJson(uint64_t id) const
@@ -710,12 +747,21 @@ namespace gnubase::ui
 				const uint64_t id = event.at("id").get<uint64_t>();
 				events.push_back({part.id, id, part.start + event.at("position").get<int64_t>(), part.end,
 					eventValue(event), event.value("channel", 0), part.editable,
-					m_controllerSelection.count({part.id, id}) != 0, std::string()});
+					m_controllerSelection.count({part.id, id}) != 0, std::string(), event.value("muted", false)});
 			}
 			std::stable_sort(
 				events.begin(), events.end(), [](const Item& a, const Item& b) { return a.start < b.start; });
-			for (size_t i = 0; i + 1 < events.size(); ++i)
-				events[i].end = events[i + 1].start; // a value holds until the next event (p. 1157)
+			for (size_t i = 0; i < events.size(); ++i)
+			{
+				// A value holds until the next event, and a muted event neither plays nor ends the value before it:
+				// that one goes on through it to the next event that plays (#1799, #2454).
+				size_t next = i + 1;
+				if (!events[i].muted)
+					while (next < events.size() && events[next].muted)
+						++next;
+				if (next < events.size())
+					events[i].end = events[next].start;
+			}
 			found.insert(found.end(), events.begin(), events.end());
 		}
 		return found;
@@ -755,6 +801,11 @@ namespace gnubase::ui
 			// The value at the project cursor below the menu (p. 1166), which showValues fills.
 			if (lane.type != "articulations")
 				header += R"(<div class="controller-lane-value"/>)";
+			// A poly pressure lane's pitch, whose menu shows another one (p. 1180).
+			if (lane.type == "polyPressure")
+				header += R"(<button class="poly-pressure-pitch" lane-menu=")" + index +
+					R"(" menu="controller-pitch-menu)" + m_menuSuffix + R"(">)" + engine::midi::pitchName(lane.number) +
+					"</button>";
 			// The pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid.
 			if (lane.type == "pitchBend")
 			{
@@ -838,9 +889,9 @@ namespace gnubase::ui
 			m_items.push_back(items(lane));
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
-					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") + R"(" part=")" +
-					std::to_string(item.part) + (notes ? R"(" note=")" : R"(" controller=")") +
-					std::to_string(item.id) + R"("/>)";
+					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
+					(item.muted ? " muted" : "") + R"(" part=")" + std::to_string(item.part) +
+					(notes ? R"(" note=")" : R"(" controller=")") + std::to_string(item.id) + R"("/>)";
 			// The selection rectangle a drag on the lane draws, and the controller event editor that opens over it
 			// (p. 1187), with its smart controls' handles: the upper left corner tilts or, with Alt (Opt), compresses
 			// the left part, the upper right corner the right part, the middle of the upper border scales vertically,
@@ -875,6 +926,23 @@ namespace gnubase::ui
 		showKeyLane();
 		showValues();
 		markEvents();
+		// The pitch menu: the pitches with poly pressure events, and those of the poly pressure lanes.
+		if (Rml::Element* menu = m_menus.size() > 5 ? m_menus[5].get() : nullptr)
+		{
+			std::set<int> pitches;
+			for (const Lane& lane : m_lanes)
+				if (lane.type == "polyPressure")
+					pitches.insert(lane.number);
+			for (const Part& part : m_parts)
+				for (const Json& event : part.json.at("controllers"))
+					if (event.at("type") == "polyPressure")
+						pitches.insert(event.value("number", 0));
+			std::string items;
+			for (const int pitch : pitches)
+				items += R"(<menuitem lane-pitch=")" + std::to_string(pitch) + R"(">)" +
+					engine::midi::pitchName(pitch) + "</menuitem>";
+			menu->SetInnerRML(items);
+		}
 		if (m_gesture != Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0));
 
@@ -954,6 +1022,9 @@ namespace gnubase::ui
 		for (const Item& item : m_items.at(lane))
 		{
 			const Part& part = m_parts.at(m_partIndex.at(item.part));
+			// A muted controller event plays nothing: the value before it is the one at the cursor (#2454).
+			if (item.muted)
+				continue;
 			if (part.start <= cursor && cursor < part.end && item.start <= cursor &&
 				(found == nullptr || item.start >= found->start))
 				found = &item;
@@ -1348,20 +1419,22 @@ namespace gnubase::ui
 			Lane lane{attribute(item, "lane-type"), std::stoi(attribute(item, "lane-number"))};
 			// A poly pressure lane takes the pitch of the first selected note (p. 1179).
 			if (lane.type == "polyPressure")
-			{
-				lane.number = 60;
-				const Json selection = m_view.value("selection", Json::array());
-				if (!selection.empty())
-					if (const Json* part = partJson(selection.at(0).at("part").get<uint64_t>()))
-						for (const Json& note : part->at("notes"))
-							if (note.at("id") == selection.at(0).at("note"))
-								lane.number = note.at("pitch").get<int>();
-			}
+				lane.number = selectedPitch().value_or(60);
 			if (laneMenu && m_menuLane && *m_menuLane < lanes.size())
 				lanes[*m_menuLane] = lane;
 			else
 				lanes.push_back(lane);
 			setLanes(lanes);
+			return;
+		}
+		// A poly pressure lane's pitch menu (p. 1180) shows that pitch's events on the lane.
+		if (item.HasAttribute("lane-pitch"))
+		{
+			if (m_menuLane && *m_menuLane < lanes.size() && lanes[*m_menuLane].type == "polyPressure")
+			{
+				lanes[*m_menuLane].number = std::stoi(attribute(item, "lane-pitch"));
+				setLanes(lanes);
+			}
 			return;
 		}
 		if (item.HasAttribute("lane-preset"))
@@ -1400,13 +1473,14 @@ namespace gnubase::ui
 		}
 		else if (action == "showUsed")
 		{
-			// Every lane that has controller events, after the lanes shown (p. 1162). SysEx and directions (#175)
-			// have no controller lane.
+			// Every lane that has controller events, after the lanes shown (p. 1162). SysEx, directions (#175) and
+			// text, lyrics and SMF events (#719) have no controller lane.
 			for (const Part& part : m_parts)
 				for (const Json& event : part.json.at("controllers"))
 				{
 					const std::string type = event.at("type").get<std::string>();
-					if (type == "sysEx" || type == "articulation")
+					if (type == "sysEx" || type == "articulation" || type == "text" || type == "lyrics" ||
+						type == "smf")
 						continue;
 					const Lane lane{type, lanePerNumber(type) ? event.value("number", 0) : 0};
 					if (std::none_of(lanes.begin(), lanes.end(),
@@ -1773,6 +1847,21 @@ namespace gnubase::ui
 		const Rml::Element* editor = withAttribute(event.GetTargetElement(), "smart-editor", m_root.get());
 		if (m_editor && editor == nullptr)
 			closeEditor();
+		if (m_tool == "mute" && !notes)
+		{
+			// A click on an event toggles its mute; a drag from beside the events draws the rectangle whose release
+			// toggles those it encloses, as in the list editor (#2454, p. 1255).
+			if (m_pressed)
+			{
+				muteControllers({*m_pressed});
+				return;
+			}
+			const int64_t atTicks = std::llround(m_pressedAt.first);
+			m_range = {{m_lane, {atTicks, atTicks, m_pressedAt.second, m_pressedAt.second}}};
+			m_gesture = Gesture::Range;
+			placeItems(); // shows the rectangle
+			return;
+		}
 		if (m_tool == "objectSelection")
 		{
 			// A press on one of the editor's smart controls drags it (p. 1187); Alt (Opt) chooses the control's
@@ -1825,6 +1914,8 @@ namespace gnubase::ui
 		else if (m_tool == "draw" || (m_tool == "line" && m_lineMode == "paint"))
 		{
 			m_gesture = Gesture::Paint;
+			m_editExisting =
+				m_tool == "draw" && shown.type == "polyPressure" && m_snapOff && event.GetParameter("alt_key", 0) != 0;
 			m_painted.emplace_back(std::llround(m_pressedAt.first), m_pressedAt.second);
 			feedback(m_pressed, m_pressedAt.second);
 		}
@@ -2054,7 +2145,8 @@ namespace gnubase::ui
 
 	// Painting (p. 1180): on a note lane the notes from the first point to the last take the value painted nearest
 	// to them, and a click on a bar its value; on a controller lane an event at every step of the length quantize
-	// painted over, replacing the lane's events there.
+	// painted over, replacing the lane's events there. On a poly pressure lane Ctrl+Alt (Cmd+Opt) edits its events
+	// (p. 1180): those from the first point to the last take the value painted there, as notes do, and none is added.
 	void ControllerLanes::finishPaint(size_t lane)
 	{
 		const Lane& shown = m_lanes[lane];
@@ -2091,6 +2183,18 @@ namespace gnubase::ui
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
 			edit("Change notes", std::move(commands));
+			return;
+		}
+		if (m_editExisting)
+		{
+			std::map<uint64_t, Json> changes;
+			for (const Item& item : items(shown))
+				if (item.editable && item.start >= m_painted.front().first && item.start <= m_painted.back().first)
+					changes[item.part].push_back(controllerChange(shown, item.id, valueAt(item.start)));
+			for (auto& [part, items] : changes)
+				commands.push_back(
+					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+			edit("Change controllers", std::move(commands));
 			return;
 		}
 		// The part where the paint started, wherever it ended.
@@ -2222,14 +2326,26 @@ namespace gnubase::ui
 		rect->valueTo = std::max(rect->valueTo, end.second);
 		if (rect->from == rect->to && rect->valueFrom == rect->valueTo)
 		{
-			// A click beside the events, which deselects them.
-			if (!snapOff)
+			// A click beside the events, which deselects them; with the mute tool it changes and selects nothing.
+			if (!snapOff && m_tool == "objectSelection")
 				setView({{"controllerSelection", Json::array()}});
 			return;
 		}
 		// The edges snap to the quantize grid, as the line tool's do.
 		rect->from = snap(static_cast<double>(rect->from), snapOff);
 		rect->to = snap(static_cast<double>(rect->to), snapOff);
+		if (m_tool == "mute")
+		{
+			// The mute tool's rectangle toggles the mute of the events it encloses, as the list editor's (#2454,
+			// p. 1255), without selecting them or opening the editor.
+			std::vector<Item> targets;
+			for (const Item& item : items(m_lanes[lane]))
+				if (item.editable && item.start >= rect->from && item.start <= rect->to &&
+					item.value >= rect->valueFrom && item.value <= rect->valueTo)
+					targets.push_back(item);
+			muteControllers(targets);
+			return;
+		}
 		Json selection = Json::array();
 		for (const Item& item : items(m_lanes[lane]))
 			if (item.editable && item.start >= rect->from && item.start <= rect->to && item.value >= rect->valueFrom &&
@@ -2705,6 +2821,21 @@ namespace gnubase::ui
 				(*entry)["articulations"] = names;
 		}
 		setView({{"selection", notes}, {"controllerSelection", controllers}});
+	}
+
+	// The mute tool on a controller lane (#2454, p. 1255): toggles the mute of the events named, the events of several
+	// parts in one undo step named as controller.set's, as the list editor's mute tool does.
+	void ControllerLanes::muteControllers(const std::vector<Item>& targets)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Item& item : targets)
+			if (item.editable)
+				changes[item.part].push_back({{"id", item.id}, {"muted", !item.muted}});
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back(
+				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+		edit("Change controllers", std::move(commands));
 	}
 
 	// The mute tool on the lane (#1684, p. 1289): a click on a direction or an attribute mutes it, or unmutes it.

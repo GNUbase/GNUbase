@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -185,77 +186,152 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// Combine Automation of VCA and Linked Channels (p. 516): each channel of the group with a volume (not a
-		// MIDI channel) takes the VCA fader's volume into its own, so that it plays as before: its fader the VCA
-		// fader's static volume, which its gaps play, and its volume lane, if either has volume automation that
-		// plays, the product of both curves. Then the VCA fader is at 0 dB and its volume lane has no points.
+		// A point of a combined curve (volumeWithVca) as a volume lane of the track has it: in the track's time base
+		// and in dB.
+		AutomationPoint lanePoint(const Project& project, const Track& track, const RenderAutomationPoint& played)
+		{
+			AutomationPoint point;
+			point.position = time::rebase(
+				{time::TimeBase::Linear, played.position}, track.timeBase, project.tempo, project.sampleRate);
+			point.value = played.value <= 0.0
+				? g_minChannelVolume
+				: std::clamp(20.0 * std::log10(played.value), g_minChannelVolume, project.maxVolume);
+			return point;
+		}
+
+		// The volume curve a track's channel plays through the VCA faders that control it (p. 519), which its volume
+		// automation track shows beside its own curve.
+		Json combinedAutomation(Project& project, CommandContext& context)
+		{
+			const auto id = context.parameters().at("track").get<ObjectId>();
+			const auto track = project.trackById.find(id);
+			require(track != project.trackById.end(), "no track " + idText(id));
+			Json points = Json::array();
+			const ObjectId channel = track->second.channel;
+			if (channel == 0 ||
+				(project.channels.at(channel).format == ChannelFormat::None && track->second.type != TrackType::Vca))
+				return {{"points", std::move(points)}}; // a MIDI channel has no volume
+			const std::vector<ObjectId> chain = vcaChain(project, channel);
+			if (chain.empty())
+				return {{"points", std::move(points)}};
+			for (const RenderAutomationPoint& played : volumeWithVca(project, channel, chain))
+			{
+				AutomationPoint point = lanePoint(project, track->second, played);
+				point.shape = played.shape;
+				point.curve = played.curve;
+				Json json = toJson(point);
+				json.erase("id"); // not a point of a lane
+				points.push_back(std::move(json));
+			}
+			return {{"points", std::move(points)}};
+		}
+
+		AutomationLane* volumeLane(Project& project, ObjectId track)
+		{
+			const auto found = std::find_if(project.automation.begin(), project.automation.end(),
+				[track](const auto& entry)
+				{ return entry.second.track == track && entry.second.target.type == AutomationTargetType::Volume; });
+			return found == project.automation.end() ? nullptr : &found->second;
+		}
+
+		// A channel with a volume (not a MIDI channel) takes a VCA fader's volume into its own, so that it plays as
+		// it did with it (p. 516): its fader the VCA fader's static volume, which its gaps play, and its volume lane,
+		// if either has volume automation that plays, the product of both curves. The VCA fader stays as it is.
+		void combineInto(Project& project, ObjectId id, const Channel& vca, CommandContext& context)
+		{
+			Channel& channel = project.channels.at(id);
+			const Track& track = project.trackById.at(channel.track);
+			if (channel.format == ChannelFormat::None && track.type != TrackType::Vca)
+				return;
+			const std::vector<RenderAutomationPoint> curve = volumeWithVca(project, id, {vca.id});
+			// Summed in dB, exact where the gains' product isn't (-3 and -10 dB give -13, not -12.999...); silence
+			// stays silent.
+			channel.volume = channel.volume <= g_minChannelVolume || vca.volume <= g_minChannelVolume
+				? g_minChannelVolume
+				: std::clamp(channel.volume + vca.volume, g_minChannelVolume, project.maxVolume);
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			if (curve.empty())
+				return;
+			AutomationLane* lane = volumeLane(project, track.id);
+			if (lane == nullptr)
+			{
+				AutomationLane added;
+				added.id = project.newId();
+				added.track = track.id;
+				added.target.type = AutomationTargetType::Volume;
+				lane = &(project.automation[added.id] = added);
+				context.emit("automationLane.added", {{"lane", toJson(*lane)}});
+			}
+			lane->read = true; // the combined curve plays where the channel's own played or didn't
+			lane->points.clear();
+			lane->trim.clear(); // the combined curve has the trim curve kept apart (#122) in it
+			for (const RenderAutomationPoint& played : curve)
+			{
+				AutomationPoint point = lanePoint(project, track, played);
+				point.id = project.newId(); // in the order they play, at one position too
+				point.shape = played.shape;
+				point.curve = played.curve;
+				lane->points[point.id] = point;
+			}
+			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+		}
+
+		// Combine Automation of VCA and Linked Channels (p. 516): each channel of the group takes the VCA fader's
+		// volume into its own (combineInto). Then the VCA fader is at 0 dB and its volume lane has no points.
 		Json combineAutomation(Project& project, CommandContext& context)
 		{
 			const LinkGroup& group = findGroup(project, context.parameters());
 			require(group.vca != 0, "link group " + idText(group.id) + " has no VCA fader");
 			Channel& vca = project.channels.at(group.vca);
-			const auto decibels = [&project](double gain)
-			{
-				return gain <= 0.0 ? g_minChannelVolume
-								   : std::clamp(20.0 * std::log10(gain), g_minChannelVolume, project.maxVolume);
-			};
-			const auto volumeLane = [&project](ObjectId track)
-			{
-				const auto found = std::find_if(project.automation.begin(), project.automation.end(),
-					[track](const auto& entry)
-					{
-						return entry.second.track == track && entry.second.target.type == AutomationTargetType::Volume;
-					});
-				return found == project.automation.end() ? nullptr : &found->second;
-			};
 			for (const ObjectId id : group.channels)
-			{
-				Channel& channel = project.channels.at(id);
-				const Track& track = project.trackById.at(channel.track);
-				if (channel.format == ChannelFormat::None && track.type != TrackType::Vca)
-					continue;
-				const std::vector<RenderAutomationPoint> curve = volumeWithVca(project, id, vca.id);
-				// Summed in dB, exact where the gains' product isn't (-3 and -10 dB give -13, not -12.999...); silence
-				// stays silent.
-				channel.volume = channel.volume <= g_minChannelVolume || vca.volume <= g_minChannelVolume
-					? g_minChannelVolume
-					: std::clamp(channel.volume + vca.volume, g_minChannelVolume, project.maxVolume);
-				context.emit("channel.changed", {{"channel", toJson(channel)}});
-				if (curve.empty())
-					continue;
-				AutomationLane* lane = volumeLane(track.id);
-				if (lane == nullptr)
-				{
-					AutomationLane added;
-					added.id = project.newId();
-					added.track = track.id;
-					added.target.type = AutomationTargetType::Volume;
-					lane = &(project.automation[added.id] = added);
-					context.emit("automationLane.added", {{"lane", toJson(*lane)}});
-				}
-				lane->read = true; // the combined curve plays where the channel's own played or didn't
-				lane->points.clear();
-				for (const RenderAutomationPoint& played : curve)
-				{
-					AutomationPoint point;
-					point.id = project.newId(); // in the order they play, at one position too
-					point.position = time::rebase(
-						{time::TimeBase::Linear, played.position}, track.timeBase, project.tempo, project.sampleRate);
-					point.value = decibels(played.value);
-					point.shape = played.shape;
-					point.curve = played.curve;
-					lane->points[point.id] = point;
-				}
-				context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
-			}
+				combineInto(project, id, vca, context);
 			vca.volume = 0.0;
 			context.emit("channel.changed", {{"channel", toJson(vca)}});
-			if (AutomationLane* lane = volumeLane(vca.track); lane != nullptr && !lane->points.empty())
+			if (AutomationLane* lane = volumeLane(project, vca.track);
+				lane != nullptr && (!lane->points.empty() || !lane->trim.empty()))
 			{
 				lane->points.clear();
+				lane->trim.clear();
 				context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 			}
 			return Json::object();
+		}
+
+		// The VCA faders that control each channel in a link group, the nearest first (nested VCA faders, p. 518).
+		std::map<ObjectId, std::vector<ObjectId>> vcaChains(const Project& project)
+		{
+			std::map<ObjectId, std::vector<ObjectId>> chains;
+			for (const auto& [id, group] : project.linkGroups)
+				for (const ObjectId channel : group.channels)
+					chains[channel] = vcaChain(project, channel);
+			return chains;
+		}
+
+		// Keeping the combined automation (pp. 461, 516, 518): a channel that a change took from the VCA fader that
+		// controlled it takes the VCA faders it lost into its own (combineInto). One whose own VCA fader still
+		// controls it plays the rest through that one, which takes them as a channel itself. The channels with the
+		// longest chains go first, so each takes in the VCA faders above it before those take in theirs.
+		void keepCombined(
+			Project& project, const std::map<ObjectId, std::vector<ObjectId>>& before, CommandContext& context)
+		{
+			const std::map<ObjectId, std::vector<ObjectId>> after = vcaChains(project);
+			std::vector<std::pair<ObjectId, std::vector<ObjectId>>> ordered(before.begin(), before.end());
+			std::stable_sort(ordered.begin(), ordered.end(),
+				[](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+			for (const auto& [channel, chain] : ordered)
+			{
+				const auto now = after.find(channel);
+				const auto lost = [&](ObjectId vca)
+				{
+					return now == after.end() ||
+						std::find(now->second.begin(), now->second.end(), vca) == now->second.end();
+				};
+				if (chain.empty() || !lost(chain.front()) || project.channels.count(channel) == 0)
+					continue;
+				for (const ObjectId vca : chain)
+					if (lost(vca) && project.channels.count(vca) != 0)
+						combineInto(project, channel, project.channels.at(vca), context);
+			}
 		}
 
 		Json removeGroup(Project& project, CommandContext& context)
@@ -313,9 +389,36 @@ namespace gnubase::engine
 		const Json properties = {{"name", {{"type", "string"}}}, {"channels", {{"type", "array"}, {"items", idSchema}}},
 			{"volume", flagSchema}, {"pan", flagSchema}, {"mute", flagSchema}, {"record", flagSchema},
 			{"eq", flagSchema}, {"dynamics", flagSchema}, {"sends", flagSchema}, {"inserts", flagSchema},
-			{"automation", flagSchema}, {"routing", flagSchema}, {"selection", flagSchema}, {"vca", idSchema}};
+			{"automation", flagSchema}, {"routing", flagSchema}, {"selection", flagSchema}, {"vca", idSchema},
+			{"newVca", flagSchema}, {"keepAutomation", flagSchema}};
 		const Json groupResult = {
 			{"type", "object"}, {"properties", {{"group", {{"type", "object"}}}}}, {"required", {"group"}}};
+		const std::string keepText =
+			"keepAutomation: the channels that the change takes from the VCA fader that controlled them, nested ones "
+			"included, keep the combined automation (pp. 461, 516, 518): each takes in the VCA faders it loses as "
+			"linkGroup.combineAutomation does, which stay as they are; without it they go back to their own.";
+		// newVca and keepAutomation, which need track.add and the VCA faders before the change.
+		const auto withVca = [&model](const ProjectModel::Handler& handler)
+		{
+			return [&model, handler](Project& project, CommandContext& context)
+			{
+				Json parameters = context.parameters();
+				if (parameters.value("newVca", false))
+				{
+					require(!parameters.contains("vca"), "give vca or newVca, not both");
+					parameters["vca"] =
+						model.runEdit("track.add", project, {{"type", "vca"}}, context).at("channel").at("id");
+				}
+				parameters.erase("newVca");
+				parameters.erase("keepAutomation");
+				const auto before = vcaChains(project);
+				CommandContext inner(parameters, &context);
+				Json result = handler(project, inner);
+				if (context.parameters().value("keepAutomation", false))
+					keepCombined(project, before, context);
+				return result;
+			};
+		};
 		const std::string settings =
 			"channels: the linked channels; a channel is in one link group at most, so they leave the groups they "
 			"were in, and a group left without channels goes (linkGroup.removed). What a change to one of them passes "
@@ -334,7 +437,9 @@ namespace gnubase::engine
 			"control themselves. A group with a VCA fader doesn't link the volume, and only the sends and the routing "
 			"stay on (p. 458): giving it one turns the links the group had off and refuses the other links given in "
 			"the "
-			"same call, as the volume is; taking it away turns the volume back on, unless volume is given.";
+			"same call, as the volume is; taking it away turns the volume back on, unless volume is given. newVca: "
+			"a new VCA track (track.add) controls the group, in the same undo step (p. 517); not with vca. " +
+			keepText;
 
 		const auto schema = [&properties, &idSchema](bool add)
 		{
@@ -354,20 +459,20 @@ namespace gnubase::engine
 				"and the selection (p. 458), or with a VCA fader only the sends and the routing. " +
 					settings + " Emits linkGroup.added.",
 				schema(true), groupResult, false},
-			"Link channels", addLinkGroup);
+			"Link channels", withVca(addLinkGroup));
 		model.addEdit(engine,
 			{"linkGroup.set", 1,
 				"Changes a link group: what isn't given stays. " + settings + " Emits linkGroup.changed.",
 				schema(false), groupResult, false},
-			"Change link group", setGroup);
+			"Change link group", withVca(setGroup));
 		model.addEdit(engine,
 			{"linkGroup.remove", 1,
-				"Unlinks a link group's channels (p. 459). A VCA fader that controlled it stays. Emits "
-				"linkGroup.removed.",
-				{{"type", "object"}, {"properties", {{"group", idSchema}}}, {"required", {"group"}},
-					{"additionalProperties", false}},
+				"Unlinks a link group's channels (p. 459). A VCA fader that controlled it stays. " + keepText +
+					" Emits linkGroup.removed.",
+				{{"type", "object"}, {"properties", {{"group", idSchema}, {"keepAutomation", flagSchema}}},
+					{"required", {"group"}}, {"additionalProperties", false}},
 				Json::object(), false},
-			"Unlink channels", removeGroup);
+			"Unlink channels", withVca(removeGroup));
 		model.addEdit(engine,
 			{"linkGroup.combineAutomation", 1,
 				"Combine Automation of VCA and Linked Channels (reference manual p. 516): the VCA fader that controls "
@@ -384,5 +489,30 @@ namespace gnubase::engine
 					{"additionalProperties", false}},
 				Json::object(), false},
 			"Combine VCA automation", combineAutomation);
+		model.addEdit(engine,
+			{"automationLane.combined", 1,
+				"The volume curve that a track's channel plays through the VCA faders that control it, nested ones "
+				"included (reference manual p. 519), which its volume automation track shows beside its own curve: "
+				"its own volume automation, or its fader where it has none, combined with each VCA fader's. Positions "
+				"in the track's time base, values in dB; where several curves move at once, straight pieces about "
+				"every 5 ms. Each point has its shape, and a curve point its curve value, named as in the automation "
+				"points (automationPoint.add). Empty when no VCA fader controls the channel, none of the curves has "
+				"automation that plays, or the channel has no volume (a MIDI channel's).",
+				{{"type", "object"}, {"properties", {{"track", idSchema}}}, {"required", {"track"}},
+					{"additionalProperties", false}},
+				{{"type", "object"},
+					{"properties",
+						{{"points",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"},
+										{"properties",
+											{{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}},
+												{"shape", {{"type", "string"}, {"enum", {"linear", "step", "curve"}}}},
+												{"curve", {{"type", "number"}}}}},
+										{"required", {"position", "value", "shape"}}}}}}}},
+					{"required", {"points"}}},
+				true},
+			"", combinedAutomation);
 	}
 }

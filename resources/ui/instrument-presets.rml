@@ -91,10 +91,24 @@
 				browser.current = nil
 			end
 		end
+		-- Show Attribute Inspector (reference manual p. 989): the attributes the preset is saved with.
+		local attributeNames = {"category", "subCategory", "style", "subStyle", "character", "author", "comment"}
+		function browser.attributes(document)
+			local section = document:GetElementById("instrument-preset-attributes")
+			local shown = not section:IsClassSet("shown")
+			section:SetClass("shown", shown)
+			local button = document:GetElementById("instrument-preset-show-attributes")
+			if shown then button:SetAttribute("checked", "") else button:RemoveAttribute("checked") end
+		end
 		function browser.save(document)
+			local attributes = {}
+			for _, name in ipairs(attributeNames) do
+				attributes[name] = document:GetElementById("instrument-preset-" .. name):GetAttribute("value") or ""
+			end
 			local ok, result = pcall(gnubase.instrument.savePreset, {
 				channel = tonumber(document:GetAttribute("channel")),
-				name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""})
+				name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or "",
+				attributes = attributes})
 			if not ok then message(document, result); return end
 			refresh(document)
 			message(document, #result.missing > 0 and ("Missing sample files: " .. table.concat(result.missing, ", ")) or "Saved")
@@ -120,6 +134,23 @@
 			<button id="instrument-preset-default" disabled title="Load this preset into new instances of the instrument"
 				onclick="InstrumentPresets.default(document)">Default</button></div>
 		<div class="preset-row"><label for="instrument-preset-name">Save as</label><input id="instrument-preset-name" type="text"/></div>
+		<div class="preset-row"><button id="instrument-preset-show-attributes"
+			onclick="InstrumentPresets.attributes(document)">Show Attribute Inspector</button></div>
+		<div id="instrument-preset-attributes">
+			<div class="preset-row"><label for="instrument-preset-category">Category</label>
+				<input id="instrument-preset-category" type="text" attribute="category"/></div>
+			<div class="preset-row"><label for="instrument-preset-subCategory">Sub Category</label>
+				<input id="instrument-preset-subCategory" type="text" attribute="subCategory"/></div>
+			<div class="preset-row"><label for="instrument-preset-style">Style</label>
+				<input id="instrument-preset-style" type="text" attribute="style"/></div>
+			<div class="preset-row"><label for="instrument-preset-subStyle">Sub Style</label>
+				<input id="instrument-preset-subStyle" type="text" attribute="subStyle"/></div>
+			<div class="preset-row"><label for="instrument-preset-character">Character</label>
+				<input id="instrument-preset-character" type="text" attribute="character"/></div>
+			<div class="preset-row"><label for="instrument-preset-author">Author</label>
+				<input id="instrument-preset-author" type="text" attribute="author"/></div>
+			<div class="preset-row"><label for="instrument-preset-comment">Comment</label>
+				<input id="instrument-preset-comment" type="text" attribute="comment"/></div></div>
 		<p id="instrument-preset-message"/>
 		<div class="preset-buttons"><button result="cancel">Cancel</button>
 			<button id="instrument-preset-save" onclick="InstrumentPresets.save(document)">Save</button>

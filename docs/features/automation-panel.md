@@ -42,6 +42,8 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
     `automation.fillGapsSelectedTracks` and `automation.fillGapsCurrentValue`, which send `automation.fillGaps` with
     the selected tracks, the second with `currentValue` (see Fill Gaps below); without a selected track they do
     nothing;
+  - Freeze All Trim Automation in Project sends `automation.freezeTrim` without a lane or tracks, which freezes the
+    trim curve of every lane that keeps one ([automation.md](automation.md)), in one undo step;
   - Copy and Paste Automation of All Tracks, of Selected Tracks and of Selected Parameters run the track list's
     commands of [copy-automation.md](copy-automation.md) (`track.copyAutomationAll` and so on).
 - **Fill Gaps** (p. 889): **`automation.fillGaps`** fills the gaps of the given tracks' automation curves (default
@@ -84,9 +86,10 @@ mode, `trim` and the fill options stay the user's ([automation.md](automation.md
 `parameter.set` and `channel.set` (the fader's volume, the pan, panLeft and panRight, the mute button — as the mixer,
 the inspector and the track list send them) record the parameter they set as the last touched one (the panel's Last
 Touched Parameter, p. 894): **`automation.touched`** lists them, most recent first, at most 16, each with its `track`,
-`channel` and `target`; a new or loaded project starts with none. `parameter.set` announces the list in the event
-`automation.touched`; `channel.set` records without announcing — it already announces `channel.changed` — and the
-project window reads the list anew with every project read. In the project window:
+`channel` and `target`; a new or loaded project starts with none. Both announce the list in the event
+`automation.touched`, once per call that touched a parameter, also when it was the last touched one already (QC Learn
+Mode in [quick-controls.md](quick-controls.md) takes each as a touch); `history.changed` leaves the event out of a
+step's `events`, so a fader drag's steps still read no project. In the project window:
 
 - The parameter selector lists the track's recently touched parameters at the top (p. 880), above the rest in
   `automationLane.targets`' order.
@@ -98,9 +101,9 @@ project window reads the list anew with every project read. In the project windo
 ## Not yet
 
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
-the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
-Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim items in the Automation Functions menu
-(p. 889), which need a trim curve that stays until it is frozen (#122).
+the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks and
+Reveal Parameter on Write — act in the panel; Freeze Trim Automation of Selected Tracks in the Automation Functions menu
+(p. 889), a UI command of the project window that sends `automation.freezeTrim` with the selected tracks.
 
 ## Checks
 
@@ -108,7 +111,7 @@ Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim 
   ranges and enums refused, as settings not undo steps that change the project, saved with it and read back, a file
   without them or with values out of range having the defaults, a new project the defaults, and a failed transaction
   leaving them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
-  deduplicated, capped at sixteen and cleared by a new project, `parameter.set` with `automation.touched` events; `automation.delete`
+  deduplicated, capped at sixteen and cleared by a new project, both with `automation.touched` events; `automation.delete`
   removing whole lanes of the given or every track, or cutting the automation out of a range on all tracks as
   `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
   with its events, and a range that deletes nothing leaving no step.
@@ -124,6 +127,7 @@ Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim 
   two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings, a refused value shown as
   the setting is again, an engine change and a new project's settings showing in the panel; the Automation Functions
   menu deleting all automation in one undo step, undone and redone, and filling the selected tracks' gaps with the
-  value before them or the current value; the parameter selector's touched parameters at the top, Append Automation Track
+  value before them or the current value, and freezing the trim curves of every track, selected or not, in one undo
+  step that undo takes back; the parameter selector's touched parameters at the top, Append Automation Track
   showing the last touched one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation
   track to the top.

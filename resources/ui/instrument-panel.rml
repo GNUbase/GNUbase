@@ -247,6 +247,7 @@
 	<h3 id="instrument-title"/>
 	<div class="toolbar">
 		<button id="instrument-active" onclick="InstrumentPanels.activate(document)">Active</button>
+		<span id="instrument-received" class="event-indicator instrument-received" title="Event Received Indicator"/>
 		<button id="instrument-ab" title="Switch between A/B settings"
 			onclick="InstrumentPanels.switchSettings(document)">A</button>
 		<button id="instrument-read" onclick="InstrumentPanels.automation(document, 'read')">Read</button>
