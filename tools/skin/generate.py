@@ -1232,6 +1232,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["accent2"]}),
         (".sampler-marker.dragged .sampler-marker-line, .sampler-marker.dragged .sampler-marker-flag",
          {"background-color": c["text"]}),
+        # Its manual slice markers, muted and the one dragged lit
+        (".sampler-slice-line", {"background-color": c["textMuted"]}),
+        (".sampler-slice.dragged .sampler-slice-line", {"background-color": c["text"]}),
         (".sampler-bar:hover, .sampler-bar.dragged", {"background-color": c["accent"] + "80"}),
         (".sampler-bar.loop:hover, .sampler-bar.loop.dragged", {"background-color": c["accent2"] + "80"}),
         (".sampler-section-title, .sampler-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

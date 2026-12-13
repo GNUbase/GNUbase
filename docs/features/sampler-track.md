@@ -12,11 +12,12 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | Command | What it does | Reference |
 |---|---|---|
 | `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348), with the Event Type `eventType` as `track.set`'s | pp. 143-144, 710-711 |
-| `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade | pp. 710, 715-716 |
+| `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade, the sample's tempo and its slice markers | pp. 710, 715-716 |
 | `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
-| `sampler.slicePhrase` | Drag MIDI Phrase to Project: in Slice playback mode, a MIDI part on `target` (a MIDI or instrument track, default the sampler track) from `position` (ticks, default the cursor) with a note per slice at full velocity, on its key from the root key up, as long as the slice plays at the sample's own rate at the project's tempo there, so it plays the sample from Start to End as it is; slices above key 127 get no note | pp. 720, 735-736 |
+| `sampler.slicePhrase` | Drag MIDI Phrase to Project: in Slice playback mode, a MIDI part on `target` (a MIDI or instrument track, default the sampler track) from `position` (ticks, default the cursor) with a note per slice as the Slice mode cuts them, at full velocity, on its key from the root key up, as long as the slice plays at the sample's own rate at the project's tempo there, so it plays the sample from Start to End as it is; slices above key 127 or shorter than a tick get no note | pp. 720, 735-736 |
+| `sampler.slices` | Sets how the sampler slices its sample (p. 720): the Slice mode `equal`, `grid` or `manual`, the equal mode's `slices`, the sample's `tempo` in BPM and `grid` note value that grid mode cuts by, and the manual mode's `markers`, shares of the sample from 0 to 1, counted from its end with Reverse as Start and End are; the positions between the markers make the slices, up to 128. The slice playback and `sampler.slicePhrase` follow them | pp. 714, 720 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
 
 Each but the query is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
@@ -41,7 +42,7 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Keyboard | Root key (default 60), Key low and Key high (the key range), Pitchbend range (0-24 semitones) | pp. 713, 730, 733-734 |
 | Pitch | Fixed pitch, Octave, Coarse (semitones), Fine (cents), Glide (ms, 0: off), Fingered, the pitch envelope's
   amount (semitones), mode and velocity, and the pitch LFO's source and depth (semitones) | pp. 714, 721, 724-725, 729 |
-| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slices, Slice fade in and Slice fade out (ms), Quality (Standard, High, Best, Extreme, Vintage), Turntable (33, 45, 78 rpm), Monophonic, Legato, Sample gain | pp. 714-720, 732 |
+| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slice mode (Equal, Grid, Manual), Slices, Sample tempo (BPM) and Grid (a note value), Slice fade in and Slice fade out (ms), Quality (Standard, High, Best, Extreme, Vintage), Turntable (33, 45, 78 rpm), Monophonic, Legato, Sample gain | pp. 714-720, 732 |
 | Filter | Filter on, type (low pass, high pass, band pass: 12 dB/oct), Cutoff, Resonance, Drive, Cutoff key follow,
   the filter envelope's amount (semitones), mode and velocity, and the filter LFO's source and depth (semitones) | pp. 721-725, 729 |
 | Amp | Volume, Pan, the amp envelope's Attack, Decay, Sustain, Release (its attack, sustain and release nodes, p. 726),
@@ -81,9 +82,12 @@ How it plays:
   (Vintage only) is the speed a 33 1/3 rpm record was sampled at to fit the sampler's memory: 45 and 78 rpm leave 1.35
   and 2.34 times fewer frames of the sound. All of them are a function of the position alone, so rendering stays
   deterministic.
-- Slice mode cuts the range between Start and End into Slices equal slices, mapped to the keys from the root key up,
-  each at the sample's pitch without loops (p. 735). Slice fade in and Slice fade out (p. 720, #1122) fade every slice
-  in from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
+- Slice mode (p. 720) cuts the range between Start and End into slices mapped to the keys from the root key up, each
+  at the sample's pitch without loops (p. 735). The Slice mode says how they are cut: Equal divides the range into
+  Slices equal parts, Grid puts a boundary every Grid note value at the Sample tempo from Start, and Manual puts them
+  where the slice markers are, sorted shares of the sample, leaving out markers outside Start and End; the positions
+  between the markers make the slices, up to 128. Slice fade in and Slice fade out (p. 720, #1122) fade every slice in
+  from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
 - Up to 128 voices; a new note beyond that takes the oldest. Monophonic plays one note: a note stolen while still held
   plays again when the newer one ends, and with Legato a new note only changes the pitch while the envelope runs on
   (p. 715). The note taken over fades out in 5 ms instead of stopping with a click, and notes still held from before
@@ -147,13 +151,13 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient, grid and
-manual slicing (and the phrase's notes at those slices), the envelope editors in the panel (the nodes are parameters, but the panel
-shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's
-own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711) and an audio
-event dragged onto the panel in a window of its own, and transferring the sample to another instrument, which needs a
-plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section
-are open too (#1122).
+Not yet: warped (time-stretched) playback with sync to the tempo (and the formant settings, p. 719), transient slicing
+(the grid and manual modes and the phrase's notes at those slices are there), the envelope editors in the panel (the
+nodes are parameters, but the panel shows no node editor yet), Hot Swap Preview Sample that restores the sample before,
+the sampler panel's own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument,
+p. 711) and an audio event dragged onto the panel in a window of its own, and transferring the sample to another
+instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes,
+#122) and preset section are open too (#1122).
 
 ## In the UI
 
@@ -222,6 +226,11 @@ root `.sampler-panel` has the class `.empty`):
   the sample's end while Reverse is on, as Start and End are, and with Snap to Zero Crossing first moved where the
   sample crosses zero (`sampler.zeroCrossings`); without one, to Start and End. A click in the display, another
   track, another sample or another trim takes the range away. It is the panel's own and no undo step.
+- **Slices** (pp. 714, 720, #1122): the Playback section's Slice mode, Slices, Sample tempo and Grid controls set the
+  sampler's slicing. In Manual mode the display shows its slice markers (`.sampler-slice`, attribute `slice`):
+  Alt-clicking adds one where it is or takes away the one near it, and dragging one moves it between its neighbours and
+  Start and End, one undo step per gesture, through `sampler.slices`; in the other modes the markers are out of sight.
+  Grid mode cuts where the Grid note value at the Sample tempo falls from Start.
 - **Ruler and zoom** (p. 717, #1122): above the display a ruler (`.sampler-ruler`) shows the part of the sample shown,
   from the sample's start and at its own rate, in the format that the arrow button at its right picks
   (`#sampler-ruler-format`: Bars+Beats at the project's tempo and signatures, Seconds, the default, or Samples). Beside
@@ -328,3 +337,7 @@ range, which a click takes away and Trim Sample trims to, reversed and with Snap
 #1122 then added `sampler.slicePhrase` to `tests/sampler_tests.cpp`: the slices' notes from Start to End at 120 BPM,
 one undo step, at the cursor onto a MIDI track at another tempo with a trimmed sample, no notes above key 127, and
 what it refuses; `tests/sampler_ui_tests.cpp` drags Drag MIDI Phrase to Project onto the sampler track's lane.
+#1122 then added the slicing modes (reference manual pp. 714, 720): to `tests/sampler_tests.cpp` grid slicing at the
+sample's tempo and manual markers, sorted and within Start and End, and `sampler.slices` with its settings, trim, load
+and undo and what it refuses, the phrase's notes following grid and manual slices; `tests/sampler_ui_tests.cpp` the
+Slice mode, Sample tempo and Grid controls and adding, dragging and removing a slice marker with Alt-click.

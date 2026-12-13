@@ -1476,6 +1476,14 @@
 	{
 		background-color: #17202d;
 	}
+	.sampler-slice-line
+	{
+		background-color: #566273;
+	}
+	.sampler-slice.dragged .sampler-slice-line
+	{
+		background-color: #17202d;
+	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
 		background-color: #0969da80;

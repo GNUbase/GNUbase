@@ -161,6 +161,10 @@ namespace gnubase::engine::processors
 			parameters.push_back(choice(Sampler::Turntable, "Turntable", {"33 rpm", "45 rpm", "78 rpm"}, 0.0));
 			parameters.push_back(number(Sampler::SliceFadeIn, "Slice fade in", 0.0, 1000.0, 0.0, "ms"));
 			parameters.push_back(number(Sampler::SliceFadeOut, "Slice fade out", 0.0, 1000.0, 0.0, "ms"));
+			// The slicing modes (p. 720): equal parts, a grid at the sample's tempo, or manual markers.
+			parameters.push_back(choice(Sampler::SliceMode, "Slice mode", {"Equal", "Grid", "Manual"}, 0.0));
+			parameters.push_back(choice(Sampler::Grid, "Grid", noteNames(), 4.0)); // 1/16
+			parameters.push_back(number(Sampler::SampleTempo, "Sample tempo", 10.0, 300.0, 120.0, "BPM"));
 			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{
@@ -183,6 +187,12 @@ namespace gnubase::engine::processors
 			// Trim Sample's shares of the file (p. 715), which sampler.trim sets.
 			parameters.push_back(number(g_samplerTrimStart, "Trim start", 0.0, 1.0, 0.0));
 			parameters.push_back(number(g_samplerTrimEnd, "Trim end", 0.0, 1.0, 1.0));
+			// Manual slicing's markers (p. 720), which sampler.slices sets: their count, then each one's share.
+			parameters.push_back(whole(g_samplerSliceMarkerCount, "Slice marker count", 0.0,
+				static_cast<double>(g_samplerMaxSliceMarkers), 0.0));
+			for (int marker = 0; marker < g_samplerMaxSliceMarkers; ++marker)
+				parameters.push_back(
+					number(samplerSliceMarker(marker), "Slice marker " + std::to_string(marker + 1), 0.0, 1.0, 0.0));
 			return parameters;
 		}
 
