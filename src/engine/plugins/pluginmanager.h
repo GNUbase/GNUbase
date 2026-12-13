@@ -70,7 +70,11 @@ namespace gnubase::engine::plugins
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
-		Json scan(CommandContext& context, const std::vector<std::string>& paths, std::chrono::milliseconds timeout);
+		Json scan(CommandContext& context, const std::vector<std::string>& paths, std::chrono::milliseconds timeout,
+			bool useCache);
+		// [command thread] Takes the blocklist's entries for a file that just loaded off the list, as the scan for new
+		// and blocked plug-ins does, and emits plugins.changed for them. Returns whether there were any.
+		bool unblocklist(CommandContext& context, const std::string& path);
 		Json kindState(const Json& kindSetting, const std::string& kind) const;
 		std::vector<std::pair<std::string, Json>> collectionList(
 			const Json& kindSetting, const std::string& kind) const;

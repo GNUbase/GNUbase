@@ -3,9 +3,8 @@
 The plugin manager window (#117, reference manual pp. 999–1006) manages the plugins GNUbase knows: the list per
 format, the plug-in collections, hidden plugins, the blocklist and each plugin's information. Its engine side is the
 `plugins.*` commands in `src/engine/plugins/pluginmanager.{h,cpp}`; the window itself is the UI's and only talks to
-them. The plugin scan (#66) and the blocklist it writes are a separate ticket: until the scan lands, the known
-plugins are the built-in ones and every third-party plugin that a plugin host process created, which
-`HostManager::onPluginLoaded` reports to the plugin manager.
+them. The known plugins are the built-in ones, every third-party plugin that a plugin host process created, which
+`HostManager::onPluginLoaded` reports, and every plugin the scan (#66) found.
 
 ## The known plugins
 
@@ -21,16 +20,36 @@ flag, or just `id` and `blocklisted: false` for a reactivated one), `collections
 collection change, and `added` with the ids of plugins that became known, which the engine broadcasts when a host
 process creates a plugin.
 
+## The plugin scan
+
+`plugins.scan` takes `paths`, the plugin files to scan, and `timeout`, how many milliseconds each file's host process
+gets (30000 by default). It loads each file in a short-lived plugin host process of its own, created by
+`PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host creates and initializes every
+plugin in the file in turn. A file whose plugins crash or hang while they load goes on the blocklist by its path,
+with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
+loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
+
+What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and hash:
+the hash is of the file's contents, or of a bundle's files' names and contents. A scan of a file whose path,
+modification time and hash are the entry's skips its host process and reports `cached: true`; a changed file is
+scanned again. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins does, and the scan
+announces that with `plugins.changed`.
+
+The scan returns `plugins`, one entry per file with its `path`, `format`, the ids of its `plugins` and whether the
+cache answered it, and `blocklisted`, the entries it put on the list with their `id`, `path` and `reason`. It emits
+`plugins.changed` with the ids of the plugins that became known and with the entries it wrote or removed.
+
 ## Hiding and the blocklist
 
 `plugins.setHidden` takes a `plugin` id and `hidden`: a hidden plugin (reference manual p. 1005) stays out of the
 plugin selectors and is grayed out in the collections, which still hold it. `plugins.reactivate` takes `plugins`
-ids off the blocklist (pp. 1005–1006); each must be on it. The scan (#66) then rescans them, so until it does they
-stay unknown to `plugin.insert`.
+ids off the blocklist (pp. 1005–1006); each must be on it, and it rescans their files at once (p. 1005: the
+reference rescans the plug-in), forcing the scan past the cache: a file that still crashes, hangs or cannot be
+loaded goes back on the blocklist by its path, and one that loads comes off it and its plugins become known.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with
 their `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out
-of the Default collections, not in the list.
+of the Default collections, not in the list. `plugins.scanCache` holds what the scan found, by file.
 
 ## What the selectors offer
 
@@ -66,6 +85,12 @@ The collections are the `plugins.collections` user setting, one part per kind: `
 entries by name. All the commands emit `plugins.changed` with the changed kind's collections and active one, and
 change the setting with `Engine::modifySetting`, so another GNUbase process's changes stay.
 
+## Not yet
+
+The window's Scan button and Blocklist tab; scanning the plugin folders at startup, which adds every plugin found to
+the Default collection (p. 999) — for now `plugins.scan` scans the paths a caller gives it. The AU, LV2 and FST
+adapters do not exist yet, so only CLAP and VST3 files can be scanned.
+
 ## Tests
 
 - `tests/pluginmanager_tests.cpp`: `plugins.get` with the built-in plugins and a Default per kind, `plugins.info`,
@@ -74,6 +99,10 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
   kind with their errors and events — activating an effect collection leaves the instruments' active one alone, and
   `all` takes only its kind —, the test plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and
   a plugin found after the Default's entries were set joining it.
+- `tests/pluginscan_tests.cpp`: the scan of a crashed, a hung and a normal plugin file in test host processes — the
+  first two go on the blocklist with their reasons and the scan returns for all three —, the cache by path,
+  modification time and hash, which answers for an unchanged file without a host and rescans a touched or rewritten
+  one, and `plugins.reactivate` rescanning a reactivated plugin's file past the cache.
 - `tests/inspector_tests.cpp`: the insert effect selector leaves out an effect hidden through `plugins.setHidden`
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through

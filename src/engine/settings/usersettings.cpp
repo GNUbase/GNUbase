@@ -1105,6 +1105,22 @@ namespace gnubase::engine::settings
 										{"reason", {{"type", "string"}}}}},
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
+				{"plugins.scanCache",
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, a "
+					"hash of what it holds, its format and its plugins. A scan of a file whose path, modification time "
+					"and hash are the same as the entry's skips the file's host process "
+					"(docs/features/plugin-manager.md).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"path", {{"type", "string"}, {"minLength", 1}}},
+										{"modified", {{"type", "integer"}}}, {"hash", {{"type", "string"}}},
+										{"format", {{"type", "string"}}},
+										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
+								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},
+								{"additionalProperties", false}}}},
+					Json::array()},
 				{"plugins.collections",
 					"The plug-in collections of the plugin manager window (reference manual pp. 999-1004), per kind "
 					"of plug-in (effect, instrument, note-effect, other): each kind has its own active collection and "
