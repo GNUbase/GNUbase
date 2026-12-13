@@ -2336,9 +2336,11 @@ TEST_CASE("plugin states are state files in the DAWproject container and come ba
 		CHECK(slot.contains("state"));
 	for (size_t i = 0; i < expected.size(); ++i)
 	{
-		const std::string prefix = expected[i].element == "Vst3Plugin" ? "vst3:"
-			: expected[i].element == "ClapPlugin"                      ? "clap:"
-																	   : "";
+		std::string prefix;
+		if (expected[i].element == "Vst3Plugin")
+			prefix = "vst3:";
+		else if (expected[i].element == "ClapPlugin")
+			prefix = "clap:";
 		CHECK(list.at("slots")[i].at("plugin") == prefix + expected[i].deviceId);
 	}
 
