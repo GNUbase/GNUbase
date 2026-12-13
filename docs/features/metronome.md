@@ -197,9 +197,9 @@ display alike.
 
 ## Still to do
 
-The signature track's click pattern controls (pp. 163-164, 322: the Click Pattern Editor on a signature event, in the
-Inspector and on the info line, and copying, pasting and resetting patterns, [signature-track.md](signature-track.md)),
-and grid line emphasis in the key and drum editors' rulers (p. 320), which come with those editors' rulers.
+The rest of the signature track's click pattern controls (pp. 163-164, 322: the Click Pattern Editor on a signature
+event, in the Inspector and on the info line, and Show Click Patterns, [signature-track.md](signature-track.md)), and
+grid line emphasis in the key and drum editors' rulers (p. 320), which come with those editors' rulers.
 
 ## Checks
 

@@ -1545,9 +1545,14 @@ namespace gnubase::ui
 				}
 				if (name == "signatureOptions")
 				{
-					// Process Bars Dialog; the click pattern options wait for patterns per time signature event
-					// (docs/features/metronome.md).
-					widgets::fill(*button, {{"", "Options"}, {"processBars", "Process Bars Dialog"}}, "");
+					// The click pattern items and Process Bars Dialog (reference manual pp. 163-164).
+					widgets::fill(*button,
+						{{"", "Options"}, {"copyClickPattern", "Copy Click Pattern to Clipboard"},
+							{"pasteClickPattern", "Paste Click Pattern to Selected Signatures"},
+							{"applyClickPattern", "Apply Click Pattern to Equal Signatures"},
+							{"resetClickPattern", "Reset Click Pattern to Default"},
+							{"processBars", "Process Bars Dialog"}},
+						"");
 					continue;
 				}
 				if (name == "midiChannel")
@@ -2248,6 +2253,19 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
 			m_shiftAlt = held(event, "shift_key") && held(event, "alt_key");
+		// A list sends a Change for each option the arrow keys move over: only a click on an option chooses at once.
+		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
+			m_signatureOptionPressed = event.GetId() == Rml::EventId::Mousedown && target != nullptr &&
+				(target->GetTagName() == "option" || target->Closest("option") != nullptr) &&
+				target->Closest("select[control=signatureOptions]") != nullptr;
+		// A click on the option the arrow keys left the list on would not change its value, so it sends no Change: it
+		// shows its name first, as on Blur, and the click then chooses the option.
+		if (event.GetId() == Rml::EventId::Mousedown && m_signatureOptionPressed && target != nullptr)
+			if (const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option"))
+				if (auto* list =
+						dynamic_cast<Rml::ElementFormControl*>(target->Closest("select[control=signatureOptions]"));
+					list != nullptr && list->GetValue() == option->GetAttribute<Rml::String>("value", ""))
+					list->SetValue("");
 		// Reselecting the current option emits no Change, but must still route the other selected MIDI tracks.
 		if (event.GetId() == Rml::EventId::Mousedown && m_shiftAlt && event.GetParameter<int>("button", 0) == 0 &&
 			target != nullptr)
@@ -2390,6 +2408,11 @@ namespace gnubase::ui
 		case Rml::EventId::Blur:
 			if (m_renaming != 0 && target != nullptr && target->GetTagName() == "input")
 				finishRename(true);
+			// Signature Track Options closed without a choice shows its name again: the option the arrow keys left it
+			// on would else not change its value when clicked, and a click on the header would run it.
+			else if (auto* list = dynamic_cast<Rml::ElementFormControl*>(target);
+				list != nullptr && list->GetAttribute<Rml::String>("control", "") == "signatureOptions")
+				list->SetValue("");
 			break;
 		case Rml::EventId::Change:
 			// The tempo track's fields; Enter in the name being typed; the selection, which the keys may have moved
@@ -2403,7 +2426,8 @@ namespace gnubase::ui
 				outputChange(*target, event.GetParameter<Rml::String>("value", ""));
 				programChange(*target, event.GetParameter<Rml::String>("value", ""));
 				markerChange(*target, event.GetParameter<Rml::String>("value", ""));
-				signatureOption(*target, event.GetParameter<Rml::String>("value", ""));
+				if (m_signatureOptionPressed)
+					signatureOption(*target, event.GetParameter<Rml::String>("value", ""));
 				// Select Track for Auditioning and Select Active Arranger Chain: a track's or chain's ID.
 				const Json& project = m_display.project();
 				const auto control = target->GetAttribute<Rml::String>("control", "");
@@ -2474,7 +2498,13 @@ namespace gnubase::ui
 	{
 		if (name == "currentTempo" || name == "tempoType" || name == "midiChannel" || name == "program" ||
 			name == "output" || name == "signatureOptions" || markerMenu(name))
+		{
+			// Signature Track Options chooses the option it closes on, with this click or Enter, which clicks it.
+			if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&button);
+				list != nullptr && name == "signatureOptions" && !list->IsSelectBoxVisible())
+				signatureOption(button, list->GetValue());
 			return; // fields and lists, which change
+		}
 		if (name == "addPositionMarker")
 		{
 			m_binding.send("marker.add", {{"track", row.id}});
@@ -2680,10 +2710,13 @@ namespace gnubase::ui
 	{
 		if (control.GetAttribute<Rml::String>("control", "") != "signatureOptions" || value.empty())
 			return;
+		m_signatureOptionPressed = false;
 		if (auto* list = dynamic_cast<Rml::ElementFormControl*>(&control))
 			list->SetValue(""); // so that the same option can be chosen again, as in the marker tracks' lists
 		if (value == "processBars")
 			m_display.actions().at("tempo.openProcessBars")();
+		else if (m_onClickPatternOption)
+			m_onClickPatternOption(value);
 	}
 
 	void TrackList::readOutputPorts(const Json& ports)

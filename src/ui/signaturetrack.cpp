@@ -35,6 +35,14 @@ namespace gnubase::ui
 			return std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator);
 		}
 
+		// The project's click patterns from metronome settings as metronome.get has them; nothing else counts.
+		engine::metronome::MetronomeSettings clickPatterns(const Json& metronome)
+		{
+			engine::metronome::MetronomeSettings settings;
+			engine::metronome::apply(settings, metronome, false);
+			return settings;
+		}
+
 		// The bar of the .signature-event an element is in or is.
 		std::optional<int64_t> eventBar(const Rml::Element* element)
 		{
@@ -393,6 +401,9 @@ namespace gnubase::ui
 				if (!alive.expired())
 					place();
 			});
+		// The project's click patterns change without an undo step.
+		m_subscriptions.push_back(m_binding.on(
+			"metronome.changed", [this](const engine::Event& event) { m_metronome = clickPatterns(event.data); }));
 		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
 		for (const char* event : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(m_binding.on(event,
@@ -425,11 +436,73 @@ namespace gnubase::ui
 					for (const Json& track : result.value.at("tracks"))
 						if (track.at("type") == "signature")
 							m_track = track.at("id").get<uint64_t>();
+					m_metronome = clickPatterns(result.value.value("metronome", Json::object()));
 					m_row.setTime(projectTime(result.value));
 					place();
 				}
 				if (std::exchange(m_stale, false))
 					requestProject();
+			});
+	}
+
+	void SignatureLane::clickPatternOption(const std::string& option)
+	{
+		const std::vector<time::SignatureChange> changes = m_row.time().signatures.changes();
+		const std::vector<int64_t>& selection = m_row.selection();
+		const auto selected = [&selection](const time::SignatureChange& change)
+		{ return std::find(selection.begin(), selection.end(), change.bar) != selection.end(); };
+		if (option == "copyClickPattern")
+		{
+			// Its own pattern, else the one the engine clicks for it.
+			for (const time::SignatureChange& change : changes)
+				if (!selection.empty() && change.bar == selection.front())
+				{
+					m_copiedPattern = std::make_pair(change.signature,
+						change.clickPattern.empty()
+							? engine::metronome::patternFor(m_metronome, change.signature).accents
+							: change.clickPattern);
+					return;
+				}
+			m_display.showRefusal("Select the time signature event whose click pattern to copy");
+			return;
+		}
+		Json events = Json::array();
+		if (option == "pasteClickPattern" || option == "applyClickPattern")
+		{
+			if (!m_copiedPattern)
+			{
+				m_display.showRefusal("Copy a click pattern to the clipboard first");
+				return;
+			}
+			const auto [copied, accents] = *m_copiedPattern;
+			const bool paste = option == "pasteClickPattern";
+			for (const time::SignatureChange& change : changes)
+			{
+				if (paste ? !selected(change) : !(change.signature == copied))
+					continue;
+				// Only into equal signatures (p. 163): a pattern fits the bars it was made for.
+				if (!(change.signature == copied))
+				{
+					m_display.showRefusal("The click pattern copied is for " + signatureText(copied) +
+						": select time signature events of " + signatureText(copied) + " only");
+					return;
+				}
+				events.push_back({{"bar", change.bar}, {"clickPattern", accents}});
+			}
+		}
+		else if (option == "resetClickPattern")
+		{
+			for (const time::SignatureChange& change : changes)
+				if (!change.clickPattern.empty() && (selection.empty() || selected(change)))
+					events.push_back({{"bar", change.bar}, {"clickPattern", Json::array()}});
+		}
+		if (events.empty())
+			return;
+		m_binding.send("signature.set", {{"events", std::move(events)}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && !result.ok())
+					m_display.showRefusal(result.error);
 			});
 	}
 
