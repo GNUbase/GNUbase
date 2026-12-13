@@ -20,10 +20,12 @@ Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `control
 `controller.remove` (SysEx with its whole message as `data`). A MIDI file's text, lyrics and other meta events (#719,
 pp. 1251-1253) are controller events of the types `text` and `lyrics`, with their `text`, and `smf`, with the meta type
 as `number` (0-127, not 47, the end of track) and its bytes as `data`. They have no channel and play nothing;
-`midiFile.export` writes them as meta events, and `midiFile.import` reads text and lyrics events, but no track of
-nothing but text from a type 1 file's first track, the conductor track ([midi-files.md](midi-files.md)). The MIDI SysEx
-Editor's files are `midiFile.readSysex`, which returns the first message of a .syx file at `path` (from its first F0 to
-the F7 that ends it), and `midiFile.writeSysex`, which writes a message as `data` into one (p. 1258).
+`midiFile.export` writes them as meta events, and `midiFile.import` reads them all back: every meta event below 128,
+except the track name, the end of track, the tempo, the time signature and the marker, becomes an `smf` event; a type 1
+file's first track, the conductor track, makes no track of nothing but such events and text
+([midi-files.md](midi-files.md)). The MIDI SysEx Editor's files are `midiFile.readSysex`, which returns the first
+message of a .syx file at `path` (from its first F0 to the F7 that ends it), and `midiFile.writeSysex`, which writes a
+message as `data` into one (p. 1258).
 
 ## In the UI
 
@@ -254,7 +256,7 @@ editors have so far ([docking.md](docking.md)); typing a byte into the MIDI SysE
 in its hexadecimal field instead; the project cursor in the event display (p. 1245); key commands other than Delete
 and Backspace, such as zooming with H and G; the zoom tool's rectangle and the zoom history; the status line's Track
 Loop Start/End, as there is no independent track loop yet; windows of their own for the key and list editors, which
-share the editor window; and SMF events other than text and lyrics read from MIDI files.
+share the editor window.
 
 ## Checks
 
