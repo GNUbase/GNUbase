@@ -44,15 +44,17 @@ How recorded input lines up with what played, and how input is heard while it is
   path; turning it off again restores full compensation (p. 994).
 - **Delay compensation across the graph** (#71, reference manual p. 994). When the graph compiles, each node's path
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is
-  shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up
-  and busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses
-  and the listen bus are all nodes and are compensated alike; the graph has no side-chains yet. The main mix is late by
-  its longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the output is
+  shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and
+  busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses and
+  the listen bus are all nodes and are compensated alike; the graph has no side-chains yet. The main mix is late by its
+  longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the output is
   bit-identical for any number of processing threads. A plugin that reports a new latency asks for a restart as before:
   the engine builds the graph again off the audio thread and reads the new latency, which sizes the delay lines anew;
-  tails are handled as they were. Adjusting a recording for the plugin latency on its path ("Adjust for Record
-  Latency") is not done yet (#71). `tests/delaycompensation_tests.cpp` plays the same sine on two monitored tracks,
-  one through a limiter whose look-ahead delays it, direct, through a group channel and through an effect channel's
-  send, and checks at 1 and 8 threads that the main mix is the uncompensated mix delayed by the look-ahead:
-  sample-aligned, and bit-identical across thread counts. `tests/graph_tests.cpp` covers the delay lines across
-  blocks, a delay shorter than a block, and a node with one input, which gets none.
+  tails are handled as they were. Adjusting a recording for the plugin latency on its path ("Adjust for Record Latency")
+  is not done yet (#71). `tests/delaycompensation_tests.cpp` plays the same sine on two monitored tracks, one through a
+  limiter whose look-ahead delays it, direct, through a group channel and through an effect channel's send, and checks
+  at 1 and 8 threads that the main mix is the uncompensated mix delayed by the look-ahead: sample-aligned, and
+  bit-identical across thread counts. It also puts the latency reporter test plugin in a slot on one of two parallel
+  paths, checks that the slot's own reported latency reaches the compile, and changes it once to check that the rebuilt
+  graph sizes its delay lines anew. `tests/graph_tests.cpp` covers the delay lines across blocks, a delay shorter than a
+  block, and a node with one input, which gets none.
