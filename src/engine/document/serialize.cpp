@@ -1302,18 +1302,22 @@ namespace gnubase::engine
 
 	Json toJson(const AutomationLane& lane)
 	{
-		std::vector<const AutomationPoint*> points;
-		points.reserve(lane.points.size());
-		for (const auto& [id, point] : lane.points)
-			points.push_back(&point);
-		std::stable_sort(points.begin(), points.end(),
-			[](const AutomationPoint* a, const AutomationPoint* b) { return a->position.value < b->position.value; });
-		Json list = Json::array();
-		for (const AutomationPoint* point : points)
-			list.push_back(toJson(*point));
+		const auto sortedJson = [](const std::map<ObjectId, AutomationPoint>& map)
+		{
+			std::vector<const AutomationPoint*> points;
+			points.reserve(map.size());
+			for (const auto& [id, point] : map)
+				points.push_back(&point);
+			std::stable_sort(points.begin(), points.end(), [](const AutomationPoint* a, const AutomationPoint* b)
+				{ return a->position.value < b->position.value; });
+			Json list = Json::array();
+			for (const AutomationPoint* point : points)
+				list.push_back(toJson(*point));
+			return list;
+		};
 		return {{"id", lane.id}, {"track", lane.track}, {"target", toJson(lane.target)}, {"read", lane.read},
 			{"write", lane.write}, {"suspendRead", lane.suspendRead}, {"suspendWrite", lane.suspendWrite},
-			{"points", std::move(list)}};
+			{"points", sortedJson(lane.points)}, {"trim", sortedJson(lane.trim)}};
 	}
 
 	Json toJson(const std::vector<ProjectColor>& colors)
@@ -1898,24 +1902,37 @@ namespace gnubase::engine
 			if (!fits)
 				throw std::invalid_argument(name + " has a target that track " + std::to_string(track.id) + " lacks");
 
-			for (const Json& p : item.at("points"))
+			const auto read =
+				[&](const Json& list, std::map<ObjectId, AutomationPoint>& points, double low, double high)
 			{
-				AutomationPoint point;
-				point.id = p.at("id").get<ObjectId>();
-				const std::string pointName = name + " point " + std::to_string(point.id);
-				point.position = {track.timeBase, p.at("position").get<int64_t>()};
-				if (point.position.value < 0)
-					throw std::invalid_argument(pointName + " has a negative position");
-				point.value = checkedNumber(p.at("value"), minimum, maximum, pointName + " value");
-				const std::optional<AutomationShape> shape = automationShapeFromName(p.at("shape").get<std::string>());
-				if (!shape.has_value())
-					throw std::invalid_argument(pointName + " has an unknown shape " + p.at("shape").dump());
-				point.shape = *shape;
-				if (point.shape == AutomationShape::Curve)
-					point.curve = checkedNumber(p.value("curve", Json(0.0)), -1.0, 1.0, pointName + " curve");
-				point.terminator = p.value("terminator", false);
-				lane.points[point.id] = point;
-			}
+				for (const Json& p : list)
+				{
+					AutomationPoint point;
+					point.id = p.at("id").get<ObjectId>();
+					const std::string pointName = name + " point " + std::to_string(point.id);
+					point.position = {track.timeBase, p.at("position").get<int64_t>()};
+					if (point.position.value < 0)
+						throw std::invalid_argument(pointName + " has a negative position");
+					point.value = checkedNumber(p.at("value"), low, high, pointName + " value");
+					const std::optional<AutomationShape> shape =
+						automationShapeFromName(p.at("shape").get<std::string>());
+					if (!shape.has_value())
+						throw std::invalid_argument(pointName + " has an unknown shape " + p.at("shape").dump());
+					point.shape = *shape;
+					if (point.shape == AutomationShape::Curve)
+						point.curve = checkedNumber(p.value("curve", Json(0.0)), -1.0, 1.0, pointName + " curve");
+					point.terminator = p.value("terminator", false);
+					points[point.id] = point;
+				}
+			};
+			read(item.at("points"), lane.points, minimum, maximum);
+			// The trim curve (#122) of a volume lane: changes of at most the whole range. Files from before it have
+			// none.
+			const Json noTrim = Json::array();
+			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
+			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
+				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			return lane;
 		}
 	}
@@ -3456,6 +3473,8 @@ namespace gnubase::engine
 		{
 			see(id);
 			for (const auto& [pointId, point] : lane.points)
+				see(pointId);
+			for (const auto& [pointId, point] : lane.trim)
 				see(pointId);
 		}
 		for (const ArrangerEvent& event : project.arranger.events)

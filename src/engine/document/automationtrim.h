@@ -26,4 +26,11 @@ namespace gnubase::engine
 	// varies, have no ids; the points the trim leaves as they are keep theirs, and positions in points' time base.
 	std::vector<AutomationPoint> trimmedCurve(const std::map<ObjectId, AutomationPoint>& points,
 		const std::map<ObjectId, AutomationPoint>& trim, bool virginTerritory, double minimum, double maximum);
+
+	// A trim curve's value at a position, from there on: 0 before its first point, its last point's value after its
+	// last one.
+	double trimValueAt(const std::map<ObjectId, AutomationPoint>& trim, int64_t at);
+
+	// The points a lane plays, sorted by position: its points, trimmed by its trim curve while that is kept apart.
+	std::vector<AutomationPoint> playedCurve(const Project& project, const AutomationLane& lane);
 }

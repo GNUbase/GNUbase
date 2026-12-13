@@ -224,6 +224,7 @@ namespace gnubase::engine
 			}
 			lane->read = true; // the combined curve plays where the channel's own played or didn't
 			lane->points.clear();
+			lane->trim.clear(); // the combined curve has the trim curve kept apart (#122) in it
 			for (const RenderAutomationPoint& played : curve)
 			{
 				AutomationPoint point;
@@ -251,9 +252,11 @@ namespace gnubase::engine
 				combineInto(project, id, vca, context);
 			vca.volume = 0.0;
 			context.emit("channel.changed", {{"channel", toJson(vca)}});
-			if (AutomationLane* lane = volumeLane(project, vca.track); lane != nullptr && !lane->points.empty())
+			if (AutomationLane* lane = volumeLane(project, vca.track);
+				lane != nullptr && (!lane->points.empty() || !lane->trim.empty()))
 			{
 				lane->points.clear();
+				lane->trim.clear();
 				context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 			}
 			return Json::object();

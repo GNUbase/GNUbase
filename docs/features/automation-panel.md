@@ -98,9 +98,9 @@ project window reads the list anew with every project read. In the project windo
 ## Not yet
 
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
-the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks,
-Reveal Parameter on Write and Freeze Trim — act in the panel; the Freeze Trim items in the Automation Functions menu
-(p. 889), which need a trim curve that stays until it is frozen (#122).
+the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks and
+Reveal Parameter on Write — act in the panel; the Freeze Trim items in the Automation Functions menu (p. 889), which
+need only wiring to `automation.freezeTrim`.
 
 ## Checks
 

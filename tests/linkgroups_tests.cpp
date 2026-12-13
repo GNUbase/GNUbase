@@ -1163,6 +1163,32 @@ TEST_CASE("VCA fader automation combines with the channels' own automation", "[i
 			mixer.render(4500),
 			[](int64_t at) { return ramp(at, 0, 0.0, 4000, -12.0) * ramp(at, 1000, 0.0, 3000, -20.0); }, 1e-3);
 	}
+	SECTION("trim curves kept apart (#122): each lane plays its curve trimmed, and once combined it plays as before")
+	{
+		Mixer mixer;
+		const ObjectId vca = add(mixer.client, "vca");
+		run(mixer.client, "linkGroup.add", {{"channels", {mixer.track}}, {"vca", vca}});
+		mixer.automate(vca, {{{"position", 0}, {"value", 0.0}, {"shape", "step"}}});
+		mixer.automate(mixer.track, {{{"position", 0}, {"value", -3.0}, {"shape", "step"}}});
+		const Json lanes = run(mixer.client, "automationLane.list").at("lanes");
+		for (const Json& lane : lanes)
+		{
+			const bool ofVca = lane.at("track") == trackOf(mixer.client, vca);
+			run(mixer.client, "automationLane.set",
+				{{"lane", lane.at("id")},
+					{"trim",
+						Json::array({{{"position", ofVca ? 1000 : 2000}, {"value", ofVca ? -2.0 : -6.0},
+							{"shape", "step"}}})}});
+		}
+		combineIf(mixer, vca);
+		const Json combined = run(mixer.client, "automationLane.list").at("lanes");
+		for (const Json& lane : combined)
+			CHECK(lane.at("trim").empty() == combine);
+		run(mixer.client, "transport.play");
+		checkGain(
+			mixer.render(4000),
+			[](int64_t at) { return gain(-3.0 + (at < 1000 ? 0.0 : -2.0) + (at < 2000 ? 0.0 : -6.0)); }, 1e-6);
+	}
 	SECTION("virgin territory: the gaps of both play their static volumes")
 	{
 		Mixer mixer;

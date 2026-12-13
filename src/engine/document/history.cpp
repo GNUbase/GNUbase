@@ -198,8 +198,10 @@ namespace gnubase::engine
 			{
 				const AutomationLane& from = old != nullptr ? *old : noLane;
 				const AutomationLane& to = now != nullptr ? *now : noLane;
-				AutomationLaneChange lane{id, properties(old), properties(now), differences(from.points, to.points)};
-				if (old == nullptr || now == nullptr || !sameProperties(*old, *now) || !lane.points.empty())
+				AutomationLaneChange lane{id, properties(old), properties(now), differences(from.points, to.points),
+					differences(from.trim, to.trim)};
+				if (old == nullptr || now == nullptr || !sameProperties(*old, *now) || !lane.points.empty() ||
+					!lane.trim.empty())
 					change.automation.push_back(std::move(lane));
 			});
 		return change;
@@ -302,6 +304,7 @@ namespace gnubase::engine
 			lane.suspendRead = target->suspendRead;
 			lane.suspendWrite = target->suspendWrite;
 			applyObjects(lane.points, laneChange.points, direction);
+			applyObjects(lane.trim, laneChange.trim, direction);
 		}
 	}
 
