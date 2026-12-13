@@ -202,199 +202,240 @@ namespace
 	};
 }
 
-TEST_CASE("sample editor regions drag across windows into audio tracks", "[ui]")
+namespace
 {
-	const std::string mode = GENERATE("linear", "musical", "midi", "outside", "escape", "removed", "snapped", "lane");
-	Fixture f;
-	if (mode == "musical")
+	void checkRegionDrag(const std::string& mode)
 	{
-		f.app.setDpRatio(1.5F);
-		f.app.call("track.set", {{"track", f.track}, {"timeBase", "musical"}});
-	}
-	if (mode == "midi")
-		f.app.call("track.add", {{"type", "midi"}});
-	if (mode == "lane")
-		f.app.call("event.set", {{"events", {f.event}}, {"lane", 1}});
-	const auto region =
-		f.app.call("clip.addRegion", {{"clip", f.clip}, {"name", "Excerpt"}, {"start", 2000}, {"end", 3500}})
-			.at("region")
-			.at("id")
-			.get<uint64_t>();
-	f.open();
-	const std::string row = ".se-region[region='" + std::to_string(region) + "']";
-	REQUIRE(f.app.waitUntil([&] { return !f.elements(row).empty(); }));
-	const ui::Rect screen = f.app.shell().displays().front().usable;
-	f.app.shell().setBounds(
-		f.app.main().id(), {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
-	f.app.shell().setBounds(f.window, {screen.x, screen.y, screen.width, screen.height / 2});
-	f.app.shell().step(std::chrono::milliseconds(0));
-	f.app.call("snap.set", {{"on", mode == "snapped"}, {"type", "grid"}, {"grid", "beat"}});
-	REQUIRE(f.app.waitUntil([&] { return f.display.snap().on == (mode == "snapped"); }));
-	if (mode == "lane")
-	{
-		f.display.showLanes(f.track, true);
-		REQUIRE(f.app.waitUntil([&] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1}; }));
-	}
-	const auto& project = f.app.main();
-	const ui::Rect projectBounds = f.app.shell().bounds(project.id());
-	const ui::Rect editorBounds = f.app.shell().bounds(f.window);
-	const ui::Size editorPixels = f.app.shell().find(f.window)->pixelSize();
-	const ui::Size projectPixels = project.pixelSize();
-	// Captured mouse input stays in the source window's coordinates, including outside its client area.
-	const Json lanes = f.app.ui().dom(project.id(), ".events", 0).at("elements").at(0).at("box");
-	const double px = lanes.at("x").get<double>() + 40.0;
-	const double py = lanes.at("y").get<double>() + (mode == "outside" ? -20.0 : 20.0) +
-		(mode == "midi" ? f.display.trackHeight(f.track) * f.app.main().dpRatio() : 0.0) +
-		(mode == "lane" ? f.display.laneTops()[2] * f.app.main().dpRatio() : 0.0);
-	const ui::Target destination{"", 0,
-		ui::Point{static_cast<int>(std::lround(
-					  (projectBounds.x + (px * projectBounds.width / projectPixels.width) - editorBounds.x) *
-					  editorPixels.width / editorBounds.width)),
-			static_cast<int>(
-				std::lround((projectBounds.y + (py * projectBounds.height / projectPixels.height) - editorBounds.y) *
-					editorPixels.height / editorBounds.height))}};
-	const Json before = f.app.call("project.get");
-	if (mode == "escape" || mode == "removed")
-	{
-		f.app.ui().press(f.window, of(row), ui::MouseButton::Left, {});
-		const Json box = f.box(row);
-		f.app.ui().move(f.window, {"", 0, ui::Point{box.at("x").get<int>() - 10, box.at("y").get<int>() + 4}});
-		if (mode == "escape")
+		Fixture f;
+		if (mode == "musical")
 		{
-			f.app.ui().key(f.window, "Escape");
+			f.app.setDpRatio(1.5F);
+			f.app.call("track.set", {{"track", f.track}, {"timeBase", "musical"}});
+		}
+		if (mode == "midi")
+			f.app.call("track.add", {{"type", "midi"}});
+		if (mode == "lane")
+			f.app.call("event.set", {{"events", {f.event}}, {"lane", 1}});
+		const auto region =
+			f.app.call("clip.addRegion", {{"clip", f.clip}, {"name", "Excerpt"}, {"start", 2000}, {"end", 3500}})
+				.at("region")
+				.at("id")
+				.get<uint64_t>();
+		f.open();
+		const std::string row = ".se-region[region='" + std::to_string(region) + "']";
+		REQUIRE(f.app.waitUntil([&] { return !f.elements(row).empty(); }));
+		const ui::Rect screen = f.app.shell().displays().front().usable;
+		f.app.shell().setBounds(
+			f.app.main().id(), {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
+		f.app.shell().setBounds(f.window, {screen.x, screen.y, screen.width, screen.height / 2});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		f.app.call("snap.set", {{"on", mode == "snapped"}, {"type", "grid"}, {"grid", "beat"}});
+		REQUIRE(f.app.waitUntil([&] { return f.display.snap().on == (mode == "snapped"); }));
+		if (mode == "lane")
+		{
+			f.display.showLanes(f.track, true);
+			REQUIRE(f.app.waitUntil([&] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1}; }));
+		}
+		const auto& project = f.app.main();
+		const ui::Rect projectBounds = f.app.shell().bounds(project.id());
+		const ui::Rect editorBounds = f.app.shell().bounds(f.window);
+		const ui::Size editorPixels = f.app.shell().find(f.window)->pixelSize();
+		const ui::Size projectPixels = project.pixelSize();
+		// Captured mouse input stays in the source window's coordinates, including outside its client area.
+		const Json lanes = f.app.ui().dom(project.id(), ".events", 0).at("elements").at(0).at("box");
+		const double px = lanes.at("x").get<double>() + 40.0;
+		const double py = lanes.at("y").get<double>() + (mode == "outside" ? -20.0 : 20.0) +
+			(mode == "midi" ? f.display.trackHeight(f.track) * f.app.main().dpRatio() : 0.0) +
+			(mode == "lane" ? f.display.laneTops()[2] * f.app.main().dpRatio() : 0.0);
+		const ui::Target destination{"", 0,
+			ui::Point{static_cast<int>(std::lround(
+						  (projectBounds.x + (px * projectBounds.width / projectPixels.width) - editorBounds.x) *
+						  editorPixels.width / editorBounds.width)),
+				static_cast<int>(std::lround(
+					(projectBounds.y + (py * projectBounds.height / projectPixels.height) - editorBounds.y) *
+					editorPixels.height / editorBounds.height))}};
+		const Json before = f.app.call("project.get");
+		if (mode == "escape" || mode == "removed")
+		{
+			f.app.ui().press(f.window, of(row), ui::MouseButton::Left, {});
+			const Json box = f.box(row);
+			f.app.ui().move(f.window, {"", 0, ui::Point{box.at("x").get<int>() - 10, box.at("y").get<int>() + 4}});
+			if (mode == "escape")
+			{
+				f.app.ui().key(f.window, "Escape");
+			}
+			else
+			{
+				f.app.call("clip.removeRegion", {{"clip", f.clip}, {"region", region}});
+				REQUIRE(f.app.waitUntil([&] { return f.elements(row).empty(); }));
+			}
+			f.app.ui().release(f.window, destination, ui::MouseButton::Left, {});
 		}
 		else
 		{
-			f.app.call("clip.removeRegion", {{"clip", f.clip}, {"region", region}});
-			REQUIRE(f.app.waitUntil([&] { return f.elements(row).empty(); }));
+			f.drag(of(row), destination);
 		}
-		f.app.ui().release(f.window, destination, ui::MouseButton::Left, {});
-	}
-	else
-	{
-		f.drag(of(row), destination);
-	}
-	if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed")
-	{
-		REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+		if (mode == "midi" || mode == "outside" || mode == "escape" || mode == "removed")
+		{
+			REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+			CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
+			return;
+		}
+		REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("audioEvents").size() == 2; }));
+		const Json after = f.app.call("project.get");
+		const Json added = after.at("audioEvents").back();
+		CHECK(added.at("clip") == f.clip);
+		CHECK(added.at("track") == f.track);
+		CHECK(added.at("offset") == 2000);
+		CHECK(added.at("length") == 1500);
+		CHECK(added.at("lane") == (mode == "lane" ? 1 : 0));
+		const float actualX = static_cast<float>((editorBounds.x +
+													 (destination.point.value_or(ui::Point{}).x *
+														 static_cast<double>(editorBounds.width) / editorPixels.width) -
+													 projectBounds.x) *
+			projectPixels.width / projectBounds.width);
+		const double seconds = f.display.view().start +
+			((actualX - lanes.at("x").get<double>()) * f.display.view().scale /
+				f.app.main().context().GetDensityIndependentPixelRatio());
+		const double snapped = f.display.snapped(seconds);
+		if (mode == "snapped")
+			CHECK(snapped != seconds);
+		const auto expected =
+			mode == "musical" ? f.display.time().tempo.toTicks(snapped) : std::llround(snapped * 48000.0);
+		CHECK(added.at("position").get<int64_t>() == expected);
+		CHECK(after.at("clips") == before.at("clips"));
+		f.app.call("history.undo");
 		CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
-		return;
+		f.app.call("history.redo");
+		CHECK(f.app.call("project.get").at("audioEvents") == after.at("audioEvents"));
 	}
-	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("audioEvents").size() == 2; }));
-	const Json after = f.app.call("project.get");
-	const Json added = after.at("audioEvents").back();
-	CHECK(added.at("clip") == f.clip);
-	CHECK(added.at("track") == f.track);
-	CHECK(added.at("offset") == 2000);
-	CHECK(added.at("length") == 1500);
-	CHECK(added.at("lane") == (mode == "lane" ? 1 : 0));
-	const float actualX = static_cast<float>(
-		(editorBounds.x +
-			(destination.point.value_or(ui::Point{}).x * static_cast<double>(editorBounds.width) / editorPixels.width) -
-			projectBounds.x) *
-		projectPixels.width / projectBounds.width);
-	const double seconds = f.display.view().start +
-		((actualX - lanes.at("x").get<double>()) * f.display.view().scale /
-			f.app.main().context().GetDensityIndependentPixelRatio());
-	const double snapped = f.display.snapped(seconds);
-	if (mode == "snapped")
-		CHECK(snapped != seconds);
-	const auto expected = mode == "musical" ? f.display.time().tempo.toTicks(snapped) : std::llround(snapped * 48000.0);
-	CHECK(added.at("position").get<int64_t>() == expected);
-	CHECK(after.at("clips") == before.at("clips"));
-	f.app.call("history.undo");
-	CHECK(f.app.call("project.get").at("audioEvents") == before.at("audioEvents"));
-	f.app.call("history.redo");
-	CHECK(f.app.call("project.get").at("audioEvents") == after.at("audioEvents"));
 }
 
-TEST_CASE("the sample editor Process menu and key commands edit the selected clip range", "[ui]")
+TEST_CASE("sample editor regions drag across windows into audio tracks: linear, musical, midi and outside", "[ui]")
+{
+	const std::string mode = GENERATE("linear", "musical", "midi", "outside");
+	checkRegionDrag(mode);
+}
+
+TEST_CASE("sample editor regions drag across windows into audio tracks: escape, removed, snapped and lane", "[ui]")
+{
+	const std::string mode = GENERATE("escape", "removed", "snapped", "lane");
+	checkRegionDrag(mode);
+}
+
+namespace
+{
+	void checkSampleEditorProcess(const std::string& operation, bool keys)
+	{
+		const std::map<std::string, std::pair<std::string, int64_t>> actions = {{"cut", {"Mod+X", 8600}},
+			{"copy", {"Mod+C", g_frames}}, {"paste", {"Mod+V", 9100}}, {"delete", {"Delete", 8600}},
+			{"insertSilence", {"Mod+Shift+E", 10600}}};
+		const auto& action = actions.at(operation);
+		const int64_t length = action.second;
+		Fixture f;
+		f.open();
+		f.selection(4000, 4500);
+		f.processMenu("copy");
+		f.jobsDone(1);
+		f.selection();
+		const size_t steps = f.app.call("history.get").at("steps").size();
+		if (keys)
+			f.app.ui().key(f.window, action.first);
+		else
+			f.processMenu(operation);
+		f.jobsDone(2);
+		const Json parameters = f.lastParameters("sampleEditor.process");
+		CHECK(parameters.at("event") == f.event);
+		CHECK(parameters.at("operation") == operation);
+		CHECK(parameters.at("start") == 2000);
+		CHECK(parameters.at("end") == 3000);
+		CHECK(!parameters.contains("sharedCopies"));
+		REQUIRE(f.app.waitUntil([&] { return f.text(".se-info [field=length]") == std::to_string(length); }));
+		CHECK(f.app.call("history.get").at("steps").size() == steps + (operation == "copy" ? 0 : 1));
+		CHECK(f.app.call("project.get").at("clips").size() == 1);
+		if (operation != "copy")
+		{
+			f.app.call("history.undo");
+			CHECK(f.view().at("length") == g_frames);
+			f.app.call("history.redo");
+			CHECK(f.view().at("length") == length);
+		}
+	}
+}
+
+TEST_CASE("the sample editor Process menu and key commands edit the selected clip range: from the menu", "[ui]")
 {
 	const std::string operation = GENERATE("cut", "copy", "paste", "delete", "insertSilence");
-	const bool keys = GENERATE(false, true);
-	CAPTURE(operation, keys);
-	const std::map<std::string, std::pair<std::string, int64_t>> actions = {{"cut", {"Mod+X", 8600}},
-		{"copy", {"Mod+C", g_frames}}, {"paste", {"Mod+V", 9100}}, {"delete", {"Delete", 8600}},
-		{"insertSilence", {"Mod+Shift+E", 10600}}};
-	const auto& action = actions.at(operation);
-	const int64_t length = action.second;
-	Fixture f;
-	f.open();
-	f.selection(4000, 4500);
-	f.processMenu("copy");
-	f.jobsDone(1);
-	f.selection();
-	const size_t steps = f.app.call("history.get").at("steps").size();
-	if (keys)
-		f.app.ui().key(f.window, action.first);
-	else
-		f.processMenu(operation);
-	f.jobsDone(2);
-	const Json parameters = f.lastParameters("sampleEditor.process");
-	CHECK(parameters.at("event") == f.event);
-	CHECK(parameters.at("operation") == operation);
-	CHECK(parameters.at("start") == 2000);
-	CHECK(parameters.at("end") == 3000);
-	CHECK(!parameters.contains("sharedCopies"));
-	REQUIRE(f.app.waitUntil([&] { return f.text(".se-info [field=length]") == std::to_string(length); }));
-	CHECK(f.app.call("history.get").at("steps").size() == steps + (operation == "copy" ? 0 : 1));
-	CHECK(f.app.call("project.get").at("clips").size() == 1);
-	if (operation != "copy")
+	checkSampleEditorProcess(operation, false);
+}
+
+TEST_CASE("the sample editor Process menu and key commands edit the selected clip range: by key command", "[ui]")
+{
+	const std::string operation = GENERATE("cut", "copy", "paste", "delete", "insertSilence");
+	checkSampleEditorProcess(operation, true);
+}
+
+namespace
+{
+	void checkSharedCopiesQuestion(const std::string& answer)
 	{
-		f.app.call("history.undo");
-		CHECK(f.view().at("length") == g_frames);
-		f.app.call("history.redo");
-		CHECK(f.view().at("length") == length);
+		Fixture f;
+		f.app.call(
+			"audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 2 * g_second}, {"length", 5000}});
+		f.open();
+		f.selection();
+		const Json before = f.app.call("project.get");
+		f.processMenu("copy"); // Copy never needs the question.
+		f.jobsDone(1);
+		CHECK(f.elements("#se-shared-copy-dialog").empty());
+		f.processMenu("delete");
+		REQUIRE(f.app.waitUntil([&] { return !f.elements("#se-shared-copy-dialog").empty(); }));
+		CHECK(f.app.call("project.get") == before);
+		if (answer == "closed")
+		{
+			f.app.call("sampleEditor.close");
+			REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
+			CHECK(f.app.call("job.list").at("jobs").size() == 1);
+			return;
+		}
+		if (answer == "escape")
+			f.app.ui().key(f.window, "Escape");
+		else if (answer == "changed")
+			f.app.call("clip.addRegion", {{"clip", f.clip}, {"start", 100}, {"end", 200}});
+		else if (answer == "selection")
+			f.selection(3000, 3500);
+		else
+			f.click(of("#se-shared-copy-dialog [result=" + answer + "]"));
+		REQUIRE(f.app.waitUntil([&] { return f.elements("#se-shared-copy-dialog").empty(); }));
+		if (answer == "newVersion" || answer == "all")
+		{
+			f.jobsDone(2);
+			const Json project = f.app.call("project.get");
+			CHECK(project.at("clips").size() == (answer == "all" ? 1 : 2));
+			CHECK((f.view().at("clip") == f.clip) == (answer == "all"));
+			CHECK(project.at("audioEvents").at(1).at("clip") == f.clip);
+			CHECK(f.lastParameters("sampleEditor.process").at("sharedCopies") == answer);
+			f.app.call("history.undo");
+			CHECK(f.app.call("project.get") == before);
+		}
+		else
+		{
+			CHECK(f.app.call("job.list").at("jobs").size() == 1);
+			CHECK(f.view().at("length") == g_frames);
+		}
 	}
 }
 
-TEST_CASE("the sample editor asks before processing shared copies", "[ui]")
+TEST_CASE("the sample editor asks before processing shared copies: newVersion, all, cancel", "[ui]")
 {
-	const std::string answer = GENERATE("newVersion", "all", "cancel", "escape", "changed", "selection", "closed");
-	CAPTURE(answer);
-	Fixture f;
-	f.app.call("audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 2 * g_second}, {"length", 5000}});
-	f.open();
-	f.selection();
-	const Json before = f.app.call("project.get");
-	f.processMenu("copy"); // Copy never needs the question.
-	f.jobsDone(1);
-	CHECK(f.elements("#se-shared-copy-dialog").empty());
-	f.processMenu("delete");
-	REQUIRE(f.app.waitUntil([&] { return !f.elements("#se-shared-copy-dialog").empty(); }));
-	CHECK(f.app.call("project.get") == before);
-	if (answer == "closed")
-	{
-		f.app.call("sampleEditor.close");
-		REQUIRE(f.app.waitUntil([&] { return f.app.appUi().sampleEditorWindow() == nullptr; }));
-		CHECK(f.app.call("job.list").at("jobs").size() == 1);
-		return;
-	}
-	if (answer == "escape")
-		f.app.ui().key(f.window, "Escape");
-	else if (answer == "changed")
-		f.app.call("clip.addRegion", {{"clip", f.clip}, {"start", 100}, {"end", 200}});
-	else if (answer == "selection")
-		f.selection(3000, 3500);
-	else
-		f.click(of("#se-shared-copy-dialog [result=" + answer + "]"));
-	REQUIRE(f.app.waitUntil([&] { return f.elements("#se-shared-copy-dialog").empty(); }));
-	if (answer == "newVersion" || answer == "all")
-	{
-		f.jobsDone(2);
-		const Json project = f.app.call("project.get");
-		CHECK(project.at("clips").size() == (answer == "all" ? 1 : 2));
-		CHECK((f.view().at("clip") == f.clip) == (answer == "all"));
-		CHECK(project.at("audioEvents").at(1).at("clip") == f.clip);
-		CHECK(f.lastParameters("sampleEditor.process").at("sharedCopies") == answer);
-		f.app.call("history.undo");
-		CHECK(f.app.call("project.get") == before);
-	}
-	else
-	{
-		CHECK(f.app.call("job.list").at("jobs").size() == 1);
-		CHECK(f.view().at("length") == g_frames);
-	}
+	const std::string answer = GENERATE("newVersion", "all", "cancel");
+	checkSharedCopiesQuestion(answer);
+}
+
+TEST_CASE("the sample editor asks before processing shared copies: escape, changed, selection and closed", "[ui]")
+{
+	const std::string answer = GENERATE("escape", "changed", "selection", "closed");
+	checkSharedCopiesQuestion(answer);
 }
 
 TEST_CASE("the sample editor ruler follows the waveform and the level scale follows its channels", "[ui]")
