@@ -786,3 +786,83 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 	REQUIRE(app.waitUntil([&] { return refused("locked"); }));
 	CHECK(pattern(2) == Json{1, 0, 3});
 }
+
+TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus signs open them in the editor", "[ui]")
+{
+	// Reference manual pp. 163, 322: Show Click Patterns in Signature Track Options shows each time signature event's
+	// click pattern; a double click on an event's plus sign opens the Click Pattern Editor on its own pattern.
+	test::UiApp app{{1000, 600}};
+	const ui::EventDisplay& display = app.appUi().showProject();
+	app.call("track.add", {{"type", "signature"}});
+	Json own = change(1, 3, 4);
+	own["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", own);
+	app.call("signature.add", change(2, 3, 4));
+	app.call("metronome.setPattern", {{"numerator", 3}, {"denominator", 4}, {"accents", {1, 3, 3}}});
+	ui::SignatureLane& lane = *app.appUi().signatureLane();
+	ui::SignatureRow& row = lane.row();
+	REQUIRE(app.waitUntil([&row] { return row.time().signatures.changes().size() == 3; }));
+	const auto found = [&row](Rml::Element* in, const std::string& selector)
+	{
+		Rml::ElementList elements;
+		(in != nullptr ? in : row.element())->QuerySelectorAll(elements, selector);
+		return elements;
+	};
+	const auto event = [&found](size_t index) { return found(nullptr, ".signature-event").at(index); };
+	// The classes of an event's clicks.
+	const auto clicks = [&found, &event](size_t index)
+	{
+		std::vector<std::string> classes;
+		for (const Rml::Element* click : found(event(index), ".click"))
+			classes.push_back(click->GetClassNames());
+		return classes;
+	};
+	Rml::ElementDocument& document = *display.eventArea().GetOwnerDocument();
+	const auto optionText = [&document]
+	{
+		auto* list =
+			dynamic_cast<Rml::ElementFormControlSelect*>(document.QuerySelector("select[control=signatureOptions]"));
+		for (int i = 0; list != nullptr && i < list->GetNumOptions(); ++i)
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "showClickPatterns")
+				return list->GetOption(i)->GetInnerRML();
+		return Rml::String();
+	};
+	REQUIRE(app.waitUntil([&optionText] { return optionText() == "Show Click Patterns"; }));
+	CHECK(found(nullptr, ".click-pattern").empty());
+
+	// Shown: the event's own pattern, else the project's for its signature, else the default one, as wide as the bar.
+	lane.clickPatternOption("showClickPatterns");
+	REQUIRE(app.waitUntil([&found] { return found(nullptr, ".click-pattern").size() == 3; }));
+	CHECK(
+		clicks(0) == std::vector<std::string>{"click accent-1", "click accent-2", "click accent-2", "click accent-2"});
+	CHECK(clicks(1) == std::vector<std::string>{"click accent-1", "click accent-0", "click accent-3"});
+	CHECK(clicks(2) == std::vector<std::string>{"click accent-1", "click accent-3", "click accent-3"});
+	REQUIRE(app.waitUntil([&optionText] { return optionText() == "Hide Click Patterns"; }));
+	app.shell().step(milliseconds(0));
+	const float ratio = document.GetContext()->GetDensityIndependentPixelRatio();
+	CHECK(found(event(1), ".click-pattern").at(0)->GetOffsetWidth() / ratio ==
+		Approx(1.5 / display.view().scale).margin(1.0)); // 3/4 at 120 BPM
+
+	// A double click on the plus sign of the event without a pattern of its own opens it; an edit gives it one, in
+	// one undo step, and the project's pattern for 3/4 stays.
+	const size_t steps = app.call("history.get").at("steps").size();
+	app.ui().click(std::nullopt, centre(*found(event(2), ".click-pattern-open").at(0)), ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	CHECK(app.ui().dom(std::nullopt, "#click-pattern-heading", 0).at("elements").at(0).value("text", "") ==
+		"Click Pattern Editor: 3/4, bar 3");
+	app.ui().click(std::nullopt, {"#click-pattern-beat-2-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("signatures").at(2).value("clickPattern", Json()) == Json{1, 1, 3}; }));
+	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
+	REQUIRE(app.waitUntil([&clicks]
+		{ return clicks(2) == std::vector<std::string>{"click accent-1", "click accent-1", "click accent-3"}; }));
+
+	// It closes when its event goes; hidden again, the patterns go.
+	app.call("signature.remove", {{"bars", {2}}});
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	lane.clickPatternOption("showClickPatterns");
+	REQUIRE(app.waitUntil([&found] { return found(nullptr, ".click-pattern").empty(); }));
+}
