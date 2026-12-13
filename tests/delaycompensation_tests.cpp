@@ -3,14 +3,22 @@
 // the other paths into the node they merge at, so the main mix sums them sample-aligned, and the output is the same
 // for any number of processing threads.
 #include "engine/engine.h"
+#include "engine/graph/graph.h"
+#include "engine/plugins/pluginslot.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "plugin/extensions.h"
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -130,3 +138,111 @@ TEST_CASE("a plugin's latency on one path is compensated where the paths merge",
 		CHECK(render(route, true, 8) == compensated);
 	}
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// Watches what the latency reporter asks of its host: a restart after a latency change, and the latency it reports
+	// when it is activated again.
+	class LatencyHost final : public plugin::Host, public plugin::HostLatency
+	{
+	public:
+		void requestRestart() override { ++restarts; }
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostLatency>(this, id); }
+		void latencyChanged() override { ++latencyChanges; }
+
+		int restarts = 0;
+		int latencyChanges = 0;
+	};
+
+	// The same input reaches the output directly and through a plugin slot, so the graph delays the direct path by the
+	// slot's latency and the output sums the input twice, aligned.
+	graph::GraphDesc parallelPaths(const std::shared_ptr<graph::Processor>& slot)
+	{
+		graph::GraphDesc desc;
+		desc.nodes = {{graph::NodeKind::InputBus, 0, ChannelFormat::Stereo, nullptr},
+			{graph::NodeKind::PluginSlot, 0, ChannelFormat::Stereo, slot},
+			{graph::NodeKind::OutputBus, 0, ChannelFormat::Stereo, nullptr}};
+		desc.audio = {{0, 1}, {0, 2}, {1, 2}};
+		return desc;
+	}
+}
+
+TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency rebuilds the graph", "[integration]")
+{
+	constexpr uint32_t block = 64;
+	constexpr uint32_t initialLatency = 64; // the latency reporter's default
+	constexpr uint32_t changedLatency = 128;
+
+	LatencyHost host;
+	std::unique_ptr<plugin::Plugin> made = testformat::createTestPlugin("test:latency", host);
+	REQUIRE(made != nullptr);
+	REQUIRE(made->init());
+	auto slot = std::make_shared<plugins::PluginSlot>(std::move(made));
+
+	uint32_t frame = 0;
+	const auto fill = [&frame](const graph::CompiledGraph& compiled)
+	{
+		for (uint32_t i = 0; i < block; ++i)
+		{
+			compiled.audio(0)[0][i] = static_cast<float>(frame + i + 1);
+			compiled.audio(0)[1][i] = -static_cast<float>(frame + i + 1);
+		}
+	};
+	// The input reaches the output twice, delayed by latency from the graph's origin: before that, nothing arrived.
+	const auto check = [](const graph::CompiledGraph& compiled, uint32_t origin, uint32_t latency, uint32_t start)
+	{
+		for (uint32_t i = 0; i < block; ++i)
+		{
+			const uint32_t at = start + i;
+			const float value = at >= origin + latency ? 2.0f * static_cast<float>(at - latency + 1) : 0.0f;
+			CHECK(compiled.audio(2)[0][i] == value);
+			CHECK(compiled.audio(2)[1][i] == -value);
+		}
+	};
+
+	// The plugin slot is on one of the two paths, and its latency, which it reports when activated, reaches the
+	// compile: the direct path gets a delay line of the same length.
+	graph::CompiledGraph compiled(parallelPaths(slot), 48000.0, block);
+	CHECK(slot->latency() == initialLatency);
+	CHECK(compiled.pathLatency(1) == initialLatency);
+	CHECK(compiled.pathLatency(2) == initialLatency);
+	CHECK(host.latencyChanges == 1); // reported while the graph activated it
+	for (uint32_t start = 0; start < 3 * block; start += block)
+	{
+		fill(compiled);
+		compiled.process(block);
+		check(compiled, 0, initialLatency, start);
+		frame += block;
+	}
+
+	// A new latency set while it plays reaches the plugin as a parameter change, which asks for a restart; the new
+	// latency applies when it is activated again.
+	slot->setParameters({{1, changedLatency}});
+	fill(compiled);
+	compiled.process(block);
+	frame += block;
+	CHECK(host.restarts == 1);
+	CHECK(slot->latency() == initialLatency); // until the restart
+	slot->deactivate();
+	REQUIRE(slot->activate(48000.0, block));
+	CHECK(slot->latency() == changedLatency);
+	CHECK(host.latencyChanges == 2);
+
+	// The rebuilt graph reads the new latency and sizes its delay lines anew. Its rings start from silence, so the
+	// two paths carry input only once the longer delay has filled.
+	const uint32_t origin = frame;
+	graph::CompiledGraph rebuilt(parallelPaths(slot), 48000.0, block);
+	CHECK(rebuilt.pathLatency(1) == changedLatency);
+	CHECK(rebuilt.pathLatency(2) == changedLatency);
+	for (uint32_t start = origin; start < origin + 6 * block; start += block)
+	{
+		fill(rebuilt);
+		rebuilt.process(block);
+		check(rebuilt, origin, changedLatency, start);
+		frame += block;
+	}
+}
+#endif
