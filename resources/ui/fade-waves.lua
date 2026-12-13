@@ -6,7 +6,8 @@ FadeWaves = {}
 local g_columns = 256
 
 -- What a fade display needs of an audio event as project.get has it: its media, the clip frame it starts at, the
--- clip frames it plays for (a warped event's fadeRoom) and its clip's frames per millisecond.
+-- frames its fades are measured in (a warped event's fadeRoom, else its length), the clip frames per such frame and
+-- its clip's frames per millisecond.
 function FadeWaves.source(project, event)
 	local media = nil
 	for _, clip in ipairs(project.clips) do
@@ -20,19 +21,22 @@ function FadeWaves.source(project, event)
 			rate = file.sampleRate
 		end
 	end
-	return {media = media, offset = event.offset, rate = rate / 1000,
-		frames = event.fadeRoom or math.floor(event.length * rate / project.sampleRate + 0.5)}
+	local room = event.fadeRoom or event.length
+	return {media = media, offset = event.offset, rate = rate / 1000, frames = room,
+		scale = room > 0 and event.length / room or 1}
 end
 
--- Shows in a fade display the peaks of frames clip frames of the source from frame from after its start, within
+-- Shows in a fade display the peaks of frames fade frames of the source from frame from after its start, within
 -- what it plays; none if that is no frame or the file has no peaks.
 function FadeWaves.show(display, source, from, frames)
-	from = math.max(0, math.min(math.floor(from + 0.5), source.frames))
-	frames = math.min(math.floor(frames + 0.5), source.frames - from)
+	from = math.max(0, math.min(from, source.frames))
+	frames = math.min(frames, source.frames - from)
+	local start = math.floor(source.offset + from * source.scale + 0.5)
+	local clipFrames = math.floor(source.offset + (from + frames) * source.scale + 0.5) - start
 	local columns = {}
-	if source.media ~= nil and frames >= 1 then
+	if source.media ~= nil and clipFrames >= 1 then
 		local ok, result = pcall(gnubase.media.peaks,
-			{media = source.media, start = source.offset + from, frames = frames, pixels = math.min(g_columns, frames)})
+			{media = source.media, start = start, frames = clipFrames, pixels = math.min(g_columns, clipFrames)})
 		if ok and #result.channels > 0 then
 			for i = 1, #result.channels[1].min do
 				local low, high = 32767, -32767
@@ -45,4 +49,25 @@ function FadeWaves.show(display, source, from, frames)
 		end
 	end
 	display:SetAttribute("peaks", table.concat(columns, " "))
+end
+
+-- Calls redraw when the media of one of the sources sources() gives gets new peaks (media.peaksReady), as a file
+-- just recorded, imported or changed does once its peaks are made. Returns the handler, for FadeWaves.stop.
+function FadeWaves.follow(sources, redraw)
+	local handler = function(event)
+		for _, source in ipairs(sources()) do
+			if source.media ~= nil and event.data.media == source.media then
+				redraw()
+				return
+			end
+		end
+	end
+	gnubase.on("media.peaksReady", handler)
+	return handler
+end
+
+function FadeWaves.stop(handler)
+	if handler ~= nil then
+		gnubase.off("media.peaksReady", handler)
+	end
 end

@@ -416,6 +416,10 @@
 			dialog.applyMode(document)
 			dialog.showPresets(document, "")
 			dialog.showWaves(document)
+			-- Peaks still being made show when they are.
+			FadeWaves.stop(dialog.following)
+			dialog.following = FadeWaves.follow(function() return {dialog.outSource, dialog.inSource} end,
+				function() dialog.showWaves(document) end)
 		end
 
 		local function finish(document, ok, failure)
@@ -681,6 +685,8 @@
 
 		function dialog.close()
 			if dialog.playing then pcall(gnubase.audition.stop, {}); dialog.playing = false end
+			FadeWaves.stop(dialog.following)
+			dialog.following = nil
 		end
 	</script>
 	<script src="fade-waves.lua"/>

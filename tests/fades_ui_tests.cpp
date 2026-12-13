@@ -1272,3 +1272,69 @@ TEST_CASE("the fade dialog's and the crossfade editor's displays show the wavefo
 	click(app, "#crossfade-cancel");
 	closes(app, "#crossfade-editor");
 }
+
+namespace
+{
+	// The highest peak of a fade display's waveform's last column, if it shows one.
+	std::optional<double> lastPeak(test::UiApp& app, const std::string& display)
+	{
+		const ui::Waveform* wave = waveIn(app, display + " waveform.unfaded");
+		if (wave == nullptr || wave->channels().empty() || wave->channels()[0].high.empty())
+			return std::nullopt;
+		return wave->channels()[0].high.back() / 32767.0;
+	}
+
+	bool lastPeakIs(test::UiApp& app, const std::string& display, double expected)
+	{
+		const std::optional<double> peak = lastPeak(app, display);
+		return peak.has_value() && std::abs(*peak - expected) < 0.002;
+	}
+}
+
+TEST_CASE("the fade displays show an event's own clip frames at any sample rate and after a nudge", "[ui]")
+{
+	// Reference manual pp. 386, 389-390: an event's length is in its clip's frames, so the fade out's stretch ends at
+	// the event's end whatever the file's sample rate, also when a nudge moves it. The dialog opens without waiting
+	// for the file's peaks: what is still being made shows when it is (media.peaksReady).
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "ramp.wav";
+	std::vector<float> ramp(96000);
+	for (size_t i = 0; i < ramp.size(); ++i)
+		ramp[i] = static_cast<float>(i) / 96000.0F; // its level says which frame it is
+	test::writeWav(file, {ramp, 1, 44100});
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	REQUIRE(app.call("project.get").at("sampleRate") == 48000);
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	// 48000 frames of the 44.1 kHz clip each, the first up to its frame 48000.
+	const uint64_t first = addEvent(app, track, clip, 0);
+	const uint64_t second = addEvent(app, track, clip, 36000);
+	app.call("audioEvent.setFades", {{"event", first}, {"fadeOut", {{"length", 9600}, {"shape", "linear"}}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+
+	display.select({first});
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(app.waitUntil([&app] { return lastPeakIs(app, "#fade-out-display", 0.5); }));
+	CHECK(std::abs(edgePeak(app, "#fade-out-display", false) - (38400.0 / 96000.0)) < 0.002);
+	click(app, "#fade-editor-cancel");
+	closes(app, "#fade-editor");
+
+	app.call("event.crossfade", {{"events", {first, second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({first, second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(app.waitUntil([&app] { return lastPeakIs(app, "#crossfade-out-display", 0.5); }));
+	// Move Fade, 100 ms: the fade out's left button moves the end of the event fading out, and the display with it.
+	choose(app, "#crossfade-nudge-range", 2);
+	click(app, "#crossfade-nudge-out-left");
+	REQUIRE(app.waitUntil([&app] { return commands(app, "crossfade.nudge").size() == 1; }));
+	const Json out = eventOf(app, first);
+	const double end = (out.at("offset").get<double>() + out.at("length").get<double>()) / 96000.0;
+	CHECK(end < 0.48);
+	CHECK(app.waitUntil([&app, end] { return lastPeakIs(app, "#crossfade-out-display", end); }));
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+}

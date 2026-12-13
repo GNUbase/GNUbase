@@ -151,6 +151,15 @@
 			dialog.applied = false
 			dialog.show(document)
 			dialog.showPresets(document, "")
+			-- Peaks still being made show when they are.
+			FadeWaves.stop(dialog.following)
+			dialog.following = FadeWaves.follow(function() return {first.source} end,
+				function() dialog.showWaves(document) end)
+		end
+
+		function dialog.close()
+			FadeWaves.stop(dialog.following)
+			dialog.following = nil
 		end
 
 		-- Shows the first event's fades as they were when the dialog opened.
@@ -407,7 +416,7 @@
 	</script>
 	<script src="fade-waves.lua"/>
 </head>
-<body onshow="FadeEditor.load(document)">
+<body onshow="FadeEditor.load(document)" onunload="FadeEditor.close()">
 	<dialog id="fade-editor">
 		<div class="dialog-titlebar">Fades</div>
 		<div id="fade-editor-presets">
