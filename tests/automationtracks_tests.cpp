@@ -1444,14 +1444,18 @@ TEST_CASE("a channel's volume automation track shows the curve it plays through 
 	f.app.call("linkGroup.add", {{"channels", Json::array({channel})}, {"vca", vca.at("channel").at("id")}});
 	const Json lane =
 		f.app.call("automationLane.add", {{"track", vcaTrack}, {"target", {{"type", "volume"}}}}).at("lane");
-	// The VCA fader's curve from -6 to 0 dB over a second, with the channel's fader at 0 dB: the lane without points
-	// shows it beside its static value line.
+	// The VCA fader's curve from -6 to 0 dB over a second, bent, with the channel's fader at 0 dB: the lane without
+	// points shows it beside its static value line, bent as it plays.
 	f.app.call("automationPoint.add",
 		{{"lane", lane.at("id")},
-			{"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 48000}, {"value", 0.0}}}}});
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "curve"}, {"curve", 0.5}},
+					{{"position", 48000}, {"value", 0.0}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.curve("combined-curve", volume).size() == 2; }));
 	CHECK(f.curve("combined-curve", volume)[0].position == Approx(0.0));
 	CHECK(f.curve("combined-curve", volume)[0].value == Approx(54.0 / 66.0)); // -6 dB from -60 to 6
+	CHECK(f.curve("combined-curve", volume)[0].shape == engine::AutomationShape::Curve);
+	CHECK(f.curve("combined-curve", volume)[0].curve == 0.5);
 	CHECK(f.curve("combined-curve", volume)[1].position == Approx(48000.0 / project.at("sampleRate").get<double>()));
 	CHECK(f.curve("combined-curve", volume)[1].value == Approx(60.0 / 66.0));
 	// The channel's fader moves it, without a change of the lanes.

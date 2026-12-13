@@ -1537,6 +1537,36 @@ TEST_CASE("parameter.set and quickControl.set take absolute and quickLink as cha
 		ContainsSubstring("no channel 999"));
 	CHECK(valueOf(a, volume) == -8.0);
 
+	// A send's level goes on like the fader: to the group, which links the sends, and to the Q-Link channels, by as
+	// much as it moved and stopping at its ends, or as given with absolute; a channel without sends is left out.
+	const Json send = {{"type", "sendLevel"}, {"number", 1}};
+	const ObjectId midi = add(client, "midi");
+	set(a, send, -20.0, {{"linked", false}});
+	set(b, send, -10.0, {{"linked", false}});
+	set(a, send, -14.0, {{"quickLink", {c, midi}}});
+	CHECK(valueOf(b, send) == -4.0);
+	CHECK(valueOf(c, send) == 6.0);
+	CHECK(valueOf(d, send) == 6.0); // c's group mate
+	const double top =
+		run(client, "parameter.get", {{"channel", a}, {"target", send}}).at("parameter").at("maximum").get<double>();
+	set(a, send, top); // b would go 20 dB up, beyond its end
+	CHECK(valueOf(b, send) == top);
+	set(a, send, -30.0, {{"absolute", true}, {"quickLink", {c}}});
+	CHECK(valueOf(b, send) == -30.0);
+	CHECK(valueOf(c, send) == -30.0);
+
+	// The combined panner's sides, which no group links, go on only to the Q-Link channels.
+	const Json panLeft = {{"type", "panLeft"}};
+	set(a, panLeft, -0.5, {{"quickLink", {c}}});
+	CHECK(valueOf(c, panLeft) == -0.5); // -1 + 0.5
+	CHECK(valueOf(b, panLeft) == -1.0);
+	set(c, panLeft, -0.75, {{"linked", false}});
+	set(a, panLeft, 0.0, {{"quickLink", {c}}});
+	CHECK(valueOf(c, panLeft) == -0.25); // by as much as it moved
+	set(a, panLeft, 0.25, {{"quickLink", {c}}, {"absolute", true}});
+	CHECK(valueOf(c, panLeft) == 0.25);
+	CHECK(valueOf(b, panLeft) == -1.0);
+
 	// quickControl.set alike.
 	const ObjectId track = trackOf(client, a);
 	run(client, "quickControl.assign", {{"track", track}, {"slot", 0}, {"target", volume}});
@@ -1598,6 +1628,21 @@ TEST_CASE("automationLane.combined gives the volume curve a channel plays throug
 	REQUIRE(points.size() == 2);
 	CHECK(points.at(0).at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // -6 + 2
 	CHECK(points.at(1).at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));
+	CHECK(points.at(0).at("shape") == "linear");
+	CHECK_FALSE(points.at(0).contains("curve"));
+	// A bent segment of the VCA fader's over a static channel fader keeps its shape and its curve value.
+	run(client, "automationLane.remove", {{"lane", own}});
+	const Json first = run(client, "project.get").at("automation");
+	ObjectId bent = 0;
+	for (const Json& each : first)
+		if (each.at("id") == lane)
+			bent = each.at("points").at(0).at("id").get<ObjectId>();
+	run(client, "automationPoint.set",
+		{{"lane", lane}, {"points", {{{"id", bent}, {"shape", "curve"}, {"curve", 0.5}}}}});
+	points = combined(a);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("shape") == "curve");
+	CHECK(points.at(0).at("curve").get<double>() == 0.5);
 	// No curve for a channel no VCA fader controls, or for a MIDI channel, which has no volume.
 	CHECK(combined(free).empty());
 	CHECK(combined(midi).empty());

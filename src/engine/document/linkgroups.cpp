@@ -216,8 +216,12 @@ namespace gnubase::engine
 				return {{"points", std::move(points)}};
 			for (const RenderAutomationPoint& played : volumeWithVca(project, channel, chain))
 			{
-				const AutomationPoint point = lanePoint(project, track->second, played);
-				points.push_back({{"position", point.position.value}, {"value", point.value}});
+				AutomationPoint point = lanePoint(project, track->second, played);
+				point.shape = played.shape;
+				point.curve = played.curve;
+				Json json = toJson(point);
+				json.erase("id"); // not a point of a lane
+				points.push_back(std::move(json));
 			}
 			return {{"points", std::move(points)}};
 		}
@@ -491,11 +495,23 @@ namespace gnubase::engine
 				"included (reference manual p. 519), which its volume automation track shows beside its own curve: "
 				"its own volume automation, or its fader where it has none, combined with each VCA fader's. Positions "
 				"in the track's time base, values in dB; where several curves move at once, straight pieces about "
-				"every 5 ms. Empty when no VCA fader controls the channel, none of the curves has automation that "
-				"plays, or the channel has no volume (a MIDI channel's).",
+				"every 5 ms. Each point has its shape, and a curve point its curve value, named as in the automation "
+				"points (automationPoint.add). Empty when no VCA fader controls the channel, none of the curves has "
+				"automation that plays, or the channel has no volume (a MIDI channel's).",
 				{{"type", "object"}, {"properties", {{"track", idSchema}}}, {"required", {"track"}},
 					{"additionalProperties", false}},
-				{{"type", "object"}, {"properties", {{"points", {{"type", "array"}}}}}, {"required", {"points"}}},
+				{{"type", "object"},
+					{"properties",
+						{{"points",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"},
+										{"properties",
+											{{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}},
+												{"shape", {{"type", "string"}, {"enum", {"linear", "step", "curve"}}}},
+												{"curve", {{"type", "number"}}}}},
+										{"required", {"position", "value", "shape"}}}}}}}},
+					{"required", {"points"}}},
 				true},
 			"", combinedAutomation);
 	}

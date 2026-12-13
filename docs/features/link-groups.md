@@ -29,7 +29,7 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   `src/engine/document/document.cpp`, so the rules can't drift apart); `mute` passes mute, solo, solo defeat and listen
   on as they are, `record` record enable and monitor. `eq`, `dynamics` (the strip) and `sends` pass the changes of those
   sections on by as much as they moved, stopping at the parameters' ends, a switch as it is now (p. 460, without Abs):
-  `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section parameters alike
+  `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section parameters and send levels alike
   ([channel-settings.md](channel-settings.md), [parameters.md](parameters.md)); the pre section isn't linked, nor an
   instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot of the other channels,
   whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the switches the command
@@ -164,9 +164,8 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 
 ## Not yet
 
-VCA mute automation. The mixer's Abs and Q-Link
-reach only its own changes, which go out as `channel.set`: the plugin panels and the quick controls in the inspector
-send `parameter.set` and `quickControl.set` without them.
+VCA mute automation. The mixer's Abs and Q-Link reach only its own changes, which go out as `channel.set`: the plugin
+panels and the quick controls in the inspector send `parameter.set` and `quickControl.set` without them.
 
 ## Checks
 

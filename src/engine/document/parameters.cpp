@@ -335,6 +335,8 @@ namespace gnubase::engine
 				return "pan";
 			case AutomationTargetType::Mute:
 				return "mute";
+			case AutomationTargetType::SendLevel:
+				return "sends";
 			case AutomationTargetType::Strip:
 				return isPreSection(target.parameter) ? nullptr : stripKey(target.parameter);
 			default:
@@ -343,12 +345,12 @@ namespace gnubase::engine
 		}
 
 		// Passes a parameter's new value on to the channels linked to the channel's, as channel.set does: the fader
-		// and the pan by as much as they moved, stopping at their ends, the mute as it is now, a section's parameter
-		// by as much as it moved (a switch as it is now, p. 460 without Abs), and a plugin's parameter to the same slot
-		// of the others. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
-		// (Q-Link, p. 461) take the change as if a group linked them all, with the channels linked to them, and also
-		// the pre section and the combined panner's sides, which no group links. Announces every channel and slot it
-		// changed.
+		// and the pan by as much as they moved, stopping at their ends, the mute as it is now, a send's level and a
+		// section's parameter by as much as they moved (a switch as it is now, p. 460 without Abs), and a plugin's
+		// parameter to the same slot of the others. With absolute (Abs, p. 460) every value goes on as it is now. The
+		// channels of quickLink (Q-Link, p. 461) take the change as if a group linked them all, with the channels
+		// linked to them, and also the pre section and the combined panner's sides, which no group links. Announces
+		// every channel and slot it changed.
 		void passOn(Project& project, const ProjectModel& model, const Channel& channel,
 			const ChannelParameter& parameter, double before, double newValue, const Json& parameters,
 			CommandContext& context)
@@ -425,6 +427,13 @@ namespace gnubase::engine
 					break;
 				case AutomationTargetType::Mute:
 					to.mute = newValue != 0.0;
+					break;
+				case AutomationTargetType::SendLevel: // only a channel with audio has sends
+					if (to.format != ChannelFormat::None)
+					{
+						double& level = to.sends[parameter.target.number - 1].level;
+						level = follow(level, parameter.info);
+					}
 					break;
 				default: // a section's parameter, which only a channel with audio has
 					if (to.format != ChannelFormat::None)
@@ -982,11 +991,11 @@ namespace gnubase::engine
 				"in any case (\"-6 dB\"). Values beyond the range stop at its ends, and stepped parameters round to "
 				"whole numbers. Volume and pan changes glide over 5 ms. A channel that gets another instrument "
 				"starts with its parameters at their defaults. On a channel in a link group (linkGroup.add) a change "
-				"of the fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other "
-				"channels as channel.set passes it on, the fader and the pan by as much as they moved and the "
-				"section's "
-				"parameters likewise (a switch as it is now), unless linked "
-				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
+				"of the fader's volume, pan or mute, of a send's level or of the strip's equalizer or dynamics goes on "
+				"to its other channels as channel.set passes it on, the fader, the pan, the send levels and the "
+				"section's parameters by as much as they moved, stopping at their ends (a switch as it is now), to "
+				"the channels that have them, unless linked is false; a plugin's parameter in one of its slots goes on "
+				"to the same slot of the others, by as much "
 				"as it moved, when the group links the inserts; all in the same undo step. With absolute (Abs, "
 				"reference manual p. 460) the linked channels take the value as given instead. quickLink (Q-Link, "
 				"p. 461) lists channels that take the change too, with the channels linked to them, as if one group "

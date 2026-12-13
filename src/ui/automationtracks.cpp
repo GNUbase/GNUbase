@@ -744,7 +744,8 @@ namespace gnubase::ui
 						const auto position = point.at("position").get<int64_t>();
 						points.push_back({lane.linear ? static_cast<double>(position) / m_time.sampleRate
 													  : m_time.tempo.toSeconds(position),
-							displayValue(lane.info, point.at("value").get<double>())});
+							displayValue(lane.info, point.at("value").get<double>()),
+							shapeOf(point.at("shape").get<std::string>()), point.value("curve", 0.0)});
 					}
 				combined->setPoints(std::move(points));
 			}
