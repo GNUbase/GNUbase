@@ -619,7 +619,7 @@ namespace gnubase::engine
 			if (follow && m_device && m_device->format().sampleRate != rate && supports(m_device->info(), rate))
 			{
 				if (!m_lost)
-					m_parameters["sampleRate"] = rate;
+					m_parameters.erase("sampleRate"); // the engine chose it, not the user (#2473): setDevice picks
 				try
 				{
 					// Retries the lost device, or reopens the fallback at the new rate. A device that was there and
@@ -2550,6 +2550,7 @@ namespace gnubase::engine
 			Json atProjectRate = parameters;
 			atProjectRate["sampleRate"] = m_projectRate;
 			setDevice(atProjectRate, keepMeasurement);
+			m_parameters = parameters; // the engine chose the rate, the user didn't (#2473): don't store it
 			return;
 		}
 		m_backend = name;
