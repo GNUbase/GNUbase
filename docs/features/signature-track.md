@@ -79,7 +79,9 @@ undo step per command and obeys Lock. Moves, removal, undo and Process Bars pres
   Click Pattern to Equal Signatures gives it to every event of that signature, selected or not. Reset Click Pattern to
   Default takes the selected events' own patterns, or without a selection every event's, so that they click the
   project's pattern for their signature again. Each is one `signature.set` with `clickPattern`, one undo step, which
-  Lock refuses; the clipboard is the UI's, as only these options use it.
+  Lock refuses; the clipboard is the UI's, as only these options use it. Copy without a selected event and Paste or
+  Apply with nothing copied change nothing, and the event display says why. An option runs when it is chosen, with a
+  click on it or the click or Enter that closes the list on it, not while the arrow keys move over it.
 
 ## Not yet
 

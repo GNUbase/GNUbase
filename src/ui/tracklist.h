@@ -211,7 +211,8 @@ namespace gnubase::ui
 		const Clicked* click(uint64_t track, const std::string& name) const;
 		// A marker chosen in a marker track's Locate, Cycle or Zoom list.
 		void markerChange(Rml::Element& control, const std::string& value);
-		// An option chosen in the signature track's Signature Track Options (reference manual pp. 163-164).
+		// An option chosen in the signature track's Signature Track Options (reference manual pp. 163-164): clicked, or
+		// the list closed on it with a click or Enter. Not the options the arrow keys move over while the list is open.
 		void signatureOption(Rml::Element& control, const std::string& value);
 		// A ruler track's time format chosen or time offset typed (reference manual p. 159).
 		void rulerChange(Rml::Element& control, const std::string& value);
@@ -309,6 +310,7 @@ namespace gnubase::ui
 		widgets::Options m_outputPorts;
 		bool m_portsKnown = false;
 		bool m_shiftAlt = false;
+		bool m_signatureOptionPressed = false; // the press on an option of Signature Track Options, whose click chooses
 		bool m_showingOutput = false;
 		std::set<uint64_t> m_rendering;
 		std::map<uint64_t, std::set<uint64_t>> m_renderJobs;

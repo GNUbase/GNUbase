@@ -697,6 +697,38 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 	const auto refused = [refusal](const std::string& text)
 	{ return refusal->GetAttribute<Rml::String>("text", "").find(text) != Rml::String::npos; };
 
+	// The arrow keys only move over the options while the list is open: none of them runs, not even Reset, which
+	// without a selection would take every event's own pattern.
+	row.setSelection({});
+	const size_t steps = app.call("history.get").at("steps").size();
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	for (int i = 0; i < 4; ++i)
+	{
+		app.ui().key(std::nullopt, "Down");
+		app.shell().step(milliseconds(0));
+	}
+	CHECK(options()->GetValue() == "resetClickPattern");
+	CHECK(pattern(1) == Json{1, 0, 3});
+	CHECK(app.call("history.get").at("steps").size() == steps);
+	// Back up to the list's name, and the click that closes the list chooses nothing.
+	for (int i = 0; i < 4; ++i)
+		app.ui().key(std::nullopt, "Up");
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
+	CHECK(pattern(1) == Json{1, 0, 3});
+	CHECK(app.call("history.get").at("steps").size() == steps);
+
+	// Enter chooses the option the list is on: Copy without a selected event says why.
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.ui().key(std::nullopt, "Enter");
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return refused("Select the time signature event"); }));
+	CHECK(options()->GetValue().empty());
+
 	// Copy from the 3/4 event with a pattern, paste into the other 3/4 event; the list shows its name again.
 	row.setSelection({2});
 	choose("copyClickPattern");
