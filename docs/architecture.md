@@ -314,7 +314,10 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
 - Projects are `.dawproject` files: a zip container with XML and media (#22). `project.save` and `project.load` write and read them (`src/engine/dawproject`), with miniz for the container and pugixml for the XML.
 - `project.xml` gets everything DAWproject can describe: tracks with their folders, channels with their routing (groups as `submix`, output busses as `master` channels), audio events and MIDI parts as clips, notes, MIDI controllers as `Points`, channel volume and pan, automation, markers, and tempo and time signature with their changes. Media files are embedded under `audio/` or referenced: relative to the project file if they are in its folder, so the folder can move, otherwise by their absolute path. GNUbase's output validates against the format's `Project.xsd`. How a feature maps onto DAWproject is in its notes in [features/](features/).
 - GNUbase data that DAWproject cannot express goes into an extra entry in the same container, so other applications can still open the file. The entry is **`gnubase.json`**: the whole document as `project.get` returns it, the id counter, the media paths, the frozen tracks' freeze file paths (embedded or relative like the media; [render-in-place.md](features/render-in-place.md)), and a checksum of `project.xml`. If the checksum matches, loading restores the project exactly (ids, input busses, time bases, MIDI tracks, exact sample positions, marker tracks with cycle markers and marker numbers); if another application changed `project.xml`, the entry is ignored and the project is built from `project.xml`, so stale GNUbase data never overrides someone else's edits.
-- Plugin states are stored as DAWproject specifies (#72).
+- Plugin slots are devices in `project.xml`: a built-in processor as a `BuiltinDevice`, and another format as a
+  `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin`. Each device's `State` element refers to the plugin's state
+  file under `plugins/`, always embedded as DAWproject requires (#72). Loading reads the states from these files when
+  GNUbase's entry is missing or out of date, and keeps the state of a plugin this build doesn't have.
 
 ## UI shell
 

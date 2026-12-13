@@ -208,7 +208,18 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 ## State and presets
 
 - `State::saveState` and `loadState` exchange the plugin's whole state as bytes, with a context: project, preset (no project-specific data such as sample paths) or duplicate (copying the plugin to another slot).
-- **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the controller state), an `.aupreset` property list for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and an `.fxp` for FST (the chunk, or the parameter values). DAWproject stores plugin states in the format's preset file, so `project.save` writes the bytes as they are, and a GNUbase user preset of a plugin is the same file (#72).
+- **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the
+  controller state), an `.aupreset` property list for AU, the plugin's state stream for CLAP, the Turtle of LV2's
+  state interface, and an `.fxp` for FST (the chunk, or the parameter values). A GNUbase user preset of a plugin is
+  the same file (#72).
+- **In a DAWproject file** each slot is a device in `project.xml`: a `BuiltinDevice` for a built-in processor, and a
+  `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for another format, whose `deviceID` is the plugin's id
+  without the format prefix. The device's `State` element refers to the state bytes in the container under
+  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxp`; `.state` for a
+  built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
+  them as they are, and `project.load` reads them back when GNUbase's entry is missing or another application
+  changed `project.xml`. A plugin this build doesn't have keeps its slot and its state, so saving the project
+  again doesn't lose them (#72).
 - `HostState::markStateDirty` reports changes that parameters don't show, such as a sample loaded in the editor.
 - Host features built on state, without a plugin extension: A/B settings and copying between them, copy and paste of settings between instances of a plugin, the default preset of a plugin (pp. 564–570), and reloading a crashed plugin with its last state (#65). The engine keeps the last saved state of every remote plugin for that.
 - `Presets` lists a plugin's factory programs and the preset files in its format's folders, and loads one; next and previous preset (p. 563) step through the list. GNUbase's preset browser adds its own preset files and those of other formats' folders (#72). Insert chain presets are lists of plugins with their states, handled by the engine.
