@@ -902,7 +902,7 @@ TEST_CASE(
 	check(1, "controller", 6, 10.0 / 127.0, 1);
 	check(2, "assignable", number, 1.0);
 	check(3, "assignable", number, 32.0 * 128.0 / 16383.0);
-	check(4, "assignable", number, (32.0 * 128.0 + 5.0) / 16383.0);
+	check(4, "assignable", number, ((32.0 * 128.0) + 5.0) / 16383.0);
 	check(5, "controller", 101, 1.0);
 	check(6, "controller", 100, 1.0);
 }
