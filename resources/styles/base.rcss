@@ -2239,7 +2239,8 @@ menu input.automation-search
 	margin: 2dp 4dp;
 }
 
-menu menuitem.hidden
+menu menuitem.hidden,
+menu menuseparator.hidden
 {
 	display: none;
 }
@@ -3028,6 +3029,15 @@ splitter.column .splitter-grip-horizontal
 	flex-shrink: 0;
 	width: 44dp;
 	margin-right: 4dp;
+}
+
+/* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the
+   themes color it. */
+.event-indicator
+{
+	flex-shrink: 0;
+	width: 8dp;
+	height: 8dp;
 }
 
 /* The effect selector's search field (docs/features/inspector.md), and its favorite star on an item's right. */
