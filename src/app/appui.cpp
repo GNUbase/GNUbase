@@ -622,8 +622,13 @@ namespace gnubase::app
 			"item is checked), shows them again.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
+				// The menu disables it then, but a key command or a script still runs it: with nothing to hide, the
+				// next panel would open with the item checked.
+				const auto panels = instrumentPanels();
+				if (panels.empty())
+					return;
 				m_pluginWindowsHidden = !m_pluginWindowsHidden;
-				for (const auto& panel : instrumentPanels())
+				for (const auto& panel : panels)
 					if (m_pluginWindowsHidden)
 						m_shell.minimize(panel.first);
 					else

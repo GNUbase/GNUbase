@@ -1314,6 +1314,8 @@ TEST_CASE("the Window menu hides, shows and closes the instrument panels", "[ui]
 	const auto has = [&](const std::string& selector, const char* attribute)
 	{ return elements(app, selector).at(0).at("attributes").contains(attribute); };
 	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled"); }));
+	// A key command or a script still runs it while the item is disabled: it hides nothing then.
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
 
 	const ui::WindowId one = edit(app, first);
 	const ui::WindowId two = edit(app, second);

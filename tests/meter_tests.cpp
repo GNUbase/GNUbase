@@ -742,7 +742,18 @@ TEST_CASE("an instrument's MIDI activity lights for 100 ms after a note-on or co
 	CHECK(lit() == true);
 	run(client, "audio.render", {{"frames", 4800}});
 	CHECK(lit() == false);
-	// A channel without an instrument never lights.
+	// A channel without an instrument never lights: neither an empty instrument slot that MIDI reaches...
+	const auto empty = run(client, "track.add", {{"type", type}}).at("channel").at("id").get<ObjectId>();
+	ObjectId emptySource = empty;
+	if (type == "rackInstrument")
+		emptySource =
+			run(client, "track.add", {{"type", "midi"}, {"output", empty}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", emptySource}, {"monitor", true}});
+	run(client, "midi.inject",
+		{{"channel", emptySource}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "meter.get", {{"channels", {empty}}}).at("channels").at(0).at("midiActivity") == false);
+	// ...nor an audio track.
 	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 	CHECK(run(client, "meter.get", {{"channels", {audio}}}).at("channels").at(0).at("midiActivity") == false);
 }

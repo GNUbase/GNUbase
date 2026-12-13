@@ -266,12 +266,11 @@ Third-party instrument selection and native editors are waiting on M05 plugin co
 the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
 API.
 
-The instrument selector's search and plug-in collections (p. 984) remain. Current built-in instruments expose one
-output and no side-chain input, so the
-conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for
-those controls on future hosted instruments waits on M05. Global quick-control defaults and remote focus remain separate
-from the track assignments exposed in the rack. Preset attributes (the Attribute Inspector, p. 989) wait on a preset
-attribute model shared with track presets.
+The instrument selector's search and plug-in collections (p. 984) remain. Current built-in instruments expose one output
+and no side-chain input, so the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
+do not apply to them; support for those controls on future hosted instruments waits on M05. Global quick-control
+defaults and remote focus remain separate from the track assignments exposed in the rack. Preset attributes (the
+Attribute Inspector, p. 989) wait on a preset attribute model shared with track presets.
 
 ## Checks
 
