@@ -127,6 +127,8 @@ track, the lanes keep their height.
                                       Events on Lane, Remove This Lane, Apply and Reset MIDI Play Probability and
                                       Velocity Variance); as wide as the header inside its frame (#1774)
         .controller-lane-value        the lane's value at the project cursor
+        button.poly-pressure-pitch    on a poly pressure lane its pitch, opens #controller-pitch-menu: the pitches
+                                      with poly pressure events and those of the lanes (p. 1180)
       .controller-lane-area[lane]     .controller-bar[part][note] per note (note lanes), .controller-step[part]
                                       [controller] per event, as wide as until the next one; .selected, .inactive,
                                       .muted for an event the mute tool muted, which playback skips
@@ -146,7 +148,8 @@ Code places and sizes the bars and steps in percent of their area; `resources/st
 lanes out and the themes color them (`tools/skin/generate.py`), play probability and velocity variance bars dashed
 (`lane-kind`, pp. 1169, 1171). A lane's value goes from 0 at its bottom to 1 at its top; the velocity variance's 0 is
 in the middle, a program change's 0-1 is program 0-127. A poly pressure lane takes the pitch of the first selected
-note. A lane shows the events of every MIDI channel: painting and the line tool replace those of every channel in
+note when it's added, and the topmost one again whenever the selection changes to a note of another pitch (p. 1179);
+the pitch menu beside a poly pressure lane's name shows another pitch's events on it (p. 1180). A lane shows the events of every MIDI channel: painting and the line tool replace those of every channel in
 their range, and the new events get the channel of the lane's first event there, or else of its first event in the
 part, or else channel 0. A muted controller event's step is `.muted` (#2454): playback skips it, so the event before
 it keeps its value on through it to the next event that plays, while the muted one keeps its own span, as a muted
@@ -155,7 +158,7 @@ direction on the Articulations lane does (#1799). The lane's value at the projec
 | Tool | On a lane | Reference |
 |---|---|---|
 | Object Selection | A click selects a controller event, Shift or Ctrl (Cmd) and a click adds or removes it, a click beside the events deselects them; a drag moves the value of the event or bar pressed, and of all selected ones with a selected one; a drag from beside the events draws the selection rectangle, which opens the controller event editor (p. 1187) | pp. 1166, 1181, 1187 |
-| Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (Ctrl: only where the mouse went) | pp. 1166, 1180 |
+| Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (Ctrl: only where the mouse went); on a poly pressure lane Ctrl+Alt (Cmd+Opt) edits the lane's events instead: those painted over take the value painted there, and none is added or removed | pp. 1166, 1179-1180 |
 | Erase | A click removes the controller event | |
 | Mute | A click mutes or unmutes the controller event; a drag from beside the events draws the rectangle that toggles the mute of each event it encloses, the events of several parts in one undo step, and selects nothing | p. 1255 |
 | Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
@@ -227,8 +230,7 @@ direction on the Articulations lane does (#1799). The lane's value at the projec
 Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); SysEx and dynamics
 lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable
 controller events, MIDI file import turning parameter number and data entry sequences into them, and the rule editor
-and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180);
-a channel per lane; a velocity variance and play probability chosen anew on
+and MIDI effects seeing them; a channel per lane; a velocity variance and play probability chosen anew on
 each cycle pass; Freeze MIDI Modifiers applying them; the line tool's use in
 the note display.
 The drum editor
@@ -273,7 +275,8 @@ editor's lanes.
   moving the whole curve, Shift the parabola's exponent or a periodic curve's period, Shift+Ctrl the square's pulse; the
   key editor's info line showing the selected controller event's Type, Start, Value, Channel and Curve Type, and the
   note's fields again when a note is selected last; Ctrl painting only where the mouse went; poly pressure lanes taking
-  the selected note's pitch and program change lanes; Show Used Controllers, a lane's type, Select All Events on Lane,
+  the selected note's pitch and program change lanes; the poly pressure pitch menu's pitches and choice, the topmost
+  poly pressure lane following a newly selected note, and Ctrl+Alt with the draw tool editing that pitch's events; Show Used Controllers, a lane's type, Select All Events on Lane,
   Remove This Lane, play probability drawn, applied and reset, Apply and Reset MIDI Velocity Variance over two parts as
   one undo step, Show/Hide and Show Velocity Lane Only; a right click below a lane's name adding a lane and removing
   that one, and its Cut, Copy, Paste and Paste at Origin on the selected events of two parts, and pasting notes copied

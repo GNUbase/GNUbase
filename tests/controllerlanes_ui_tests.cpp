@@ -1054,6 +1054,61 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 2; }));
 }
 
+TEST_CASE("a poly pressure lane's pitch menu, the topmost one following the selected note, Ctrl+Alt editing its events",
+	"[ui]")
+{
+	// Reference manual pp. 1179-1180.
+	Fixture f;
+	f.add({0});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 62}, {"value", 0.25}},
+					{{"position", g_quarter}, {"type", "polyPressure"}, {"number", 67}, {"value", 0.25}},
+					{{"position", 2 * g_quarter}, {"type", "polyPressure"}, {"number", 67}, {"value", 0.25}}}}});
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes",
+				{{{"type", "velocity"}}, {{"type", "polyPressure"}, {"number", 60}},
+					{{"type", "polyPressure"}, {"number", 60}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".poly-pressure-pitch").size() == 2; }));
+	CHECK(f.elements(".poly-pressure-pitch").at(1).at("text") == engine::midi::pitchName(60));
+	// The menu beside the pitch lists the pitches with poly pressure events, and those of the lanes.
+	const auto pitches = [&]
+	{
+		std::vector<std::string> found;
+		for (const Json& item : f.elements("#controller-pitch-menu menuitem"))
+			found.push_back(item.at("attributes").at("lane-pitch").get<std::string>());
+		return found;
+	};
+	REQUIRE(f.app.waitUntil([&] { return pitches() == std::vector<std::string>{"60", "62", "67"}; }));
+	f.choose(R"(.poly-pressure-pitch[lane-menu="2"])", R"(#controller-pitch-menu menuitem[lane-pitch="67"])");
+	REQUIRE(f.app.waitUntil([&] { return f.lanes()[2].at("number") == 67; }));
+	CHECK(f.lanes()[1].at("number") == 60);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(2) + " .controller-step").size() == 2; }));
+
+	// A selected note sets the pitch of the topmost poly pressure lane only.
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", added.at("notes").at(0).at("id")}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.lanes()[1].at("number") == 64; }));
+	CHECK(f.lanes()[2].at("number") == 67);
+
+	// The draw tool with Ctrl+Alt (Cmd+Opt) edits the values of the lane's events where it paints, adding none.
+	f.tool("draw");
+	const size_t before = f.steps();
+	f.app.ui().drag(f.window, f.at(2, 2, 0.75), f.at(2, 10, 0.75), {"ctrl", "alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps() == before + 1; }));
+	const std::vector<Json> events = f.controllers();
+	REQUIRE(events.size() == 3);
+	CHECK(events[0].at("value").get<double>() == Approx(0.25)); // another pitch's
+	CHECK(events[1].at("value").get<double>() == Approx(0.75).margin(0.03));
+	CHECK(events[2].at("value").get<double>() == Approx(0.75).margin(0.03));
+}
+
 TEST_CASE("Ctrl and the draw tool paint controller events only where the mouse went", "[ui]")
 {
 	Fixture f;
