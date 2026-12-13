@@ -11,14 +11,12 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <filesystem>
 #include <stdexcept>
 #include <utility>
 
@@ -155,15 +153,16 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this](const engine::Event&)
 			{
-				closeClickPattern();
+				m_clickEditor.close();
 				requestMetronome();
 			}));
-		m_subscriptions.push_back(m_binding.on("metronome.patternLibraryChanged",
-			[this](const engine::Event&)
+		m_clickEditor.onRefusal(
+			[this]
 			{
-				if (m_clickDialog)
-					requestClickLibrary();
-			}));
+				requestMetronome();
+				if (m_clickEditor.bar())
+					requestProject(); // the event's own pattern
+			});
 		m_subscriptions.push_back(m_binding.on("project.changed",
 			[this](const engine::Event& event)
 			{
@@ -254,7 +253,7 @@ namespace gnubase::ui
 
 	TransportControls::~TransportControls()
 	{
-		closeClickPattern();
+		m_clickEditor.close();
 		release();
 		try
 		{
@@ -483,17 +482,14 @@ namespace gnubase::ui
 
 	void TransportControls::takeEditedAccents()
 	{
-		if (!m_clickDialog)
+		if (!m_clickEditor.isOpen())
 			return;
-		std::vector<int> accents = clickAccents(m_clickSignature);
-		if (m_clickEventBar)
+		std::vector<int> accents = clickAccents(m_clickEditor.signature());
+		if (const std::optional<int64_t> bar = m_clickEditor.bar())
 			for (const time::SignatureChange& change : m_time.signatures.changes())
-				if (change.bar == *m_clickEventBar && !change.clickPattern.empty())
+				if (change.bar == *bar && !change.clickPattern.empty())
 					accents.assign(change.clickPattern.begin(), change.clickPattern.end());
-		if (accents == m_clickAccents)
-			return;
-		m_clickAccents = std::move(accents);
-		showClickEditor();
+		m_clickEditor.setAccents(std::move(accents));
 	}
 
 	std::vector<int> TransportControls::cursorAccents() const
@@ -508,10 +504,10 @@ namespace gnubase::ui
 		const auto signature = clickSignature();
 		// Another signature, or another event's own pattern, at the cursor closes the editor (reference manual p. 322).
 		const auto event = clickEvent();
-		if (m_clickDialog &&
-			(!(signature == m_clickSignature) ||
-				(event ? std::optional<int64_t>(event->first) : std::nullopt) != m_clickEventBar))
-			closeClickPattern();
+		if (m_clickEditor.isOpen() &&
+			(!(signature == m_clickEditor.signature()) ||
+				(event ? std::optional<int64_t>(event->first) : std::nullopt) != m_clickEditor.bar()))
+			m_clickEditor.close();
 		bool changed = false;
 		for (Rml::Element* element : all("[field=clickPattern]"))
 		{
@@ -529,210 +525,11 @@ namespace gnubase::ui
 
 	void TransportControls::openClickPattern()
 	{
-		if (m_clickDialog || !m_root || m_root->GetContext() == nullptr)
+		if (!m_root || m_root->GetOwnerDocument() == nullptr)
 			return;
-		m_clickSignature = clickSignature();
-		if (m_clickSignature.numerator > 64)
-			return;
-		const auto path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
-							  .replace_filename("click-pattern.rml")
-							  .generic_u8string();
-		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
-		if (dialog == nullptr)
-			return;
-		m_clickDialog = dialog->GetObserverPtr();
 		const auto event = clickEvent();
-		m_clickEventBar = event ? std::optional<int64_t>(event->first) : std::nullopt;
-		m_clickAccents = cursorAccents();
-		m_clickPresets = Json::array();
-		m_clickGridSize = 0;
-		for (const auto id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown})
-			dialog->AddEventListener(id, this);
-		showClickEditor();
-		requestClickLibrary();
-		dialog->Show(Rml::ModalFlag::Modal);
-	}
-
-	void TransportControls::closeClickPattern()
-	{
-		if (!m_clickDialog)
-			return;
-		for (const auto id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown})
-			m_clickDialog->RemoveEventListener(id, this);
-		static_cast<Rml::ElementDocument*>(m_clickDialog.get())->Close();
-		m_clickDialog = nullptr;
-	}
-
-	void TransportControls::requestClickLibrary()
-	{
-		m_clickDialog->GetElementById("click-pattern-store")->SetAttribute("disabled", "");
-		m_binding.send("metronome.patternLibrary", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive), dialog = m_clickDialog](const engine::Result& result)
-			{
-				if (alive.expired() || !dialog || dialog.get() != m_clickDialog.get() || !result.ok())
-					return;
-				m_clickPresets = Json::array();
-				bool found = false;
-				for (const Json& group : result.value.at("signatures"))
-					if (group.at("numerator") == m_clickSignature.numerator &&
-						group.at("denominator") == m_clickSignature.denominator)
-					{
-						m_clickPresets = group.at("patterns");
-						found = true;
-					}
-				if (!found)
-				{
-					std::vector<int> accents(static_cast<size_t>(m_clickSignature.numerator), 2);
-					accents.front() = 1;
-					m_clickPresets.push_back({{"name", "Default"}, {"accents", accents}});
-				}
-				showClickEditor();
-				m_clickDialog->GetElementById("click-pattern-store")->RemoveAttribute("disabled");
-			});
-	}
-
-	void TransportControls::showClickEditor()
-	{
-		if (!m_clickDialog)
-			return;
-		m_fillingClick = true;
-		setText(*m_clickDialog->GetElementById("click-pattern-heading"),
-			"Click Pattern Editor: " + std::to_string(m_clickSignature.numerator) + "/" +
-				std::to_string(m_clickSignature.denominator) +
-				(m_clickEventBar ? ", bar " + std::to_string(*m_clickEventBar + 1) : std::string()));
-		m_clickDialog->GetElementById("click-pattern-count")
-			->SetAttribute("value", std::to_string(m_clickAccents.size()));
-		widgets::Options options{{"", "User Pattern"}};
-		std::string selected;
-		for (const Json& preset : m_clickPresets)
-		{
-			const std::string name = preset.at("name").get<std::string>();
-			options.emplace_back(name, name);
-			if (preset.at("accents") == Json(m_clickAccents) &&
-				(selected.empty() || name == attribute(*m_clickDialog.get(), "stored-pattern")))
-				selected = name;
-		}
-		widgets::fill(*m_clickDialog->GetElementById("click-pattern-preset"), options, selected);
-		if (m_clickGridSize != m_clickAccents.size())
-		{
-			std::string grid = "<tr><th>Click</th>";
-			for (size_t i = 0; i < m_clickAccents.size(); ++i)
-				grid += "<th>" + std::to_string(i + 1) + "</th>";
-			grid += "</tr>";
-			for (const int accent : {1, 2, 3, 4, 0})
-			{
-				grid += "<tr><th>" + (accent == 0 ? std::string("Mute") : "Accent " + std::to_string(accent)) + "</th>";
-				for (size_t i = 0; i < m_clickAccents.size(); ++i)
-					grid += R"(<td><input type="radio" name="click-pattern-beat-)" + std::to_string(i) +
-						R"(" title="Click )" + std::to_string(i + 1) + ", accent " + std::to_string(accent) +
-						R"(" id="click-pattern-beat-)" + std::to_string(i + 1) + "-" + std::to_string(accent) +
-						R"(" click-index=")" + std::to_string(i) + R"(" accent=")" + std::to_string(accent) +
-						R"("/></td>)";
-				grid += "</tr>";
-			}
-			m_clickDialog->GetElementById("click-pattern-grid")->SetInnerRML(grid);
-			m_clickGridSize = m_clickAccents.size();
-		}
-		Rml::ElementList buttons;
-		m_clickDialog->QuerySelectorAll(buttons, "[click-index]");
-		for (Rml::Element* button : buttons)
-			setChecked(*button,
-				m_clickAccents.at(button->GetAttribute<size_t>("click-index", 0)) ==
-					button->GetAttribute<int>("accent", 0));
-		m_fillingClick = false;
-	}
-
-	void TransportControls::setClickPattern(std::vector<int> accents)
-	{
-		m_clickAccents = std::move(accents);
-		// A signature event's own pattern changes in one undo step, as the signature track changes it (p. 322); the
-		// signature's pattern for the whole project makes none.
-		if (m_clickEventBar)
-			sendClickEdit(
-				"signature.set", {{"events", {{{"bar", *m_clickEventBar}, {"clickPattern", m_clickAccents}}}}});
-		else
-			sendClickEdit("metronome.setPattern",
-				{{"numerator", m_clickSignature.numerator}, {"denominator", m_clickSignature.denominator},
-					{"accents", m_clickAccents}});
-		showClickEditor();
-	}
-
-	void TransportControls::sendClickEdit(const std::string& command, const Json& parameters)
-	{
-		m_binding.send(command, parameters,
-			[this, alive = std::weak_ptr<bool>(m_alive), dialog = m_clickDialog, command,
-				name = parameters.value("name", std::string())](const engine::Result& result)
-			{
-				if (alive.expired() || !dialog || dialog.get() != m_clickDialog.get())
-					return;
-				if (result.ok())
-				{
-					if (!name.empty())
-						setText(*dialog->GetElementById("click-pattern-error"), "Stored " + name);
-					return;
-				}
-				setText(*dialog->GetElementById("click-pattern-error"), result.error);
-				requestMetronome();
-				if (command == "signature.set")
-					requestProject(); // the event's pattern as it is, such as while the signature track is locked
-			});
-	}
-
-	void TransportControls::clickPatternEvent(Rml::Event& event)
-	{
-		if (m_fillingClick)
-			return;
-		const Rml::Element* target = event.GetTargetElement();
-		if (target == nullptr)
-			return;
-		const std::string id = target->GetId();
-		if ((event == Rml::EventId::Keydown && event.GetParameter<int>("key_identifier", 0) == Rml::Input::KI_ESCAPE) ||
-			(event == Rml::EventId::Click && (id == "click-pattern-close" || target->GetTagName() == "body")))
-		{
-			closeClickPattern();
-			return;
-		}
-		if (event == Rml::EventId::Click && target->HasAttribute("click-index"))
-		{
-			auto accents = m_clickAccents;
-			accents.at(target->GetAttribute<size_t>("click-index", 0)) = target->GetAttribute<int>("accent", 0);
-			setClickPattern(std::move(accents));
-		}
-		if (event == Rml::EventId::Change && id == "click-pattern-count")
-		{
-			const auto count = widgets::parse(attribute(*target, "value"));
-			if (!count.has_value() || *count < 1 || *count > 64 || std::floor(*count) != *count)
-			{
-				setText(*m_clickDialog->GetElementById("click-pattern-error"),
-					"Clicks must be a whole number from 1 to 64");
-				return;
-			}
-			auto accents = m_clickAccents;
-			accents.resize(static_cast<size_t>(*count), 2);
-			setText(*m_clickDialog->GetElementById("click-pattern-error"), "");
-			setClickPattern(std::move(accents));
-		}
-		if (event == Rml::EventId::Change && id == "click-pattern-preset")
-			for (const Json& preset : m_clickPresets)
-				if (preset.at("name") == attribute(*target, "value"))
-				{
-					m_clickDialog->SetAttribute("stored-pattern", attribute(*target, "value"));
-					setClickPattern(preset.at("accents").get<std::vector<int>>());
-					break;
-				}
-		if (event == Rml::EventId::Click && id == "click-pattern-store")
-		{
-			std::string name = "Untitled";
-			for (int index = 2; std::any_of(m_clickPresets.begin(), m_clickPresets.end(),
-					 [&name](const Json& preset) { return preset.at("name") == name; });
-				++index)
-				name = "Untitled " + std::to_string(index);
-			m_clickDialog->SetAttribute("stored-pattern", name);
-			m_clickPresets.push_back({{"name", name}, {"accents", m_clickAccents}});
-			sendClickEdit("metronome.savePatternPreset",
-				{{"numerator", m_clickSignature.numerator}, {"denominator", m_clickSignature.denominator},
-					{"name", name}, {"accents", m_clickAccents}});
-		}
+		m_clickEditor.open(*m_root->GetOwnerDocument(), clickSignature(),
+			event ? std::optional<int64_t>(event->first) : std::nullopt, cursorAccents());
 	}
 
 	void TransportControls::onShown(std::function<void()> shown)
@@ -786,11 +583,6 @@ namespace gnubase::ui
 
 	void TransportControls::ProcessEvent(Rml::Event& event)
 	{
-		if (m_clickDialog && event.GetCurrentElement() == m_clickDialog.get())
-		{
-			clickPatternEvent(event);
-			return;
-		}
 		const Rml::Element* root = m_root.get();
 		Rml::Element* target = event.GetTargetElement();
 		if (root == nullptr || target == nullptr)

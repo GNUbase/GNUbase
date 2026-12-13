@@ -925,6 +925,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-left-width": f"{widths['hairline']}dp",
                                              "border-left-color": c["accent2"]}),
         (".signature-row .signature-event.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        # Show Click Patterns (reference manual p. 163): an event's clicks, a muted one dim, and its plus sign
+        (".signature-row .click", {"background-color": c["accent2"]}),
+        (".signature-row .click.accent-0", {"background-color": c["textMuted"]}),
+        (".signature-row .click-pattern-open", {"color": c["accent2"]}),
+        (".signature-row .click-pattern-open:hover", {"color": c["text"]}),
         # The bars in the signature track's background (reference manual p. 163)
         (".signature-row .signature-bar", {"border-left-width": f"{widths['hairline']}dp",
                                            "border-left-color": c["border"]}),

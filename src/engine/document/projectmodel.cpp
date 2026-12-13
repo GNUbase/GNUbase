@@ -1933,6 +1933,11 @@ namespace gnubase::engine
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
+			if (parameters.contains("showClickPatterns"))
+			{
+				require(track.type == TrackType::Signature, "only the signature track shows click patterns");
+				track.showClickPatterns = parameters.at("showClickPatterns").get<bool>();
+			}
 			if (parameters.contains("writeAutomation"))
 			{
 				require(track.channel != 0, "only tracks with a channel write automation");
@@ -6154,7 +6159,9 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused. eventType is a MIDI or "
+				"while it is on, signature.add, signature.set and signature.remove are refused; showClickPatterns its "
+				"Show Click Patterns, with which its lane shows each time signature event's click pattern, saved with "
+				"the project. eventType is a MIDI or "
 				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
 				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType). "
 				"writeAutomation, for a track with a channel, is its Write Automation (W, reference manual pp. "
@@ -6173,7 +6180,8 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
+						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
+						{"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)
