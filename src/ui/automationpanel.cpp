@@ -276,8 +276,9 @@ namespace gnubase::ui
 
 	void AutomationPanel::function(const std::string& name)
 	{
-		// What a menu item runs (reference manual p. 889): a document command the panel sends itself, for the
-		// whole project, or a UI command that runs in the project window, for its selection.
+		// What a menu item runs (reference manual p. 889): a document command the panel sends itself without
+		// parameters, or a UI command that runs in the project window, which has the selected tracks, the locators
+		// and the automation clipboard.
 		const std::pair<const char*, const char*> documentFunctions[] = {
 			{"deleteAll", "automation.delete"},
 			{"freezeTrimAll", "automation.freezeTrim"},
