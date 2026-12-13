@@ -209,7 +209,9 @@ namespace gnubase::engine
 	{
 		std::vector<uint64_t> channels;   // set by the reader: their ObjectIds; one may be listed more than once
 		std::vector<LevelReading> levels; // one per channel; no channels for one without a meter (yet)
-		LevelReading main;                // the main mix
+		// One per channel: whether a note-on or controller reached it in the last 100 ms (meter.get's midiActivity).
+		std::vector<uint8_t> midi;
+		LevelReading main; // the main mix
 		LoudnessReading loudness;
 	};
 }

@@ -25,6 +25,7 @@
 // block, at their sample offsets, and the channel's fader and source processor play them.
 namespace gnubase::engine
 {
+	class InstrumentChannel;
 	class MidiSequencer;
 
 	// Ramps are played in steps of this many frames, counted from the point where the ramp starts: the fader glides
@@ -374,6 +375,11 @@ namespace gnubase::engine
 		// slot nodes (SlotStrip), keyed by the slot's index in the program that plays.
 		graph::EventBuffer pluginEvents{graph::g_maxEventsPerBlock};
 		LevelMeter meter; // where the user setting meter.position says (MeterPosition); MIDI tracks: see meterMidi
+		// Audio thread: the frames the strip processed since the last note-on or controller reached it, starting far
+		// beyond any hold; and whether that was within the last 100 ms, for the instrument rack's and panel's MIDI
+		// activity lights (reference manual pp. 982, 987), which any thread reads.
+		uint64_t midiQuiet = uint64_t{1} << 40U;
+		std::atomic<bool> midiActivity{false};
 		// Audio thread, MIDI tracks: each sounding note's MIDI 1.0 velocity plus 1, 0 for none, and how many notes
 		// sound at each velocity, for the meter.
 		std::array<uint8_t, g_midiNotes> midiVelocity{};
@@ -581,6 +587,10 @@ namespace gnubase::engine
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles: the instrument channel of an instrument track or standalone
+		// return, if it is the strip's source, whose note-ons and controllers light the channel's MIDI activity
+		// (ChannelState::midiActivity).
+		void playsInstrument(std::shared_ptr<const InstrumentChannel> instrument);
 		// Command thread, before the graph compiles, MIDI tracks: in every block, after the mute and the meter, the
 		// events of the notes in sounds' keys leave the strip's output for sounds' events.
 		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
@@ -601,7 +611,10 @@ namespace gnubase::engine
 		void muteMidi(graph::EventBuffer& out, const graph::TransportBlock& transport) noexcept;
 		// A MIDI track's meter: the velocity of the loudest note that sounds, frame by frame, 127 as 1.
 		void meterMidi(const graph::ProcessContext& context) noexcept;
+		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity).
+		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept;
 		std::shared_ptr<ChannelState> m_state;
+		std::shared_ptr<const InstrumentChannel> m_instrument; // see playsInstrument
 		std::shared_ptr<graph::Processor> m_source;
 		Panning m_panning;
 		std::optional<Monitoring> m_monitoring;

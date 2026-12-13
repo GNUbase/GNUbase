@@ -1718,6 +1718,8 @@ namespace gnubase::engine
 			node.processor = fader;
 			for (ChannelStrip* strip : {sourceStrip.get(), fader.get()})
 				strip->meterAt(m_meterPosition, channelCount(channel.format));
+			if (const auto instrument = m_instruments.find(channel.id); instrument != m_instruments.end())
+				sourceStrip->playsInstrument(instrument->second.channel);
 			if (const auto sequencer = m_sequencers.find(channel.id);
 				channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{

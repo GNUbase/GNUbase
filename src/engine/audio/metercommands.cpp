@@ -49,7 +49,7 @@ namespace gnubase::engine
 		{
 			return Json::parse(R"({"type": "object", "required": ["channels", "main", "loudness"], "properties": {
 				"channels": {"type": "array", "items": {"type": "object",
-					"required": ["channel", "peak", "rms", "peakMax", "rmsMax"]}},
+					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity"]}},
 				"main": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax", "truePeak",
 					"truePeakMax", "truePeakHold"]},
 				"loudness": {"type": "object", "required": ["momentary", "shortTerm", "momentaryMax",
@@ -60,6 +60,7 @@ namespace gnubase::engine
 	void AudioEngine::readMeters(MeterFrame& frame)
 	{
 		frame.levels.resize(frame.channels.size());
+		frame.midi.assign(frame.channels.size(), 0);
 		{
 			const std::scoped_lock lock(m_channelStatesMutex);
 			for (size_t i = 0; i < frame.channels.size(); ++i)
@@ -69,10 +70,17 @@ namespace gnubase::engine
 				if (const auto index = static_cast<size_t>(first - frame.channels.begin()); index < i)
 				{
 					frame.levels[i] = frame.levels[index];
+					frame.midi[i] = frame.midi[index];
 					continue;
 				}
 				const auto state = m_channelStates.find(frame.channels[i]);
-				frame.levels[i] = state != m_channelStates.end() ? state->second->meter.readFrame() : LevelReading{};
+				if (state == m_channelStates.end())
+				{
+					frame.levels[i] = LevelReading{};
+					continue;
+				}
+				frame.levels[i] = state->second->meter.readFrame();
+				frame.midi[i] = state->second->midiActivity.load(std::memory_order_relaxed) ? 1 : 0;
 			}
 		}
 		frame.main = m_mainMeter.readFrame();
@@ -97,7 +105,12 @@ namespace gnubase::engine
 				"largest sample of the last 100 ms) and rms (averaged over the last 300 ms) in dBFS, and their maxima "
 				"peakMax and rmsMax since meter.reset, also while the transport stands; null "
 				"for silence, empty lists for VCA channels without audio channels and channels that haven't played "
-				"yet. main: the same for the main mix's first 8 device outputs, with rms averaged over the user "
+				"yet. midiActivity: whether a note-on or controller message reached the channel, an instrument's from "
+				"its "
+				"track's input and parts or from the MIDI tracks routed to it, within the last 100 ms of the audio it "
+				"processed (the instrument rack's Input Options light and the instrument panel's Event Received "
+				"indicator); false for other channels and busses. main: the same for the main mix's first 8 device "
+				"outputs, with rms averaged over the user "
 				"setting meter.rmsResolution and 3 dB higher with meter.rmsAes17, plus the master meter's truePeak, "
 				"truePeakMax and truePeakHold (4x oversampled, dBTP): truePeakHold is the largest true peak since "
 				"meter.reset with \"main\" or without meters, also while the transport stands, as peakMax; truePeakMax "
@@ -149,6 +162,8 @@ namespace gnubase::engine
 					Json reading =
 						levels(state != m_channelStates.end() ? state->second->meter.read() : LevelReading{});
 					reading["channel"] = id;
+					reading["midiActivity"] =
+						state != m_channelStates.end() && state->second->midiActivity.load(std::memory_order_relaxed);
 					channels.push_back(std::move(reading));
 				}
 				const LoudnessReading measured = m_loudness.read();
