@@ -55,8 +55,9 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	Client client(engine);
 
-	const Json scan = run(client, "plugins.scan",
-		{{"paths", Json::array({"crash.test", "hang.test", "gain.test"})}, {"timeout", 1000}});
+	const Json scan = run(
+		client, "plugins.scan", {{"paths", Json::array({"crash.test", "hang.test", "gain.test"})}, {"timeout", 1000}});
+	INFO(scan.dump());
 	CHECK(scan.at("blocklisted").size() == 2);
 
 	const Json state = run(client, "plugins.get");

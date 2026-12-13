@@ -306,44 +306,38 @@ namespace gnubase::engine::plugins
 			{"blocklist", settingsValue.at("blocklist")}, {"collections", std::move(collections)}};
 	}
 
-	bool PluginManager::blocklist(const std::string& id, const std::string& path, const std::string& reason)
+	bool PluginManager::blocklist(
+		CommandContext& context, const std::string& id, const std::string& path, const std::string& reason)
 	{
-		const Json current = m_store.value(g_blocklistKey);
-		Json list = current.is_array() ? current : Json::array();
-		bool changed = false;
-		bool found = false;
-		for (Json& entry : list)
-		{
-			const std::string entryPath = entry.value("path", std::string());
-			const bool matches = path.empty() ? entry.value("id", std::string()) == id : entryPath == path;
-			if (!matches)
-				continue;
-			found = true;
-			if (entry.value("reason", std::string()) != reason)
+		bool added = false;
+		m_engine.modifySetting(context, g_blocklistKey,
+			[&](const Json& current)
 			{
-				entry["reason"] = reason;
-				changed = true;
-			}
-			break;
-		}
-		if (!found)
-		{
-			list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
-			changed = true;
-		}
-		if (changed)
-			m_store.set(g_blocklistKey, std::move(list));
-		return changed;
+				Json list = current.is_array() ? current : Json::array();
+				if (std::any_of(list.begin(), list.end(), [&id](const Json& entry) { return entry.at("id") == id; }))
+					return list;
+				list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
+				added = true;
+				return list;
+			});
+		if (!added)
+			return false;
+		Json plugin = entry(id);
+		if (plugin.is_null())
+			plugin = {{"id", id}, {"blocklisted", true}};
+		else
+			plugin["blocklisted"] = true;
+		context.emit("plugins.changed", {{"plugins", Json::array({std::move(plugin)})}});
+		return true;
 	}
 
-	Json PluginManager::scan(CommandContext& context, const std::vector<std::string>& paths,
-		std::chrono::milliseconds timeout)
+	Json PluginManager::scan(
+		CommandContext& context, const std::vector<std::string>& paths, std::chrono::milliseconds timeout)
 	{
 		const PluginScanner scanner(m_hosts.executable());
 		Json files = Json::array();
 		Json blocked = Json::array();
 		Json added = Json::array();
-		bool blocklistChanged = false;
 		for (const std::string& path : paths)
 		{
 			const PluginScanner::Result result = scanner.scan(path, timeout);
@@ -356,20 +350,17 @@ namespace gnubase::engine::plugins
 						added.push_back(descriptor.id);
 					ids.push_back(descriptor.id);
 				}
-				files.push_back(
-					{{"path", path}, {"format", result.found->format}, {"plugins", std::move(ids)}});
+				files.push_back({{"path", path}, {"format", result.found->format}, {"plugins", std::move(ids)}});
 			}
 			else
 			{
 				// The file's plugins never reported their ids, so the file itself is the entry, by its path.
-				blocklistChanged = blocklist(path, path, result.error) || blocklistChanged;
+				blocklist(context, path, path, result.error);
 				blocked.push_back({{"id", path}, {"path", path}, {"reason", result.error}});
 			}
 		}
 		if (!added.empty())
 			context.emit("plugins.changed", {{"added", std::move(added)}});
-		if (blocklistChanged)
-			context.emit("plugins.changed", {{"blocklist", m_store.value(g_blocklistKey)}});
 		return {{"plugins", std::move(files)}, {"blocklisted", std::move(blocked)}};
 	}
 
@@ -427,14 +418,15 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.scan", 1,
-				"Scans plugin files for their plugins (reference manual p. 1616): each file in a plugin host process of "
+				"Scans plugin files for their plugins (reference manual p. 1616): each file in a plugin host process "
+				"of "
 				"its own, with timeout milliseconds to wait for it. A file whose plugins crash or hang while they load "
 				"goes on the blocklist, by its path, with why, and the scan goes on. The plugins a scan finds become "
 				"known. Emits plugins.changed with the added plugin ids and, when it changed, the blocklist.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"paths"})},
 					{"properties",
-						{{"paths", {{"type", "array"}, {"minItems", 1},
-							  {"items", {{"type", "string"}, {"minLength", 1}}}}},
+						{{"paths",
+							 {{"type", "array"}, {"minItems", 1}, {"items", {{"type", "string"}, {"minLength", 1}}}}},
 							{"timeout", {{"type", "integer"}, {"minimum", 1}, {"maximum", 600000}}}}}},
 				Json{{"type", "object"},
 					{"properties",

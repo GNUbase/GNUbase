@@ -106,7 +106,11 @@ namespace gnubase::pluginhost
 		{
 			return name.size() >= suffix.size() &&
 				std::equal(suffix.rbegin(), suffix.rend(), name.rbegin(),
-					[](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+					[](char a, char b)
+					{
+						return std::tolower(static_cast<unsigned char>(a)) ==
+							std::tolower(static_cast<unsigned char>(b));
+					});
 		}
 
 		class Vst3Format final : public Format

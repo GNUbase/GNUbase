@@ -48,10 +48,11 @@ namespace gnubase::engine::plugins
 		// thread.
 		Json entry(const std::string& id) const;
 
-		// [command thread] Puts a plugin file on the blocklist, or updates why it is there, unless it is on it with
-		// that reason already. Returns whether the blocklist changed. One function for the scan (#66) and the crash
-		// recovery (#65), so every entry has the same shape.
-		bool blocklist(const std::string& id, const std::string& path, const std::string& reason);
+		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
+		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
+		// this too. Returns whether it was added.
+		bool blocklist(
+			CommandContext& context, const std::string& id, const std::string& path, const std::string& reason);
 
 		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
 		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.

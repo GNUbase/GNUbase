@@ -54,7 +54,7 @@ namespace gnubase::pluginhost
 
 		ipc::Connection m_control;
 		plugin::remote::MessageWriter m_writer;
-		Formats m_formats; // before the stubs: plugin files stay loaded until their instances are gone
+		Formats m_formats;      // before the stubs: plugin files stay loaded until their instances are gone
 		std::string m_scanPath; // empty: a host for plugins, not a scan
 		std::map<uint32_t, std::unique_ptr<plugin::remote::PluginStub>> m_stubs;
 		bool m_greeted = false;

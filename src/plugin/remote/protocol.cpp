@@ -587,7 +587,8 @@ namespace gnubase::plugin::remote
 	{
 		result.format = reader.string();
 		result.plugins.clear();
-		const auto count = reader.count(sizeof(plugin::Descriptor) + (6 * sizeof(uint32_t)));
+		// Six strings and the feature count, each at least its length prefix.
+		const auto count = reader.count(7 * sizeof(uint32_t));
 		result.plugins.resize(count);
 		for (plugin::Descriptor& descriptor : result.plugins)
 		{
