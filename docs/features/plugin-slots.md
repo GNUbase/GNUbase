@@ -96,8 +96,8 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
 
 - Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
   them then.
-- The plugin scan (#66) adds the third-party plugins that `plugin.insert` can put into slots; the MCP tools follow
-  from the commands, which this ticket does not change.
+- Third-party plugins in slots, and the scan that finds them (#66), come with their tickets; the MCP tools follow from
+  the commands, which this change does not add.
 - Presets of hosted plugins come with plugin state and presets (#72); `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` already cover the built-in instruments' programs and sounds.
 
