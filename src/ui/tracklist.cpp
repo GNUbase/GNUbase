@@ -2400,6 +2400,11 @@ namespace gnubase::ui
 		case Rml::EventId::Blur:
 			if (m_renaming != 0 && target != nullptr && target->GetTagName() == "input")
 				finishRename(true);
+			// Signature Track Options closed without a choice shows its name again: the option the arrow keys left it
+			// on would else not change its value when clicked, and a click on the header would run it.
+			else if (auto* list = dynamic_cast<Rml::ElementFormControl*>(target);
+				list != nullptr && list->GetAttribute<Rml::String>("control", "") == "signatureOptions")
+				list->SetValue("");
 			break;
 		case Rml::EventId::Change:
 			// The tempo track's fields; Enter in the name being typed; the selection, which the keys may have moved

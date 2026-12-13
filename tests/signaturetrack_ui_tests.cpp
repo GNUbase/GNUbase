@@ -729,8 +729,26 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 	REQUIRE(app.waitUntil([&] { return refused("Select the time signature event"); }));
 	CHECK(options()->GetValue().empty());
 
-	// Copy from the 3/4 event with a pattern, paste into the other 3/4 event; the list shows its name again.
-	row.setSelection({2});
+	// A click elsewhere closes the list without a choice, and it shows its name again: here a click on the lane, which
+	// selects the 3/4 event with a pattern. Then the option the arrow keys left it on still chooses when clicked.
+	const auto events = [&row]
+	{
+		Rml::ElementList found;
+		row.element()->QuerySelectorAll(found, ".signature-event");
+		return found;
+	};
+	REQUIRE(app.waitUntil([&events] { return events().size() == 4; }));
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue() == "copyClickPattern");
+	app.ui().click(std::nullopt, centre(*events()[1]), ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
+	REQUIRE(row.selection() == std::vector<int64_t>{2});
+
+	// Copy from that event, paste into the other 3/4 event; the list shows its name again.
 	choose("copyClickPattern");
 	row.setSelection({4});
 	choose("pasteClickPattern");
