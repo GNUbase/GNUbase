@@ -138,8 +138,9 @@ instrument.
   rebuilt there: bent segments become eight straight pieces.
 
   A track also has a trim mode of its own (`track.set`'s `trimAutomation`, saved with the project and part of the
-  undo history; p. 894 has the Freeze Trim setting switch trim mode off "globally or individually for a track"): a
-  track is in trim mode while it or `automation.set`'s `trim` is on, and a pass on its volume lanes then trims them.
+  undo history; On Leaving Trim Mode freezes when trim mode is switched off "globally or individually for a track",
+  p. 894): a track is in trim mode while it or `automation.set`'s `trim` is on, and a pass on its volume lanes then
+  trims them.
 
   The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved
   with the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in
@@ -151,15 +152,15 @@ instrument.
   as a pass in trim mode writes, so the lane's points show the trimmed curve while it runs; and `onLeavingTrimMode` when
   a track leaves trim mode while a lane of it keeps a trim curve: `automation.set` switching trim off freezes the lanes
   of the tracks without a trim mode of their own, an undo step of its own, and `track.set` switching a track's
-  `trimAutomation` off while trim is off freezes the track's lanes in its own undo step; with nothing to freeze,
-  neither changes the project. DAWproject's automation gets the curve as it plays, with the trim, and so does Combine
-  Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The trim curve's
-  positions change with the points' when the track's time base or the project's sample rate changes, and a lower
-  `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation following
-  events) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the points lighter
-  (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`, p. 888); the
-  points stay what its tools edit. A switch for a track's trim mode in the UI, the Freeze Trim items of the automation
-  panel and of a parameter's menu, and trimming the cue send levels come later.
+  `trimAutomation` off while trim is off freezes the track's lanes in the `track.set`'s undo step; with nothing to
+  freeze, neither freeze changes the project. DAWproject's automation gets the curve as it plays, with the trim, and so
+  does Combine Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The
+  trim curve's positions change with the points' when the track's time base or the project's sample rate changes, and a
+  lower `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation
+  following events) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the
+  points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
+  p. 888); the points stay what its tools edit. A switch for a track's trim mode in the UI, the Freeze Trim items of the
+  automation panel and of a parameter's menu, and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is

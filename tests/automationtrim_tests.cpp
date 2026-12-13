@@ -974,3 +974,38 @@ TEST_CASE("a track's trim mode is saved, and leaving trim mode freezes only the 
 	CHECK(laneJson(client, firstLane).at("trim").empty());
 	CHECK(valueAt(laneJson(client, firstLane), 960000) == -22.5);
 }
+
+TEST_CASE(
+	"a write-enabled track in trim mode adds no volume lane, while other parameters still get theirs", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const auto track = added.at("id").get<ObjectId>();
+	const auto channel = added.at("channel").get<ObjectId>();
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	std::vector<std::string> expected{std::string("pan")};
+	SECTION("in a trim mode of its own, with trim off globally")
+	{
+		run(client, "track.set", {{"track", track}, {"trimAutomation", true}});
+	}
+	SECTION("in trim mode globally")
+	{
+		run(client, "automation.set", {{"trim", true}});
+	}
+	SECTION("out of trim mode")
+	{
+		expected.emplace_back("volume");
+	}
+	run(client, "audio.start");
+	run(client, "transport.play");
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}, {"pan", 0.25}});
+	run(client, "transport.stop");
+	const Json listed = run(client, "automationLane.list", {{"track", track}});
+	std::vector<std::string> targets;
+	for (const Json& lane : listed.at("lanes"))
+		targets.push_back(lane.at("target").at("type").get<std::string>());
+	std::sort(targets.begin(), targets.end());
+	CHECK(targets == expected);
+}
