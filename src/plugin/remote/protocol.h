@@ -44,6 +44,7 @@ namespace gnubase::plugin::remote
 		SetProcessMode = 12, // ProcessMode; Reply: nothing. Only while inactive
 		KeySwitches = 13,    // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
 		NoteNames = 14,      // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
+		Scan = 15,           // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -159,6 +160,18 @@ namespace gnubase::plugin::remote
 
 	// The control connection of a host process.
 	ipc::Config controlConfig();
+
+	// What scanning one plugin file found: its format and the descriptors of its plugins, after each loaded and
+	// initialized in the host process. A file whose plugins crash or hang leaves the scan without one, and it goes on
+	// the blocklist (docs/features/plugin-manager.md).
+	struct ScanResult
+	{
+		std::string format;
+		std::vector<plugin::Descriptor> plugins;
+	};
+
+	void writeScanResult(Writer& writer, const ScanResult& result);
+	bool readScanResult(Reader& reader, ScanResult& result);
 
 	// Little-endian encoding of control message bodies.
 	class Writer

@@ -24,8 +24,9 @@ namespace gnubase::pluginhost
 		constexpr auto g_stopTimeout = 2000ms;
 	}
 
-	PluginHost::PluginHost(ipc::Connection control, Formats formats)
-		: m_control(std::move(control)), m_writer(m_control), m_formats(std::move(formats))
+	PluginHost::PluginHost(ipc::Connection control, Formats formats, std::string scanPath)
+		: m_control(std::move(control)), m_writer(m_control), m_formats(std::move(formats)),
+		  m_scanPath(std::move(scanPath))
 	{
 		m_watchdog = std::thread([this, engine = m_control.peerProcessId()] { watchEngine(engine); });
 	}
@@ -202,6 +203,10 @@ namespace gnubase::pluginhost
 			{
 				ok = destroy(header.instance, error);
 			}
+			else if (message.type == Message::Scan)
+			{
+				ok = scan(request, body, error);
+			}
 			else if (const auto found = m_stubs.find(header.instance); found != m_stubs.end())
 			{
 				ok = found->second->handle(message.type, request, body, error);
@@ -217,6 +222,28 @@ namespace gnubase::pluginhost
 			error = exception.what();
 		}
 		reply(header, ok, error, body.data());
+	}
+
+	bool PluginHost::scan(Reader& request, Writer& reply, std::string& error)
+	{
+		const std::string path = request.string();
+		if (!request.ok() || path.empty() || path != m_scanPath)
+		{
+			error = m_scanPath.empty() ? "this host does not scan" : "the scan's file is fixed";
+			return false;
+		}
+		try
+		{
+			const ScanResult result = m_formats.scan(path);
+			writeScanResult(reply, result);
+		}
+		catch (const std::exception& exception)
+		{
+			error = exception.what();
+			return false;
+		}
+		m_exitCode = 0; // the engine has its answer: the scan is done
+		return true;
 	}
 
 	bool PluginHost::create(uint32_t instance, Reader& request, Writer& reply, std::string& error)
@@ -261,6 +288,7 @@ namespace gnubase::pluginhost
 	{
 		std::string connection;
 		std::string logFile = "gnubase-pluginhost.log";
+		std::string scanPath;
 		for (int i = 1; i + 1 < argc; i += 2)
 		{
 			const std::string_view option = argv[i];
@@ -268,10 +296,14 @@ namespace gnubase::pluginhost
 				connection = argv[i + 1];
 			else if (option == "--log")
 				logFile = argv[i + 1];
+			else if (option == "--scan")
+				scanPath = argv[i + 1];
 		}
 		if (connection.empty())
 		{
-			std::fprintf(stderr, "usage: gnubase-pluginhost --connect <connection> [--log <file name>]\n");
+			std::fprintf(stderr,
+				"usage: gnubase-pluginhost --connect <connection> [--log <file name>]\n"
+				"       gnubase-pluginhost --connect <connection> --scan <plugin file> [--log <file name>]\n");
 			return 2;
 		}
 
@@ -288,7 +320,7 @@ namespace gnubase::pluginhost
 				logging::error("{}", std::string_view(error.what()));
 				return 3;
 			}
-			PluginHost host(std::move(control), std::move(formats));
+			PluginHost host(std::move(control), std::move(formats), std::move(scanPath));
 			return host.run();
 		}
 		catch (const std::exception& error)

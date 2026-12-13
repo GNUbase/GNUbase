@@ -144,6 +144,12 @@ namespace gnubase::engine::plugins
 		m_shared->executable = std::move(executable);
 	}
 
+	std::filesystem::path HostManager::executable() const
+	{
+		const std::scoped_lock lock(m_shared->mutex);
+		return m_shared->executable.empty() ? defaultExecutable() : m_shared->executable;
+	}
+
 	void HostManager::post(Shared& shared, std::function<void()> job)
 	{
 		{

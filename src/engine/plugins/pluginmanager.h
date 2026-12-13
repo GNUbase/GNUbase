@@ -4,6 +4,7 @@
 #include "engine/schema.h"
 #include "plugin/plugin.h"
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -47,6 +48,11 @@ namespace gnubase::engine::plugins
 		// thread.
 		Json entry(const std::string& id) const;
 
+		// [command thread] Puts a plugin file on the blocklist, or updates why it is there, unless it is on it with
+		// that reason already. Returns whether the blocklist changed. One function for the scan (#66) and the crash
+		// recovery (#65), so every entry has the same shape.
+		bool blocklist(const std::string& id, const std::string& path, const std::string& reason);
+
 		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
 		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.
 		bool hidden(const std::string& id) const;
@@ -63,6 +69,7 @@ namespace gnubase::engine::plugins
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
+		Json scan(CommandContext& context, const std::vector<std::string>& paths, std::chrono::milliseconds timeout);
 		Json kindState(const Json& kindSetting, const std::string& kind) const;
 		std::vector<std::pair<std::string, Json>> collectionList(
 			const Json& kindSetting, const std::string& kind) const;

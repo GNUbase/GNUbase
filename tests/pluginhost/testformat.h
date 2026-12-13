@@ -24,6 +24,8 @@ namespace gnubase::testformat
 {
 	std::unique_ptr<pluginhost::Format> makeTestFormat();
 
-	// A test plugin by id, not initialized, or nullptr.
-	std::unique_ptr<plugin::Plugin> createTestPlugin(std::string_view id, plugin::Host& host);
+	// A test plugin by id, not initialized, or nullptr. With 'triggerOnScan', the crash and hang plugins set their
+	// trigger on init, as a scan of their file would load them (the scan's test of a plugin that crashes or hangs).
+	std::unique_ptr<plugin::Plugin> createTestPlugin(
+		std::string_view id, plugin::Host& host, bool triggerOnScan = false);
 }

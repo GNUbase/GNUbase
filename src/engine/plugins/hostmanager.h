@@ -106,6 +106,8 @@ namespace gnubase::engine::plugins
 		// [any] The plugin host program for processes started from now on; empty: the one next to the running
 		// program. Tests use one with test plugins.
 		void setExecutable(std::filesystem::path executable);
+		// [any] The plugin host program, with the one next to the running program for an empty setting.
+		std::filesystem::path executable() const;
 
 		// [any] Whether third-party plugins are deactivated, as the safe start mode does (#163, reference manual p.
 		// 1586): load then fails for every plugin, which stays bypassed where a project has it.

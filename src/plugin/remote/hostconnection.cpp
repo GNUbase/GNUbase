@@ -29,6 +29,8 @@ namespace gnubase::plugin::remote
 		{
 			host->m_control = ipc::Connection::create(controlConfig());
 			std::vector<std::string> arguments{"--connect", host->m_control.name()};
+			if (!options.scanPath.empty())
+				arguments.insert(arguments.end(), {"--scan", options.scanPath});
 			if (!options.logFile.empty())
 				arguments.insert(arguments.end(), {"--log", options.logFile});
 			host->m_process = platform::ChildProcess::start(options.executable, arguments, options.errorOutput);
