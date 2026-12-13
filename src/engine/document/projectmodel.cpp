@@ -1936,6 +1936,11 @@ namespace gnubase::engine
 				require(track.channel != 0, "only tracks with a channel write automation");
 				track.writeAutomation = parameters.at("writeAutomation").get<bool>();
 			}
+			if (parameters.contains("trimAutomation"))
+			{
+				require(track.channel != 0, "only tracks with a channel trim automation");
+				track.trimAutomation = parameters.at("trimAutomation").get<bool>();
+			}
 			setEventType(track, parameters);
 			Json result = {{"track", toJson(track)}};
 			context.emit("track.changed", result);
@@ -4558,7 +4563,7 @@ namespace gnubase::engine
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
 		if (lane == nullptr && track.writeAutomation && playing &&
-			(!m_automationSettings.trim || target.type != AutomationTargetType::Volume))
+			(!inTrimMode(track) || target.type != AutomationTargetType::Volume))
 		{
 			AutomationLane added;
 			added.id = project.newId();
@@ -4601,7 +4606,7 @@ namespace gnubase::engine
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
-			pass.active ? pass.trim : m_automationSettings.trim && lane->target.type == AutomationTargetType::Volume;
+			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
 		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
 		if (trims && !original)
 			return;
@@ -4939,6 +4944,23 @@ namespace gnubase::engine
 			return;
 		}
 		punchOutLane(project, context, project.automation.at(laneId), pass->second, context.call("transport.get"));
+	}
+
+	Json ProjectModel::freezeTrims(
+		Project& project, CommandContext& context, const std::function<bool(const AutomationLane&)>& which)
+	{
+		Json frozen = Json::array();
+		for (auto& [id, lane] : project.automation)
+		{
+			if (lane.trim.empty() || !which(lane))
+				continue;
+			endPassOfLane(project, context, id);
+			const std::map<ObjectId, AutomationPoint> points = lane.points;
+			freezeTrim(project, lane, points, lane.trim);
+			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			frozen.push_back(id);
+		}
+		return frozen;
 	}
 
 	void ProjectModel::transportCommandRan(
@@ -6154,7 +6176,11 @@ namespace gnubase::engine
 				"870-871), saved with the project: while it is on, every parameter of the channel writes while "
 				"playback runs as its lane's write does (automationLane.set), and a parameter without a lane gets "
 				"one, reading, at its first write; turning it off punches out the running write passes of the "
-				"lanes that don't write themselves.",
+				"lanes that don't write themselves. trimAutomation, for a track with a channel, is its trim mode of "
+				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
+				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "
+				"onLeavingTrimMode, the track leaving trim mode (its trimAutomation off while trim is off) freezes "
+				"its trim curves in this undo step.",
 				objectSchema(
 					{{"track", idSchema}, {"name", stringSchema}, {"color", color}, {"timeBase", timeBases},
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
@@ -6166,18 +6192,25 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
+						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
+						{"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)
 			{
+				const ObjectId id = context.parameters().at("track").get<ObjectId>();
+				const bool trimmed = project.trackById.count(id) != 0 && inTrimMode(project.trackById.at(id));
 				Json result = setTrack(project, context);
 				// Write turned off punches out the passes it wrote (reference manual p. 885).
-				const Track& track = project.trackById.at(result.at("track").at("id").get<ObjectId>());
+				const Track& track = project.trackById.at(id);
 				if (!track.writeAutomation)
-					for (const auto& [id, lane] : project.automation)
+					for (const auto& [laneId, lane] : project.automation)
 						if (lane.track == track.id && !lane.write)
-							endPassOfLane(project, context, id);
+							endPassOfLane(project, context, laneId);
+				// Freeze Trim On Leaving Trim Mode, for the track (p. 894).
+				if (trimmed && !inTrimMode(track) && project.automationSettings.freezeTrim == "onLeavingTrimMode")
+					freezeTrims(
+						project, context, [&track](const AutomationLane& lane) { return lane.track == track.id; });
 				return result;
 			});
 		add(engine,
@@ -6957,7 +6990,8 @@ namespace gnubase::engine
 				"it and the last point's after it. writeMode (default latch; reference manual pp. 885-887): the "
 				"global automation write mode, touch, latch or crossover, how a write pass ends when the control is "
 				"released or writing is punched out (see automation.punchOut). trim (default false; p. 888): trim "
-				"mode, in which a write pass on a volume lane changes the curve of a previous pass instead of "
+				"mode for every track (track.set's trimAutomation is a track's own), in which a write pass on a "
+				"volume lane changes the curve of a previous pass instead of "
 				"replacing it: the change from that curve where the control is moved raises or lowers the curve from "
 				"there on, keeping its shape, up to the punch out (in touch mode returning to it there, otherwise "
 				"ending there), and the fill options spread the last change over their sections; where the lane has no "
@@ -6981,8 +7015,9 @@ namespace gnubase::engine
 				"spikeDetectionRange (default 0, milliseconds 0 to 200), the period in which a sudden change and back "
 				"counts as an unwanted spike, which punching out removes; freezeTrim (default manually, also "
 				"onPassEnd or onLeavingTrimMode; pp. 889, 894), when a trim curve freezes into the automation curve: "
-				"with automation.freezeTrim, as a write pass in trim mode writes, or when trim is switched off "
-				"(automation.set run on its own, not in a transaction). "
+				"with automation.freezeTrim, as a write pass in trim mode writes, or when trim is switched off for the "
+				"tracks it takes out of trim mode, those without track.set's trimAutomation (automation.set run on its "
+				"own, not in a transaction), and for a track when its trimAutomation is switched off while trim is. "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
 				"write status a W button shows (off, enabled, writing); the event automation.writing announces the "
 				"list, as writingLanes, whenever it changes. Of the Settings page's options, "
@@ -7031,12 +7066,14 @@ namespace gnubase::engine
 				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
 					publish();
 				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
-				// curves, an undo step of its own.
+				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
+				Json leaving = Json::array();
+				for (const auto& [id, lane] : m_project.automation)
+					if (!lane.trim.empty() && !m_project.trackById.at(lane.track).trimAutomation)
+						leaving.push_back(lane.track);
 				if (trim && !m_automationSettings.trim &&
-					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" &&
-					std::any_of(m_project.automation.begin(), m_project.automation.end(),
-						[](const auto& entry) { return !entry.second.trim.empty(); }))
-					context.call("automation.freezeTrim");
+					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" && !leaving.empty())
+					context.call("automation.freezeTrim", {{"tracks", leaving}});
 				return result;
 			});
 
@@ -7103,7 +7140,8 @@ namespace gnubase::engine
 				"curve any more. The lane (lane: Freeze Trim of a parameter), the lanes of tracks (tracks: Freeze Trim "
 				"Automation of Selected Tracks), or every lane of the project (neither given: Freeze All Trim "
 				"Automation in Project). A write pass running on such a lane punches out first. With automation.set's "
-				"freezeTrim onLeavingTrimMode, switching trim off runs it for the project; with onPassEnd, a write "
+				"freezeTrim onLeavingTrimMode, switching trim off runs it for the tracks that leave trim mode; with "
+				"onPassEnd, a write "
 				"pass in trim mode freezes its trim as it writes. One undo step. Returns the lanes it froze.",
 				objectSchema({{"lane", idSchema}, {"tracks", arraySchema(idSchema)}}),
 				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, false},
@@ -7115,18 +7153,12 @@ namespace gnubase::engine
 					tracks.insert(find(project.trackById, track.get<ObjectId>(), "track").id);
 				if (parameters.contains("lane"))
 					find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
-				Json frozen = Json::array();
-				for (auto& [id, lane] : project.automation)
-				{
-					if (lane.trim.empty() || (parameters.contains("lane") && parameters.at("lane") != id) ||
-						(parameters.contains("tracks") && tracks.count(lane.track) == 0))
-						continue;
-					endPassOfLane(project, context, id);
-					const std::map<ObjectId, AutomationPoint> points = lane.points;
-					freezeTrim(project, lane, points, lane.trim);
-					context.emit("automationLane.changed", {{"lane", toJson(lane)}});
-					frozen.push_back(id);
-				}
+				Json frozen = freezeTrims(project, context,
+					[&](const AutomationLane& lane)
+					{
+						return (!parameters.contains("lane") || parameters.at("lane") == lane.id) &&
+							(!parameters.contains("tracks") || tracks.count(lane.track) != 0);
+					});
 				if (frozen.empty())
 					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
 				return Json{{"lanes", std::move(frozen)}};

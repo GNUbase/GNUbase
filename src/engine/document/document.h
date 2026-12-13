@@ -1129,6 +1129,9 @@ namespace gnubase::engine
 		// every parameter of the channel writes as its lane's write enable does, and a parameter without a lane gets
 		// one (reading) when it is first written. Saved with the project.
 		bool writeAutomation = false;
+		// Tracks with a channel: trim mode of the track's own (#122, reference manual pp. 888, 894). While it or the
+		// automation panel's Trim is on, write passes on the track's volume lanes trim them. Saved with the project.
+		bool trimAutomation = false;
 		// MIDI and instrument tracks: their Event Type (reference manual pp. 142-149, 173-178, #1122) is Pattern
 		// Event, so the parts drawn on them are pattern events (midiPart.add byEventType), rather than MIDI Part.
 		bool patternEvents = false;

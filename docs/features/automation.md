@@ -137,6 +137,10 @@ instrument.
   cut keeps its bend, scaled to the part on each side of the cut. Where the trim varies between its points, the curve is
   rebuilt there: bent segments become eight straight pieces.
 
+  A track also has a trim mode of its own (`track.set`'s `trimAutomation`, saved with the project and part of the
+  undo history; p. 894 has the Freeze Trim setting switch trim mode off "globally or individually for a track"): a
+  track is in trim mode while it or `automation.set`'s `trim` is on, and a pass on its volume lanes then trims them.
+
   The lane keeps the trim curve apart from its points (`AutomationLane::trim`, `automationLane.list`'s `trim`, saved
   with the project) until it is frozen ("this renders all trim data into a single automation curve", p. 889): a pass in
   trim mode replaces the trim curve from its punch in, and the trim curve's points past its punch out come back, as a
@@ -145,14 +149,16 @@ instrument.
   894) says when it freezes: `manually` (the default) with `automation.freezeTrim`, for a lane, the lanes of tracks
   (Freeze Trim Automation of Selected Tracks) or the whole project (Freeze All Trim Automation in Project); `onPassEnd`
   as a pass in trim mode writes, so the lane's points show the trimmed curve while it runs; and `onLeavingTrimMode` when
-  `automation.set` switches trim off while a lane keeps a trim curve, an undo step of its own; with nothing to freeze,
+  a track leaves trim mode while a lane of it keeps a trim curve: `automation.set` switching trim off freezes the lanes
+  of the tracks without a trim mode of their own, an undo step of its own, and `track.set` switching a track's
+  `trimAutomation` off while trim is off freezes the track's lanes in its own undo step; with nothing to freeze,
   neither changes the project. DAWproject's automation gets the curve as it plays, with the trim, and so does Combine
   Automation (`linkGroup.combineAutomation`), which leaves the lanes it rewrites without a trim curve. The trim curve's
   positions change with the points' when the track's time base or the project's sample rate changes, and a lower
   `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation following
   events) leave its trim curve as it is, and the automation track shows the points without the trim, which the reference
-  shows in a lighter color than the trimmed curve. Trim mode switched per track, the Freeze Trim items of the automation
-  panel and of a parameter's menu, and trimming the cue send levels come later.
+  shows in a lighter color than the trimmed curve. A switch for a track's trim mode in the UI, the Freeze Trim items of
+  the automation panel and of a parameter's menu, and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
@@ -219,7 +225,10 @@ panner's, the instruments', the plugins', the MIDI effects' and the channel stri
   `automation.freezeTrim` merges in one undo step, onLeavingTrimMode freezes it when trim is switched off, and a pass
   over a trim curve replaces it from its punch in and brings its points past the punch out back; `automationLane.set`
   edits a volume lane's trim curve, refuses one on a pan lane or out of range, and the trim curve is saved with the
-  project; a lane plays its points with the trim curve added.
+  project; a lane plays its points with the trim curve added; a track's own trim mode trims its pass with trim off,
+  and switching it off freezes its lanes with onLeavingTrimMode, undone with the `track.set`; switching trim off
+  leaves the trim curves of a track with a trim mode of its own, and a track leaving its own trim mode while trim is on
+  freezes nothing; `trimAutomation` is saved with the project and refused on tracks without a channel.
 
 - `tests/automation_tests.cpp`: mute lanes
 as step curves that override the button; switching between the button and mute automation lets no audio through at block
