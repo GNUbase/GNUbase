@@ -2910,10 +2910,13 @@ namespace gnubase::engine
 		Json busses = Json::array();
 		Json missing = Json::array();
 		Json beyond = Json::array();
+		Json mainMix = nullptr;
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			const RenderBus& bus = snapshot.busses[b];
 			const bool input = bus.direction == BusDirection::Input;
+			if (bus.mainMix)
+				mainMix = bus.id;
 			const std::vector<std::string>& names = input ? m_inputPorts : m_outputPorts;
 			Json ports = Json::array();
 			for (const int port : used[b])
@@ -2951,7 +2954,7 @@ namespace gnubase::engine
 			}
 		}
 		return {{"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}, {"busses", std::move(busses)},
-			{"missing", std::move(missing)}, {"beyondDevice", std::move(beyond)}};
+			{"missing", std::move(missing)}, {"beyondDevice", std::move(beyond)}, {"mainMix", std::move(mainMix)}};
 	}
 
 	std::string AudioEngine::portKey(bool input, const std::string& name) const
@@ -3399,11 +3402,12 @@ namespace gnubase::engine
 				"ports: port names that busses use but the device doesn't have, with those busses. bus.remapPorts "
 				"re-routes them. beyondDevice: busses without ports of their own (consecutive ports in bus order) "
 				"whose channels run past the device's ports, with those channels, which are silent; bus.set gives "
-				"them ports. Without a device there are no ports.",
+				"them ports. mainMix: the id of the main mix bus, null without one. Without a device there are no "
+				"ports.",
 				noParameters(), Json::parse(R"({"type": "object", "properties": {"inputs": {"type": "array"},
 					"outputs": {"type": "array"}, "busses": {"type": "array"}, "missing": {"type": "array"},
-					"beyondDevice": {"type": "array"}},
-					"required": ["inputs", "outputs", "busses", "missing", "beyondDevice"]})"),
+					"beyondDevice": {"type": "array"}, "mainMix": {"type": ["integer", "null"]}},
+					"required": ["inputs", "outputs", "busses", "missing", "beyondDevice", "mainMix"]})"),
 				true},
 			[this](CommandContext&) { return ports(); });
 		engine.registerCommand(
