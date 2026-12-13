@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -126,6 +127,16 @@ namespace gnubase::engine::plugins
 					{{"id", {{"type", "string"}, {"minLength", 1}}}, {"path", {{"type", "string"}, {"minLength", 1}}},
 						{"reason", {{"type", "string"}}}}},
 				{"required", Json::array({"id", "path", "reason"})}, {"additionalProperties", false}};
+		}
+
+		// What one scan found: its files and the entries it put on the blocklist.
+		Json scanResultSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"plugins", {{"type", "array"}, {"items", scanFileSchema()}}},
+						{"blocklisted", {{"type", "array"}, {"items", scanBlockedSchema()}}}}},
+				{"required", Json::array({"plugins", "blocklisted"})}, {"additionalProperties", false}};
 		}
 
 		Json nameSchema()
@@ -381,8 +392,66 @@ namespace gnubase::engine::plugins
 		}
 	}
 
+	// One file a scan job looked at: what it has or why it failed, and the key the cache uses for it.
+	struct ScannedFile
+	{
+		std::string path;
+		std::optional<plugin::remote::ScanResult> result;
+		std::string error;
+		std::optional<FileKey> key;
+		bool cached = false;
+	};
+
+	// What one scan job found, waiting for the command thread to apply it.
+	struct ScanOutcome
+	{
+		std::vector<ScannedFile> files;
+	};
+
+	struct PluginManager::PendingScans
+	{
+		std::mutex mutex;
+		std::vector<ScanOutcome> outcomes;
+	};
+
+	namespace
+	{
+		// Runs one scan job: hashes and scans every file. It touches neither the settings, the known plugins nor a
+		// command context: the command thread applies its outcome.
+		ScanOutcome scanFiles(const std::string& executable, const std::vector<std::string>& paths,
+			std::chrono::milliseconds timeout, bool useCache, const Json& cache)
+		{
+			const PluginScanner scanner(std::filesystem::u8path(executable));
+			ScanOutcome outcome;
+			for (const std::string& path : paths)
+			{
+				ScannedFile file;
+				file.path = path;
+				file.key = fileKey(path);
+				if (useCache && file.key)
+				{
+					if (const auto hit = cachedScan(cache, path, *file.key))
+					{
+						file.result = *hit;
+						file.cached = true;
+					}
+				}
+				if (!file.result)
+				{
+					const PluginScanner::Result scanned = scanner.scan(path, timeout);
+					if (scanned.ok())
+						file.result = *scanned.found;
+					else
+						file.error = scanned.error;
+				}
+				outcome.files.push_back(std::move(file));
+			}
+			return outcome;
+		}
+	}
+
 	PluginManager::PluginManager(Engine& engine, settings::Store& store, HostManager& hosts)
-		: m_engine(engine), m_store(store), m_hosts(hosts)
+		: m_engine(engine), m_store(store), m_hosts(hosts), m_pendingScans(std::make_shared<PendingScans>())
 	{
 		for (const processors::BuiltinInfo& info : processors::builtins())
 		{
@@ -584,79 +653,84 @@ namespace gnubase::engine::plugins
 			{"blocklist", settingsValue.at("blocklist")}, {"collections", std::move(collections)}};
 	}
 
-	Json PluginManager::scan(CommandContext& context, const std::vector<std::string>& paths,
-		std::chrono::milliseconds timeout, bool useCache)
+	void PluginManager::startScan(
+		const std::vector<std::string>& paths, std::chrono::milliseconds timeout, bool useCache)
 	{
-		const PluginScanner scanner(m_hosts.executable());
-		Json files = Json::array();
-		Json blocked = Json::array();
-		Json added = Json::array();
-		Json cache = m_store.value(g_scanCacheKey);
-		bool cacheChanged = false;
-		for (const std::string& path : paths)
-		{
-			const std::optional<FileKey> key = fileKey(path);
-			std::optional<plugin::remote::ScanResult> result;
-			bool cached = false;
-			if (useCache && key)
+		const std::string executable = m_hosts.executable().string();
+		const Json cache = m_store.value(g_scanCacheKey);
+		const std::shared_ptr<PendingScans> pending = m_pendingScans;
+		Engine* engine = &m_engine;
+		m_hosts.run(
+			[pending, engine, executable, paths, timeout, useCache, cache]
 			{
-				if (const auto hit = cachedScan(cache, path, *key))
+				ScanOutcome outcome = scanFiles(executable, paths, timeout, useCache, cache);
 				{
-					result = *hit;
-					cached = true;
+					const std::scoped_lock lock(pending->mutex);
+					pending->outcomes.push_back(std::move(outcome));
 				}
-			}
-			std::string error;
-			if (!result)
+				engine->post("plugins.check");
+			});
+	}
+
+	Json PluginManager::applyScans(CommandContext& context)
+	{
+		std::vector<ScanOutcome> outcomes;
+		{
+			const std::scoped_lock lock(m_pendingScans->mutex);
+			outcomes = std::exchange(m_pendingScans->outcomes, {});
+		}
+		Json scans = Json::array();
+		for (const ScanOutcome& outcome : outcomes)
+		{
+			Json files = Json::array();
+			Json blocked = Json::array();
+			Json added = Json::array();
+			Json cache = m_store.value(g_scanCacheKey);
+			bool cacheChanged = false;
+			for (const ScannedFile& file : outcome.files)
 			{
-				const PluginScanner::Result outcome = scanner.scan(path, timeout);
-				if (outcome.ok())
+				if (file.result)
 				{
-					result = *outcome.found;
-					if (key)
+					Json ids = Json::array();
+					for (const plugin::Descriptor& descriptor : file.result->plugins)
 					{
-						cache = withScanCache(std::move(cache), path, *key, *result);
+						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
+							added.push_back(descriptor.id);
+						ids.push_back(descriptor.id);
+					}
+					files.push_back({{"path", file.path}, {"format", file.result->format}, {"plugins", std::move(ids)},
+						{"cached", file.cached}});
+					// A file that loads again comes off the blocklist, as the scan of new and blocked plug-ins does.
+					unblocklist(context, file.path);
+					if (!file.cached && file.key)
+					{
+						cache = withScanCache(std::move(cache), file.path, *file.key, *file.result);
 						cacheChanged = true;
 					}
 				}
 				else
 				{
-					error = outcome.error;
-					if (key)
+					// The file's plugins never reported their ids, so the file itself is the entry, by its path.
+					blocklist(context, file.path, file.path, file.error);
+					blocked.push_back({{"id", file.path}, {"path", file.path}, {"reason", file.error}});
+					if (file.key)
 					{
-						Json cleared = withoutScanCache(cache, path);
+						Json cleared = withoutScanCache(cache, file.path);
 						if (cleared != cache)
 							cacheChanged = true;
 						cache = std::move(cleared);
 					}
 				}
 			}
-			if (result)
-			{
-				Json ids = Json::array();
-				for (const plugin::Descriptor& descriptor : result->plugins)
-				{
-					if (noteLoaded(PluginRef{descriptor.id, path, descriptor.vendor}, descriptor))
-						added.push_back(descriptor.id);
-					ids.push_back(descriptor.id);
-				}
-				files.push_back(
-					{{"path", path}, {"format", result->format}, {"plugins", std::move(ids)}, {"cached", cached}});
-				// A file that loads again comes off the blocklist, as the scan of new and blocked plug-ins does.
-				unblocklist(context, path);
-			}
-			else
-			{
-				// The file's plugins never reported their ids, so the file itself is the entry, by its path.
-				blocklist(context, path, path, error);
-				blocked.push_back({{"id", path}, {"path", path}, {"reason", error}});
-			}
+			if (cacheChanged)
+				m_store.set(g_scanCacheKey, std::move(cache));
+			if (!added.empty())
+				context.emit("plugins.changed", {{"added", std::move(added)}});
+			Json result = {{"plugins", std::move(files)}, {"blocklisted", std::move(blocked)}};
+			context.emit("plugins.scanned", result);
+			scans.push_back(std::move(result));
 		}
-		if (cacheChanged)
-			m_store.set(g_scanCacheKey, std::move(cache));
-		if (!added.empty())
-			context.emit("plugins.changed", {{"added", std::move(added)}});
-		return {{"plugins", std::move(files)}, {"blocklisted", std::move(blocked)}};
+		return {{"scans", std::move(scans)}};
 	}
 
 	bool PluginManager::unblocklist(CommandContext& context, const std::string& path)
@@ -752,33 +826,44 @@ namespace gnubase::engine::plugins
 			[this](CommandContext&) { return get(); });
 
 		engine.registerCommand(
-			{"plugins.scan", 1,
+			{"plugins.scan", 2,
 				"Scans plugin files for their plugins (reference manual pp. 999, 1002): each file in a plugin host "
-				"process of its own, with timeout milliseconds to wait for it. A file whose plugins crash or hang "
-				"while "
-				"they load goes on the blocklist, by its path, with why, and the scan goes on. What a scan finds is "
-				"cached by the file's path, modification time and hash, so a scan of an unchanged file skips its host "
-				"process and reports cached: true. A file that loads again comes off the blocklist. The plugins a scan "
-				"finds become known. Emits plugins.changed with the added plugin ids and the entries it puts on or "
-				"takes off the blocklist.",
+				"process of its own, with timeout milliseconds to wait for it. The scan runs on the plugin job thread, "
+				"so the command returns at once with started: true, and plugins.scanned reports what it found when it "
+				"is done, followed by plugins.changed. A file whose plugins crash or hang while they load goes on the "
+				"blocklist, by its path, with why, and the scan goes on. What a scan finds is cached by the file's "
+				"path, modification time and hash, so a scan of an unchanged file skips its host process and reports "
+				"cached: true. A file that loads again comes off the blocklist. The plugins a scan finds become known.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"paths"})},
 					{"properties",
 						{{"paths",
 							 {{"type", "array"}, {"minItems", 1}, {"items", {{"type", "string"}, {"minLength", 1}}}}},
 							{"timeout", {{"type", "integer"}, {"minimum", 1}, {"maximum", 600000}}}}}},
-				Json{{"type", "object"},
-					{"properties",
-						{{"plugins", {{"type", "array"}, {"items", scanFileSchema()}}},
-							{"blocklisted", {{"type", "array"}, {"items", scanBlockedSchema()}}}}},
-					{"required", Json::array({"plugins", "blocklisted"})}, {"additionalProperties", false}},
+				Json{{"type", "object"}, {"properties", {{"started", {{"type", "boolean"}}}}},
+					{"required", Json::array({"started"})}, {"additionalProperties", false}},
 				false},
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const std::vector<std::string> paths = parameters.at("paths").get<std::vector<std::string>>();
 				const auto timeout = std::chrono::milliseconds(parameters.value("timeout", 30000));
-				return scan(context, paths, timeout, true);
+				startScan(paths, timeout, true);
+				return Json{{"started", true}};
 			});
+
+		engine.registerCommand(
+			{"plugins.check", 1,
+				"Applies the plugin scans that finished since the last check and reports them in scans: for each, "
+				"plugins, one entry per file with its path, format, the ids of its plugins and whether the cache "
+				"answered it, and blocklisted, the entries it put on the list with their id, path and reason. Emits "
+				"plugins.scanned for each scan, and plugins.changed for the plugins that became known and for the "
+				"entries it wrote or removed. The engine runs this on its own as soon as a scan finishes.",
+				CommandInfo{}.parameters,
+				Json{{"type", "object"},
+					{"properties", {{"scans", {{"type", "array"}, {"items", scanResultSchema()}}}}},
+					{"required", Json::array({"scans"})}, {"additionalProperties", false}},
+				false},
+			[this](CommandContext& context) { return applyScans(context); });
 
 		engine.registerCommand(
 			{"plugins.info", 1,
@@ -834,11 +919,12 @@ namespace gnubase::engine::plugins
 
 		engine.registerCommand(
 			{"plugins.reactivate", 1,
-				"Takes plugins off the blocklist (reference manual pp. 1005-1006): each must be on it. It rescans "
-				"their "
-				"files at once, as the scan for new and blocked plug-ins does: a file that still crashes, hangs or "
-				"cannot be loaded goes back on the blocklist by its path, and one that loads comes off it. Emits "
-				"plugins.changed.",
+				"Takes plugins off the blocklist (reference manual pp. 1005-1006): each must be on it. It starts a "
+				"rescan of their files at once on the plugin job thread, as the scan for new and blocked plug-ins "
+				"does, so the command returns at once and plugins.scanned reports the outcome: a file that still "
+				"crashes, hangs or cannot be loaded goes back on the blocklist by its path, and one that loads comes "
+				"off "
+				"it. Emits plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"plugins"})},
 					{"properties", {{"plugins", {{"type", "array"}, {"minItems", 1}, {"items", pluginIdSchema()}}}}}},
 				Json{{"type", "object"},
@@ -891,7 +977,7 @@ namespace gnubase::engine::plugins
 					changed.push_back({{"id", id}, {"blocklisted", false}});
 				context.emit("plugins.changed", {{"plugins", std::move(changed)}});
 				if (!paths.empty())
-					scan(context, paths, g_reactivateTimeout, false);
+					startScan(paths, g_reactivateTimeout, false);
 				return Json{{"reactivated", Json(ids)}};
 			});
 

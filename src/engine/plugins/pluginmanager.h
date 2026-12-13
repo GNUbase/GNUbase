@@ -7,6 +7,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -70,8 +71,16 @@ namespace gnubase::engine::plugins
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
-		Json scan(CommandContext& context, const std::vector<std::string>& paths, std::chrono::milliseconds timeout,
-			bool useCache);
+		// [command thread] Scans the files on the host manager's job thread, so neither the scan nor the bundle hashes
+		// hold up the command thread, and returns at once. The results wait until the engine runs plugins.check.
+		void startScan(const std::vector<std::string>& paths, std::chrono::milliseconds timeout, bool useCache);
+		// [command thread] Applies the scans that finished since the last call, on the command thread where the
+		// settings, the cache and the known plugins belong, emits plugins.scanned for each and returns them.
+		Json applyScans(CommandContext& context);
+		// What the scan jobs found, shared with them because a job may outlive this manager while the engine shuts
+		// down.
+		struct PendingScans;
+		std::shared_ptr<PendingScans> m_pendingScans;
 		// [command thread] Takes the blocklist's entries for a file that just loaded off the list, as the scan for new
 		// and blocked plug-ins does, and emits plugins.changed for them. Returns whether there were any.
 		bool unblocklist(CommandContext& context, const std::string& path);

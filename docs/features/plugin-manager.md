@@ -23,11 +23,13 @@ process creates a plugin.
 ## The plugin scan
 
 `plugins.scan` takes `paths`, the plugin files to scan, and `timeout`, how many milliseconds each file's host process
-gets (30000 by default). It loads each file in a short-lived plugin host process of its own, created by
-`PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host creates and initializes every
-plugin in the file in turn. A file whose plugins crash or hang while they load goes on the blocklist by its path,
-with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
-loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
+gets (30000 by default). It starts the scan on the plugin job thread and returns at once with `started: true`, so the
+command thread never waits for a host process and never hashes a bundle. Each file loads in a short-lived plugin host
+process of its own, created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host
+creates and initializes every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the
+blocklist by its path, with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that
+times out or cannot be loaded for another reason goes on it with the host's error. The plugins a scan finds become
+known.
 
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and hash:
 the hash is of the file's contents, or of a bundle's files' names and contents. A scan of a file whose path,
@@ -35,17 +37,21 @@ modification time and hash are the entry's skips its host process and reports `c
 scanned again. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins does, and the scan
 announces that with `plugins.changed`.
 
-The scan returns `plugins`, one entry per file with its `path`, `format`, the ids of its `plugins` and whether the
-cache answered it, and `blocklisted`, the entries it put on the list with their `id`, `path` and `reason`. It emits
-`plugins.changed` with the ids of the plugins that became known and with the entries it wrote or removed.
+When a scan finishes, the engine runs `plugins.check`, which applies what it found on the command thread, where the
+settings, the scan cache and the known plugins change: it emits `plugins.scanned` with `plugins`, one entry per file
+with its `path`, `format`, the ids of its `plugins` and whether the cache answered it, and `blocklisted`, the entries
+it put on the list with their `id`, `path` and `reason`. It emits `plugins.changed` with the ids of the plugins that
+became known and with the entries it wrote or removed, and returns the scans it applied in `scans`. A client therefore
+waits for `plugins.scanned` after `plugins.scan` returns.
 
 ## Hiding and the blocklist
 
 `plugins.setHidden` takes a `plugin` id and `hidden`: a hidden plugin (reference manual p. 1005) stays out of the
 plugin selectors and is grayed out in the collections, which still hold it. `plugins.reactivate` takes `plugins`
-ids off the blocklist (pp. 1005–1006); each must be on it, and it rescans their files at once (p. 1005: the
-reference rescans the plug-in), forcing the scan past the cache: a file that still crashes, hangs or cannot be
-loaded goes back on the blocklist by its path, and one that loads comes off it and its plugins become known.
+ids off the blocklist (pp. 1005–1006); each must be on it, and it starts a rescan of their files at once on the plugin
+job thread (p. 1005: the reference rescans the plug-in), forcing the scan past the cache, so the command returns at
+once and `plugins.scanned` follows: a file that still crashes, hangs or cannot be loaded goes back on the blocklist by
+its path, and one that loads comes off it and its plugins become known.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with
 their `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out
@@ -99,8 +105,9 @@ adapters do not exist yet, so only CLAP and VST3 files can be scanned.
   kind with their errors and events — activating an effect collection leaves the instruments' active one alone, and
   `all` takes only its kind —, the test plugins (`test:gain`, `test:synth`) loaded through the tests' plugin host, and
   a plugin found after the Default's entries were set joining it.
-- `tests/pluginscan_tests.cpp`: the scan of a crashed, a hung and a normal plugin file in test host processes — the
-  first two go on the blocklist with their reasons and the scan returns for all three —, the cache by path,
+- `tests/pluginscan_tests.cpp`: the scan of a crashed, a hung and a normal plugin file in test host processes,
+  reported through `plugins.scanned` — the first two go on the blocklist with their reasons and the scan reports all
+  three —, that the command returns while the scan still waits and another command runs meanwhile, the cache by path,
   modification time and hash, which answers for an unchanged file without a host and rescans a touched or rewritten
   one, and `plugins.reactivate` rescanning a reactivated plugin's file past the cache.
 - `tests/inspector_tests.cpp`: the insert effect selector leaves out an effect hidden through `plugins.setHidden`

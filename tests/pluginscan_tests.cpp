@@ -12,7 +12,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 // CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file
@@ -61,6 +63,18 @@ namespace
 		return nullptr;
 	}
 
+	// Starts a scan and returns what plugins.scanned reports when it is done: plugins.scan returns at once, and the
+	// scan runs on the plugin job thread.
+	Json scanAndWait(Client& client, const std::vector<std::string>& paths, int timeout = 30000)
+	{
+		const Json started = run(client, "plugins.scan", {{"paths", paths}, {"timeout", timeout}});
+		CHECK(started.at("started") == true);
+		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+		INFO("plugins.scanned did not arrive");
+		REQUIRE(scanned);
+		return *scanned;
+	}
+
 	void writeFile(const std::filesystem::path& path, const std::string& content)
 	{
 		std::ofstream(path, std::ios::binary | std::ios::trunc) << content;
@@ -88,7 +102,7 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	Client client(engine);
 
-	const Json scan = run(client, "plugins.scan", {{"paths", Json::array({crash, hang, gain})}, {"timeout", 1000}});
+	const Json scan = scanAndWait(client, {crash, hang, gain}, 1000);
 	CHECK(scan.at("blocklisted").size() == 2);
 
 	const Json state = run(client, "plugins.get");
@@ -115,7 +129,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	Client client(engine);
 
-	const Json first = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}});
+	const Json first = scanAndWait(client, {path}, 1000);
 	const Json scanned = findFile(first, path);
 	REQUIRE(!scanned.is_null());
 	CHECK(scanned.at("cached") == false);
@@ -123,7 +137,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 
 	// The unchanged file comes from the cache, so no host process is needed for it.
 	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
-	const Json cached = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}});
+	const Json cached = scanAndWait(client, {path}, 1000);
 	const Json fromCache = findFile(cached, path);
 	REQUIRE(!fromCache.is_null());
 	CHECK(fromCache.at("cached") == true);
@@ -132,7 +146,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 
 	// Another modification time is a change: the file is scanned again, and without a host that fails.
 	std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
-	const Json touched = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}});
+	const Json touched = scanAndWait(client, {path}, 1000);
 	CHECK(findFile(touched, path).is_null());
 	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
 
@@ -142,14 +156,14 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
 	writeFile(file, "two");
 	std::filesystem::last_write_time(file, written);
-	const Json changed = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}});
+	const Json changed = scanAndWait(client, {path}, 1000);
 	const Json rescanned = findFile(changed, path);
 	REQUIRE(!rescanned.is_null());
 	CHECK(rescanned.at("cached") == false);
 	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
 
 	// Unchanged again: the cache holds the new entry.
-	const Json again = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}});
+	const Json again = scanAndWait(client, {path}, 1000);
 	REQUIRE(findFile(again, path).at("cached") == true);
 }
 
@@ -165,21 +179,57 @@ TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "
 	Client client(engine);
 
 	// A first scan caches the file.
-	REQUIRE(
-		findFile(run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 1000}}), path).at("cached") ==
-		false);
+	REQUIRE(findFile(scanAndWait(client, {path}, 1000), path).at("cached") == false);
 
 	// Its plugin goes on the blocklist, as a crash would put it there.
 	run(client, "settings.set",
 		{{"key", "plugins.blocklist"},
 			{"value", Json::array({{{"id", "test:gain"}, {"path", path}, {"reason", "crashed"}}})}});
 
-	// Reactivating rescans the file. The cache must not hide it, so a missing host makes the rescan fail and the file
-	// goes back on the blocklist by its path.
+	// Reactivating rescans the file in the background. The cache must not hide it, so a missing host makes the rescan
+	// fail and the file goes back on the blocklist by its path.
 	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
 	const Json reactivated = run(client, "plugins.reactivate", {{"plugins", Json::array({"test:gain"})}});
 	CHECK(reactivated.at("reactivated") == Json::array({"test:gain"}));
+	const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned);
+	CHECK((*scanned).at("blocklisted").size() == 1);
 	const Json state = run(client, "plugins.get");
 	CHECK(findPlugin(state, "test:gain").at("blocklisted") == false);
 	REQUIRE(!findBlocked(state, path).is_null());
+}
+
+TEST_CASE("plugins.scan scans in the background so the engine stays responsive", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string hang = scanPath(dir.path(), "hang.test");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+
+	// The scan of the hanging plugin keeps waiting on the plugin job thread for its timeout.
+	const RequestId request = client.send("plugins.scan", {{"paths", Json::array({hang})}, {"timeout", 2000}});
+	const Json state = run(client, "plugins.get");
+	CHECK(findBlocked(state, hang).is_null());
+
+	// No outcome arrived yet: the command thread ran plugins.get while the scan still waited. Only then does the scan
+	// report through plugins.scanned.
+	std::optional<Message> message = client.poll();
+	while (message)
+	{
+		if (const auto* event = std::get_if<Event>(&*message))
+			CHECK(event->name != "plugins.scanned");
+		else if (const auto* result = std::get_if<Result>(&*message))
+			if (result->request == request)
+				CHECK(result->value.at("started") == true);
+		message = client.poll();
+	}
+	const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned);
+	REQUIRE((*scanned).at("blocklisted").size() == 1);
+	CHECK((*scanned).at("blocklisted").at(0).at("reason") == "hung");
+	const Json blocked = findBlocked(run(client, "plugins.get"), hang);
+	REQUIRE(!blocked.is_null());
+	CHECK(blocked.at("reason") == "hung");
 }
