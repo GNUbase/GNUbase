@@ -151,8 +151,9 @@ instrument.
   positions change with the points' when the track's time base or the project's sample rate changes, and a lower
   `maxVolume` limits its changes to the smaller range. Edits of a lane's points (moving, copying, automation following
   events) leave its trim curve as it is, and the automation track shows the points without the trim, which the reference
-  shows in a lighter color than the trimmed curve. Trim mode switched per track, the Freeze Trim items of the automation
-  panel and of a parameter's menu, and trimming the cue send levels come later.
+  shows in a lighter color than the trimmed curve. The automation panel's Automation Functions menu has Freeze All Trim
+  Automation in Project ([automation-panel.md](automation-panel.md)). Trim mode switched per track, Freeze Trim
+  Automation of Selected Tracks and a parameter's menu's Freeze Trim, and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is
