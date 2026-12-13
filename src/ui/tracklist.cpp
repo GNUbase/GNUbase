@@ -2258,6 +2258,14 @@ namespace gnubase::ui
 			m_signatureOptionPressed = event.GetId() == Rml::EventId::Mousedown && target != nullptr &&
 				(target->GetTagName() == "option" || target->Closest("option") != nullptr) &&
 				target->Closest("select[control=signatureOptions]") != nullptr;
+		// A click on the option the arrow keys left the list on would not change its value, so it sends no Change: it
+		// shows its name first, as on Blur, and the click then chooses the option.
+		if (event.GetId() == Rml::EventId::Mousedown && m_signatureOptionPressed && target != nullptr)
+			if (const Rml::Element* option = target->GetTagName() == "option" ? target : target->Closest("option"))
+				if (auto* list =
+						dynamic_cast<Rml::ElementFormControl*>(target->Closest("select[control=signatureOptions]"));
+					list != nullptr && list->GetValue() == option->GetAttribute<Rml::String>("value", ""))
+					list->SetValue("");
 		// Reselecting the current option emits no Change, but must still route the other selected MIDI tracks.
 		if (event.GetId() == Rml::EventId::Mousedown && m_shiftAlt && event.GetParameter<int>("button", 0) == 0 &&
 			target != nullptr)

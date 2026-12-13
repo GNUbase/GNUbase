@@ -748,8 +748,23 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 	CHECK(options()->GetValue().empty());
 	REQUIRE(row.selection() == std::vector<int64_t>{2});
 
-	// Copy from that event, paste into the other 3/4 event; the list shows its name again.
-	choose("copyClickPattern");
+	// A click on the option the arrow keys left the list on chooses it too: copy from that event, paste into the other
+	// 3/4 event; the list shows its name again.
+	app.ui().click(std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	app.ui().key(std::nullopt, "Down");
+	app.shell().step(milliseconds(0));
+	REQUIRE(options()->GetValue() == "copyClickPattern");
+	auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(options());
+	REQUIRE(list != nullptr);
+	Rml::Element* copy = nullptr;
+	for (int i = 0; i < list->GetNumOptions(); ++i)
+		if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "copyClickPattern")
+			copy = list->GetOption(i);
+	REQUIRE(copy != nullptr);
+	app.ui().click(std::nullopt, centre(*copy), ui::MouseButton::Left, 1, {});
+	app.shell().step(milliseconds(0));
+	CHECK(options()->GetValue().empty());
 	row.setSelection({4});
 	choose("pasteClickPattern");
 	REQUIRE(app.waitUntil([&] { return pattern(2) == Json{1, 0, 3}; }));
