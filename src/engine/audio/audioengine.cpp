@@ -2325,12 +2325,12 @@ namespace gnubase::engine
 			return;
 		}
 		// The manual doesn't say which signal: a 1 kHz sine at -20 dBFS, the same on every channel.
-		constexpr double g_twoPi = 6.283185307179586;
+		constexpr double twoPi = 6.283185307179586;
 		const double step = g_testSignalFrequency / m_device->format().sampleRate;
 		const int outputChannels = m_device->format().outputChannels;
 		for (uint32_t i = 0; i < block.frames; ++i)
 		{
-			const auto sample = static_cast<float>(g_testSignalLevel * std::sin(g_twoPi * m_testSignalPhase));
+			const auto sample = static_cast<float>(g_testSignalLevel * std::sin(twoPi * m_testSignalPhase));
 			for (const int port : ports)
 				if (port >= 0 && port < outputChannels)
 					block.outputs[port][i] += sample;

@@ -1166,10 +1166,8 @@ namespace gnubase::ui
 			[this]
 			{
 				const engine::LevelReading& main = m_meters.frame().main;
-				std::vector<std::string> levels;
-				for (size_t c = 0; c < 2; ++c)
-					levels.push_back(meterValue(static_cast<int>(c) < main.channels ? main.peak.at(c) : 0.0F));
-				return levels;
+				return std::vector<std::string>{meterValue(main.channels > 0 ? main.peak.at(0) : 0.0F),
+					meterValue(main.channels > 1 ? main.peak.at(1) : 0.0F)};
 			},
 			[shown = meter->GetObserverPtr()](const std::vector<std::string>& levels)
 			{
