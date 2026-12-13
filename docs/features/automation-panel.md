@@ -42,6 +42,8 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
     `automation.fillGapsSelectedTracks` and `automation.fillGapsCurrentValue`, which send `automation.fillGaps` with
     the selected tracks, the second with `currentValue` (see Fill Gaps below); without a selected track they do
     nothing;
+  - Freeze All Trim Automation in Project sends `automation.freezeTrim` without a lane or tracks, which freezes the
+    trim curve of every lane that keeps one ([automation.md](automation.md)), in one undo step;
   - Copy and Paste Automation of All Tracks, of Selected Tracks and of Selected Parameters run the track list's
     commands of [copy-automation.md](copy-automation.md) (`track.copyAutomationAll` and so on).
 - **Fill Gaps** (p. 889): **`automation.fillGaps`** fills the gaps of the given tracks' automation curves (default
@@ -100,8 +102,8 @@ step's `events`, so a fader drag's steps still read no project. In the project w
 
 The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
 the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks and
-Reveal Parameter on Write — act in the panel; the Freeze Trim items in the Automation Functions menu (p. 889), which
-need only wiring to `automation.freezeTrim`.
+Reveal Parameter on Write — act in the panel; Freeze Trim Automation of Selected Tracks in the Automation Functions menu
+(p. 889), a UI command of the project window that sends `automation.freezeTrim` with the selected tracks.
 
 ## Checks
 
@@ -125,6 +127,7 @@ need only wiring to `automation.freezeTrim`.
   two pages, kept in `ui.automationPanel`; the Settings page showing and changing the settings, a refused value shown as
   the setting is again, an engine change and a new project's settings showing in the panel; the Automation Functions
   menu deleting all automation in one undo step, undone and redone, and filling the selected tracks' gaps with the
-  value before them or the current value; the parameter selector's touched parameters at the top, Append Automation Track
+  value before them or the current value, and freezing the trim curves of every track, selected or not, in one undo
+  step that undo takes back; the parameter selector's touched parameters at the top, Append Automation Track
   showing the last touched one with `nextAutomationTrack`, and Show at Top moving the touched parameter's automation
   track to the top.

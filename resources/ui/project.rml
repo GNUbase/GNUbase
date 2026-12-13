@@ -680,6 +680,8 @@
 		<menuitem function="fillGapsSelectedTracks">Fill Gaps on Selected Tracks</menuitem>
 		<menuitem function="fillGapsCurrentValue">Fill Gaps with Current Value (Selected Tracks)</menuitem>
 		<menuseparator/>
+		<menuitem function="freezeTrimAll">Freeze All Trim Automation in Project</menuitem>
+		<menuseparator/>
 		<menuitem function="copyAll">Copy Automation of All Tracks</menuitem>
 		<menuitem function="copySelected">Copy Automation of Selected Tracks</menuitem>
 		<menuitem function="copySelectedParameters">Copy Automation of Selected Parameters</menuitem>

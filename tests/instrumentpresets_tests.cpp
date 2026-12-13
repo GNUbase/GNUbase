@@ -189,6 +189,55 @@ TEST_CASE("instrument sound presets are renamed and removed in the user's librar
 	CHECK(announced == std::vector<std::string>{"Renamed & bright", "Second"});
 }
 
+TEST_CASE("instrument sound presets keep the attributes they were saved with", "[unit]")
+{
+	const test::TempDir dir;
+	const auto attributesOf = [](Client& client, const std::string& name)
+	{
+		Json found;
+		const Json listed = run(client, "instrument.presets");
+		for (const Json& preset : listed.at("presets"))
+			if (preset.at("name") == name)
+				found = preset.at("attributes");
+		return found;
+	};
+	const Json attributes = {
+		{"category", "Synth Lead"}, {"style", "Electronic"}, {"author", "Me & <you>"}, {"comment", "Bright"}};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Added synth = add(client, {{"type", "instrument"}, {"instrument", "testSynth"}});
+		const Json position = run(client, "history.get").at("position");
+		run(client, "instrument.savePreset",
+			{{"channel", synth.channel}, {"name", "Tagged"}, {"attributes", attributes}});
+		run(client, "instrument.savePreset", {{"channel", synth.channel}, {"name", "Plain"}});
+		CHECK(attributesOf(client, "Tagged") == attributes);
+		CHECK(attributesOf(client, "Plain") == Json::object());
+		CHECK(run(client, "history.get").at("position") == position);
+		// Empty values are left out; an attribute the presets don't have, or a value that isn't text, is refused.
+		run(client, "instrument.savePreset",
+			{{"channel", synth.channel}, {"name", "Plain"}, {"attributes", {{"category", "Pad"}, {"style", ""}}}});
+		CHECK(attributesOf(client, "Plain") == Json{{"category", "Pad"}});
+		reject(client, "instrument.savePreset",
+			{{"channel", synth.channel}, {"name", "Plain"}, {"attributes", {{"colour", "Red"}}}});
+		reject(client, "instrument.savePreset",
+			{{"channel", synth.channel}, {"name", "Plain"}, {"attributes", {{"rating", 3}}}});
+		CHECK(attributesOf(client, "Plain") == Json{{"category", "Pad"}});
+		// Saving again replaces them, renaming keeps them, removing drops them.
+		run(client, "instrument.savePreset", {{"channel", synth.channel}, {"name", "Plain"}});
+		CHECK(attributesOf(client, "Plain") == Json::object());
+		run(client, "instrument.renamePreset", {{"name", "Tagged"}, {"newName", "Lead"}});
+		CHECK(attributesOf(client, "Lead") == attributes);
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	CHECK(attributesOf(client, "Lead") == attributes);
+	run(client, "instrument.removePreset", {{"name", "Lead"}});
+	const Added synth = add(client, {{"type", "instrument"}, {"instrument", "testSynth"}});
+	run(client, "instrument.savePreset", {{"channel", synth.channel}, {"name", "Lead"}});
+	CHECK(attributesOf(client, "Lead") == Json::object());
+}
+
 TEST_CASE("a default instrument sound preset is loaded with each new instance of its instrument", "[unit]")
 {
 	const test::TempDir dir;

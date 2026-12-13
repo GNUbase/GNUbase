@@ -1555,12 +1555,12 @@
 	{
 		color: #ff8c8c;
 	}
-	.sampler-received
+	.event-indicator
 	{
 		background-color: #c8c8c8;
 		border-radius: 999dp;
 	}
-	.sampler-received.lit
+	.event-indicator.lit
 	{
 		background-color: #ffff00;
 	}
