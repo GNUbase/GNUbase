@@ -457,7 +457,7 @@ namespace
 		for (const Json& lane : project.at("automation"))
 			if (lane.at("track") == track && lane.at("target") == target)
 				return lane;
-		return Json();
+		return {};
 	}
 
 	bool checked(test::UiApp& app, const std::string& selector)
