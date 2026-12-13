@@ -47,8 +47,10 @@ namespace
 
 	void insertLimiter(Client& client, ObjectId channel)
 	{
-		const Json slot =
-			run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:limiter"}}).at("slot");
+		const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:limiter"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
 		gnubase::test::waitForPlugin(client, slot);
 	}
 

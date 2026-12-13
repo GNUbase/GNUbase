@@ -502,13 +502,12 @@ TEST_CASE("a node delays its shorter input paths so all of them arrive at the sa
 				expected[c].push_back(frame >= 5 ? 2.0f * input(frame - 5, c) : 0.0f);
 		}
 		compiled.process(frames);
-	}
 
-	// Both paths reach the output aligned, whichever block they cross.
-	for (int c = 0; c < 2; ++c)
-		for (uint32_t block = 0; block < 4; ++block)
+		// Both paths reach the output aligned, whichever block they cross.
+		for (int c = 0; c < 2; ++c)
 			for (uint32_t i = 0; i < frames; ++i)
 				CHECK(compiled.audio(2)[c][i] == expected[c][block * frames + i]);
+	}
 }
 
 TEST_CASE("a merge with a single input path adds no delay", "[unit]")

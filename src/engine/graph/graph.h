@@ -191,6 +191,16 @@ namespace gnubase::engine::graph
 			float gain = 1.0f;
 		};
 
+		// The delay that lines one audio input up with the node's other inputs: its path latency, below the longest
+		// one, is made up here. A ring of frames samples per channel of the input, written by the audio thread as the
+		// node processes.
+		struct InputDelay
+		{
+			uint32_t frames = 0;    // 0: the input arrives with the longest path, so it needs no delay
+			size_t firstSample = 0; // into m_delaySamples, the first channel's ring
+			mutable uint32_t position = 0;
+		};
+
 		struct Node
 		{
 			NodeKind kind = NodeKind::Channel;
@@ -200,6 +210,7 @@ namespace gnubase::engine::graph
 			Processor* processor = nullptr;     // owned by m_processors
 			std::vector<int> audioInputs;       // node indices, ascending
 			std::vector<std::vector<Tap>> taps; // per audio input, how its channels reach this node's
+			std::vector<InputDelay> delays;     // per audio input, to line it up with the others
 			std::vector<int> eventInputs;       // node indices, ascending
 			std::vector<int> receivers;         // the nodes that receive its audio or events, ascending, once each
 			int senders = 0;                    // the nodes it receives from, once each
@@ -208,7 +219,8 @@ namespace gnubase::engine::graph
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
-		void mix(const Node& from, const std::vector<Tap>& taps, const Node& to, uint32_t frames) const noexcept;
+		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
+			uint32_t frames) const noexcept;
 
 		double m_sampleRate;
 		uint32_t m_maxFrames;
@@ -219,7 +231,8 @@ namespace gnubase::engine::graph
 
 		// The audio thread's scratch memory: sized here, never resized.
 		mutable std::vector<float> m_samples;
-		mutable std::vector<float*> m_channels; // into m_samples, maxFrames apart
+		mutable std::vector<float*> m_channels;    // into m_samples, maxFrames apart
+		mutable std::vector<float> m_delaySamples; // the input delays' rings
 		mutable std::vector<EventBuffer> m_eventsIn;
 		mutable std::vector<EventBuffer> m_eventsOut;
 		std::unique_ptr<Scheduler> m_scheduler; // the parallel cycle's state
