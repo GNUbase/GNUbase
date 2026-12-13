@@ -99,7 +99,10 @@ kind, addressed by bank and index: controller events of the types `registered` a
 (bank * 128 + index) and `value` 0-1, which `controller.add` and `controller.set` take and the lanes of those types
 show, one number each. They play, and export to MIDI files, as MIDI 1.0's control changes: the parameter number (101
 and 100, or 99 and 98), then the value's 14 bits as data entry (6 and 38), in that order
-(`midi::parameterControls`). Chasing leaves out data entry and the parameter numbers, which mean something only in
+(`midi::parameterControls`). MIDI file import reads them back: a data entry (6 or 38) for the parameter that the
+channel's parameter number selected is an event of that number with the data entry's value then, an LSB at its MSB's
+tick completing the MSB's event; a data entry without a parameter selected, and a parameter number that no data entry
+took up, stay control changes. Chasing leaves out data entry and the parameter numbers, which mean something only in
 their order. The user setting `ui.parameterControllers` lists those of each kind that the MIDI Controller Setup shows,
 none by default: the lane menus list them in Registered Controllers and Assignable Controllers, by name ("Pitch Bend
 Sensitivity (RPN 0/0)" for the ones MIDI defines, else "RPN 0/7" or "NRPN 3/12"). The dialog's lists are trees: the
@@ -229,10 +232,8 @@ direction on the Articulations lane does (#1799). The lane's value at the projec
 
 Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); SysEx and dynamics
 lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable
-controller events, MIDI file import turning parameter number and data entry sequences into them, and the rule editor
-and MIDI effects seeing them; a channel per lane; a velocity variance and play probability chosen anew on
-each cycle pass; Freeze MIDI Modifiers applying them; the line tool's use in
-the note display.
+controller events, and the rule editor and MIDI effects seeing them; a channel per lane; a velocity variance and play
+probability chosen anew on each cycle pass; Freeze MIDI Modifiers applying them.
 The drum editor
 ([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
 editor's lanes.
@@ -309,3 +310,5 @@ editor's lanes.
   Controller Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
   `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
   Merge MIDI in Loop chasing each registered and assignable controller by its number.
+  `tests/midifileimport_tests.cpp`: parameter number and data entry read as registered and assignable controllers, an
+  LSB alone, and those that stay control changes.

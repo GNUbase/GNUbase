@@ -857,3 +857,52 @@ TEST_CASE("midiFile.import moves controllers into automation lanes", "[integrati
 	CHECK(undone.at("tracks").empty());
 	CHECK(undone.at("automation").empty());
 }
+
+TEST_CASE(
+	"midiFile.import turns parameter number and data entry into registered and assignable controllers", "[integration]")
+{
+	// MIDI 1.0's RPN (101, 100) and NRPN (99, 98) numbers, then data entry MSB and LSB (6, 38), as midiFile.export
+	// writes them (#737, docs/features/controller-lanes.md).
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	midifile::File file;
+	file.tracks.push_back(track("Synth",
+		{control(0, 0, 101, 2), control(0, 0, 100, 3), control(0, 0, 6, 64), control(0, 0, 38, 0),
+			control(0, 1, 6, 10), // no parameter selected on channel 2: a control change
+			control(240, 0, 99, 2), control(240, 0, 98, 3), note(240, 0, 60, true), control(240, 0, 6, 127),
+			control(240, 0, 38, 127), control(480, 0, 6, 32),     // the selected parameter, an MSB alone
+			control(600, 0, 38, 5),                               // later an LSB alone: a value of its own
+			control(720, 0, 101, 127), control(720, 0, 100, 127), // a selection without data entry
+			note(960, 0, 60, false)}));
+	const std::string path = save(dir, "song.mid", file);
+	run(client, "midiFile.import", {{"path", path}});
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("midiParts").size() == 1);
+	std::vector<Json> events;
+	for (const Json& event : project.at("midiParts")[0].at("controllers"))
+		events.push_back(event);
+	std::stable_sort(events.begin(), events.end(),
+		[](const Json& a, const Json& b)
+		{
+			return std::make_pair(a.at("position"), a.value("channel", 0)) <
+				std::make_pair(b.at("position"), b.value("channel", 0));
+		});
+	REQUIRE(events.size() == 7);
+	const auto check = [&](size_t index, const std::string& type, int number, double value, int channel = 0)
+	{
+		INFO("event " << index << ": " << events[index].dump());
+		CHECK(events[index].at("type") == type);
+		CHECK(events[index].value("number", 0) == number);
+		CHECK(events[index].at("value").get<double>() == Catch::Approx(value).margin(0.001));
+		CHECK(events[index].value("channel", 0) == channel);
+	};
+	constexpr int number = (2 * 128) + 3;
+	check(0, "registered", number, 0.5);
+	check(1, "controller", 6, 10.0 / 127.0, 1);
+	check(2, "assignable", number, 1.0);
+	check(3, "assignable", number, 32.0 * 128.0 / 16383.0);
+	check(4, "assignable", number, (32.0 * 128.0 + 5.0) / 16383.0);
+	check(5, "controller", 101, 1.0);
+	check(6, "controller", 100, 1.0);
+}
