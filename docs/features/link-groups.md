@@ -67,7 +67,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   only one of the curves moves, the product is that curve's segment scaled; where several move at once, straight
   pieces between their products every 256 frames (`g_productInterval`). The channels' own automation stays as it is.
   Gaps in either curve (virgin territory and terminators, docs/features/virgin-territory.md) play that fader's
-  static volume.
+  static volume. `automationLane.combined` gives a track the curve its channel plays so, through all the VCA faders
+  that control it (`volumeWithVca`), in the track's time base and in dB: empty when none does, none of the curves
+  moves, or the channel has no volume.
 - **Combine Automation of VCA and Linked Channels** (`linkGroup.combineAutomation`, p. 516) moves a group's VCA
   fader into its channels, which then play as before: each channel with a volume (not a MIDI channel, but a nested
   VCA fader) adds the VCA fader's static volume to its fader, which its gaps then play, and if it or the VCA fader
@@ -148,6 +150,11 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   another group in a VCA strip's drop-down list while it controls one, and OK in the Link Group Settings dialog with
   Use VCA Fader off or another VCA fader. Keep sends the change with `keepAutomation`, Revert without it, and Cancel
   nothing.
+- A channel's volume automation track (`curve.combined-curve`, [automation-tracks.md](automation-tracks.md)) shows the
+  curve the channel plays through the VCA faders that control it beside its own (p. 519): the VCA fader's curve moved
+  by the channel's fader while the channel has no automation, which it shows also without a lane, and both combined
+  while it has. The event display asks for `automationLane.combined` of the tracks whose automation tracks show while
+  a VCA fader controls their channel, whenever the project or a channel changes.
 - A right click in the mixer's fader section opens its context menu with Add VCA Track (p. 516), which adds a VCA
   track that controls no group with `track.add`.
 - The add track dialog has a VCA page with Add to Project 'VCA' Folder, the name and the count (p. 154). The track
@@ -157,7 +164,8 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 
 ## Not yet
 
-The channels' automation tracks showing the combined curve (p. 519); VCA mute automation. The mixer's Abs and Q-Link
+VCA mute automation; a VCA fader's own automation track showing what it plays through a VCA fader above it. The
+mixer's Abs and Q-Link
 reach only its own changes, which go out as `channel.set`: the plugin panels and the quick controls in the inspector
 send `parameter.set` and `quickControl.set` without them.
 
@@ -193,6 +201,10 @@ send `parameter.set` and `quickControl.set` without them.
   group losing its VCA fader or going, keeping the combined curve and fader, the VCA fader its own, in one undo step,
   and without it their own; a channel leaving nested VCA faders taking in both, a nested one leaving only the one above;
   `newVca` adding a VCA track that controls a new or an existing group in one undo step, refused with `vca`.
+  `automationLane.combined`: a channel without automation through nested VCA faders, one with its own, none for a free
+  or a MIDI channel, a query that changes nothing.
+- `tests/automationtracks_tests.cpp`: an unadded volume automation track showing the VCA fader's curve, moved by the
+  channel's fader, and nothing once the channel is unlinked.
 - `tests/mixerwindow_tests.cpp`: a VCA strip's fader, meter and buttons, its group drop-down list and the display line;
   the display line's menu moving a channel into another group, out of its group and into one again, its own group
   checked and picking it again sending nothing, Linked Channels and Unlink Selected Channels, renaming a group by a

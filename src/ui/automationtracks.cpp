@@ -72,6 +72,25 @@ namespace gnubase::ui
 			return key.dump();
 		}
 
+		// Whether a VCA fader controls the track's channel, whose volume automation track then shows the curve it
+		// plays through it (reference manual p. 519).
+		bool underVca(const Json& project, uint64_t track)
+		{
+			uint64_t channel = 0;
+			for (const Json& each : project.at("tracks"))
+				if (each.at("id") == track)
+					channel = each.value("channel", uint64_t{0});
+			const Json groups = project.value("linkGroups", Json::array());
+			return channel != 0 &&
+				std::any_of(groups.begin(), groups.end(),
+					[channel](const Json& group)
+					{
+						const Json& channels = group.at("channels");
+						return group.value("vca", uint64_t{0}) != 0 &&
+							std::find(channels.begin(), channels.end(), channel) != channels.end();
+					});
+		}
+
 		bool has(const std::string& keys, const char* key)
 		{
 			return keys.find(key) != std::string::npos;
@@ -331,6 +350,30 @@ namespace gnubase::ui
 				m_targetsKeys[track] = std::move(key);
 				requestTargets(track);
 			}
+		requestCombined(); // a fader's move changes it too
+	}
+
+	void EventDisplay::requestCombined()
+	{
+		bool forgot = false;
+		for (const auto& [track, lanesShown] : m_openAutomation)
+		{
+			if (!underVca(m_project, track))
+			{
+				forgot = m_combined.erase(track) != 0 || forgot;
+				continue;
+			}
+			m_binding.send("automationLane.combined", {{"track", track}},
+				[this, track = track, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || !result.ok() || m_combined[track] == result.value.at("points"))
+						return;
+					m_combined[track] = result.value.at("points");
+					showAutomationLanes();
+				});
+		}
+		if (forgot)
+			showAutomationLanes();
 	}
 
 	void EventDisplay::requestTargets(uint64_t track, std::function<void()> then)
@@ -664,6 +707,7 @@ namespace gnubase::ui
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("static-value", true);
 			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))
 				->SetClass("automation-curve", true);
+			lane->AppendChild(m_document->GetOwnerDocument()->CreateElement("curve"))->SetClass("combined-curve", true);
 			m_automationArea->AppendChild(std::move(lane));
 		}
 		for (size_t k = 0; k < shown.size(); ++k)
@@ -688,6 +732,21 @@ namespace gnubase::ui
 					points[i].selected = selected != m_selectedPoints.end() && selected->second.count(lane.ids[i]) != 0;
 				curve->setPoints(std::move(points), true);
 				curve->setVirginTerritory(m_project.is_object() && m_project.value("virginTerritory", false));
+			}
+			// A volume lane's curve through the VCA faders that control its channel (p. 519).
+			if (auto* combined = dynamic_cast<Curve*>(element->GetChild(2)))
+			{
+				std::vector<CurvePoint> points;
+				const auto found = m_combined.find(lane.track);
+				if (found != m_combined.end() && lane.info.is_object() && lane.target.value("type", "") == "volume")
+					for (const Json& point : found->second)
+					{
+						const auto position = point.at("position").get<int64_t>();
+						points.push_back({lane.linear ? static_cast<double>(position) / m_time.sampleRate
+													  : m_time.tempo.toSeconds(position),
+							displayValue(lane.info, point.at("value").get<double>())});
+					}
+				combined->setPoints(std::move(points));
 			}
 		}
 		showPointSelection();

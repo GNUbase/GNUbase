@@ -1041,6 +1041,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-lane.off .automation-curve", {"color": c["textMuted"],
                                                                    "stroke-color": c["textMuted"]}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
+        # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
+        (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),

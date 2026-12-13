@@ -1427,3 +1427,42 @@ TEST_CASE(
 	CHECK(f.display.selectedPoints().empty());
 	CHECK(markers.selection() == std::vector<uint64_t>{marker});
 }
+
+TEST_CASE("a channel's volume automation track shows the curve it plays through its VCA fader (p. 519)", "[ui]")
+{
+	Automation f;
+	const Json volume = f.showVolume();
+	CHECK(f.curve("combined-curve", volume).empty());
+	uint64_t channel = 0;
+	const Json project = f.app.call("project.get");
+	for (const Json& each : project.at("channels"))
+		if (each.at("track") == f.track)
+			channel = each.at("id").get<uint64_t>();
+	const Json vca = f.app.call("track.add", {{"type", "vca"}});
+	const auto vcaTrack = vca.at("track").at("id").get<uint64_t>();
+	f.app.call("track.set", {{"track", vcaTrack}, {"timeBase", "linear"}});
+	f.app.call("linkGroup.add", {{"channels", Json::array({channel})}, {"vca", vca.at("channel").at("id")}});
+	const Json lane =
+		f.app.call("automationLane.add", {{"track", vcaTrack}, {"target", {{"type", "volume"}}}}).at("lane");
+	// The VCA fader's curve from -6 to 0 dB over a second, with the channel's fader at 0 dB: the lane without points
+	// shows it beside its static value line.
+	f.app.call("automationPoint.add",
+		{{"lane", lane.at("id")},
+			{"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 48000}, {"value", 0.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.curve("combined-curve", volume).size() == 2; }));
+	CHECK(f.curve("combined-curve", volume)[0].position == Approx(0.0));
+	CHECK(f.curve("combined-curve", volume)[0].value == Approx(54.0 / 66.0)); // -6 dB from -60 to 6
+	CHECK(f.curve("combined-curve", volume)[1].position == Approx(48000.0 / project.at("sampleRate").get<double>()));
+	CHECK(f.curve("combined-curve", volume)[1].value == Approx(60.0 / 66.0));
+	// The channel's fader moves it, without a change of the lanes.
+	f.app.call("channel.set", {{"channel", channel}, {"volume", -6.0}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto points = f.curve("combined-curve", volume);
+			return points.size() == 2 && points[1].value == Approx(54.0 / 66.0);
+		}));
+	// Unlinked, it goes.
+	f.app.call("linkGroup.remove", {{"group", f.app.call("project.get").at("linkGroups").at(0).at("id")}});
+	REQUIRE(f.app.waitUntil([&] { return f.curve("combined-curve", volume).empty(); }));
+}
