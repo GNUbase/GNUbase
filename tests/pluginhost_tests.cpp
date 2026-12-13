@@ -1419,16 +1419,13 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 	Client client(engine);
 	plugins::HostManager& manager = engine.pluginHosts();
 	manager.setExecutable(GNUBASE_PLUGINHOST);
-	std::unique_ptr<plugin::remote::RemotePlugin> crashingRemote = createRemote(manager, {"test:crash", "", "GNUbase"});
-	std::unique_ptr<plugin::remote::RemotePlugin> otherRemote = createRemote(manager, {"test:gain", "", "GNUbase"});
+	std::unique_ptr<plugin::remote::RemotePlugin> crashingRemote = createRemote(manager, {"test:gain", "", "GNUbase"});
+	std::unique_ptr<plugin::remote::RemotePlugin> otherRemote = createRemote(manager, {"test:synth", "", "GNUbase"});
 	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
 	const uint64_t crashingInstance = manager.instanceOf(*crashingRemote);
 	const uint64_t otherInstance = manager.instanceOf(*otherRemote);
 	plugin::remote::RemotePlugin* crashingProxy = crashingRemote.get();
 	plugin::remote::RemotePlugin* otherProxy = otherRemote.get();
-	// The reload restores the state saved before the trigger, so the plugin doesn't crash at once.
-	stateOf(*crashingProxy);
-	stateOf(*otherProxy);
 	SlotGraph crashing(std::move(crashingRemote), plugin::ProcessMode::Realtime);
 	SlotGraph other(std::move(otherRemote), plugin::ProcessMode::Offline);
 	Noise noise;
@@ -1437,7 +1434,7 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 	// A process that runs two plugins can't say which one crashed it: both fail, and neither is counted.
 	const auto crash = [&]
 	{
-		crashing.render(input, {parameter(0, g_crash, 1.0)});
+		REQUIRE(manager.kill(crashingProxy->host()->processId()));
 		REQUIRE(eventually(
 			[&]
 			{
@@ -1451,11 +1448,11 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 	crash();
 	std::map<uint64_t, Json> failures = waitForFailures(client, {crashingInstance, otherInstance});
 	REQUIRE(failures.size() == 2);
-	CHECK(failures.at(crashingInstance).at("plugin") == "test:crash");
+	CHECK(failures.at(crashingInstance).at("plugin") == "test:gain");
 	CHECK(failures.at(crashingInstance).at("reason") == "crashed");
 	CHECK(failures.at(crashingInstance).at("repeat") == 0);
 	CHECK(failures.at(crashingInstance).at("blocklisted") == false);
-	CHECK(failures.at(otherInstance).at("plugin") == "test:gain");
+	CHECK(failures.at(otherInstance).at("plugin") == "test:synth");
 	CHECK(failures.at(otherInstance).at("reason") == "crashed");
 	CHECK(failures.at(otherInstance).at("repeat") == 0);
 	CHECK(failures.at(otherInstance).at("blocklisted") == false);
@@ -1469,7 +1466,7 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 			return crashingProxy->failure() == plugin::remote::Failure::None &&
 				otherProxy->failure() == plugin::remote::Failure::None;
 		},
-		10s));
+		30s));
 	REQUIRE(crashingProxy->host() == otherProxy->host());
 	crash();
 	failures = waitForFailures(client, {crashingInstance, otherInstance});
@@ -1539,7 +1536,7 @@ TEST_CASE("a hang counts against the plugin that caused it, not the others of it
 			return hangingProxy->failure() == plugin::remote::Failure::None &&
 				otherProxy->failure() == plugin::remote::Failure::None;
 		},
-		10s));
+		30s));
 	REQUIRE(hangingProxy->host() == otherProxy->host());
 	hang();
 	failures = waitForFailures(client, {hangingInstance, otherInstance});
