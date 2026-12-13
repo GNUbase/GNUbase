@@ -229,7 +229,7 @@ lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN in
 controller events, MIDI file import turning parameter number and data entry sequences into them, and the rule editor
 and MIDI effects seeing them; the poly pressure lane's pitch menu and editing its events with Ctrl+Alt (pp. 1179-1180);
 a channel per lane; a velocity variance and play probability chosen anew on
-each cycle pass; MIDI file export, Merge MIDI in Loop and Freeze MIDI Modifiers applying them; the line tool's use in
+each cycle pass; Freeze MIDI Modifiers applying them; the line tool's use in
 the note display.
 The drum editor
 ([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
