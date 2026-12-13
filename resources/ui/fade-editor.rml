@@ -139,7 +139,8 @@
 					-- A warped event's fades fit into what it plays for (fadeRoom).
 					dialog.events[#dialog.events + 1] = {id = event.id, length = event.fadeRoom or event.length,
 						rate = framesPerMs(project, event), fadeIn = event.fadeIn, fadeOut = event.fadeOut}
-					first = first or {event = event, rate = framesPerMs(project, event)}
+					first = first or {event = event, rate = framesPerMs(project, event),
+						source = FadeWaves.source(project, event)}
 				end
 			end
 			if first == nil then
@@ -150,6 +151,15 @@
 			dialog.applied = false
 			dialog.show(document)
 			dialog.showPresets(document, "")
+			-- Peaks still being made show when they are.
+			FadeWaves.stop(dialog.following)
+			dialog.following = FadeWaves.follow(function() return {first.source} end,
+				function() dialog.showWaves(document) end)
+		end
+
+		function dialog.close()
+			FadeWaves.stop(dialog.following)
+			dialog.following = nil
 		end
 
 		-- Shows the first event's fades as they were when the dialog opened.
@@ -175,14 +185,15 @@
 			end
 			document:GetElementById("fade-editor-fields").inner_rml =
 				curveFields("fade-in", "Fade In") ..
-				field("Fade In Length (ms)",
-					'<input type="text" id="fade-in-length" value="' .. ms(first.event.fadeIn) .. '"/>') ..
+				field("Fade In Length (ms)", '<input type="text" id="fade-in-length" value="' ..
+					ms(first.event.fadeIn) .. '" onchange="FadeEditor.showWaves(document)"/>') ..
 				curveFields("fade-out", "Fade Out") ..
-				field("Fade Out Length (ms)",
-					'<input type="text" id="fade-out-length" value="' .. ms(first.event.fadeOut) .. '"/>') ..
+				field("Fade Out Length (ms)", '<input type="text" id="fade-out-length" value="' ..
+					ms(first.event.fadeOut) .. '" onchange="FadeEditor.showWaves(document)"/>') ..
 				field("Apply Length", '<input type="checkbox" id="fade-apply-length"/>')
 			dialog.showCurve(document, "fade-in")
 			dialog.showCurve(document, "fade-out")
+			dialog.showWaves(document)
 		end
 
 		-- Gives the fade's display the curve shown.
@@ -233,6 +244,24 @@
 				return ms ~= nil and ms >= 0 and ms or nil
 			end
 			return lengthOf("fade-in-length"), lengthOf("fade-out-length")
+		end
+
+		-- Shows in the displays the first event's waveform over the fades' stretches, with the lengths shown (p. 386):
+		-- the fade in's from its start, the fade out's up to its end. A length that isn't one keeps what they show.
+		function dialog.showWaves(document)
+			-- Not while show builds the fields.
+			if document:GetElementById("fade-apply-length") == nil then
+				return
+			end
+			local inMs, outMs = lengths(document)
+			local source = dialog.first.source
+			if inMs ~= nil then
+				FadeWaves.show(document:GetElementById("fade-in-display"), source, 0, inMs * source.rate)
+			end
+			if outMs ~= nil then
+				local frames = math.min(outMs * source.rate, source.frames)
+				FadeWaves.show(document:GetElementById("fade-out-display"), source, source.frames - frames, frames)
+			end
 		end
 
 		local function problem(document, text)
@@ -306,6 +335,7 @@
 				dialog.shown[prefix .. "-length"] = {string.format("%.1f", ms), ms}
 				dialog.showCurve(document, prefix)
 			end
+			dialog.showWaves(document)
 		end
 
 		function dialog.savePreset(document)
@@ -384,8 +414,9 @@
 			problem(document, "")
 		end
 	</script>
+	<script src="fade-waves.lua"/>
 </head>
-<body onshow="FadeEditor.load(document)">
+<body onshow="FadeEditor.load(document)" onunload="FadeEditor.close()">
 	<dialog id="fade-editor">
 		<div class="dialog-titlebar">Fades</div>
 		<div id="fade-editor-presets">

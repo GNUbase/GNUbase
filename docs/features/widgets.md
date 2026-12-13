@@ -272,7 +272,10 @@ takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs se
 (`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
 neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
 `value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. The curve and the points' handles are two `<curve>` elements over it, which the themes style as they style
-the automation curves, so the widget needs no colors of its own. The fade dialog uses it ([fades.md](fades.md)).
+the automation curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's
+stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared
+style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
+([fades.md](fades.md)).
 
 ## Checks
 

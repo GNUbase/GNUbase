@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The fade display (ui/widgets.h): a fade's curve with the points it is drawn with, which the mouse adds, moves and
-// removes (docs/features/fades.md, reference manual pp. 386, 390).
+// removes, over the waveform of the fade's stretch (docs/features/fades.md, reference manual pp. 386, 390).
 #include "ui/widgets.h"
 
 #include "engine/audio/fades.h"
@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <locale>
 #include <optional>
@@ -56,6 +57,23 @@ namespace gnubase::ui
 			return points;
 		}
 
+		// Peak columns as the peaks attribute has them: "low:high" pairs separated by spaces, from -32767 to 32767.
+		PeakColumns parsePeaks(const std::string& text)
+		{
+			std::istringstream in(text);
+			in.imbue(std::locale::classic());
+			PeakColumns peaks;
+			int low = 0;
+			int high = 0;
+			char colon = 0;
+			while (in >> low >> colon >> high && colon == ':')
+			{
+				peaks.low.push_back(static_cast<int16_t>(std::clamp(low, -32767, 32767)));
+				peaks.high.push_back(static_cast<int16_t>(std::clamp(high, -32767, 32767)));
+			}
+			return peaks;
+		}
+
 		std::string formatPoints(const std::vector<engine::FadePoint>& points)
 		{
 			std::ostringstream out;
@@ -71,12 +89,16 @@ namespace gnubase::ui
 		// as handles. A press on a point grabs it, elsewhere it adds one there; a drag moves it between its neighbours,
 		// and a release outside the display removes it. Each change sets points and sends a "change" event with them
 		// as "value". A disabled display takes no edits. The curve and the handles are <curve> elements, which the
-		// themes style.
+		// themes style. Behind them, peaks (see parsePeaks) are the waveform of the fade's stretch: as it is in a
+		// <waveform class="unfaded">, which the style sheets draw lighter, and as the fade plays it in a
+		// <waveform class="faded"> (p. 386).
 		class FadeDisplay final : public Rml::Element
 		{
 		public:
 			explicit FadeDisplay(const Rml::String& tag) : Rml::Element(tag)
 			{
+				m_unfaded = appendWaveform("unfaded");
+				m_faded = appendWaveform("faded");
 				m_line = appendCurve();
 				m_handles = appendCurve();
 				if (m_handles != nullptr)
@@ -103,6 +125,8 @@ namespace gnubase::ui
 				Rml::Element::OnAttributeChange(changed);
 				if (m_changing)
 					return;
+				if (changed.count("peaks") != 0)
+					showPeaks();
 				for (const char* name : {"fade", "shape", "points", "interpolation"})
 					if (changed.count(name) != 0)
 					{
@@ -123,6 +147,24 @@ namespace gnubase::ui
 				attributes["end"] = 1;
 				return dynamic_cast<Curve*>(
 					AppendChild(Rml::Factory::InstanceElement(this, "curve", "curve", attributes)));
+			}
+
+			Waveform* appendWaveform(const char* name)
+			{
+				Rml::XMLAttributes attributes;
+				attributes["start"] = 0;
+				attributes["end"] = 1;
+				attributes["class"] = name;
+				return dynamic_cast<Waveform*>(
+					AppendChild(Rml::Factory::InstanceElement(this, "waveform", "waveform", attributes)));
+			}
+
+			void showPeaks()
+			{
+				const PeakColumns peaks = parsePeaks(GetAttribute<Rml::String>("peaks", ""));
+				for (Waveform* wave : {m_unfaded, m_faded})
+					if (wave != nullptr)
+						wave->setPeaks({0.0, 1.0}, peaks.low.empty() ? std::vector<PeakColumns>() : std::vector{peaks});
 			}
 
 			bool in() const { return GetAttribute<Rml::String>("fade", "in") != "out"; }
@@ -171,13 +213,20 @@ namespace gnubase::ui
 					return;
 				const engine::Fade fade = playing();
 				std::vector<CurvePoint> line;
+				// The faded waveform's volume: the curve in g_curvePieces steps of g_curvePieces frames.
+				VolumeLine volume;
+				volume.end = 1.0;
+				volume.rate = static_cast<double>(g_curvePieces) * g_curvePieces;
 				for (int i = 0; i <= g_curvePieces; ++i)
 				{
 					const double x = static_cast<double>(i) / g_curvePieces;
-					line.push_back({x, engine::fadeGain(fade, in() ? x : 1.0 - x), engine::AutomationShape::Linear, 0.0,
-						false, false});
+					const double gain = engine::fadeGain(fade, in() ? x : 1.0 - x);
+					line.push_back({x, gain, engine::AutomationShape::Linear, 0.0, false, false});
+					volume.points.push_back({static_cast<time::Samples>(i) * g_curvePieces, gain, 0.0});
 				}
 				m_line->setPoints(std::move(line));
+				if (m_faded != nullptr)
+					m_faded->setVolume(std::move(volume));
 				std::vector<CurvePoint> handles;
 				for (size_t i = 0; i < fade.points.size(); ++i)
 				{
@@ -293,6 +342,8 @@ namespace gnubase::ui
 			}
 
 			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
+			Waveform* m_unfaded = nullptr;
+			Waveform* m_faded = nullptr;
 			Curve* m_line = nullptr;
 			Curve* m_handles = nullptr;
 			engine::Fade m_fade;
