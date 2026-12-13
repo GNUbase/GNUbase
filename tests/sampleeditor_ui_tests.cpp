@@ -327,6 +327,7 @@ namespace
 {
 	void checkSampleEditorProcess(const std::string& operation, bool keys)
 	{
+		CAPTURE(operation, keys);
 		const std::map<std::string, std::pair<std::string, int64_t>> actions = {{"cut", {"Mod+X", 8600}},
 			{"copy", {"Mod+C", g_frames}}, {"paste", {"Mod+V", 9100}}, {"delete", {"Delete", 8600}},
 			{"insertSilence", {"Mod+Shift+E", 10600}}};
@@ -379,6 +380,7 @@ namespace
 {
 	void checkSharedCopiesQuestion(const std::string& answer)
 	{
+		CAPTURE(answer);
 		Fixture f;
 		f.app.call(
 			"audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 2 * g_second}, {"length", 5000}});

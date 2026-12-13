@@ -192,6 +192,7 @@ namespace
 {
 	void checkInspectorAudioSends(int height)
 	{
+		CAPTURE(height);
 		Window window(1024, midi::makeBackends(), height);
 		const uint64_t audio = window.addTrack({{"type", "group"}, {"name", "Source"}});
 		const uint64_t effect = window.addTrack({{"type", "effect"}, {"name", "Return <FX>"}, {"format", "5.1"}});
