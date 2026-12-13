@@ -6622,12 +6622,11 @@ namespace gnubase::engine
 				"registered and assignable: MIDI 2.0's registered (RPN) and assignable (NRPN) controllers, number "
 				"0-16383 (bank * 128 + index) and value 0-1; they play as the MIDI 1.0 control changes of their "
 				"parameter number and data entry. text and lyrics: a MIDI file's text and lyrics meta events, text "
-				"their "
-				"text; smf: any other meta event of a MIDI file, number its meta type 0-127 (not 47, the end of "
-				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; MIDI "
-				"files keep them (midiFile.export, midiFile.import). A pitchBend event snaps to its track's semitones "
-				"grid (track.set "
-				"pitchbendGrid) while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). muted "
+				"their text; smf: any other meta event of a MIDI file, number its meta type 0-127 (not 47, the end of "
+				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; "
+				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
+				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
+				"Events on (reference manual pp. 1173-1176). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),

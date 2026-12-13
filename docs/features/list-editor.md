@@ -21,9 +21,9 @@ Edits are the existing commands: `note.add`, `note.set`, `note.remove`, `control
 pp. 1251-1253) are controller events of the types `text` and `lyrics`, with their `text`, and `smf`, with the meta type
 as `number` (0-127, not 47, the end of track) and its bytes as `data`. They have no channel and play nothing;
 `midiFile.export` writes them as meta events, and `midiFile.import` reads text and lyrics events, but no track of
-nothing but text, such as a conductor track's ([midi-files.md](midi-files.md)). The SysEx Editor's files are `midiFile.readSysex`,
-which returns the first message of a .syx file at `path` (from its first F0 to the F7 that ends it), and
-`midiFile.writeSysex`, which writes a message as `data` into one (p. 1258).
+nothing but text from a type 1 file's first track, the conductor track ([midi-files.md](midi-files.md)). The MIDI SysEx
+Editor's files are `midiFile.readSysex`, which returns the first message of a .syx file at `path` (from its first F0 to
+the F7 that ends it), and `midiFile.writeSysex`, which writes a message as `data` into one (p. 1258).
 
 ## In the UI
 
@@ -104,14 +104,14 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 Start, end and length are in the ruler's time format (below), and are typed in it; end and length only for notes. The
 channel is 1-16, SysEx, directions (Articulation, [articulation-maps.md](articulation-maps.md)) and the meta events have
 none. Text typed into a text or lyrics event's Attributes is its text, bytes typed into an SMF event's, two hexadecimal
-digits each separated by spaces, are its bytes (p. 1252). A program
-change's bank select, which the reference manual's list leaves out (p. 1253), is in its Main Value: typed for a selected
-one, every selected program change takes it, by as much where both have a bank, with Ctrl (Cmd) the same, at most 16383;
-typed empty, the banks go. A note's Attributes are its attributes of the track's articulation map, names separated by
-commas; typed, they replace them, and typed empty, they go (p. 1291). A direction's name can be typed there too; the
-Insert Event Type menu has no Articulation, as a direction needs a name: the Articulations lane draws them. A click on
-the column opens the pop-up menu of the map's attributes or directions under it (#1658, p. 1291), a right click at the
-mouse, and a warning sign shows names the map doesn't have (#1580).
+digits each separated by spaces, are its bytes (p. 1252). A program change's bank select, which the reference manual's
+list leaves out (p. 1253), is in its Main Value: typed for a selected one, every selected program change takes it, by as
+much where both have a bank, with Ctrl (Cmd) the same, at most 16383; typed empty, the banks go. A note's Attributes are
+its attributes of the track's articulation map, names separated by commas; typed, they replace them, and typed empty,
+they go (p. 1291). A direction's name can be typed there too; the Insert Event Type menu has no Articulation, as a
+direction needs a name: the Articulations lane draws them. A click on the column opens the pop-up menu of the map's
+attributes or directions under it (#1658, p. 1291), a right click at the mouse, and a warning sign shows names the map
+doesn't have (#1580).
 
 - **Event list** (pp. 1251-1252, 1254). A click on a row selects its event, Ctrl (Cmd) or Shift and a click adds or
   removes it, a click in the empty rest deselects; a click also activates the event's part, as `MidiEditor` handles
@@ -158,7 +158,7 @@ mouse, and a warning sign shows names the map doesn't have (#1580).
   snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
   aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, an SMF
-event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
+  event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
   on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
   empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as the
   object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes have

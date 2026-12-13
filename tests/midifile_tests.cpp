@@ -1189,4 +1189,24 @@ TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integ
 	REQUIRE(imported.tracks[0].controllers.size() == 1);
 	CHECK(imported.tracks[0].controllers[0].type == ControllerType::Lyrics);
 	CHECK(imported.tracks[0].controllers[0].data == Bytes{'l', 0xC3, 0xA4});
+
+	// Only a type 1 file's first track is a conductor track: a lyrics track after it is a track.
+	const Bytes notes = join({{0x00, 0x91, 60, 0x64}, {0x60, 0x81, 60, 0x40}});
+	const midifile::Import karaoke = midifile::importFile(midifile::read(
+		join({header(1, 3, 96), chunk("MTrk", join({{0x00, 0xFF, 0x01, 0x04}, text("Song"), {0x00}, endOfTrack()})),
+			chunk("MTrk", join({{0x00, 0xFF, 0x05, 0x02}, text("la"), {0x00}, endOfTrack()})),
+			chunk("MTrk", join({notes, {0x00}, endOfTrack()}))})));
+	REQUIRE(karaoke.tracks.size() == 2);
+	REQUIRE(karaoke.tracks[0].controllers.size() == 1);
+	CHECK(karaoke.tracks[0].controllers[0].type == ControllerType::Lyrics);
+	CHECK(karaoke.tracks[1].notes.size() == 1);
+
+	// A type 0 file read by channel keeps its lyrics when channel 1 plays nothing: the next channel's track has them.
+	const midifile::Import single = midifile::importFile(midifile::read(join(
+		{header(0, 1, 96), chunk("MTrk", join({{0x00, 0xFF, 0x05, 0x02}, text("la"), notes, {0x00}, endOfTrack()}))})));
+	REQUIRE(single.tracks.size() == 1);
+	CHECK(single.tracks[0].name == "Channel 2");
+	CHECK(single.tracks[0].notes.size() == 1);
+	REQUIRE(single.tracks[0].controllers.size() == 1);
+	CHECK(single.tracks[0].controllers[0].type == ControllerType::Lyrics);
 }

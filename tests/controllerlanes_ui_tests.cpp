@@ -652,6 +652,24 @@ TEST_CASE("the line tool's modes draw lines, parabolas and periodic curves on a 
 	}
 }
 
+TEST_CASE("Show Used adds no lane for text, lyrics and SMF events", "[ui]")
+{
+	// A MIDI file's text events (#719) have no controller lane, so Show Used passes over them.
+	Fixture f;
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.5}},
+					{{"position", 0}, {"type", "text"}, {"text", "Intro"}},
+					{{"position", 0}, {"type", "lyrics"}, {"text", "la"}},
+					{{"position", 0}, {"type", "smf"}, {"number", 0x7F}, {"data", {0x00, 0x21}}}}}});
+	f.add({0}); // once its velocity shows, the editor has the events added before
+	REQUIRE(f.lanes().size() == 1);
+	f.choose("#controller-lane-create", "#controller-create-menu menuitem[lane-action=showUsed]");
+	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 2; }));
+	CHECK(f.lanes()[1] == Json{{"type", "controller"}, {"number", 7}});
+}
+
 TEST_CASE("the lane menus change and remove lanes, select their events and apply play probability", "[ui]")
 {
 	Fixture f;

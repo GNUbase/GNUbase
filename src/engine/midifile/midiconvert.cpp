@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -565,8 +566,9 @@ namespace gnubase::engine::midifile
 		class TrackReader
 		{
 		public:
-			TrackReader(int ticksPerQuarter, bool byChannel, Ticks offset)
-				: m_ticksPerQuarter(ticksPerQuarter), m_byChannel(byChannel), m_offset(offset)
+			// conductor: a type 1 file's first track, which makes no track of nothing but text.
+			TrackReader(int ticksPerQuarter, bool byChannel, bool conductor, Ticks offset)
+				: m_ticksPerQuarter(ticksPerQuarter), m_byChannel(byChannel), m_conductor(conductor), m_offset(offset)
 			{
 			}
 
@@ -609,13 +611,28 @@ namespace gnubase::engine::midifile
 			// The tracks read, in channel order for type 0.
 			std::vector<ImportedTrack> take()
 			{
+				const auto textOnly = [](const ImportedTrack& track)
+				{
+					return track.notes.empty() &&
+						std::all_of(track.controllers.begin(), track.controllers.end(),
+							[](const Controller& controller) { return isMeta(controller.type); });
+				};
+				// Read by channel, the text goes to channel 1's track: without more there, to the next channel's.
+				if (m_byChannel && m_tracks.size() > 1 && m_tracks.begin()->first == 0 &&
+					textOnly(m_tracks.begin()->second))
+				{
+					std::vector<Controller>& text = m_tracks.begin()->second.controllers;
+					std::vector<Controller>& next = std::next(m_tracks.begin())->second.controllers;
+					next.insert(next.begin(), text.begin(), text.end());
+					std::stable_sort(next.begin(), next.end(),
+						[](const Controller& a, const Controller& b) { return a.position < b.position; });
+					m_tracks.erase(m_tracks.begin());
+				}
 				std::vector<ImportedTrack> tracks;
 				for (auto& [key, track] : m_tracks)
 				{
-					// Text alone, such as a conductor track's, makes no track.
-					if (track.notes.empty() &&
-						std::all_of(track.controllers.begin(), track.controllers.end(),
-							[](const Controller& controller) { return isMeta(controller.type); }))
+					// A conductor track's text alone makes no track; a lyrics track does.
+					if (m_conductor && textOnly(track))
 						continue;
 					if (m_byChannel)
 					{
@@ -796,6 +813,7 @@ namespace gnubase::engine::midifile
 
 			int m_ticksPerQuarter;
 			bool m_byChannel;
+			bool m_conductor;
 			Ticks m_offset;
 			std::string m_name;
 			bool m_hasName = false;
@@ -1102,7 +1120,8 @@ namespace gnubase::engine::midifile
 
 		for (size_t i = 0; i < offsets.size(); ++i)
 		{
-			TrackReader reader(file.ticksPerQuarter, file.format == 0 && options.dissolve, offsets[i]);
+			TrackReader reader(
+				file.ticksPerQuarter, file.format == 0 && options.dissolve, file.format == 1 && i == 0, offsets[i]);
 			reader.read(file.tracks[i]);
 			for (ImportedTrack& imported : reader.take())
 				result.tracks.push_back(std::move(imported));
