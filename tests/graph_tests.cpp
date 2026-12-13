@@ -102,17 +102,43 @@ namespace
 		float m_next = 0.0f;
 	};
 
-	// Passes audio through and reports a fixed latency.
+	// Delays its input by the latency it reports, so the graph's compensation can align it with other paths.
 	class Delayed : public Processor
 	{
 	public:
 		explicit Delayed(uint32_t latency) : m_latency(latency) {}
 
-		void process(const ProcessContext& /*context*/) noexcept override {}
+		void process(const ProcessContext& context) noexcept override
+		{
+			if (m_latency == 0)
+				return;
+			for (uint32_t i = 0; i < context.frames; ++i)
+			{
+				for (int c = 0; c < context.channels && c < 2; ++c)
+				{
+					std::vector<float>& line = m_lines[static_cast<size_t>(c)];
+					const float in = context.audio[c][i];
+					context.audio[c][i] = line[m_position];
+					line[m_position] = in;
+				}
+				m_position = m_position + 1 == m_latency ? 0 : m_position + 1;
+			}
+		}
+
 		uint32_t latency() const override { return m_latency; }
+
+	protected:
+		void prepare(double /*sampleRate*/, uint32_t /*maxFrames*/) override
+		{
+			for (std::vector<float>& line : m_lines)
+				line.assign(m_latency, 0.0f);
+			m_position = 0;
+		}
 
 	private:
 		uint32_t m_latency;
+		uint32_t m_position = 0;
+		std::vector<float> m_lines[2];
 	};
 
 	ProcessEvent noteOn(uint32_t offset, uint8_t pitch = 60)
@@ -446,6 +472,62 @@ TEST_CASE("the path latency adds up the processors' latencies along the longest 
 	CHECK(compiled.pathLatency(2) == 164);
 	CHECK(compiled.pathLatency(3) == 32);
 	CHECK(compiled.pathLatency(4) == 164);
+}
+
+TEST_CASE("a node delays its shorter input paths so all of them arrive at the same time", "[unit]")
+{
+	// The input reaches the output twice: directly, and through a processor that delays it by 5 samples. The direct
+	// path is delayed by as much, so the sum is the input twice, 5 samples late. 5 is shorter than a block, so the
+	// delay line wraps within the blocks it fills.
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 2));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 2, std::make_shared<Delayed>(5)));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+	graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 5);
+
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame, int channel)
+	{ return channel == 0 ? static_cast<float>(frame + 1) : -static_cast<float>(frame + 1); };
+	std::vector<float> expected[2];
+	for (uint32_t block = 0; block < 4; ++block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			const uint32_t frame = block * frames + i;
+			compiled.audio(0)[0][i] = input(frame, 0);
+			compiled.audio(0)[1][i] = input(frame, 1);
+			for (int c = 0; c < 2; ++c)
+				expected[c].push_back(frame >= 5 ? 2.0f * input(frame - 5, c) : 0.0f);
+		}
+		compiled.process(frames);
+	}
+
+	// Both paths reach the output aligned, whichever block they cross.
+	for (int c = 0; c < 2; ++c)
+		for (uint32_t block = 0; block < 4; ++block)
+			for (uint32_t i = 0; i < frames; ++i)
+				CHECK(compiled.audio(2)[c][i] == expected[c][block * frames + i]);
+}
+
+TEST_CASE("a merge with a single input path adds no delay", "[unit]")
+{
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 1));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Delayed>(3)));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+	graph.audio = {{0, 1}, {1, 2}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	CHECK(compiled.pathLatency(2) == 3);
+
+	constexpr uint32_t frames = 8;
+	for (uint32_t i = 0; i < frames; ++i)
+		compiled.audio(0)[0][i] = static_cast<float>(i + 1);
+	compiled.process(frames);
+	// Only the processor delays: the graph adds nothing on top of it.
+	CHECK(std::vector<float>(compiled.audio(2)[0], compiled.audio(2)[0] + frames) ==
+		std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 }
 
 TEST_CASE("the graph of a render snapshot routes channels to busses, groups and instruments", "[unit]")
