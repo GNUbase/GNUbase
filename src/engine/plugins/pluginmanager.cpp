@@ -398,9 +398,11 @@ namespace gnubase::engine::plugins
 		struct File
 		{
 			std::string path;
-			std::optional<plugin::remote::ScanResult> result;
-			std::string error;
-			std::optional<FileKey> key;
+			bool found = false; // result holds what the file has
+			plugin::remote::ScanResult result;
+			std::string error;   // why it failed, when not found
+			bool hasKey = false; // key holds the file's modification time and hash
+			FileKey key;
 			bool cached = false;
 		};
 
@@ -421,22 +423,32 @@ namespace gnubase::engine::plugins
 			{
 				File file;
 				file.path = path;
-				file.key = fileKey(path);
-				if (useCache && file.key)
+				if (const std::optional<FileKey> key = fileKey(path))
 				{
-					if (const auto hit = cachedScan(cache, path, *file.key))
+					file.key = *key;
+					file.hasKey = true;
+				}
+				if (useCache && file.hasKey)
+				{
+					if (const auto hit = cachedScan(cache, path, file.key))
 					{
 						file.result = *hit;
+						file.found = true;
 						file.cached = true;
 					}
 				}
-				if (!file.result)
+				if (!file.found)
 				{
 					const PluginScanner::Result scanned = scanner.scan(path, timeout);
 					if (scanned.found)
+					{
 						file.result = *scanned.found;
+						file.found = true;
+					}
 					else
+					{
 						file.error = scanned.error;
+					}
 				}
 				outcome.files.push_back(std::move(file));
 			}
@@ -686,22 +698,22 @@ namespace gnubase::engine::plugins
 			bool cacheChanged = false;
 			for (const PendingScans::File& file : outcome.files)
 			{
-				if (const std::optional<plugin::remote::ScanResult>& result = file.result)
+				if (file.found)
 				{
 					Json ids = Json::array();
-					for (const plugin::Descriptor& descriptor : result->plugins)
+					for (const plugin::Descriptor& descriptor : file.result.plugins)
 					{
 						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
 							added.push_back(descriptor.id);
 						ids.push_back(descriptor.id);
 					}
-					files.push_back({{"path", file.path}, {"format", result->format}, {"plugins", std::move(ids)},
+					files.push_back({{"path", file.path}, {"format", file.result.format}, {"plugins", std::move(ids)},
 						{"cached", file.cached}});
 					// A file that loads again comes off the blocklist, as the scan of new and blocked plug-ins does.
 					unblocklist(context, file.path);
-					if (!file.cached && file.key)
+					if (!file.cached && file.hasKey)
 					{
-						cache = withScanCache(std::move(cache), file.path, *file.key, *result);
+						cache = withScanCache(std::move(cache), file.path, file.key, file.result);
 						cacheChanged = true;
 					}
 				}
@@ -710,7 +722,7 @@ namespace gnubase::engine::plugins
 					// The file's plugins never reported their ids, so the file itself is the entry, by its path.
 					blocklist(context, file.path, file.path, file.error);
 					blocked.push_back({{"id", file.path}, {"path", file.path}, {"reason", file.error}});
-					if (file.key)
+					if (file.hasKey)
 					{
 						Json cleared = withoutScanCache(cache, file.path);
 						if (cleared != cache)
