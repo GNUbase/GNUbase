@@ -161,6 +161,10 @@ namespace gnubase::engine::processors
 			parameters.push_back(choice(Sampler::Turntable, "Turntable", {"33 rpm", "45 rpm", "78 rpm"}, 0.0));
 			parameters.push_back(number(Sampler::SliceFadeIn, "Slice fade in", 0.0, 1000.0, 0.0, "ms"));
 			parameters.push_back(number(Sampler::SliceFadeOut, "Slice fade out", 0.0, 1000.0, 0.0, "ms"));
+			// The slicing modes (p. 720): equal parts, a grid at the sample's tempo, or manual markers.
+			parameters.push_back(choice(Sampler::SliceMode, "Slice mode", {"Equal", "Grid", "Manual"}, 0.0));
+			parameters.push_back(choice(Sampler::Grid, "Grid", noteNames(), 4.0)); // 1/16
+			parameters.push_back(number(Sampler::SampleTempo, "Sample tempo", 10.0, 300.0, 120.0, "BPM"));
 			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{
@@ -183,6 +187,12 @@ namespace gnubase::engine::processors
 			// Trim Sample's shares of the file (p. 715), which sampler.trim sets.
 			parameters.push_back(number(g_samplerTrimStart, "Trim start", 0.0, 1.0, 0.0));
 			parameters.push_back(number(g_samplerTrimEnd, "Trim end", 0.0, 1.0, 1.0));
+			// Manual slicing's markers (p. 720), which sampler.slices sets: their count, then each one's share.
+			parameters.push_back(whole(g_samplerSliceMarkerCount, "Slice marker count", 0.0,
+				static_cast<double>(g_samplerMaxSliceMarkers), 0.0));
+			for (int marker = 0; marker < g_samplerMaxSliceMarkers; ++marker)
+				parameters.push_back(
+					number(samplerSliceMarker(marker), "Slice marker " + std::to_string(marker + 1), 0.0, 1.0, 0.0));
 			return parameters;
 		}
 
@@ -449,6 +459,24 @@ namespace gnubase::engine::processors
 		const auto found =
 			std::find_if(infos.begin(), infos.end(), [&id](const BuiltinInfo& info) { return info.id == id; });
 		return found != infos.end() ? &*found : nullptr;
+	}
+
+	std::vector<uint32_t> defaultQuickControls(const std::string& id)
+	{
+		// The sampler's sound parameters (p. 1007: Sampler Control's), and the drum machine's global ones (the Drum
+		// Machine's); any other instrument its first 8.
+		if (id == "sampler")
+			return {Sampler::Coarse, Sampler::Fine, Sampler::Cutoff, Sampler::Resonance, Sampler::Attack,
+				Sampler::Decay, Sampler::Sustain, Sampler::Release};
+		if (id == "drumMachine")
+			return {DrumMachine::MasterLevel, DrumMachine::DelayTime, DrumMachine::DelayFeedback,
+				DrumMachine::DelayLevel, DrumMachine::ReverbSize, DrumMachine::ReverbTime, DrumMachine::ReverbDamping,
+				DrumMachine::ReverbLevel};
+		std::vector<uint32_t> ids;
+		if (const BuiltinInfo* info = findBuiltin(id); info != nullptr && info->instrument)
+			for (size_t i = 0; i < info->parameters.size() && i < 8; ++i)
+				ids.push_back(info->parameters.at(i).id);
+		return ids;
 	}
 
 	const BuiltinInfo* findBuiltinPlugin(const std::string& plugin)

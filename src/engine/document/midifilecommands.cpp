@@ -130,7 +130,7 @@ namespace gnubase::engine
 			for (const Note& note : track.notes)
 				see(note.channel);
 			for (const Controller& controller : track.controllers)
-				if (controller.type != ControllerType::SysEx && controller.type != ControllerType::Articulation)
+				if (hasChannel(controller.type))
 					see(controller.channel);
 			return mixed ? std::nullopt : channel;
 		}

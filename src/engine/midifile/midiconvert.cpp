@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/midifile/midiconvert.h"
 
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -362,14 +364,17 @@ namespace gnubase::engine::midifile
 					{ return std::tie(a->position, a->pitch) < std::tie(b->position, b->pitch); });
 				for (const Note* note : notes)
 				{
+					// With its play probability and velocity variance applied, as merge does (pp. 1171, 1173): what
+					// playback plays, which a file can't hold.
 					const Ticks at = partStart + note->position;
-					if (at >= partEnd || !inRange(at))
+					if (at >= partEnd || !inRange(at) || !midi::probabilityPlays(*note, part.id))
 						continue;
 					const Ticks ends = std::min({at + note->length, partEnd, m_options.end});
 					const int64_t on = toFile(at);
 					content.notes.push_back(
 						{on, std::max(toFile(ends), on + 1), static_cast<uint8_t>(note->channel & 0x0FU), note->pitch,
-							midi::noteOnVelocityToMidi1(note->velocity), midi::velocityToMidi1(note->releaseVelocity)});
+							midi::noteOnVelocityToMidi1(midi::playedVelocity(*note, part.id)),
+							midi::velocityToMidi1(note->releaseVelocity)});
 				}
 
 				for (const auto& [id, controller] : part.controllers)
@@ -428,6 +433,15 @@ namespace gnubase::engine::midifile
 					}
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
+					break;
+				case ControllerType::Text: // ranked as the events around them, so that a type 0 file has them too
+					events.push_back({Rank::Other, metaEvent(tick, g_metaText, controller.data)});
+					break;
+				case ControllerType::Lyrics:
+					events.push_back({Rank::Other, metaEvent(tick, g_metaLyric, controller.data)});
+					break;
+				case ControllerType::Smf:
+					events.push_back({Rank::Other, metaEvent(tick, number, controller.data)});
 					break;
 				case ControllerType::Registered:
 				case ControllerType::Assignable:
@@ -556,8 +570,9 @@ namespace gnubase::engine::midifile
 		class TrackReader
 		{
 		public:
-			TrackReader(int ticksPerQuarter, bool byChannel, Ticks offset)
-				: m_ticksPerQuarter(ticksPerQuarter), m_byChannel(byChannel), m_offset(offset)
+			// conductor: a type 1 file's first track, which makes no track of nothing but text.
+			TrackReader(int ticksPerQuarter, bool byChannel, bool conductor, Ticks offset)
+				: m_ticksPerQuarter(ticksPerQuarter), m_byChannel(byChannel), m_conductor(conductor), m_offset(offset)
 			{
 			}
 
@@ -574,6 +589,15 @@ namespace gnubase::engine::midifile
 					{
 						sysEx(event);
 					}
+					else if (event.status == g_statusMeta && (event.meta == g_metaText || event.meta == g_metaLyric))
+					{
+						Controller controller;
+						controller.position = toProject(event.tick);
+						controller.type = event.meta == g_metaText ? ControllerType::Text : ControllerType::Lyrics;
+						const std::string text = fileText(event.data);
+						controller.data.assign(text.begin(), text.end());
+						target(0).controllers.push_back(std::move(controller));
+					}
 					else if (event.status >= 0x80 && event.status < 0xF0)
 					{
 						channelMessage(event);
@@ -581,7 +605,19 @@ namespace gnubase::engine::midifile
 				}
 				const int64_t end = trackEnd(track);
 				for (uint8_t c = 0; c < 16; ++c)
+				{
 					flushBank(c);
+					m_parameters.at(c) = Parameter{};
+				}
+				// Parameter number control changes that a data entry took up, last first so the indices hold.
+				for (auto& [key, taken] : m_taken)
+				{
+					std::vector<Controller>& controllers = m_tracks[key].controllers;
+					std::sort(taken.rbegin(), taken.rend());
+					for (const size_t index : taken)
+						controllers.erase(controllers.begin() + static_cast<std::ptrdiff_t>(index));
+				}
+				m_taken.clear();
 				for (const auto& [key, open] : m_open)
 					for (const Open& note : open)
 						finish(key.first, key.second, note, end, g_defaultReleaseVelocity);
@@ -591,10 +627,28 @@ namespace gnubase::engine::midifile
 			// The tracks read, in channel order for type 0.
 			std::vector<ImportedTrack> take()
 			{
+				const auto textOnly = [](const ImportedTrack& track)
+				{
+					return track.notes.empty() &&
+						std::all_of(track.controllers.begin(), track.controllers.end(),
+							[](const Controller& controller) { return isMeta(controller.type); });
+				};
+				// Read by channel, the text goes to channel 1's track: without more there, to the next channel's.
+				if (m_byChannel && m_tracks.size() > 1 && m_tracks.begin()->first == 0 &&
+					textOnly(m_tracks.begin()->second))
+				{
+					std::vector<Controller>& text = m_tracks.begin()->second.controllers;
+					std::vector<Controller>& next = std::next(m_tracks.begin())->second.controllers;
+					next.insert(next.begin(), text.begin(), text.end());
+					std::stable_sort(next.begin(), next.end(),
+						[](const Controller& a, const Controller& b) { return a.position < b.position; });
+					m_tracks.erase(m_tracks.begin());
+				}
 				std::vector<ImportedTrack> tracks;
 				for (auto& [key, track] : m_tracks)
 				{
-					if (track.notes.empty() && track.controllers.empty())
+					// A conductor track's text alone makes no track; a lyrics track does.
+					if (m_conductor && textOnly(track))
 						continue;
 					if (m_byChannel)
 					{
@@ -623,6 +677,68 @@ namespace gnubase::engine::midifile
 				std::optional<uint8_t> msb;
 				std::optional<uint8_t> lsb;
 			};
+
+			// A channel's registered (RPN) or assignable (NRPN) parameter that its control changes selected, and its
+			// data entry value's 14 bits.
+			struct Parameter
+			{
+				bool registered = false;
+				std::optional<uint8_t> msb;
+				std::optional<uint8_t> lsb;
+				uint8_t dataMsb = 0;
+				uint8_t dataLsb = 0;
+				std::optional<size_t> last; // the controller the last data entry made, at lastTick
+				int64_t lastTick = 0;
+				std::vector<size_t> unused; // the selecting control changes no data entry took up yet, in the track
+			};
+
+			// Parameter number (101 and 100, or 99 and 98) and data entry (6 and 38) control changes as registered
+			// and assignable controller events (#737), as the export writes them: each data entry for a selected
+			// parameter is its value then, the LSB at the MSB's tick completing the MSB's event. Whether it took the
+			// control change.
+			bool parameterControl(uint8_t channel, const Event& event)
+			{
+				Parameter& parameter = m_parameters.at(channel);
+				const uint8_t control = event.data1;
+				if (control >= 98 && control <= 101)
+				{
+					const bool registered = control >= 100;
+					if (registered != parameter.registered)
+						parameter = Parameter{registered, {}, {}, 0, 0, {}, 0, std::move(parameter.unused)};
+					(control % 2 == 1 ? parameter.msb : parameter.lsb) = event.data2;
+					parameter.last.reset();
+					// Added as read, so they keep their file order; a data entry takes them out at the track's end.
+					addController(
+						channel, event.tick, ControllerType::Control, control, midi::controllerFromMidi1(event.data2));
+					parameter.unused.push_back(target(channel).controllers.size() - 1);
+					return true;
+				}
+				if ((control != 6 && control != 38) || !parameter.msb || !parameter.lsb)
+					return false;
+				(control == 6 ? parameter.dataMsb : parameter.dataLsb) = event.data2;
+				if (control == 6)
+					parameter.dataLsb = 0;
+				const uint32_t value = midi::scaleUp((uint32_t{parameter.dataMsb} << 7U) | parameter.dataLsb, 14, 32);
+				std::vector<size_t>& taken = m_taken[m_byChannel ? channel : 0];
+				taken.insert(taken.end(), parameter.unused.begin(), parameter.unused.end());
+				parameter.unused.clear();
+				std::vector<Controller>& controllers = target(channel).controllers;
+				if (control == 38 && parameter.last && parameter.lastTick == event.tick)
+				{
+					controllers.at(*parameter.last).value = value;
+					return true;
+				}
+				Controller controller;
+				controller.position = toProject(event.tick);
+				controller.type = parameter.registered ? ControllerType::Registered : ControllerType::Assignable;
+				controller.number = static_cast<uint16_t>((uint32_t{*parameter.msb} << 7U) | *parameter.lsb);
+				controller.value = value;
+				controller.channel = channel;
+				controllers.push_back(std::move(controller));
+				parameter.last = controllers.size() - 1;
+				parameter.lastTick = event.tick;
+				return true;
+			}
 
 			Ticks toProject(int64_t tick) const
 			{
@@ -704,6 +820,8 @@ namespace gnubase::engine::midifile
 						(event.data1 == g_bankSelect ? pending->msb : pending->lsb) = event.data2;
 						break;
 					}
+					if (parameterControl(channel, event))
+						break;
 					addController(channel, event.tick, ControllerType::Control, event.data1,
 						midi::controllerFromMidi1(event.data2));
 					break;
@@ -775,12 +893,15 @@ namespace gnubase::engine::midifile
 
 			int m_ticksPerQuarter;
 			bool m_byChannel;
+			bool m_conductor;
 			Ticks m_offset;
 			std::string m_name;
 			bool m_hasName = false;
 			std::map<int, ImportedTrack> m_tracks;
 			std::map<std::pair<uint8_t, uint8_t>, std::deque<Open>> m_open; // by channel and pitch, oldest first
 			std::array<std::optional<PendingBank>, 16> m_bank;
+			std::array<Parameter, 16> m_parameters;
+			std::map<int, std::vector<size_t>> m_taken; // by track like m_tracks: controllers a data entry took up
 			std::vector<uint8_t> m_sysEx;
 			int64_t m_sysExTick = 0;
 		};
@@ -1081,7 +1202,8 @@ namespace gnubase::engine::midifile
 
 		for (size_t i = 0; i < offsets.size(); ++i)
 		{
-			TrackReader reader(file.ticksPerQuarter, file.format == 0 && options.dissolve, offsets[i]);
+			TrackReader reader(
+				file.ticksPerQuarter, file.format == 0 && options.dissolve, file.format == 1 && i == 0, offsets[i]);
 			reader.read(file.tracks[i]);
 			for (ImportedTrack& imported : reader.take())
 				result.tracks.push_back(std::move(imported));

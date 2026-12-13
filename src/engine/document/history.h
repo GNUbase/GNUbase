@@ -42,6 +42,7 @@ namespace gnubase::engine
 		std::optional<AutomationLane> before;
 		std::optional<AutomationLane> after;
 		std::vector<ObjectChange<AutomationPoint>> points;
+		std::vector<ObjectChange<AutomationPoint>> trim;
 	};
 
 	// The parts of a project that are not objects with ids, or keep their order: name, sample rate, tempo and tempo

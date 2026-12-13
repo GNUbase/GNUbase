@@ -313,6 +313,9 @@ namespace gnubase::app
 		void addMixers();
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
+		// The open instrument panels, the plug-in windows of Window > Hide Plug-in Windows and Close All Plug-in
+		// Windows (reference manual pp. 983-984), with their windows.
+		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> instrumentPanels();
 		void addAudioConnections();
 		// Project > Convert Tracks: the split to mono and merge to multi-channel dialogs (#169).
 		void addConvertTracks();
@@ -700,5 +703,9 @@ namespace gnubase::app
 		void quickExportEnded(const engine::Json& job);
 		std::set<uint64_t> m_quickExports;                // the running quick exports it started, by job
 		std::vector<ui::Subscription> m_quickExportEnded; // job.finished, for them
+		// The instrument panels' Event Received Indicators (#118), while any panel is open, and whether Window > Hide
+		// Plug-in Windows hid the panels.
+		std::optional<ui::MidiActivityLights> m_panelLights;
+		bool m_pluginWindowsHidden = false;
 	};
 }

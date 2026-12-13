@@ -707,6 +707,57 @@ TEST_CASE("a MIDI channel's meter shows the velocity of the loudest note that so
 	CHECK(run(client, "meter.get", {{"channels", {channel}}}).at("channels").at(0).at("peak").at(0).is_null());
 }
 
+TEST_CASE("an instrument's MIDI activity lights for 100 ms after a note-on or controller reaches it", "[integration]")
+{
+	// An instrument track's own input, and a standalone return's MIDI track (reference manual pp. 982, 987).
+	const std::string type = GENERATE("instrument", "rackInstrument");
+	INFO(type);
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const auto instrument =
+		run(client, "track.add", {{"type", type}, {"instrument", "testSynth"}}).at("channel").at("id").get<ObjectId>();
+	ObjectId source = instrument;
+	if (type == "rackInstrument")
+		source =
+			run(client, "track.add", {{"type", "midi"}, {"output", instrument}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", source}, {"monitor", true}});
+	const auto lit = [&client, instrument]
+	{ return run(client, "meter.get", {{"channels", {instrument}}}).at("channels").at(0).at("midiActivity"); };
+	const auto play = [&client, source](const std::vector<int>& bytes, int frames)
+	{
+		run(client, "midi.inject", {{"channel", source}, {"messages", {{{"position", 0}, {"bytes", bytes}}}}});
+		run(client, "audio.render", {{"frames", frames}});
+	};
+
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(lit() == false);
+	play({0x90, 60, 100}, 64);
+	CHECK(lit() == true);
+	run(client, "audio.render", {{"frames", 4800}}); // 100 ms of audio after it
+	CHECK(lit() == false);
+	play({0x80, 60, 0}, 64); // a note-off doesn't light it
+	CHECK(lit() == false);
+	play({0xB0, 1, 64}, 64); // a controller does
+	CHECK(lit() == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	CHECK(lit() == false);
+	// A channel without an instrument never lights: neither an empty instrument slot that MIDI reaches...
+	const auto empty = run(client, "track.add", {{"type", type}}).at("channel").at("id").get<ObjectId>();
+	ObjectId emptySource = empty;
+	if (type == "rackInstrument")
+		emptySource =
+			run(client, "track.add", {{"type", "midi"}, {"output", empty}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", emptySource}, {"monitor", true}});
+	run(client, "midi.inject",
+		{{"channel", emptySource}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "meter.get", {{"channels", {empty}}}).at("channels").at(0).at("midiActivity") == false);
+	// ...nor an audio track.
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	CHECK(run(client, "meter.get", {{"channels", {audio}}}).at("channels").at(0).at("midiActivity") == false);
+}
+
 TEST_CASE("a level meter channel that comes back starts without what it measured before", "[unit]")
 {
 	// Also without a reset, which clears the published maxima itself.

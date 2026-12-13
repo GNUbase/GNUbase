@@ -26,6 +26,8 @@ add_library(gnubase-ui STATIC
 	canvas.h
 	chordpads.cpp
 	chordpads.h
+	clickpatterneditor.cpp
+	clickpatterneditor.h
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp

@@ -71,23 +71,48 @@ undo step per command and obeys Lock. Moves, removal, undo and Process Bars pres
   Signature Track Options (pp. 163-164, `signatureOptions`), a list whose Process Bars Dialog opens Process Bars
   ([time-warp.md](time-warp.md)), both in the user setting `ui.trackControls`. Remove Empty Tracks, the engine
   command `track.removeEmpty`, never removes it.
+- **Click pattern options** (p. 163), in Signature Track Options and `ui::SignatureLane::clickPatternOption`, on the
+  time signature events selected on the project window's lane. Copy Click Pattern to Clipboard copies the first
+  selected event's pattern, its own or else the one it clicks (the project's for its signature, else the default
+  one), with its signature. Paste Click Pattern to Selected Signatures gives it to the selected events; they must all
+  have that signature, as the manual's "equal" signatures, or the event display says why and nothing changes. Apply
+  Click Pattern to Equal Signatures gives it to every event of that signature, selected or not. Reset Click Pattern to
+  Default takes the selected events' own patterns, or without a selection every event's, so that they click the
+  project's pattern for their signature again. Each is one `signature.set` with `clickPattern`, one undo step, which
+  Lock refuses; the clipboard is the UI's, as only these options use it. Copy without a selected event and Paste or
+  Apply with nothing copied change nothing, and the event display says why. An option runs when it is chosen, with a
+  click on it or the click or Enter that closes the list on it, not while the arrow keys move over it. When the list
+  loses focus without a choice, it shows its name again.
+- **Show Click Patterns** (p. 163), the option after them, which reads Hide Click Patterns while they are shown, turns
+  the signature track's `showClickPatterns` on or off (`track.set`, saved with the project). While it is on, each time
+  signature event on the lane shows the pattern it clicks under its signature, as wide as its bar: its own, else the
+  project's for its signature, else the default one, a `.click` per click whose height is its accent (`accent-1` to
+  `accent-4`, `accent-0` for a muted click). A double click on the plus sign next to the signature opens the Click
+  Pattern Editor on that event (p. 322, `ui::ClickPatternEditor`, [metronome.md](metronome.md)): its edits give the
+  event a pattern of its own, one `signature.set` and undo step each, which Lock refuses. The editor follows undo and
+  other clients, and closes when its event goes or gets another signature.
 
 ## Not yet
 
-The signature track's options for click patterns (pp. 163-164: copying, pasting, applying and resetting them, Show Click
-Patterns and rendering the click between the locators), whose engine patterns are now per event
-([metronome.md](metronome.md), #101); its Inspector list (p. 183) and signature events in the middle of a bar.
+The Click Pattern Editor in the signature track's Inspector and on the info line (p. 321, #101), rendering the click
+between the locators (p. 164); its Inspector list (p. 183) and signature events in the middle of a bar.
 
 ## Tests
 
 `tests/signature_tests.cpp`: the signature track's limits, adding, changing, moving and removing events, the first
 event, events at the cursor, bars past the longest project, a pickup bar with events keeping their positions, undo,
-saving and loading, and Lock, also for Process Bars and the tempo track and MIDI file imports.
+saving and loading, and Lock, also for Process Bars and the tempo track and MIDI file imports, and Show Click Patterns
+saved with the project.
 `tests/tempo_tests.cpp`: tempo track files with bars past the longest project.
 `tests/signaturetrack_ui_tests.cpp`: typed signatures, the bars and beats ruler across signature changes, the row on
 the signature track's lane with clicks that add, edit, move and erase events, and the tempo track editor's time
 signature display with its info line, draw tool and Delete, the project window's lane with Delete, Backspace, a press
 on empty space and a refused drag, the tempo track editor's refused drag, the time signature events, markers and
 range selected one at a time and a hidden lane without a selection, the bars in the lane's background, and Insert
-Time Signature Event. `tests/timeformat_tests.cpp`: lengths in bars across signature changes.
+Time Signature Event, and the click pattern options: copying an event's own, the project's or the default pattern,
+pasting it into equal signatures only, applying it, resetting the selected events or all, each in one undo step, from
+the track list with the refusals in the event display, and Show Click Patterns with each event's own, the project's or
+the default pattern, as wide as its bar, the editor that its plus sign opens editing the event's own pattern in one
+undo step and closing when the event goes. `tests/timeformat_tests.cpp`: lengths in bars across signature
+changes.
 `tests/tracklist_tests.cpp`: the track list's commands leaving the signature track out, its Lock and its options.

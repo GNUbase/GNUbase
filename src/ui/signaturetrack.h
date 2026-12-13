@@ -2,6 +2,8 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "engine/metronome/metronomesettings.h"
+#include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/tempotrack.h"
@@ -67,6 +69,12 @@ namespace gnubase::ui
 		bool removeSelected();
 		// Opens the event at a bar for editing.
 		void edit(int64_t bar);
+		// Show Click Patterns (reference manual p. 163): with a function that gives an event's click pattern, each
+		// event has a .click-pattern under it, as wide as its bar, with a .click per click and its accent as class
+		// accent-1 to accent-4, accent-0 for a muted one, and a .click-pattern-open, the plus sign, which a double
+		// click opens the event's pattern with (onOpenClickPattern, p. 322). Without one, neither.
+		void setClickPatterns(std::function<std::vector<uint8_t>(const time::SignatureChange&)> pattern);
+		void onOpenClickPattern(std::function<void(int64_t)> handler) { m_onOpenClickPattern = std::move(handler); }
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -95,6 +103,8 @@ namespace gnubase::ui
 		std::vector<int64_t> m_selection;
 		std::function<void()> m_onSelect;
 		std::function<void(const std::string&)> m_onRefusal;
+		std::function<std::vector<uint8_t>(const time::SignatureChange&)> m_clickPattern;
+		std::function<void(int64_t)> m_onOpenClickPattern;
 		std::optional<float> m_dragFrom; // where a press on a selected event was, in pixels
 		std::optional<int64_t> m_editing;
 		std::optional<std::pair<int64_t, double>> m_lastPress; // the bar of an event pressed, and when
@@ -121,11 +131,26 @@ namespace gnubase::ui
 		SignatureRow& row() { return m_row; }
 		// Told when the user selects time signature events, after the display's events are deselected.
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
+		// The click pattern items of Signature Track Options (reference manual p. 163). copyClickPattern copies the
+		// first selected event's pattern: its own, else the one it clicks (the project's for its signature, else the
+		// default one). pasteClickPattern gives it to the selected events, which must all have the copied event's
+		// signature; applyClickPattern to every event that has it, selected or not. resetClickPattern takes their own
+		// patterns from the selected events, or without a selection from all, so that they click the project's
+		// again. Each edit is one signature.set, which the engine refuses while the track is locked; the display
+		// shows why, as it does for a copy without a selected event and a paste or apply with nothing copied.
+		// showClickPatterns turns the track's Show Click Patterns on or off (track.set showClickPatterns), with which
+		// the row shows the events' patterns; a double click on an event's plus sign opens the Click Pattern Editor
+		// on its own pattern (p. 322), which closes when the event goes or changes its signature.
+		void clickPatternOption(const std::string& option);
 
 	private:
 		void requestProject();
 		void place();
 		void placeBars();
+		void showClickPatterns();
+		void openClickPattern(int64_t bar);
+		// What the event clicks: its own pattern, else the project's for its signature, else the default one.
+		std::vector<uint8_t> clickPattern(const time::SignatureChange& change) const;
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
@@ -133,7 +158,11 @@ namespace gnubase::ui
 		SignatureRow m_row;
 		Rml::Element* m_bars = nullptr; // .signature-bars, behind the events
 		std::function<void()> m_onSelect;
-		uint64_t m_track = 0; // the signature track, 0 without one
+		uint64_t m_track = 0;                             // the signature track, 0 without one
+		bool m_showClickPatterns = false;                 // its Show Click Patterns
+		ClickPatternEditor m_clickEditor{m_binding};      // on a time signature event's own pattern
+		engine::metronome::MetronomeSettings m_metronome; // the project's click patterns, per signature
+		std::optional<std::pair<time::TimeSignature, std::vector<uint8_t>>> m_copiedPattern;
 		bool m_loading = false;
 		bool m_stale = false;
 		std::vector<Subscription> m_subscriptions;

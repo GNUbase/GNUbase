@@ -700,6 +700,8 @@ namespace gnubase::engine
 		void process(const graph::ProcessContext& context) noexcept override;
 
 		uint64_t serial() const noexcept { return m_serial; }
+		// Whether a built-in instrument plays here: an empty slot or an unknown id has none.
+		bool hasInstrument() const noexcept { return m_instrument != nullptr; }
 		// Audio thread: the next block ends held notes and resets controllers before playing new events.
 		void reset() noexcept override { m_resetMidi = true; }
 

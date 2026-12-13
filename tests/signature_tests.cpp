@@ -395,3 +395,30 @@ TEST_CASE("the signature track's lock also keeps Process Bars and imports off it
 	run(client, "midiFile.import", {{"path", changedMidi}});
 	CHECK(run(client, "project.get").at("signatures") != before);
 }
+
+TEST_CASE("Show Click Patterns is the signature track's, saved with the project", "[integration]")
+{
+	// Signature Track Options > Show Click Patterns (reference manual p. 163) shows the events' click patterns.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "patterns.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = addTrack(client, {{"type", "signature"}});
+	const ObjectId audio = addTrack(client, {{"type", "audio"}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	for (const Json& each : tracks)
+		CHECK(each.at("showClickPatterns") == false);
+	CHECK_THAT(reject(client, "track.set", {{"track", audio}, {"showClickPatterns", true}}),
+		ContainsSubstring("signature track"));
+	CHECK(
+		run(client, "track.set", {{"track", track}, {"showClickPatterns", true}}).at("track").at("showClickPatterns") ==
+		true);
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = run(client, "project.get").at("tracks");
+	const auto signature =
+		std::find_if(loaded.begin(), loaded.end(), [](const Json& each) { return each.at("type") == "signature"; });
+	REQUIRE(signature != loaded.end());
+	CHECK(signature->at("showClickPatterns") == true);
+}

@@ -568,6 +568,108 @@ TEST_CASE("controller lanes come from the menus and the tools add, select, chang
 	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 4; }));
 }
 
+TEST_CASE("a muted controller event is dimmed, the value before it plays on, and the mute tool toggles it", "[ui]")
+{
+	// #2454: a muted event's step has the state class .muted (the themes dim it, as muted notes) and the event before
+	// it keeps playing past it, as in the Articulations lane (#1799). The mute tool toggles the events it clicks and
+	// those its rectangle encloses, the events of several parts in one undo step, as in the list editor (p. 1255).
+	Fixture f;
+	// A second part over the first one, so that a lane gesture reaches the events of both.
+	const uint64_t second = f.app.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const Json added = f.app
+						   .call("controller.add",
+							   {{"part", f.part},
+								   {"controllers",
+									   Json::array({{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+										   {{"position", 8 * g_sixteenth}, {"number", 1}, {"value", 0.8}},
+										   {{"position", 12 * g_sixteenth}, {"number", 1}, {"value", 0.5}}})}})
+						   .at("controllers");
+	const uint64_t first = added.at(0).at("id").get<uint64_t>();
+	const uint64_t middle = added.at(1).at("id").get<uint64_t>();
+	const uint64_t third = added.at(2).at("id").get<uint64_t>();
+	const Json others = f.app
+							.call("controller.add",
+								{{"part", second},
+									{"controllers",
+										Json::array({{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.3}},
+											{{"position", 12 * g_sixteenth}, {"number", 1}, {"value", 0.6}}})}})
+							.at("controllers");
+	const uint64_t otherFirst = others.at(0).at("id").get<uint64_t>();
+	const uint64_t otherThird = others.at(1).at("id").get<uint64_t>();
+	const auto event = [&](uint64_t part, uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				for (const Json& found : each.at("controllers"))
+					if (found.at("id") == id)
+						return found;
+		return Json::object();
+	};
+	const auto muted = [&](uint64_t part, uint64_t id) { return event(part, id).value("muted", false); };
+	f.app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({f.part, second})}});
+	f.choose("#controller-lane-create", R"(#controller-create-menu menuitem[lane-type="controller"][lane-number="1"])");
+	const std::string step = Fixture::area(1) + " .controller-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(step).size() == 5; }));
+
+	// Muted through the engine, as the list editor does, the event's step is .muted, keeps its own span, and the
+	// step before it goes on through it to the next event that plays.
+	f.app.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", middle}, {"muted", true}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").size() == 1; }));
+	const auto selector = [&](uint64_t id)
+	{ return Fixture::area(1) + " .controller-step[controller=\"" + std::to_string(id) + "\"]"; };
+	const auto left = [&](uint64_t id) { return f.box(selector(id)).at("x").get<double>(); };
+	const auto right = [&](uint64_t id) { return left(id) + f.box(selector(id)).at("width").get<double>(); };
+	const Json area = f.box(Fixture::area(1));
+	const auto at = [&](double sixteenths)
+	{ return area.at("x").get<double>() + (sixteenths / 16.0 * area.at("width").get<double>()); };
+	CHECK(f.elements(Fixture::area(1) + " .controller-step.muted").at(0).at("attributes").at("controller") ==
+		std::to_string(middle));
+	CHECK(std::abs(left(middle) - at(8)) <= 1.0);
+	CHECK(std::abs(right(middle) - at(12)) <= 1.0);
+	CHECK(std::abs(left(first) - at(4)) <= 1.0);
+	CHECK(std::abs(right(first) - at(12)) <= 1.0);
+	CHECK(std::abs(right(third) - at(16)) <= 1.0);
+
+	// The mute tool's click toggles the event pressed, without selecting it, one undo step each way.
+	f.tool("mute");
+	const size_t clicking = f.steps();
+	f.click(f.at(1, 8.5, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return !muted(f.part, middle); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").empty(); }));
+	f.expectStep(clicking, "Change controllers");
+	f.click(f.at(1, 8.5, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return muted(f.part, middle); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step.muted").size() == 1; }));
+	f.expectStep(clicking + 1, "Change controllers");
+	CHECK(f.view().at("controllerSelection").empty());
+	// A click beside the events changes and selects nothing, and leaves a selection alone.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"controllerSelection", {{{"part", f.part}, {"controller", first}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	const size_t beside = f.steps();
+	f.click(f.at(1, 1, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.view().at("controllerSelection").size() == 1);
+	CHECK(f.steps() == beside);
+	f.app.call("editor.set", {{"editor", "window"}, {"controllerSelection", Json::array()}});
+
+	// A rectangle from beside the events toggles each event it encloses, those of both parts, in one undo step.
+	const size_t enclosing = f.steps();
+	f.drag(f.at(1, 1, 0.95), f.at(1, 14, 0.05));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return muted(f.part, first) && !muted(f.part, middle) && muted(f.part, third) &&
+				muted(second, otherFirst) && muted(second, otherThird);
+		}));
+	f.expectStep(enclosing, "Change controllers");
+	CHECK(f.view().at("controllerSelection").empty());
+}
+
 TEST_CASE("the line tool's modes draw lines, parabolas and periodic curves on a controller lane", "[ui]")
 {
 	Fixture f;
@@ -650,6 +752,24 @@ TEST_CASE("the line tool's modes draw lines, parabolas and periodic curves on a 
 		const double expected = position <= 9 * (g_sixteenth / 2) ? 0.75 : triangle[i].at("value").get<double>();
 		CHECK(painted[i].at("value").get<double>() == Approx(expected).margin(0.03));
 	}
+}
+
+TEST_CASE("Show Used adds no lane for text, lyrics and SMF events", "[ui]")
+{
+	// A MIDI file's text events (#719) have no controller lane, so Show Used passes over them.
+	Fixture f;
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"number", 7}, {"value", 0.5}},
+					{{"position", 0}, {"type", "text"}, {"text", "Intro"}},
+					{{"position", 0}, {"type", "lyrics"}, {"text", "la"}},
+					{{"position", 0}, {"type", "smf"}, {"number", 0x7F}, {"data", {0x00, 0x21}}}}}});
+	f.add({0}); // once its velocity shows, the editor has the events added before
+	REQUIRE(f.lanes().size() == 1);
+	f.choose("#controller-lane-create", "#controller-create-menu menuitem[lane-action=showUsed]");
+	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 2; }));
+	CHECK(f.lanes()[1] == Json{{"type", "controller"}, {"number", 7}});
 }
 
 TEST_CASE("the lane menus change and remove lanes, select their events and apply play probability", "[ui]")
@@ -932,6 +1052,61 @@ TEST_CASE(
 	CHECK(programs()[0] >= 124);
 	CHECK(std::abs(programs()[1] - 64) <= 2);
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 2; }));
+}
+
+TEST_CASE("a poly pressure lane's pitch menu, the topmost one following the selected note, Ctrl+Alt editing its events",
+	"[ui]")
+{
+	// Reference manual pp. 1179-1180.
+	Fixture f;
+	f.add({0});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 62}, {"value", 0.25}},
+					{{"position", g_quarter}, {"type", "polyPressure"}, {"number", 67}, {"value", 0.25}},
+					{{"position", 2 * g_quarter}, {"type", "polyPressure"}, {"number", 67}, {"value", 0.25}}}}});
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes",
+				{{{"type", "velocity"}}, {{"type", "polyPressure"}, {"number", 60}},
+					{{"type", "polyPressure"}, {"number", 60}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".poly-pressure-pitch").size() == 2; }));
+	CHECK(f.elements(".poly-pressure-pitch").at(1).at("text") == engine::midi::pitchName(60));
+	// The menu beside the pitch lists the pitches with poly pressure events, and those of the lanes.
+	const auto pitches = [&]
+	{
+		std::vector<std::string> found;
+		for (const Json& item : f.elements("#controller-pitch-menu menuitem"))
+			found.push_back(item.at("attributes").at("lane-pitch").get<std::string>());
+		return found;
+	};
+	REQUIRE(f.app.waitUntil([&] { return pitches() == std::vector<std::string>{"60", "62", "67"}; }));
+	f.choose(R"(.poly-pressure-pitch[lane-menu="2"])", R"(#controller-pitch-menu menuitem[lane-pitch="67"])");
+	REQUIRE(f.app.waitUntil([&] { return f.lanes()[2].at("number") == 67; }));
+	CHECK(f.lanes()[1].at("number") == 60);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(2) + " .controller-step").size() == 2; }));
+
+	// A selected note sets the pitch of the topmost poly pressure lane only.
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", added.at("notes").at(0).at("id")}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.lanes()[1].at("number") == 64; }));
+	CHECK(f.lanes()[2].at("number") == 67);
+
+	// The draw tool with Ctrl+Alt (Cmd+Opt) edits the values of the lane's events where it paints, adding none.
+	f.tool("draw");
+	const size_t before = f.steps();
+	f.app.ui().drag(f.window, f.at(2, 2, 0.75), f.at(2, 10, 0.75), {"ctrl", "alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps() == before + 1; }));
+	const std::vector<Json> events = f.controllers();
+	REQUIRE(events.size() == 3);
+	CHECK(events[0].at("value").get<double>() == Approx(0.25)); // another pitch's
+	CHECK(events[1].at("value").get<double>() == Approx(0.75).margin(0.03));
+	CHECK(events[2].at("value").get<double>() == Approx(0.75).margin(0.03));
 }
 
 TEST_CASE("Ctrl and the draw tool paint controller events only where the mouse went", "[ui]")
@@ -1438,7 +1613,9 @@ TEST_CASE("the tools show their pointers on the controller lanes where a press d
 	CHECK(over(emptyRow).empty());
 	f.tool("mute");
 	CHECK(over(of(direction)) == "tool-mute");
-	CHECK(over(of(step)).empty());
+	CHECK(over(of(step)) == "tool-mute");
+	CHECK(over(controller) == "tool-mute");
+	CHECK(over(velocity).empty()); // the mute tool toggles controller events, not the notes' bars
 	CHECK(over(emptyRow).empty());
 }
 

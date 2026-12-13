@@ -45,6 +45,7 @@
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
+#include "engine/midifile/smf.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
@@ -627,10 +628,11 @@ namespace gnubase::engine
 			context.emit("chord.changed", chordJson(project));
 		}
 		for (auto& [id, lane] : project.automation)
-			if (lane.track == track.id && !lane.points.empty())
+			if (lane.track == track.id && (!lane.points.empty() || !lane.trim.empty()))
 			{
-				for (auto& [pointId, point] : lane.points)
-					point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
+				for (auto* points : {&lane.points, &lane.trim}) // and the trim curve kept apart (#122)
+					for (auto& [pointId, point] : *points)
+						point.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
 				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			}
 		syncStashedSharedParts(track);
@@ -675,12 +677,13 @@ namespace gnubase::engine
 		for (auto& [id, lane] : project.automation)
 		{
 			bool changed = false;
-			for (auto& [pointId, point] : lane.points)
-				if (point.position.base == time::TimeBase::Linear)
-				{
-					point.position.value = rescale(point.position.value, factor);
-					changed = true;
-				}
+			for (auto* points : {&lane.points, &lane.trim}) // and the trim curve kept apart (#122)
+				for (auto& [pointId, point] : *points)
+					if (point.position.base == time::TimeBase::Linear)
+					{
+						point.position.value = rescale(point.position.value, factor);
+						changed = true;
+					}
 			if (context != nullptr && changed)
 				context->emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
@@ -1109,19 +1112,34 @@ namespace gnubase::engine
 			return from->value + ((to->value - from->value) * x);
 		}
 
-		// A lane's points: before, the curve a write pass in trim mode started with, trimmed by the pass's trim
-		// curve (reference manual p. 888).
-		void trimLane(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
+		// Freezes a lane's trim curve (reference manual p. 889): its points become the curve trimmed by it, before,
+		// the curve a write pass in trim mode started with, and the lane keeps no trim curve apart any more.
+		void freezeTrim(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
 			const std::map<ObjectId, AutomationPoint>& trim)
 		{
 			const std::pair<double, double> range = automationRange(project, lane);
+			std::vector<AutomationPoint> trimmed =
+				trimmedCurve(before, trim, project.virginTerritory, range.first, range.second);
 			lane.points.clear();
-			for (AutomationPoint point : trimmedCurve(before, trim, project.virginTerritory, range.first, range.second))
+			lane.trim.clear();
+			for (AutomationPoint& point : trimmed)
 			{
 				if (point.id == 0) // trimmedCurve keeps the ids of the points it leaves as they are
 					point.id = project.newId();
 				lane.points[point.id] = point;
 			}
+		}
+
+		// What a write pass in trim mode wrote, its trim curve over the curve it started with (before): kept apart
+		// in the lane until it is frozen, or with Freeze Trim On Pass End frozen into the lane's points as it goes,
+		// so that the curve is trimmed as the cursor passes over it (reference manual pp. 888-889, 894).
+		void writeTrim(Project& project, AutomationLane& lane, const std::map<ObjectId, AutomationPoint>& before,
+			const std::map<ObjectId, AutomationPoint>& trimCurve)
+		{
+			if (project.automationSettings.freezeTrim == "onPassEnd")
+				freezeTrim(project, lane, before, trimCurve);
+			else
+				lane.trim = trimCurve;
 		}
 
 		// Where the project cursor is, in a track's time base.
@@ -1188,6 +1206,30 @@ namespace gnubase::engine
 			lane.write = parameters.value("write", lane.write);
 			lane.suspendRead = parameters.value("suspendRead", lane.suspendRead);
 			lane.suspendWrite = parameters.value("suspendWrite", lane.suspendWrite);
+			if (parameters.contains("trim"))
+			{
+				// The trim curve, edited in stop mode (reference manual p. 888): changes of at most the whole range.
+				require(lane.target.type == AutomationTargetType::Volume, "only volume lanes have a trim curve");
+				const std::pair<double, double> range = automationRange(project, lane);
+				const double span = range.second - range.first;
+				const Track& track = project.trackById.at(lane.track);
+				const Json& items = parameters.at("trim");
+				std::vector<AutomationPoint> points;
+				for (size_t i = 0; i < items.size(); ++i)
+				{
+					AutomationPoint point;
+					point.position.base = track.timeBase;
+					changePoint(
+						project, point, items[i], "trim[" + std::to_string(i) + "]", track, {-span, span}, false);
+					points.push_back(point);
+				}
+				lane.trim.clear();
+				for (AutomationPoint& point : points)
+				{
+					point.id = project.newId();
+					lane.trim[point.id] = point;
+				}
+			}
 			Json result = {{"lane", toJson(lane)}};
 			if (parameters.contains("read") || parameters.contains("write"))
 				passReadWriteOn(project, lane, parameters.value("linked", true), context);
@@ -1630,6 +1672,8 @@ namespace gnubase::engine
 				route(project, *channel, project.channels.at(channel->id), parameters);
 				channel = project.channels.at(channel->id);
 			}
+			// A track that plays an instrument from the start gets its default quick controls (p. 1007).
+			assignDefaultQuickControls(project, project.trackById.at(track.id));
 
 			Json result = {{"track", toJson(project.trackById.at(track.id))},
 				{"channel", channel ? toJson(*channel) : Json(nullptr)}};
@@ -1889,6 +1933,11 @@ namespace gnubase::engine
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
+			if (parameters.contains("showClickPatterns"))
+			{
+				require(track.type == TrackType::Signature, "only the signature track shows click patterns");
+				track.showClickPatterns = parameters.at("showClickPatterns").get<bool>();
+			}
 			if (parameters.contains("writeAutomation"))
 			{
 				require(track.channel != 0, "only tracks with a channel write automation");
@@ -2052,6 +2101,14 @@ namespace gnubase::engine
 					points[renumbered.id] = renumbered;
 				}
 				lane.points = std::move(points);
+				std::map<ObjectId, AutomationPoint> trim; // the trim curve kept apart (#122)
+				for (const auto& [pointId, point] : lane.trim)
+				{
+					AutomationPoint renumbered = point;
+					renumbered.id = project.newId();
+					trim[renumbered.id] = renumbered;
+				}
+				lane.trim = std::move(trim);
 				added.emplace_back("automationLane.added", Json{{"lane", toJson(lane)}});
 				project.automation[lane.id] = std::move(lane);
 			}
@@ -2385,22 +2442,7 @@ namespace gnubase::engine
 			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
 				if (other != id && std::find(quick.begin(), quick.end(), other) == quick.end())
 					quick.push_back(other);
-			const auto targets = [&](const std::string& key)
-			{
-				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
-				const auto add = [&](ObjectId other)
-				{
-					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
-						result.push_back(other);
-				};
-				for (const ObjectId other : quick)
-				{
-					add(other);
-					for (const ObjectId mate : linkedTo(project, other, key, linked))
-						add(mate);
-				}
-				return result;
-			};
+			const auto targets = [&](const std::string& key) { return linkedTo(project, id, key, linked, quick); };
 			std::map<ObjectId, Channel> changed;
 			const auto follower = [&](ObjectId other) -> Channel&
 			{
@@ -3818,7 +3860,7 @@ namespace gnubase::engine
 		if (!parsed.has_value())
 			throw CommandError(name +
 				".type must be controller, pitchBend, channelPressure, polyPressure, program, sysEx, articulation, "
-				"registered or assignable");
+				"registered, assignable, text, lyrics or smf");
 		const ControllerType type = *parsed;
 		const auto needs = [&](const char* key) { require(item.contains(key), name + "." + key + " is required"); };
 		if (hasNumber(type))
@@ -3831,6 +3873,20 @@ namespace gnubase::engine
 		{
 			needs("articulation");
 			require(!item.at("articulation").get<std::string>().empty(), name + ".articulation must not be empty");
+		}
+		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
+		{
+			needs("text");
+		}
+		else if (type == ControllerType::Smf)
+		{
+			needs("number");
+			const int64_t meta = item.at("number").get<int64_t>();
+			requireRange(meta, 0, 127, name + ".number");
+			require(meta != midifile::g_metaEndOfTrack, name + ".number can't be the end of track, 47");
+			const auto data = item.value("data", std::vector<int64_t>());
+			require(std::all_of(data.begin(), data.end(), [](int64_t byte) { return byte >= 0 && byte < 0x100; }),
+				name + ".data bytes must be 0 to 255");
 		}
 		else if (type != ControllerType::Program && type != ControllerType::SysEx)
 		{
@@ -4005,7 +4061,9 @@ namespace gnubase::engine
 				if (!(channel == before))
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
-			// And volume automation (#961): the project's file checks it against the fader top.
+			// And volume automation (#961): the project's file checks it against the fader top, and a trim curve
+			// (#122) against the whole range either way.
+			const double span = maxVolume - g_minChannelVolume;
 			for (auto& [id, lane] : project.automation)
 			{
 				if (lane.target.type != AutomationTargetType::Volume &&
@@ -4016,6 +4074,12 @@ namespace gnubase::engine
 					if (point.value > maxVolume)
 					{
 						point.value = maxVolume;
+						lowered = true;
+					}
+				for (auto& [pointId, point] : lane.trim)
+					if (std::abs(point.value) > span)
+					{
+						point.value = std::clamp(point.value, -span, span);
 						lowered = true;
 					}
 				if (lowered)
@@ -4079,6 +4143,7 @@ namespace gnubase::engine
 			{"quickControl.assign", "Assign quick control"},
 			{"quickControl.set", "Change quick control"},
 			{"quickControl.clear", "Remove all quick control assignments"},
+			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -4174,6 +4239,7 @@ namespace gnubase::engine
 			{"automationPoint.remove", "Remove automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
+			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
 			{"recording.add", "Record"},
@@ -4543,12 +4609,15 @@ namespace gnubase::engine
 			if (original)
 				pass.lastValue = *original;
 			pass.trim = trims;
-			pass.trimCurve.clear();
+			pass.trimBefore = lane->trim;
+			pass.trimCurve = lane->trim;
 			pass.lastTrim = 0.0;
-			for (auto it = lane->points.begin(); it != lane->points.end() && !trims;)
+			// In trim mode the pass replaces the trim curve from there on, and leaves the points as they are.
+			std::map<ObjectId, AutomationPoint>& replaced = trims ? pass.trimCurve : lane->points;
+			for (auto it = replaced.begin(); it != replaced.end();)
 			{
 				if (it->second.position.value >= at)
-					it = lane->points.erase(it);
+					it = replaced.erase(it);
 				else
 					++it;
 			}
@@ -4578,7 +4647,7 @@ namespace gnubase::engine
 		if (pass.trim)
 		{
 			pass.lastTrim = point.value;
-			trimLane(project, *lane, pass.before, pass.trimCurve);
+			writeTrim(project, *lane, pass.before, pass.trimCurve);
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
@@ -4587,8 +4656,12 @@ namespace gnubase::engine
 			: m_automationSettings.writeMode;
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && original)
+		{
+			// In trim mode the previous curve is the one trimmed by the trim curve the pass started with.
+			const double previous = pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original;
 			crossed = written != pass.lastValue &&
-				((pass.lastValue - *original) * (written - *original) < 0.0 || written == *original);
+				((pass.lastValue - previous) * (written - previous) < 0.0 || written == previous);
+		}
 		pass.lastAt = at;
 		pass.lastValue = written;
 		pass.lap = laps;
@@ -4652,17 +4725,17 @@ namespace gnubase::engine
 				curve[point.id] = point;
 		}
 		// The lane's points past the punch out, which the pass had replaced, come back. A pass in trim mode ends
-		// its trim curve instead, which is 0 where the previous curve is as it was (p. 888).
-		if (!pass.trim)
-			for (const auto& [id, point] : pass.before)
-				if (point.position.value > at)
-					lane.points[id] = point;
+		// its trim curve instead, which goes back to the trim curve the pass started with (0 without one), whose
+		// points past the punch out come back (p. 888).
 		std::map<ObjectId, AutomationPoint>& curve = pass.trim ? pass.trimCurve : lane.points;
+		for (const auto& [id, point] : pass.trim ? pass.trimBefore : pass.before)
+			if (point.position.value > at)
+				curve[id] = point;
 		const double found = pass.trim ? pass.lastTrim : pass.lastValue;
 		// Where the previous curve is a gap at the punch out, with virgin territory, the pass ends with a
 		// terminator point, so that automation data is found only where a pass wrote it (reference manual p. 881).
-		const std::optional<double> previous =
-			pass.trim ? std::optional<double>{0.0} : curveValueAt(project, pass.before, at);
+		const std::optional<double> previous = pass.trim ? std::optional<double>{trimValueAt(pass.trimBefore, at)}
+														 : curveValueAt(project, pass.before, at);
 		const bool endsInGap = project.virginTerritory && !previous.has_value();
 		const auto addPoint = [&](int64_t position, double value, AutomationShape shape, bool terminator)
 		{
@@ -4690,16 +4763,17 @@ namespace gnubase::engine
 		const AutomationWriteMode mode = lane.target.type == AutomationTargetType::Mute || held
 			? AutomationWriteMode::Latch
 			: m_automationSettings.writeMode;
-		// The shape the previous curve goes on with from a position: a point returning to it there keeps its steps.
+		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
+		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)
 		{
 			const AutomationPoint* from = nullptr;
-			for (const auto& [id, point] : pass.before)
+			for (const auto& [id, point] : pass.trim ? pass.trimBefore : pass.before)
 				if (point.position.value <= position &&
 					(from == nullptr || point.position.value >= from->position.value))
 					from = &point;
-			return !pass.trim && (from == nullptr || from->shape == AutomationShape::Step) ? AutomationShape::Step
-																						   : AutomationShape::Linear;
+			return from == nullptr || from->shape == AutomationShape::Step ? AutomationShape::Step
+																		   : AutomationShape::Linear;
 		};
 		switch (mode)
 		{
@@ -4708,8 +4782,8 @@ namespace gnubase::engine
 			// On punch out the control returns to the previously set value (p. 886), over the return time (p. 894).
 			const int64_t back =
 				inBase(linear + std::llround(project.automationSettings.returnTime * project.sampleRate));
-			const std::optional<double> returned =
-				pass.trim ? std::optional<double>{0.0} : curveValueAt(project, pass.before, back);
+			const std::optional<double> returned = pass.trim ? std::optional<double>{trimValueAt(pass.trimBefore, back)}
+															 : curveValueAt(project, pass.before, back);
 			if (previous && returned && back > at)
 			{
 				pointAt(at, found, AutomationShape::Linear, false);
@@ -4737,7 +4811,7 @@ namespace gnubase::engine
 			// The last value is kept until the pass ends (pp. 886-887); a trim ends there.
 			pointAt(at, found, AutomationShape::Step, endsInGap);
 			if (pass.trim)
-				addPoint(at, 0.0, AutomationShape::Step, false);
+				addPoint(at, *previous, previousShape(at), false);
 			break;
 		}
 		// The fill options (pp. 890-891): each writes one value across its section, overwriting what is there; not
@@ -4804,7 +4878,7 @@ namespace gnubase::engine
 				pointAt(right, found, AutomationShape::Linear, false);
 				// A trim ends at the right locator, unless that lies inside the pass, which goes on from there.
 				if (pass.trim && (right <= pass.punchIn || right >= at))
-					addPoint(right, 0.0, AutomationShape::Step, false);
+					addPoint(right, trimValueAt(pass.trimBefore, right), previousShape(right), false);
 			}
 		}
 		if (!held && m_automationSettings.fillGaps && !pass.trim)
@@ -4824,7 +4898,7 @@ namespace gnubase::engine
 				pointAt(gapAt, found, AutomationShape::Step, false);
 		}
 		if (pass.trim)
-			trimLane(project, lane, pass.before, pass.trimCurve);
+			writeTrim(project, lane, pass.before, pass.trimCurve);
 		m_automationPasses.erase(lane.id);
 		context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 	}
@@ -5196,9 +5270,12 @@ namespace gnubase::engine
 			{"undo", position > 0 ? Json(steps[position - 1].action) : Json(nullptr)},
 			{"redo", position < steps.size() ? Json(steps[position].action) : Json(nullptr)}};
 		// Only where the events tell the whole change: not inside another command, which may announce more after it
-		// (eventNames is empty there), nor for undo and redo, which put back what the steps recorded.
-		if (const std::vector<std::string> events = step ? context.eventNames() : std::vector<std::string>();
-			!events.empty())
+		// (eventNames is empty there), nor for undo and redo, which put back what the steps recorded. Without
+		// automation.touched: the last touched parameters are no part of the project, so a fader drag's steps stay
+		// channel changes only.
+		std::vector<std::string> events = step ? context.eventNames() : std::vector<std::string>();
+		events.erase(std::remove(events.begin(), events.end(), "automation.touched"), events.end());
+		if (!events.empty())
 			data["events"] = events;
 		context.emit("history.changed", std::move(data));
 	}
@@ -5961,8 +6038,9 @@ namespace gnubase::engine
 				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
 				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
 				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
-				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset). "
-				"Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
+				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset), and the "
+				"return track and the MIDI track get its default quick controls, as quickControl.loadDefaults gives "
+				"them. Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
 				objectSchema({{"instrument", stringSchema}, {"name", stringSchema}, {"output", idSchema},
 								 {"midiTrack", booleanSchema}},
 					{"instrument"}),
@@ -5984,7 +6062,10 @@ namespace gnubase::engine
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
 				"from the first input bus; input, output and instrument set them as channel.set does, and an "
-				"instrument starts with its default preset's sound (instrument.setDefaultPreset). tracks moves "
+				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
+				"plays "
+				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
+				"the instrument's default quick controls, as quickControl.loadDefaults gives them. tracks moves "
 				"those tracks, each listed once, into a new folder, in that order, as track.move does (Move Selected "
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
@@ -6063,7 +6144,9 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused. eventType is a MIDI or "
+				"while it is on, signature.add, signature.set and signature.remove are refused; showClickPatterns its "
+				"Show Click Patterns, with which its lane shows each time signature event's click pattern, saved with "
+				"the project. eventType is a MIDI or "
 				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
 				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType). "
 				"writeAutomation, for a track with a channel, is its Write Automation (W, reference manual pp. "
@@ -6082,7 +6165,8 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
+						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
+						{"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)
@@ -6315,18 +6399,27 @@ namespace gnubase::engine
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
 				Json result = setChannel(project, context);
 				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
-				// fader, pan knob and mute button send them. Recorded without announcing: channel.set already
-				// announces channel.changed with its result, and the views read the list anew with the project.
+				// fader, pan knob and mute button send them, announced once per call that touched any, so that a
+				// touch shows even when the parameter was the last touched one already (QC Learn Mode, p. 1009).
 				const Json& parameters = context.parameters();
 				const ObjectId channel = parameters.at("channel").get<ObjectId>();
+				bool touched = false;
 				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
 					if (parameters.contains(key))
+					{
 						recordTouchedParameter(project, channel, Json{{"type", key}});
+						touched = true;
+					}
 				if (parameters.contains("sends"))
 					for (const Json& send : parameters.at("sends"))
 						if (send.contains("level"))
+						{
 							recordTouchedParameter(
 								project, channel, {{"type", "sendLevel"}, {"number", send.at("send")}});
+							touched = true;
+						}
+				if (touched)
+					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters, sections);
@@ -6586,15 +6679,15 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context)
 			{ return removeFromPart(project, context, &MidiPart::notes, "notes", "note"); });
 
-		const Json controller =
-			objectSchema({{"position", integerSchema},
-							 {"type",
-								 enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program",
-									 "sysEx", "articulation", "registered", "assignable"})},
-							 {"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema},
-							 {"bank", integerSchema}, {"data", arraySchema(integerSchema)},
-							 {"articulation", stringSchema}, {"reset", booleanSchema}, {"muted", booleanSchema}},
-				{"position"});
+		const Json controller = objectSchema(
+			{{"position", integerSchema},
+				{"type",
+					enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
+						"articulation", "registered", "assignable", "text", "lyrics", "smf"})},
+				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
+				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
+				{"text", stringSchema}, {"muted", booleanSchema}},
+			{"position"});
 		add(engine,
 			{"controller.add", 1,
 				"Adds controller events to a MIDI part: position from the part's start in ticks, MIDI channel 0-15 "
@@ -6606,8 +6699,12 @@ namespace gnubase::engine
 				"directions of its group instead; it plays nothing itself, and a muted one selects no sound slot. "
 				"registered and assignable: MIDI 2.0's registered (RPN) and assignable (NRPN) controllers, number "
 				"0-16383 (bank * 128 + index) and value 0-1; they play as the MIDI 1.0 control changes of their "
-				"parameter number and data entry. A pitchBend event snaps to its track's semitones grid (track.set "
-				"pitchbendGrid) while the track has Snap Pitchbend Events on (reference manual pp. 1173-1176). muted "
+				"parameter number and data entry. text and lyrics: a MIDI file's text and lyrics meta events, text "
+				"their text; smf: any other meta event of a MIDI file, number its meta type 0-127 (not 47, the end of "
+				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; "
+				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
+				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
+				"Events on (reference manual pp. 1173-1176). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
@@ -6726,10 +6823,19 @@ namespace gnubase::engine
 				"Changes an automation lane: read, write, suspendRead and suspendWrite (see automationLane.add), and "
 				"linked, which on a track whose channel is in a link group that links the automation read/write "
 				"(linkGroup.add) passes read on to the linked channels' lanes for the same target. Turning write off, "
-				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892).",
+				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892). trim "
+				"replaces the trim curve of a volume lane (reference manual p. 888), which write passes in trim mode "
+				"write and which the lane keeps apart from its points until it is frozen (automation.freezeTrim): "
+				"points as automationPoint.add takes them, without terminators, whose values are changes in dB, at "
+				"most the fader's whole range either way. The lane plays its points with the trim curve's values "
+				"added, 0 before its first point and its last point's value after its last one.",
 				objectSchema(
 					{{"lane", idSchema}, {"read", booleanSchema}, {"write", booleanSchema},
-						{"suspendRead", booleanSchema}, {"suspendWrite", booleanSchema}, {"linked", booleanSchema}},
+						{"suspendRead", booleanSchema}, {"suspendWrite", booleanSchema}, {"linked", booleanSchema},
+						{"trim",
+							arraySchema(objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
+														 {"curve", numberSchema}},
+								{"position", "value"}))}},
 					{"lane"}),
 				resultSchema({"lane"}), false},
 			[this](Project& project, CommandContext& context)
@@ -6855,8 +6961,9 @@ namespace gnubase::engine
 				"replacing it: the change from that curve where the control is moved raises or lowers the curve from "
 				"there on, keeping its shape, up to the punch out (in touch mode returning to it there, otherwise "
 				"ending there), and the fill options spread the last change over their sections; where the lane has no "
-				"curve, or a gap, a pass in trim mode writes nothing. The pass's trim freezes into the curve at its "
-				"end. fillToPunch, fillToStart, fillToEnd, "
+				"curve, or a gap, a pass in trim mode writes nothing. The pass writes its change as the lane's trim "
+				"curve (automationLane.set's trim), kept apart from the curve until it is frozen, see freezeTrim. "
+				"fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
 				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
 				"pp. 893-894), saved with the project: showDataOnTracks (default true), whether audio waveforms or "
@@ -6872,12 +6979,14 @@ namespace gnubase::engine
 				"the points a pass wrote, 0 removing those on a straight line between their neighbours, such as "
 				"repeated values, and up to 100 those within a thousandth of the parameter's range of it; "
 				"spikeDetectionRange (default 0, milliseconds 0 to 200), the period in which a sudden change and back "
-				"counts as an unwanted spike, which punching out removes; freezeTrim (default "
-				"manually, also onPassEnd or onLeavingTrimMode), when a trim curve freezes into the automation curve. "
+				"counts as an unwanted spike, which punching out removes; freezeTrim (default manually, also "
+				"onPassEnd or onLeavingTrimMode; pp. 889, 894), when a trim curve freezes into the automation curve: "
+				"with automation.freezeTrim, as a write pass in trim mode writes, or when trim is switched off "
+				"(automation.set run on its own, not in a transaction). "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
 				"write status a W button shows (off, enabled, writing); the event automation.writing announces the "
 				"list, as writingLanes, whenever it changes. Of the Settings page's options, "
-				"showDataOnTracks, revealOnWrite and freezeTrim have no effect yet: they are stored until the behavior "
+				"showDataOnTracks and revealOnWrite have no effect yet: they are stored until the behavior "
 				"they belong to exists.",
 				objectSchema({}), settingsResult, true},
 			[settingsJson](CommandContext&) { return settingsJson(); });
@@ -6916,10 +7025,18 @@ namespace gnubase::engine
 			[this, set = std::move(set)](CommandContext& context)
 			{
 				const bool virginTerritory = m_project.virginTerritory;
+				const bool trim = m_automationSettings.trim;
 				const Json before = toJson(m_project.automationSettings);
 				Json result = set(m_project, context);
 				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
 					publish();
+				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
+				// curves, an undo step of its own.
+				if (trim && !m_automationSettings.trim &&
+					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" &&
+					std::any_of(m_project.automation.begin(), m_project.automation.end(),
+						[](const auto& entry) { return !entry.second.trim.empty(); }))
+					context.call("automation.freezeTrim");
 				return result;
 			});
 
@@ -6932,8 +7049,8 @@ namespace gnubase::engine
 				"each with its track, channel and target, as parameter.list names the target. The automation panel's "
 				"Last Touched Parameter setting (automation.set) says how the last one shows; the parameter selector "
 				"lists them at the top (reference manual p. 880). A new or loaded project starts with none. "
-				"parameter.set announces the list in the event automation.touched; channel.set records without "
-				"announcing, as it already announces channel.changed.",
+				"parameter.set and channel.set announce the list in the event automation.touched, once per call that "
+				"touched a parameter.",
 				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
 			[this](CommandContext&) { return touchedParametersJson(); });
 		add(engine,
@@ -6978,6 +7095,41 @@ namespace gnubase::engine
 				for (const Json& id : lanes)
 					endPassOfLane(project, context, id.get<ObjectId>());
 				return Json{{"lanes", std::move(lanes)}};
+			});
+		add(engine,
+			{"automation.freezeTrim", 1,
+				"Freezes trim curves (reference manual p. 889): the points of a lane that keeps a trim curve apart "
+				"(automationLane.set) become its curve with the trim curve's values added, and the lane keeps no trim "
+				"curve any more. The lane (lane: Freeze Trim of a parameter), the lanes of tracks (tracks: Freeze Trim "
+				"Automation of Selected Tracks), or every lane of the project (neither given: Freeze All Trim "
+				"Automation in Project). A write pass running on such a lane punches out first. With automation.set's "
+				"freezeTrim onLeavingTrimMode, switching trim off runs it for the project; with onPassEnd, a write "
+				"pass in trim mode freezes its trim as it writes. One undo step. Returns the lanes it froze.",
+				objectSchema({{"lane", idSchema}, {"tracks", arraySchema(idSchema)}}),
+				{{"type", "object"}, {"properties", {{"lanes", {{"type", "array"}}}}}, {"required", {"lanes"}}}, false},
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				std::set<ObjectId> tracks;
+				for (const Json& track : parameters.value("tracks", Json::array()))
+					tracks.insert(find(project.trackById, track.get<ObjectId>(), "track").id);
+				if (parameters.contains("lane"))
+					find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
+				Json frozen = Json::array();
+				for (auto& [id, lane] : project.automation)
+				{
+					if (lane.trim.empty() || (parameters.contains("lane") && parameters.at("lane") != id) ||
+						(parameters.contains("tracks") && tracks.count(lane.track) == 0))
+						continue;
+					endPassOfLane(project, context, id);
+					const std::map<ObjectId, AutomationPoint> points = lane.points;
+					freezeTrim(project, lane, points, lane.trim);
+					context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+					frozen.push_back(id);
+				}
+				if (frozen.empty())
+					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
+				return Json{{"lanes", std::move(frozen)}};
 			});
 	}
 

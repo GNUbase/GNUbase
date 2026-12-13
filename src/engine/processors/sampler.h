@@ -48,6 +48,17 @@ namespace gnubase::engine::processors
 	inline constexpr uint32_t g_samplerTrimStart = g_samplerNodeBase + (3 * g_samplerEnvelopeStride);
 	inline constexpr uint32_t g_samplerTrimEnd = g_samplerTrimStart + 1;
 
+	// Manual slicing (reference manual p. 720): up to 128 slices and the markers between them, as many as one less,
+	// shares of the sample like Start and End. They come with the channel's values, like Trim Sample's, and aren't
+	// automatable.
+	inline constexpr int g_samplerMaxSlices = 128;
+	inline constexpr int g_samplerMaxSliceMarkers = g_samplerMaxSlices - 1;
+	inline constexpr uint32_t g_samplerSliceMarkerCount = g_samplerTrimEnd + 1;
+	constexpr uint32_t samplerSliceMarker(int index)
+	{
+		return g_samplerSliceMarkerCount + 1 + static_cast<uint32_t>(index);
+	}
+
 	// The frames of a file of frames that the shares start and end of it trim it to: the first one and how many.
 	// Real-time safe.
 	struct TrimmedFrames
@@ -61,6 +72,66 @@ namespace gnubase::engine::processors
 		{ return std::clamp<int64_t>(std::llround(share * static_cast<double>(frames)), 0, frames); };
 		const int64_t from = at(start);
 		return {from, std::max<int64_t>(at(end) - from, 0)};
+	}
+
+	// The slices' boundaries from start to end, shares of the sample in playback order, into boundaries, with room for
+	// g_samplerMaxSlices + 1: equal parts with mode 0, a grid of quarters notes at the sample's tempo with mode 1, or
+	// the manual markers with mode 2, sorted. seconds is the sample's length. Returns the slices' count, at least 1.
+	// Real-time safe.
+	inline int samplerSliceBoundaries(int mode, int slices, double quarters, double tempo, const double* markers,
+		int markerCount, double start, double end, double seconds, double* boundaries) noexcept
+	{
+		start = std::clamp(start, 0.0, 1.0);
+		end = std::clamp(end, start, 1.0);
+		int count = 1;
+		boundaries[0] = start;
+		if (!(end > start) || !(seconds > 0.0))
+		{
+			boundaries[1] = end;
+			return 1;
+		}
+		const auto push = [&](double at)
+		{
+			if (count < g_samplerMaxSlices && at > boundaries[count - 1] + 1e-9 && at < end - 1e-9)
+				boundaries[count++] = at;
+		};
+		if (mode == 1)
+		{
+			const double step = quarters * 60.0 / tempo / seconds;
+			if (step > 0.0 && std::isfinite(step))
+				for (int index = 1; count < g_samplerMaxSlices; ++index)
+				{
+					const double at = start + (index * step);
+					if (at >= end - 1e-9)
+						break;
+					push(at);
+				}
+		}
+		else if (mode == 2)
+		{
+			// The markers come from the channel's values, which a hand-edited project may leave unsorted: sort a copy,
+			// which fits on the stack.
+			std::array<double, g_samplerMaxSliceMarkers> sorted{};
+			const int size = std::clamp(markerCount, 0, g_samplerMaxSliceMarkers);
+			for (int index = 0; index < size; ++index)
+			{
+				const double value = std::clamp(markers[index], 0.0, 1.0);
+				int at = index;
+				for (; at > 0 && sorted[at - 1] > value; --at)
+					sorted[at] = sorted[at - 1];
+				sorted[at] = value;
+			}
+			for (int index = 0; index < size; ++index)
+				push(sorted[index]);
+		}
+		else
+		{
+			const int parts = std::clamp(slices, 1, g_samplerMaxSlices);
+			for (int part = 1; part < parts && count < g_samplerMaxSlices; ++part)
+				push(start + ((end - start) * part / parts));
+		}
+		boundaries[count] = end;
+		return count;
 	}
 
 	// While a pitch or cutoff modulation (an envelope or an LFO) is active, the sampler updates the
@@ -115,6 +186,7 @@ namespace gnubase::engine::processors
 		std::array<EnvelopeShape, 3> envelopes;
 		double trimStart = 0.0; // Trim Sample's shares of the file
 		double trimEnd = 1.0;
+		std::vector<double> sliceMarkers; // Manual slicing's markers, sorted shares of the sample (p. 720)
 	};
 
 	// A built-in instrument that plays samples of the pool, which the audio engine's sample loader reads for it: the
@@ -204,6 +276,9 @@ namespace gnubase::engine::processors
 			Turntable,           // 33, 45, 78 rpm: the speed Vintage's sample was recorded at (p. 718)
 			SliceFadeIn,         // ms, every slice's (p. 720)
 			SliceFadeOut,        // ms
+			SliceMode,           // Equal, Grid, Manual (p. 720)
+			Grid,                // index into dsp::Delay::noteValues(), Grid mode's note value (p. 720)
+			SampleTempo,         // BPM, Grid mode's tempo of the sample (p. 714)
 		};
 
 		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.
@@ -327,6 +402,7 @@ namespace gnubase::engine::processors
 		Voice* monophonicVoice() noexcept;
 		double glideFrom() const noexcept;
 		void glide(Voice& voice, double from) const noexcept;
+		int sliceBoundaries(std::array<double, g_samplerMaxSlices + 1>& boundaries) const noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
 		void render(const graph::ProcessContext& context, uint32_t begin, uint32_t end, const Sample& sample) noexcept;
 		struct LoopRange
@@ -350,8 +426,9 @@ namespace gnubase::engine::processors
 
 		rt::SnapshotPublisher<std::shared_ptr<const Sample>> m_sample;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
-		const Sample* m_playing = nullptr; // what the block that runs plays: m_sample's, acquired once per block
-		TrimmedFrames m_trim;              // its frames that Trim Sample leaves, likewise
+		const Sample* m_playing = nullptr;      // what the block that runs plays: m_sample's, acquired once per block
+		const Modulations* m_current = nullptr; // likewise, for the slices' markers
+		TrimmedFrames m_trim;                   // its frames that Trim Sample leaves, likewise
 		double m_sampleRate = 48000.0;
 		std::array<double, g_samplerNodeBase> m_values{};
 		double m_bend = 0.0;  // -1 to 1

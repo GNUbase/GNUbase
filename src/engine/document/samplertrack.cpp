@@ -9,12 +9,14 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/dsp/delay.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/sampler.h"
 #include "engine/time/tempomap.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -73,8 +75,11 @@ namespace gnubase::engine
 				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
 				for (const uint32_t id : std::initializer_list<uint32_t>{Sampler::RootKey, Sampler::LoopStart,
 						 Sampler::LoopEnd, Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start,
-						 Sampler::End, processors::g_samplerTrimStart, processors::g_samplerTrimEnd})
+						 Sampler::End, Sampler::SampleTempo, processors::g_samplerTrimStart,
+						 processors::g_samplerTrimEnd, processors::g_samplerSliceMarkerCount})
 					settings.erase(id);
+				for (int marker = 0; marker < processors::g_samplerMaxSliceMarkers; ++marker)
+					settings.erase(processors::samplerSliceMarker(marker));
 				if (start > 0.0)
 					settings[Sampler::Start] = start;
 				if (end < 1.0)
@@ -96,6 +101,50 @@ namespace gnubase::engine
 		{
 			return processors::trimmedFrames(parameter(channel, processors::g_samplerTrimStart, 0.0),
 				parameter(channel, processors::g_samplerTrimEnd, 1.0), frames);
+		}
+
+		// Manual slicing's markers (p. 720), sorted, as shares of the sample.
+		std::vector<double> sliceMarkers(const Channel& channel)
+		{
+			const int count = std::clamp(
+				static_cast<int>(std::lround(parameter(channel, processors::g_samplerSliceMarkerCount, 0.0))), 0,
+				processors::g_samplerMaxSliceMarkers);
+			std::vector<double> markers;
+			markers.reserve(static_cast<size_t>(count));
+			for (int index = 0; index < count; ++index)
+				markers.push_back(std::clamp(parameter(channel, processors::samplerSliceMarker(index), 0.0), 0.0, 1.0));
+			std::sort(markers.begin(), markers.end());
+			return markers;
+		}
+
+		// The grid's note value by its name, as processor.list lists it, or -1.
+		int gridNote(const std::string& name)
+		{
+			const auto& notes = dsp::Delay::noteValues();
+			for (size_t index = 0; index < notes.size(); ++index)
+				if (name == notes[index].name)
+					return static_cast<int>(index);
+			return -1;
+		}
+
+		Json noteNames()
+		{
+			Json names = Json::array();
+			for (const dsp::Delay::NoteValue& note : dsp::Delay::noteValues())
+				names.push_back(note.name);
+			return names;
+		}
+
+		// The slicing mode by its command name: equal, grid or manual.
+		int slicingMode(const std::string& name)
+		{
+			if (name == "equal")
+				return 0;
+			if (name == "grid")
+				return 1;
+			if (name == "manual")
+				return 2;
+			return -1;
 		}
 
 		// Trims one of the sampler's settings (A or B) to the file's shares start to end: the positions stay where they
@@ -124,6 +173,16 @@ namespace gnubase::engine
 			}
 			for (const uint32_t id : {Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade})
 				settings[id] = std::clamp(value(id) * (to - from) / (end - start), 0.0, 1.0);
+			// The manual slice markers stay where they are in the file too.
+			const int markers = std::clamp(static_cast<int>(std::lround(value(processors::g_samplerSliceMarkerCount))),
+				0, processors::g_samplerMaxSliceMarkers);
+			for (int index = 0; index < markers; ++index)
+			{
+				const uint32_t id = processors::samplerSliceMarker(index);
+				const double share = reverse ? 1.0 - value(id) : value(id);
+				const double moved = std::clamp((from + (share * (to - from)) - start) / (end - start), 0.0, 1.0);
+				settings[id] = reverse ? 1.0 - moved : moved;
+			}
 			settings[processors::g_samplerTrimStart] = start;
 			settings[processors::g_samplerTrimEnd] = end;
 		}
@@ -401,6 +460,90 @@ namespace gnubase::engine
 				return result(project, channel, context);
 			});
 
+		const Json markerPositions = {{"type", "array"}, {"items", number}};
+		model.addEdit(engine,
+			{"sampler.slices", 1,
+				"Sets how the sampler of a sampler track slices its sample (reference manual p. 720): mode equal, grid "
+				"or manual (Slice mode), slices (the equal mode's slice count), tempo (the sample's tempo in BPM, "
+				"which grid mode sets the grid by, p. 714), grid (the grid mode's note value, as processor.list lists "
+				"the sampler's Grid) and markers (the manual mode's slice markers, shares of the sample from 0 to 1, "
+				"counted from its end while Reverse is on, as Start and End are). The positions between the markers "
+				"make the slices, up to 128. The midi phrase (sampler.slicePhrase) and the slice playback follow "
+				"them. Emits channel.changed. Returns the track and its channel.",
+				objectSchema({{"track", integer},
+								 {"mode", {{"type", "string"}, {"enum", Json::array({"equal", "grid", "manual"})}}},
+								 {"slices", integer}, {"tempo", number},
+								 {"grid", {{"type", "string"}, {"enum", noteNames()}}}, {"markers", markerPositions}},
+					{"track"}),
+				resultSchema, false},
+			"Set sampler slicing",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
+				bool given = false;
+				if (parameters.contains("mode"))
+				{
+					const int mode = slicingMode(parameters.at("mode").get<std::string>());
+					require(mode >= 0, "mode must be equal, grid or manual");
+					channel.instrumentParameters[Sampler::SliceMode] = mode;
+					given = true;
+				}
+				if (parameters.contains("slices"))
+				{
+					const auto slices = parameters.at("slices").get<int64_t>();
+					require(slices >= 1 && slices <= processors::g_samplerMaxSlices,
+						"slices must be 1 to " + std::to_string(processors::g_samplerMaxSlices));
+					channel.instrumentParameters[Sampler::Slices] = static_cast<double>(slices);
+					given = true;
+				}
+				if (parameters.contains("tempo"))
+				{
+					const double tempo = parameters.at("tempo").get<double>();
+					require(tempo >= 10.0 && tempo <= 300.0, "tempo must be 10 to 300 BPM");
+					channel.instrumentParameters[Sampler::SampleTempo] = tempo;
+					given = true;
+				}
+				if (parameters.contains("grid"))
+				{
+					const int note = gridNote(parameters.at("grid").get<std::string>());
+					require(note >= 0, "grid must be one of the sampler's Grid note values");
+					channel.instrumentParameters[Sampler::Grid] = note;
+					given = true;
+				}
+				if (parameters.contains("markers"))
+				{
+					std::vector<double> markers;
+					markers.reserve(parameters.at("markers").size());
+					for (const Json& marker : parameters.at("markers"))
+					{
+						require(marker.is_number(), "markers must be numbers");
+						const double share = marker.get<double>();
+						require(share >= 0.0 && share <= 1.0, "markers must be shares of the sample, 0 to 1");
+						markers.push_back(share);
+					}
+					require(markers.size() <= static_cast<size_t>(processors::g_samplerMaxSliceMarkers),
+						"at most " + std::to_string(processors::g_samplerMaxSliceMarkers) + " markers");
+					std::sort(markers.begin(), markers.end());
+					markers.erase(std::unique(markers.begin(), markers.end(),
+									  [](double x, double y) { return std::abs(x - y) <= 1e-9; }),
+						markers.end());
+					for (int index = 0; index < processors::g_samplerMaxSliceMarkers; ++index)
+					{
+						const uint32_t id = processors::samplerSliceMarker(index);
+						if (index < static_cast<int>(markers.size()))
+							channel.instrumentParameters[id] = markers[static_cast<size_t>(index)];
+						else
+							channel.instrumentParameters.erase(id);
+					}
+					channel.instrumentParameters[processors::g_samplerSliceMarkerCount] =
+						static_cast<double>(markers.size());
+					given = true;
+				}
+				require(given, "give mode, slices, tempo, grid or markers");
+				return result(project, channel, context);
+			});
+
 		model.addEdit(engine,
 			{"sampler.slicePhrase", 1,
 				"Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): a MIDI part that plays the slices of "
@@ -435,19 +578,28 @@ namespace gnubase::engine
 						  project.tempo, project.sampleRate);
 				require(at >= 0, "position must not be before the project start");
 
-				// The slices as the sampler cuts them (processors::Sampler): equal parts from Start to End of the
-				// trimmed sample, at the sample's own rate.
+				// The slices as the sampler cuts them (processors::samplerSliceBoundaries): equal parts from Start to
+				// End of the trimmed sample, a grid at the sample's tempo, or the manual markers, each at the sample's
+				// own rate.
 				const MediaFile& media = project.media.at(project.clips.at(channel.sample).media);
-				const double seconds = static_cast<double>(trimmed(channel, media.length).frames) *
-					std::abs(std::clamp(parameter(channel, Sampler::End, 1.0), 0.0, 1.0) -
-						std::clamp(parameter(channel, Sampler::Start, 0.0), 0.0, 1.0)) /
-					media.sampleRate;
-				const auto slices =
-					static_cast<int>(std::max(std::round(parameter(channel, Sampler::Slices, 16.0)), 1.0));
+				const processors::TrimmedFrames trim = trimmed(channel, media.length);
+				const double seconds = static_cast<double>(trim.frames) / media.sampleRate;
+				const std::vector<double> markers = sliceMarkers(channel);
+				const auto& noteValues = dsp::Delay::noteValues();
+				const int grid = std::clamp(static_cast<int>(std::lround(parameter(channel, Sampler::Grid, 4.0))), 0,
+					static_cast<int>(noteValues.size()) - 1);
+				std::array<double, processors::g_samplerMaxSlices + 1> boundaries{};
+				const int slices = processors::samplerSliceBoundaries(
+					static_cast<int>(std::lround(parameter(channel, Sampler::SliceMode, 0.0))),
+					static_cast<int>(std::lround(parameter(channel, Sampler::Slices, 16.0))),
+					noteValues[static_cast<size_t>(grid)].quarters, parameter(channel, Sampler::SampleTempo, 120.0),
+					markers.data(), static_cast<int>(markers.size()), parameter(channel, Sampler::Start, 0.0),
+					parameter(channel, Sampler::End, 1.0), seconds, boundaries.data());
 				const auto root = static_cast<int>(std::round(parameter(channel, Sampler::RootKey, 60.0)));
 				const double from = project.tempo.toSecondsExact(static_cast<double>(at));
+				const double base = seconds * boundaries[0];
 				const auto tick = [&](int slice)
-				{ return std::llround(project.tempo.toTicksExact(from + (seconds * slice / slices))) - at; };
+				{ return std::llround(project.tempo.toTicksExact(from + (seconds * boundaries[slice]) - base)) - at; };
 				require(tick(slices) > 0, "the slices are too short for a part");
 				const auto inBase = [&project, &target](time::Ticks position)
 				{
@@ -465,8 +617,13 @@ namespace gnubase::engine
 									  .get<ObjectId>();
 				Json notes = Json::array();
 				for (int slice = 0; slice < slices && root + slice < 128; ++slice)
-					notes.push_back({{"position", tick(slice)}, {"length", tick(slice + 1) - tick(slice)},
-						{"pitch", root + slice}, {"velocity", 1.0}});
+				{
+					const int64_t length = tick(slice + 1) - tick(slice);
+					// A manual marker may lie so close to another that the slice is shorter than a tick: no note.
+					if (length > 0)
+						notes.push_back({{"position", tick(slice)}, {"length", length}, {"pitch", root + slice},
+							{"velocity", 1.0}});
+				}
 				if (!notes.empty())
 					model.runEdit("note.add", project, {{"part", part}, {"notes", std::move(notes)}}, context);
 				return Json{{"part", toJson(project.midiParts.at(part))}};

@@ -598,7 +598,7 @@ namespace gnubase::app
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
 				return std::make_shared<ui::InstrumentRack>(
-					m_binding, m_projectReads, element,
+					m_binding, m_meters, m_projectReads, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
@@ -652,6 +652,39 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
+		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 983-984): the plug-in
+		// windows are the instrument panels. Hiding minimizes them; the command shows them again while it is checked.
+		m_keys.add({"window.hidePluginWindows",
+			"Hides the plug-in windows, the instrument panels, by minimizing them; while they are hidden (the menu "
+			"item is checked), shows them again.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				// The menu disables it then, but a key command or a script still runs it: with nothing to hide, the
+				// next panel would open with the item checked.
+				const auto panels = instrumentPanels();
+				if (panels.empty())
+					return;
+				m_pluginWindowsHidden = !m_pluginWindowsHidden;
+				for (const auto& panel : panels)
+					if (m_pluginWindowsHidden)
+						m_shell.minimize(panel.first);
+					else
+						m_shell.restore(panel.first);
+			}});
+		m_keys.checkWhen("window.hidePluginWindows", [this](const engine::Json&) { return m_pluginWindowsHidden; });
+		m_keys.add({"window.closePluginWindows", "Closes all plug-in windows, the instrument panels.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				// Not under the event handler of a panel's own menu.
+				m_shell.post(
+					[this]
+					{
+						for (const auto& panel : instrumentPanels())
+							m_shell.close(panel.first);
+					});
+			}});
+		for (const char* command : {"window.hidePluginWindows", "window.closePluginWindows"})
+			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return !instrumentPanels().empty(); });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -662,18 +695,24 @@ namespace gnubase::app
 			}});
 	}
 
-	void AppUi::openInstrumentPanel(uint64_t channel)
+	std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> AppUi::instrumentPanels()
 	{
+		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> panels;
 		for (const ui::Window* window : m_shell.windows())
 			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
+				if (Rml::ElementDocument* document = window->context().GetDocument(index);
+					document->GetId() == "instrument-panel")
+					panels.emplace_back(window->id(), document);
+		return panels;
+	}
+
+	void AppUi::openInstrumentPanel(uint64_t channel)
+	{
+		for (const auto& [window, document] : instrumentPanels())
+			if (document->GetAttribute<uint64_t>("channel", 0) == channel)
 			{
-				const Rml::ElementDocument* document = window->context().GetDocument(index);
-				if (document->GetId() == "instrument-panel" &&
-					document->GetAttribute<uint64_t>("channel", 0) == channel)
-				{
-					m_shell.raise(window->id());
-					return;
-				}
+				m_shell.raise(window);
+				return;
 			}
 		ui::WindowSpec spec;
 		spec.title = "Instrument";
@@ -689,7 +728,19 @@ namespace gnubase::app
 		}
 		document->SetAttribute("channel", std::to_string(channel));
 		document->SetAttribute("window", std::to_string(window.id()));
+		if (Rml::Element* received = document->GetElementById("instrument-received"))
+			received->SetAttribute("channel", std::to_string(channel));
 		document->Show();
+		if (!m_panelLights)
+			m_panelLights.emplace(m_meters, m_binding,
+				[this]
+				{
+					Rml::ElementList lights;
+					for (const auto& panel : instrumentPanels())
+						lights.push_back(panel.second->GetElementById("instrument-received"));
+					lights.erase(std::remove(lights.begin(), lights.end(), nullptr), lights.end());
+					return lights;
+				});
 	}
 
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
@@ -719,13 +770,13 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
-		  m_pluginFailedEvent(
+m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
 		  m_pluginRecoveredEvent(m_binding.on(
 			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
 		  m_pluginReloadFailedEvent(m_binding.on(
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
-		  m_files(m_keys, m_binding, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		ui::registerLocalization(m_rmlui, m_strings);
@@ -756,6 +807,12 @@ namespace gnubase::app
 					}
 				}
 				updateMenus();
+				// The panels' lights read the meters once a frame only while a panel is open.
+				if (m_panelLights && instrumentPanels().empty())
+				{
+					m_panelLights.reset();
+					m_pluginWindowsHidden = false;
+				}
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->update();
 				// The cutting positions show while the quantize panel is open.
@@ -2652,7 +2709,15 @@ namespace gnubase::app
 				deselectPoints();
 			});
 		if (m_trackList)
+		{
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
+			m_trackList->onClickPatternOption(
+				[this](const std::string& option)
+				{
+					if (m_signatureLane)
+						m_signatureLane->clickPatternOption(option);
+				});
+		}
 		// The render dialog's File Path (reference manual p. 1473).
 		if (m_trackList)
 			m_trackList->onChooseFolder(
@@ -3921,6 +3986,17 @@ namespace gnubase::app
 							});
 			});
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
+		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
+		inspector->setShowAutomation(
+			[this](uint64_t track, const std::vector<engine::Json>& targets)
+			{
+				m_shell.post(
+					[this, track, targets]
+					{
+						if (m_eventDisplay)
+							m_eventDisplay->showAutomationTargets(track, targets);
+					});
+			});
 		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
 		// unfreeze options for the shown track in the project window, later in the step.
 		inspector->setFreezeChannel(

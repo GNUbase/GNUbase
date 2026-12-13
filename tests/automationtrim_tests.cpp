@@ -2,11 +2,13 @@
 // Trim mode (#122, reference manual p. 888): a write pass in trim mode raises or lowers the volume curve of a
 // previous pass by the change, keeping its shape.
 #include "engine/document/automationtrim.h"
+#include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +23,7 @@
 
 using namespace gnubase::engine;
 using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
 
 namespace
 {
@@ -30,6 +33,14 @@ namespace
 		INFO(command << " failed: " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
+	}
+
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
 	}
 
 	// Waits until the transport has played past a position; false after test::g_waitTimeout.
@@ -56,7 +67,8 @@ namespace
 	};
 
 	// A write pass in trim mode: the dummy device running, an audio track with a write-enabled volume lane whose
-	// points the test gives, playing.
+	// points the test gives, playing. The trim freezes into the curve at the end of each pass unless the test says
+	// otherwise (freezeTrim).
 	struct TrimPass
 	{
 		Engine engine;
@@ -65,7 +77,7 @@ namespace
 		ObjectId channel = 0;
 		ObjectId lane = 0;
 
-		explicit TrimPass(const Json& points)
+		explicit TrimPass(const Json& points, const std::string& freezeTrim = "onPassEnd")
 		{
 			run(client, "audio.setDevice", {{"blockSize", 64}});
 			const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
@@ -78,7 +90,7 @@ namespace
 					.get<ObjectId>();
 			if (!points.empty())
 				run(client, "automationPoint.add", {{"lane", lane}, {"points", points}});
-			run(client, "automation.set", {{"trim", true}});
+			run(client, "automation.set", {{"trim", true}, {"freezeTrim", freezeTrim}});
 			run(client, "audio.start");
 			run(client, "transport.play");
 		}
@@ -88,13 +100,16 @@ namespace
 
 		std::vector<Written> points() { return pointsOf(lane); }
 
-		std::vector<Written> pointsOf(ObjectId which)
+		// The lane's trim curve, kept apart from its points until it is frozen.
+		std::vector<Written> trim() { return pointsOf(lane, "trim"); }
+
+		std::vector<Written> pointsOf(ObjectId which, const std::string& key = "points")
 		{
 			std::vector<Written> list;
 			const Json listed = run(client, "automationLane.list", {{"track", track}});
 			for (const Json& each : listed.at("lanes"))
 				if (each.at("id").get<ObjectId>() == which)
-					for (const Json& point : each.at("points"))
+					for (const Json& point : each.at(key))
 						list.push_back({point.at("id").get<ObjectId>(), point.at("position").get<int64_t>(),
 							point.at("value").get<double>(), point.at("shape").get<std::string>(),
 							point.value("curve", 0.0), point.value("terminator", false)});
@@ -573,4 +588,315 @@ TEST_CASE("trimmedCurve adds a trim curve to an automation curve", "[unit]")
 		CHECK(result[1].value == 3.0);
 		CHECK(trimmedCurve({}, trim, false, -144.0, 6.0).empty());
 	}
+}
+
+TEST_CASE("a trim curve stays apart from the curve until it is frozen", "[integration]")
+{
+	SECTION("manually: the pass writes the trim curve, and automation.freezeTrim merges it, with undo")
+	{
+		TrimPass pass(stepCurve(), "manually");
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0); // 3 dB above the step
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		// The curve stays as it was; the change is the trim curve: +3 dB from the write to the punch out.
+		const std::vector<Written> points = pass.points();
+		REQUIRE(points.size() == 2);
+		CHECK(points[0].value == -6.0);
+		CHECK(points[1].value == -18.0);
+		const std::vector<Written> trim = pass.trim();
+		REQUIRE(trim.size() == 3);
+		const int64_t written = trim[0].position;
+		CHECK(trim[0].value == 3.0);
+		const int64_t punchOut = trim[1].position;
+		CHECK(punchOut > written);
+		CHECK(trim[1].value == 3.0);
+		CHECK(trim[2].position == punchOut);
+		CHECK(trim[2].value == 0.0);
+
+		run(pass.client, "transport.stop");
+		const Json frozen = run(pass.client, "automation.freezeTrim", {{"lane", pass.lane}});
+		CHECK(frozen.at("lanes") == Json::array({pass.lane}));
+		const std::vector<Written> merged = pass.points();
+		CHECK(pass.trim().empty());
+		CHECK(valueAt(merged, 0) == -6.0);
+		CHECK(valueAt(merged, written) == -3.0);
+		CHECK(valueAt(merged, punchOut) == -6.0);
+		CHECK(valueAt(merged, 960000) == -18.0);
+
+		// One undo step brings the trim curve back.
+		run(pass.client, "history.undo");
+		CHECK(pass.points().size() == 2);
+		CHECK(pass.trim().size() == 3);
+	}
+
+	SECTION("on leaving trim mode: switching trim off freezes the trim curves")
+	{
+		TrimPass pass(stepCurve(), "onLeavingTrimMode");
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0);
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> trim = pass.trim();
+		REQUIRE(!trim.empty());
+		run(pass.client, "automation.set", {{"trim", false}});
+		CHECK(pass.trim().empty());
+		CHECK(valueAt(pass.points(), trim[0].position) == -3.0);
+	}
+
+	SECTION("a pass over a trim curve replaces it from the punch in and brings the rest back after the punch out")
+	{
+		TrimPass pass(stepCurve(), "manually");
+		run(pass.client, "automationLane.set",
+			{{"lane", pass.lane},
+				{"trim",
+					Json::array({{{"position", 0}, {"value", 2.0}, {"shape", "step"}},
+						{{"position", 960000}, {"value", 1.0}, {"shape", "step"}}})}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-3.0); // 3 dB above the step: the trim there
+		REQUIRE(waitPast(pass.client, 14400));
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+		const std::vector<Written> trim = pass.trim();
+		REQUIRE(trim.size() == 5);
+		CHECK(trim[0].position == 0);
+		CHECK(trim[0].value == 2.0); // before the pass, as it was
+		CHECK(trim[1].value == 3.0);
+		const int64_t punchOut = trim[2].position;
+		CHECK(trim[2].value == 3.0);
+		CHECK(trim[3].position == punchOut);
+		CHECK(trim[3].value == 2.0); // back to the trim curve the pass started with
+		CHECK(trim[4].position == 960000);
+		CHECK(trim[4].value == 1.0);
+		CHECK(pass.points().size() == 2);
+	}
+
+	SECTION("crossover: the pass ends where it crosses the curve trimmed by the trim curve it started with")
+	{
+		TrimPass pass(stepCurve(), "manually");
+		run(pass.client, "automation.set", {{"writeMode", "crossover"}});
+		run(pass.client, "automationLane.set",
+			{{"lane", pass.lane}, {"trim", Json::array({{{"position", 0}, {"value", 2.0}, {"shape", "step"}}})}});
+		REQUIRE(waitPast(pass.client, 4800));
+		pass.write(-1.0); // above the trimmed step at -4 dB
+		REQUIRE(waitPast(pass.client, 9600));
+		CHECK(pass.writing());
+		pass.write(-5.0); // below -4 dB, though still above the step without its trim at -6 dB: crossed
+		CHECK(!pass.writing());
+	}
+}
+
+namespace
+{
+	// An audio track in samples with a volume lane on stepCurve(); its id and the lane's.
+	std::pair<ObjectId, ObjectId> volumeLane(Client& client)
+	{
+		const ObjectId track =
+			run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+		const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+								  .at("lane")
+								  .at("id")
+								  .get<ObjectId>();
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", stepCurve()}});
+		return {track, lane};
+	}
+
+	Json laneJson(Client& client, ObjectId lane)
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("id") == lane)
+				return each;
+		FAIL("no lane " << lane);
+	}
+
+	// The value from a position on of a lane as automationLane.list gives it: its last point there.
+	std::optional<double> valueAt(const Json& lane, int64_t position)
+	{
+		std::optional<double> value;
+		for (const Json& point : lane.at("points"))
+			if (point.at("position") == position)
+				value = point.at("value").get<double>();
+		return value;
+	}
+
+	void setTrim(Client& client, ObjectId lane, int64_t position, double value)
+	{
+		run(client, "automationLane.set",
+			{{"lane", lane}, {"trim", Json::array({{{"position", position}, {"value", value}, {"shape", "step"}}})}});
+	}
+}
+
+TEST_CASE("automation.freezeTrim freezes the lanes of the tracks given, and freezing nothing changes nothing", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [first, firstLane] = volumeLane(client);
+	const auto [second, secondLane] = volumeLane(client);
+	setTrim(client, firstLane, 48000, -4.5);
+	setTrim(client, secondLane, 48000, 3.0);
+	const auto revision = [&client]() { return run(client, "project.revision"); };
+
+	// Freeze Trim Automation of Selected Tracks (reference manual p. 889): only the first track's lane.
+	CHECK(run(client, "automation.freezeTrim", {{"tracks", {first}}}).at("lanes") == Json::array({firstLane}));
+	const Json frozen = laneJson(client, firstLane);
+	CHECK(frozen.at("trim").empty());
+	CHECK(valueAt(frozen, 48000) == -10.5);
+	CHECK(valueAt(frozen, 960000) == -22.5);
+	CHECK(laneJson(client, secondLane).at("trim").size() == 1);
+	CHECK(laneJson(client, secondLane).at("points").size() == 2);
+
+	// Nothing to freeze: the project stays as it is.
+	const Json before = revision();
+	CHECK(run(client, "automation.freezeTrim", {{"lane", firstLane}}).at("lanes").empty());
+	CHECK(run(client, "automation.freezeTrim", {{"tracks", {first}}}).at("lanes").empty());
+	CHECK(revision() == before);
+
+	// On Leaving Trim Mode (p. 894): switching trim off freezes the second lane, one undo step.
+	run(client, "automation.set", {{"trim", true}, {"freezeTrim", "onLeavingTrimMode"}});
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(laneJson(client, secondLane).at("trim").empty());
+	CHECK(valueAt(laneJson(client, secondLane), 960000) == -15.0);
+	run(client, "history.undo");
+	CHECK(laneJson(client, secondLane).at("trim").size() == 1);
+	CHECK(laneJson(client, secondLane).at("points").size() == 2);
+	CHECK(run(client, "automation.get").at("freezeTrim") == "onLeavingTrimMode");
+	run(client, "history.redo");
+	CHECK(laneJson(client, secondLane).at("trim").empty());
+
+	// With no trim curve left, switching trim on and off changes nothing.
+	const Json unfrozen = revision();
+	run(client, "automation.set", {{"trim", true}});
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(revision() == unfrozen);
+}
+
+TEST_CASE("a trim curve moves with the points and stays in range when the project changes", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [track, lane] = volumeLane(client);
+	setTrim(client, lane, 960000, -4.5); // where the step's second point is
+	const auto positions = [&client, lane = lane]()
+	{
+		const Json each = laneJson(client, lane);
+		return std::make_pair(
+			each.at("points")[1].at("position").get<int64_t>(), each.at("trim")[0].at("position").get<int64_t>());
+	};
+
+	// Another time base and a new sample rate keep the trim curve at the same time as the points.
+	run(client, "track.set", {{"track", track}, {"timeBase", "musical"}});
+	CHECK(positions().second == positions().first);
+	CHECK(positions().first != 960000);
+	run(client, "track.set", {{"track", track}, {"timeBase", "linear"}});
+	CHECK(positions() == std::pair<int64_t, int64_t>{960000, 960000});
+	run(client, "project.set", {{"sampleRate", 96000.0}});
+	CHECK(positions() == std::pair<int64_t, int64_t>{1920000, 1920000});
+
+	// A lower fader top limits the trim curve's changes to the smaller range, so the saved project opens.
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	setTrim(client, lane, 0, 155.0);
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	CHECK(laneJson(client, lane).at("trim")[0].at("value") == 150.0);
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "range.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	CHECK(laneJson(client, lane).at("trim")[0].at("value") == 150.0);
+}
+
+TEST_CASE("an imported track takes its trim curve along, limited to the project's range", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const gnubase::test::TempDir dir;
+	const std::string archive = (dir.path() / "loud.dawproject").u8string();
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	const auto [track, lane] = volumeLane(client);
+	setTrim(client, lane, 0, 155.0); // a change past the range of a project at +6 dB
+	run(client, "track.export", {{"tracks", {track}}, {"path", archive}});
+
+	run(client, "project.new");
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	run(client, "track.import", {{"path", archive}});
+	const auto importedTrim = [&client]()
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		REQUIRE(lanes.size() == 1);
+		return lanes[0].at("trim");
+	};
+	REQUIRE(importedTrim().size() == 1);
+	CHECK(importedTrim()[0].at("value") == 150.0);
+	const std::string path = (dir.path() / "imported.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	REQUIRE(importedTrim().size() == 1);
+	CHECK(importedTrim()[0].at("value") == 150.0);
+}
+
+TEST_CASE("automationLane.set edits a volume lane's trim curve, which is saved with the project", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId lane = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", stepCurve()}});
+	const Json set = run(client, "automationLane.set",
+		{{"lane", lane}, {"trim", Json::array({{{"position", 48000}, {"value", -4.5}, {"shape", "linear"}}})}});
+	REQUIRE(set.at("lane").at("trim").size() == 1);
+	CHECK(set.at("lane").at("trim")[0].at("value") == -4.5);
+
+	// Trim works for volume (reference manual p. 888), and within the range a change can have.
+	const ObjectId pan = run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}})
+							 .at("lane")
+							 .at("id")
+							 .get<ObjectId>();
+	CHECK_THAT(reject(client, "automationLane.set",
+				   {{"lane", pan}, {"trim", Json::array({{{"position", 0}, {"value", 0.5}}})}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(client, "automationLane.set",
+				   {{"lane", lane}, {"trim", Json::array({{{"position", 0}, {"value", 1000.0}}})}}),
+		ContainsSubstring("trim"));
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "trim.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	Json reloaded;
+	const Json lanes = run(client, "automationLane.list", {{"track", track}}).at("lanes");
+	for (const Json& each : lanes)
+		if (each.at("target").at("type") == "volume")
+			reloaded = each;
+	REQUIRE(reloaded.at("trim").size() == 1);
+	CHECK(reloaded.at("trim")[0].at("position") == 48000);
+	CHECK(reloaded.at("trim")[0].at("value") == -4.5);
+	CHECK(reloaded.at("points").size() == 2);
+}
+
+TEST_CASE("a lane plays its curve with the trim curve added while the trim is kept apart", "[unit]")
+{
+	Project project = newProject();
+	const ObjectId track = project.newId();
+	const ObjectId channel = project.newId();
+	project.trackById[track] = {
+		track, TrackType::Audio, "Audio", "", gnubase::time::TimeBase::Linear, 0, channel, {}, {}, {}};
+	project.tracks.push_back(track);
+	project.channels[channel] = {channel, track, ChannelFormat::Stereo, 0, 0, {}, 0.0, 0.0};
+	AutomationLane volume;
+	volume.id = project.newId();
+	volume.track = track;
+	const auto linear = [](int64_t value) { return gnubase::time::Position{gnubase::time::TimeBase::Linear, value}; };
+	volume.points[project.newId()] = {0, linear(0), -6.0, AutomationShape::Step, 0.0};
+	volume.trim[project.newId()] = {0, linear(48000), 3.0, AutomationShape::Step, 0.0};
+	project.automation[volume.id] = volume;
+	const auto snapshot = compile(project, 1);
+	const std::vector<RenderAutomationPoint>& points = snapshot->channels.at(0).automation.at(0).points;
+	REQUIRE(points.size() == 2);
+	CHECK(points[0].position == 0);
+	CHECK(points[0].value == Approx(volumeGain(-6.0)));
+	CHECK(points[1].position == 48000);
+	CHECK(points[1].value == Approx(volumeGain(-3.0)));
 }

@@ -123,7 +123,8 @@ namespace gnubase::ui
 			int channel = 0; // controller events' MIDI channel
 			bool editable = false;
 			bool selected = false;
-			std::string color; // a sound slot's color, empty for the theme's
+			std::string color;  // a sound slot's color, empty for the theme's
+			bool muted = false; // a controller event's mute, which playback skips
 		};
 
 		struct Lane
@@ -169,8 +170,10 @@ namespace gnubase::ui
 		void endFeedback();
 		void release(Rml::Event& event);
 		void menuItem(Rml::Element& menu, Rml::Element& item);
-		// The menus' ids and items, in m_menus' order; the setup menu's are render's.
-		std::array<std::pair<const char*, std::string>, 5> menus() const;
+		// The menus' ids and items, in m_menus' order; the setup and pitch menus' are render's.
+		std::array<std::pair<const char*, std::string>, 6> menus() const;
+		// The pitch of the first selected note, if it's in a part shown.
+		std::optional<int> selectedPitch() const;
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
 		// 1165), from the settings' values by key; a setting not among them stays.
 		void setControllers(const engine::Json& values);
@@ -206,6 +209,9 @@ namespace gnubase::ui
 		void pressArticulation(Rml::Event& event);
 		void selectArticulation(const Rml::Element* item, bool add);
 		void muteArticulation(const Rml::Element* item);
+		// The mute tool on the lane (#2454, reference manual p. 1255): a click on an event, or a rectangle from beside
+		// them, toggles the mute of the controller events it hits, the events of several parts in one undo step.
+		void muteControllers(const std::vector<Item>& targets);
 		// Whether a note's attribute shows selected on the lane: its note is selected, and the attribute is one pressed
 		// on the lane, or none of the note's was.
 		bool attributeSelected(uint64_t part, uint64_t note, const std::string& name) const;
@@ -309,7 +315,7 @@ namespace gnubase::ui
 		std::optional<Subscription> m_position; // while playing
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
 		std::pair<float, float> m_dividerFrom;
-		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup and lane context menus
+		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup, context, direction, pitch menus
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened
 		// The direction whose event pop-up menu opened on the Articulations lane: its part and id.
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuDirection;
@@ -328,6 +334,8 @@ namespace gnubase::ui
 		std::pair<double, double> m_pressedAt;
 		std::optional<Item> m_pressed;
 		bool m_snapOff = false;
+		engine::Json m_followedSelection; // the note selection whose pitch the topmost poly pressure lane took
+		bool m_editExisting = false;      // the draw tool with Ctrl+Alt on a poly pressure lane (p. 1180)
 		std::vector<std::pair<int64_t, double>> m_painted; // positions and values, as painted
 		// The line tool's modifier keys (p. 1186) held while its drag goes on, accumulated: the whole curve's offset
 		// (Alt), the parabola's exponent added to its default (Shift), the periodic modes' phase (Ctrl) and pulse

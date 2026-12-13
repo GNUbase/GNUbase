@@ -149,6 +149,10 @@
 	{
 		background-color: #104759;
 	}
+	.inspector-row.quick-control.selected
+	{
+		background-color: #104759;
+	}
 	listview thead td.sorted
 	{
 		color: #10dff2;
@@ -726,6 +730,22 @@
 		color: #090b18;
 		background-color: #e12ad8;
 	}
+	.signature-row .click
+	{
+		background-color: #e12ad8;
+	}
+	.signature-row .click.accent-0
+	{
+		background-color: #aeb7d0;
+	}
+	.signature-row .click-pattern-open
+	{
+		color: #e12ad8;
+	}
+	.signature-row .click-pattern-open:hover
+	{
+		color: #f1f4ff;
+	}
 	.signature-row .signature-bar
 	{
 		border-left-width: 1dp;
@@ -1009,6 +1029,11 @@
 		stroke-color: #f1f4ff;
 		stroke-width: 1dp;
 	}
+	.event-display .combined-curve
+	{
+		stroke-color: #10dff2;
+		stroke-width: 1dp;
+	}
 	.event-display .automation-editor
 	{
 		border-width: 1dp;
@@ -1223,6 +1248,18 @@
 	.controller-bar.inactive, .controller-step.inactive
 	{
 		background-color: #3f4559;
+	}
+	.controller-step.muted
+	{
+		background-color: #6a7189;
+	}
+	.controller-step.muted.selected
+	{
+		background-color: #c086d3;
+	}
+	.controller-step.muted.inactive
+	{
+		background-color: #23283a;
 	}
 	.controller-lane[lane-kind=probability] .controller-bar, .controller-lane[lane-kind=velocityVariance] .controller-bar
 	{
@@ -1466,6 +1503,14 @@
 	{
 		background-color: #f1f4ff;
 	}
+	.sampler-slice-line
+	{
+		background-color: #aeb7d0;
+	}
+	.sampler-slice.dragged .sampler-slice-line
+	{
+		background-color: #f1f4ff;
+	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
 		background-color: #10dff280;
@@ -1517,12 +1562,12 @@
 	{
 		color: #ff5270;
 	}
-	.sampler-received
+	.event-indicator
 	{
 		background-color: #aeb7d0;
 		border-radius: 999dp;
 	}
-	.sampler-received.lit
+	.event-indicator.lit
 	{
 		background-color: #10dff2;
 	}

@@ -902,6 +902,12 @@ namespace gnubase::engine
 		// number and data entry control changes (midi::parameterControls).
 		Registered,
 		Assignable,
+		// A MIDI file's meta events (#719, reference manual pp. 1251-1253), which play nothing: a text event and a
+		// lyrics event, data their text as UTF-8, and any other, an SMF event, number its meta type (0-127, not the
+		// end of track) and data its bytes.
+		Text,
+		Lyrics,
+		Smf,
 	};
 
 	inline constexpr uint32_t g_noBank = 0xFFFFFFFFU;
@@ -913,6 +919,18 @@ namespace gnubase::engine
 	{
 		return type == ControllerType::Control || type == ControllerType::PolyPressure ||
 			type == ControllerType::Program || type == ControllerType::Registered || type == ControllerType::Assignable;
+	}
+
+	// Whether events of the type are a MIDI file's meta events.
+	constexpr bool isMeta(ControllerType type)
+	{
+		return type == ControllerType::Text || type == ControllerType::Lyrics || type == ControllerType::Smf;
+	}
+
+	// Whether events of the type have a MIDI channel: all but SysEx, directions and meta events.
+	constexpr bool hasChannel(ControllerType type)
+	{
+		return type != ControllerType::SysEx && type != ControllerType::Articulation && !isMeta(type);
 	}
 
 	// Whether a controller lane of the type shows the events of one number: all but a program change lane, whose
@@ -930,7 +948,7 @@ namespace gnubase::engine
 		uint16_t number = 0;       // 0-127; Registered and Assignable: 0-g_maxParameterNumber
 		uint32_t value = 0;        // 0-4294967295
 		uint8_t channel = 0;       // 0-15
-		std::vector<uint8_t> data; // SysEx
+		std::vector<uint8_t> data; // SysEx, and meta events
 		std::string articulation;  // Articulation
 		bool muted = false;        // Articulation: muted (#1684, p. 1289), it selects no sound slot
 	};
@@ -1098,6 +1116,8 @@ namespace gnubase::engine
 		bool groupEditing = false;
 		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
 		bool lock = false;
+		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
+		bool showClickPatterns = false;
 		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
 		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
 		// project. Initialized like picture, so that Track{...} can leave it out.
@@ -1474,6 +1494,10 @@ namespace gnubase::engine
 		bool suspendRead = false;
 		bool suspendWrite = false;
 		std::map<ObjectId, AutomationPoint> points;
+		// Volume lanes: the trim curve that write passes in trim mode wrote, kept apart from the points until it is
+		// frozen (#122, reference manual pp. 888-889). The lane plays its points with the trim curve's values added
+		// (trimmedCurve); its values are changes in dB.
+		std::map<ObjectId, AutomationPoint> trim;
 	};
 
 	// Whether a lane's curve plays: read on and not suspended.
@@ -2046,6 +2070,12 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
+	// Gives a track the default quick controls of the built-in instrument it plays (reference manual pp. 1007-1010,
+	// processors::defaultQuickControls) in place of its assignments: an instrument track's or rack return's own
+	// instrument's parameters, a MIDI track's those of the instrument track it plays, with that track. False, and
+	// nothing changed, for a track that plays no instrument. Defined with the quickControl.* commands.
+	bool assignDefaultQuickControls(const Project& project, Track& track);
+
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop
 	// ends it.
@@ -2056,6 +2086,10 @@ namespace gnubase::engine
 	// key is one of its buttons, and from each of them on in the same way. key is one channel.set changes: volume,
 	// pan, eq, strip, sends, or one of its buttons (mute, solo, soloDefeat, listen, monitor, recordEnable).
 	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked);
+	// As above, and then the channels of quick (Q-Link, reference manual p. 461) with the channels linked to them, as
+	// if one group linked them all: each once, and not the channel itself.
+	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked,
+		const std::vector<ObjectId>& quick);
 
 	// Moves the fader (key volume) or the pan (key pan) of a channel linked to one whose own moved by moved, as
 	// channel.set and parameter.set both pass it on (docs/features/link-groups.md): by as much, stopping at its ends,
@@ -2476,12 +2510,12 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock, a.quickControls,
-				   a.quickControlTracks, a.patternEvents) ==
+				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
+				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock, b.quickControls,
-				b.quickControlTracks, b.patternEvents);
+				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
+				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

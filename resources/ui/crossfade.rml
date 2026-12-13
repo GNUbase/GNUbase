@@ -344,6 +344,17 @@
 				crossfade.outLength > 0 and crossfade.outLength / dialog.outRate or dialog.overlap
 		end
 
+		-- What the displays' waveforms need of the crossfade's two events (FadeWaves.source).
+		function dialog.readSources(project)
+			for _, event in ipairs(project.audioEvents) do
+				if event.id == dialog.from then
+					dialog.outSource = FadeWaves.source(project, event)
+				elseif event.id == dialog.to then
+					dialog.inSource = FadeWaves.source(project, event)
+				end
+			end
+		end
+
 		function dialog.remember(id, ms, frames)
 			dialog.shown[id] = {milliseconds(ms), frames}
 			dialog.shownMs[id] = ms
@@ -364,6 +375,7 @@
 				end
 			end
 			dialog.rate = project.sampleRate
+			dialog.readSources(project)
 			local inLength, outLength = dialog.readArea(crossfade)
 			-- What the length fields show, and the clip frames they stand for while they show it.
 			dialog.shown = {}
@@ -391,16 +403,23 @@
 					"Crossfade.chooseMode(document)")) ..
 				curveFields("out", "Fade Out") ..
 				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
-					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") .. '"/>') ..
+					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") ..
+					' Crossfade.showWaves(document)"/>') ..
 				curveFields("in", "Fade In") ..
 				field("Fade In Length (ms)", '<input type="text" id="crossfade-in-length" value="' ..
-					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") .. '"/>') ..
+					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") ..
+					' Crossfade.showWaves(document)"/>') ..
 				field("Symmetric Fades", '<input type="checkbox" id="crossfade-symmetric"/>')
 			dialog.curves = curves
 			dialog.showCurve(document, "in")
 			dialog.showCurve(document, "out")
 			dialog.applyMode(document)
 			dialog.showPresets(document, "")
+			dialog.showWaves(document)
+			-- Peaks still being made show when they are.
+			FadeWaves.stop(dialog.following)
+			dialog.following = FadeWaves.follow(function() return {dialog.outSource, dialog.inSource} end,
+				function() dialog.showWaves(document) end)
 		end
 
 		local function finish(document, ok, failure)
@@ -499,6 +518,7 @@
 			dialog.linking = false
 			dialog.hiddenCurves = nil -- the settings' own curves, not what Equal Power put aside
 			dialog.applyMode(document)
+			dialog.showWaves(document)
 		end
 
 		function dialog.asDefault(document)
@@ -589,11 +609,13 @@
 			end
 			-- The area changed: a length field still showing what it showed shows the crossfade's length now.
 			local crossfade = nil
-			for _, event in ipairs(gnubase.project.get().audioEvents) do
+			local project = gnubase.project.get()
+			for _, event in ipairs(project.audioEvents) do
 				if event.id == dialog.to then
 					crossfade = event.crossfade
 				end
 			end
+			dialog.readSources(project)
 			local inLength, outLength = dialog.readArea(crossfade)
 			local lengths = {["crossfade-in-length"] = {inLength, crossfade.length},
 				["crossfade-out-length"] = {outLength, crossfade.outLength}}
@@ -605,6 +627,7 @@
 					dialog.remember(id, length[1], length[2])
 				end
 			end
+			dialog.showWaves(document)
 		end
 
 		function dialog.remove(document)
@@ -614,6 +637,21 @@
 		-- The length a length field shows, in milliseconds: what was typed in it, or the exact one loaded.
 		local function shownMs(document, id)
 			return tonumber(valueOf(document, id)) or dialog.shownMs[id]
+		end
+
+		-- Shows in the displays the waveforms of the fades' stretches, with the lengths shown up to the overlap (p. 389):
+		-- the fade out's of the event fading out, up to its end, the fade in's of the event fading in, from its start.
+		function dialog.showWaves(document)
+			-- Not while load builds the fields.
+			if document:GetElementById("crossfade-in-length") == nil then
+				return
+			end
+			local out, into = dialog.outSource, dialog.inSource
+			local outMs = math.max(0, math.min(shownMs(document, "crossfade-out-length"), dialog.overlap))
+			local inMs = math.max(0, math.min(shownMs(document, "crossfade-in-length"), dialog.overlap))
+			local outFrames = math.min(outMs * out.rate, out.frames)
+			FadeWaves.show(document:GetElementById("crossfade-out-display"), out, out.frames - outFrames, outFrames)
+			FadeWaves.show(document:GetElementById("crossfade-in-display"), into, 0, inMs * into.rate)
 		end
 
 		-- Auditions a stretch of the track the crossfade is on (reference manual p. 392): audition.start plays the
@@ -647,8 +685,11 @@
 
 		function dialog.close()
 			if dialog.playing then pcall(gnubase.audition.stop, {}); dialog.playing = false end
+			FadeWaves.stop(dialog.following)
+			dialog.following = nil
 		end
 	</script>
+	<script src="fade-waves.lua"/>
 </head>
 <body onshow="Crossfade.load(document)" onunload="Crossfade.close()">
 	<dialog id="crossfade-editor">

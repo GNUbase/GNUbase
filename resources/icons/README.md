@@ -64,7 +64,11 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-settings.svg` — Open settings.
 - `general-search.svg` — Search.
 - `general-menu.svg` — Open the menu.
-- `general-more.svg` — Show more actions.
+- `general-more.svg` — Show more actions, and the project template category More.
+- `template-recording.svg` — The project template category Recording (a microphone).
+- `template-production.svg` — The project template category Production (faders).
+- `template-scoring.svg` — The project template category Scoring (notes).
+- `template-mastering.svg` — The project template category Mastering (level bars under a ceiling).
 - `general-arrow-down.svg` — Open a pop-up menu of settings, or a direction's event pop-up menu.
 - `general-undo.svg` — Undo the last action.
 - `general-warning.svg` — Something needs attention, such as an articulation that the track's map doesn't have.
