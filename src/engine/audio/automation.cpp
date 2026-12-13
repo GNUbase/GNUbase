@@ -1130,6 +1130,10 @@ namespace gnubase::engine
 		else
 			for (const graph::ProcessEvent& event : m_sourceEvents)
 				context.eventsOut.add(event);
+		if (m_instrument)
+			noteMidiActivity(m_instrument->played(), context.frames);
+		else
+			m_state->midiActivity.store(false, std::memory_order_relaxed);
 		if (context.channels == 0)
 		{
 			muteMidi(context.eventsOut, context.transport);
@@ -1159,6 +1163,22 @@ namespace gnubase::engine
 			return;
 		}
 		fade(context, m_faderEvents);
+	}
+
+	void ChannelStrip::playsInstrument(std::shared_ptr<const InstrumentChannel> instrument)
+	{
+		if (static_cast<const graph::Processor*>(instrument.get()) == m_source.get())
+			m_instrument = std::move(instrument);
+	}
+
+	void ChannelStrip::noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept
+	{
+		ChannelState& state = *m_state;
+		state.midiQuiet += frames;
+		for (const graph::ProcessEvent& event : played)
+			if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::Controller)
+				state.midiQuiet = std::min<uint64_t>(state.midiQuiet, frames - std::min(event.offset, frames));
+		state.midiActivity.store(static_cast<double>(state.midiQuiet) < m_sampleRate / 10.0, std::memory_order_relaxed);
 	}
 
 	void ChannelStrip::meterMidi(const graph::ProcessContext& context) noexcept

@@ -1254,3 +1254,91 @@ TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui
 {
 	presetLibraryUi(true);
 }
+
+TEST_CASE("rack input options and the panel's event received indicator light while an instrument receives MIDI", "[ui]")
+{
+	// Reference manual pp. 982, 987: both light at note-ons and controllers, for an instrument track's own input and
+	// for the MIDI tracks routed to a standalone return.
+	const char* type = GENERATE("instrument", "rackInstrument");
+	INFO(type);
+	test::UiApp app({1024, 600});
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json synth = app.call("track.add", {{"type", type}, {"instrument", "testSynth"}});
+	const Json other = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json source = std::string(type) == "rackInstrument"
+		? app.call("track.add", {{"type", "midi"}, {"output", synth.at("channel").at("id")}})
+		: synth;
+	app.call("channel.set", {{"channel", source.at("channel").at("id")}, {"monitor", true}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	const std::string light = row(synth) + " .instrument-inputs .instrument-received";
+	const std::string otherLight = row(other) + " .instrument-inputs .instrument-received";
+	const auto lit = [&](const std::string& selector, std::optional<ui::WindowId> in = std::nullopt)
+	{
+		const Json found = elements(app, selector, in);
+		if (found.size() != 1)
+			return false;
+		const Json& classes = found[0].at("classes");
+		return std::find(classes.begin(), classes.end(), "lit") != classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, light).size() == 1; }));
+	CHECK_FALSE(lit(light));
+	CHECK_FALSE(lit("#instrument-received", window));
+
+	const auto play = [&](const std::vector<int>& bytes)
+	{
+		app.call("midi.inject",
+			{{"channel", source.at("channel").at("id")}, {"messages", {{{"position", 0}, {"bytes", bytes}}}}});
+		app.call("audio.render", {{"frames", 64}});
+	};
+	play({0x90, 60, 100});
+	REQUIRE(app.waitUntil([&] { return lit(light) && lit("#instrument-received", window); }));
+	CHECK_FALSE(lit(otherLight));                 // only the instrument that received it
+	app.call("audio.render", {{"frames", 4800}}); // 100 ms of audio later
+	REQUIRE(app.waitUntil([&] { return !lit(light) && !lit("#instrument-received", window); }));
+	play({0xB0, 1, 64}); // a controller lights them too
+	REQUIRE(app.waitUntil([&] { return lit(light) && lit("#instrument-received", window); }));
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return !lit(light) && !lit("#instrument-received", window); }));
+}
+
+TEST_CASE("the Window menu hides, shows and closes the instrument panels", "[ui]")
+{
+	// Reference manual pp. 983-984: Hide Plug-in Windows, Show Plug-in Windows and Close All Plug-in Windows.
+	test::UiApp app({1024, 600});
+	const Json first = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json second = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	const std::string close = "#window-menu menuitem[command=window.closePluginWindows]";
+	const auto has = [&](const std::string& selector, const char* attribute)
+	{ return elements(app, selector).at(0).at("attributes").contains(attribute); };
+	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled"); }));
+	// A key command or a script still runs it while the item is disabled: it hides nothing then.
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+
+	const ui::WindowId one = edit(app, first);
+	const ui::WindowId two = edit(app, second);
+	REQUIRE(app.waitUntil([&] { return !has(hide, "disabled") && !has(close, "disabled"); }));
+	CHECK_FALSE(has(hide, "checked"));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+	CHECK(panel(app, first.at("channel").at("id")) == one); // hidden, not closed
+	CHECK(panel(app, second.at("channel").at("id")) == two);
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr); // Show Plug-in Windows
+	REQUIRE(app.waitUntil([&] { return !has(hide, "checked"); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+
+	app.keys().run("window.closePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !panel(app, first.at("channel").at("id")).has_value() &&
+				!panel(app, second.at("channel").at("id")).has_value();
+		}));
+	CHECK(app.shell().find(one) == nullptr);
+	CHECK(app.shell().find(two) == nullptr);
+	// With no panel left, nothing is hidden any more and both items are disabled.
+	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled") && !has(hide, "checked"); }));
+}
