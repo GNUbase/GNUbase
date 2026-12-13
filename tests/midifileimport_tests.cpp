@@ -906,3 +906,28 @@ TEST_CASE(
 	check(5, "controller", 101, 1.0);
 	check(6, "controller", 100, 1.0);
 }
+
+TEST_CASE("midiFile.import keeps the file order of parameter numbers that no data entry takes up", "[integration]")
+{
+	// A data increment (96) after a selection, and a data entry after an incomplete selection on another channel, each
+	// at one tick: the selecting control changes stay ahead of them, so the increment still goes to its parameter
+	// (#737).
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	midifile::File file;
+	file.tracks.push_back(track("Synth",
+		{note(0, 0, 60, true), control(0, 0, 101, 0), control(0, 0, 100, 0), control(0, 0, 96, 1),
+			control(240, 1, 101, 5), control(240, 1, 6, 64), note(480, 0, 60, false)}));
+	const std::string path = save(dir, "song.mid", file);
+	run(client, "midiFile.import", {{"path", path}});
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("midiParts").size() == 1);
+	std::vector<int> numbers;
+	for (const Json& event : project.at("midiParts")[0].at("controllers"))
+	{
+		CHECK(event.at("type") == "controller");
+		numbers.push_back(event.value("number", 0));
+	}
+	CHECK(numbers == std::vector<int>{101, 100, 96, 101, 6});
+}

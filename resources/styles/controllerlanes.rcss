@@ -206,7 +206,6 @@ menuitem.has-events > svg.lane-events
 	white-space: nowrap;
 }
 
-/* A pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid. */
 /* A poly pressure lane's pitch, which opens the pitch menu (reference manual p. 1180). */
 .poly-pressure-pitch
 {
@@ -217,6 +216,7 @@ menuitem.has-events > svg.lane-events
 	font-size: 8dp;
 }
 
+/* A pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid. */
 .pitchbend-controls
 {
 	display: flex;

@@ -607,12 +607,17 @@ namespace gnubase::engine::midifile
 				for (uint8_t c = 0; c < 16; ++c)
 				{
 					flushBank(c);
-					// A parameter number that no data entry took up stays as control changes.
-					for (const auto& [tick, control] : m_parameters.at(c).unused)
-						addController(
-							c, tick, ControllerType::Control, control.first, midi::controllerFromMidi1(control.second));
 					m_parameters.at(c) = Parameter{};
 				}
+				// Parameter number control changes that a data entry took up, last first so the indices hold.
+				for (auto& [key, taken] : m_taken)
+				{
+					std::vector<Controller>& controllers = m_tracks[key].controllers;
+					std::sort(taken.rbegin(), taken.rend());
+					for (const size_t index : taken)
+						controllers.erase(controllers.begin() + static_cast<std::ptrdiff_t>(index));
+				}
+				m_taken.clear();
 				for (const auto& [key, open] : m_open)
 					for (const Open& note : open)
 						finish(key.first, key.second, note, end, g_defaultReleaseVelocity);
@@ -684,7 +689,7 @@ namespace gnubase::engine::midifile
 				uint8_t dataLsb = 0;
 				std::optional<size_t> last; // the controller the last data entry made, at lastTick
 				int64_t lastTick = 0;
-				std::vector<std::pair<int64_t, std::pair<uint8_t, uint8_t>>> unused; // selecting controls, by tick
+				std::vector<size_t> unused; // the selecting control changes no data entry took up yet, in the track
 			};
 
 			// Parameter number (101 and 100, or 99 and 98) and data entry (6 and 38) control changes as registered
@@ -702,7 +707,10 @@ namespace gnubase::engine::midifile
 						parameter = Parameter{registered, {}, {}, 0, 0, {}, 0, std::move(parameter.unused)};
 					(control % 2 == 1 ? parameter.msb : parameter.lsb) = event.data2;
 					parameter.last.reset();
-					parameter.unused.push_back({event.tick, {control, event.data2}});
+					// Added as read, so they keep their file order; a data entry takes them out at the track's end.
+					addController(
+						channel, event.tick, ControllerType::Control, control, midi::controllerFromMidi1(event.data2));
+					parameter.unused.push_back(target(channel).controllers.size() - 1);
 					return true;
 				}
 				if ((control != 6 && control != 38) || !parameter.msb || !parameter.lsb)
@@ -711,6 +719,8 @@ namespace gnubase::engine::midifile
 				if (control == 6)
 					parameter.dataLsb = 0;
 				const uint32_t value = midi::scaleUp((uint32_t{parameter.dataMsb} << 7U) | parameter.dataLsb, 14, 32);
+				std::vector<size_t>& taken = m_taken[m_byChannel ? channel : 0];
+				taken.insert(taken.end(), parameter.unused.begin(), parameter.unused.end());
 				parameter.unused.clear();
 				std::vector<Controller>& controllers = target(channel).controllers;
 				if (control == 38 && parameter.last && parameter.lastTick == event.tick)
@@ -891,6 +901,7 @@ namespace gnubase::engine::midifile
 			std::map<std::pair<uint8_t, uint8_t>, std::deque<Open>> m_open; // by channel and pitch, oldest first
 			std::array<std::optional<PendingBank>, 16> m_bank;
 			std::array<Parameter, 16> m_parameters;
+			std::map<int, std::vector<size_t>> m_taken; // by track like m_tracks: controllers a data entry took up
 			std::vector<uint8_t> m_sysEx;
 			int64_t m_sysExTick = 0;
 		};
