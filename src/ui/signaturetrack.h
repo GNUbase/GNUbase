@@ -121,6 +121,14 @@ namespace gnubase::ui
 		SignatureRow& row() { return m_row; }
 		// Told when the user selects time signature events, after the display's events are deselected.
 		void onSelect(std::function<void()> handler) { m_onSelect = std::move(handler); }
+		// The click pattern items of Signature Track Options (reference manual p. 163). copyClickPattern copies the
+		// first selected event's pattern: its own, else the one it clicks (the project's for its signature, else the
+		// default one). pasteClickPattern gives it to the selected events, which must all have the copied event's
+		// signature; applyClickPattern to every event that has it, selected or not. resetClickPattern takes their own
+		// patterns from the selected events, or without a selection from all, so that they click the project's
+		// again. Each edit is one signature.set, which the engine refuses while the track is locked; the display
+		// shows why.
+		void clickPatternOption(const std::string& option);
 
 	private:
 		void requestProject();
@@ -133,7 +141,9 @@ namespace gnubase::ui
 		SignatureRow m_row;
 		Rml::Element* m_bars = nullptr; // .signature-bars, behind the events
 		std::function<void()> m_onSelect;
-		uint64_t m_track = 0; // the signature track, 0 without one
+		uint64_t m_track = 0;                                 // the signature track, 0 without one
+		engine::Json m_clickPatterns = engine::Json::array(); // the project's, per signature (metronome.get)
+		std::optional<std::pair<time::TimeSignature, std::vector<int>>> m_copiedPattern;
 		bool m_loading = false;
 		bool m_stale = false;
 		std::vector<Subscription> m_subscriptions;

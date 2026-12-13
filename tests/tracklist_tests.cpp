@@ -2656,13 +2656,15 @@ TEST_CASE("the signature track's options in the track list open the Process Bars
 	Tracks tracks;
 	const uint64_t signature = tracks.add({{"type", "signature"}});
 	tracks.rows(1);
-	// Signature Track Options (reference manual pp. 163-164): its name, then Process Bars Dialog. The click pattern
-	// options come with patterns per time signature event (docs/features/metronome.md).
+	// Signature Track Options (reference manual pp. 163-164): its name, the click pattern options
+	// (signaturetrack_ui_tests.cpp), then Process Bars Dialog.
 	const std::string options = row(signature) + " select[control=signatureOptions]";
-	REQUIRE(tracks.app.waitUntil([&] { return test::selectOptions(tracks.app, options).size() == 2; }));
+	REQUIRE(tracks.app.waitUntil([&] { return test::selectOptions(tracks.app, options).size() == 6; }));
+	CHECK(test::selectOptions(tracks.app, options).at(5).at("value") == "processBars");
 	CHECK(elements(tracks.app, "#process-bars-dialog").empty());
 	tracks.click(options);
-	tracks.app.ui().key(std::nullopt, "Down");
+	for (int i = 0; i < 5; ++i)
+		tracks.app.ui().key(std::nullopt, "Down");
 	tracks.click(options);
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#process-bars-dialog").empty(); }));
 	// The list's value is its name's again, so that choosing the option again opens the dialog again.

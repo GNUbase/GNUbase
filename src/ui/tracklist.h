@@ -130,6 +130,12 @@ namespace gnubase::ui
 		void onMarker(std::function<void(uint64_t marker, bool rename)> listener) { m_onMarker = std::move(listener); }
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
+		// Signature Track Options' click pattern items (reference manual p. 163) call the listener with
+		// copyClickPattern, pasteClickPattern, applyClickPattern or resetClickPattern (ui::SignatureLane).
+		void onClickPatternOption(std::function<void(const std::string&)> listener)
+		{
+			m_onClickPatternOption = std::move(listener);
+		}
 		// How the render dialog's File Path chooses a folder: in a file dialog, then calls back with it.
 		void onChooseFolder(std::function<void(std::function<void(const std::string&)>)> chooser)
 		{
@@ -382,6 +388,7 @@ namespace gnubase::ui
 		std::map<std::string, std::function<void()>> m_actions;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
+		std::function<void(const std::string&)> m_onClickPatternOption;
 		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_playback; // while playing, Current Tempo follows the cursor (#831)

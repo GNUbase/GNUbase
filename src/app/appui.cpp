@@ -2494,7 +2494,15 @@ namespace gnubase::app
 				deselectPoints();
 			});
 		if (m_trackList)
+		{
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
+			m_trackList->onClickPatternOption(
+				[this](const std::string& option)
+				{
+					if (m_signatureLane)
+						m_signatureLane->clickPatternOption(option);
+				});
+		}
 		// The render dialog's File Path (reference manual p. 1473).
 		if (m_trackList)
 			m_trackList->onChooseFolder(

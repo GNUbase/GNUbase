@@ -1545,9 +1545,14 @@ namespace gnubase::ui
 				}
 				if (name == "signatureOptions")
 				{
-					// Process Bars Dialog; the click pattern options wait for patterns per time signature event
-					// (docs/features/metronome.md).
-					widgets::fill(*button, {{"", "Options"}, {"processBars", "Process Bars Dialog"}}, "");
+					// The click pattern items and Process Bars Dialog (reference manual pp. 163-164).
+					widgets::fill(*button,
+						{{"", "Options"}, {"copyClickPattern", "Copy Click Pattern to Clipboard"},
+							{"pasteClickPattern", "Paste Click Pattern to Selected Signatures"},
+							{"applyClickPattern", "Apply Click Pattern to Equal Signatures"},
+							{"resetClickPattern", "Reset Click Pattern to Default"},
+							{"processBars", "Process Bars Dialog"}},
+						"");
 					continue;
 				}
 				if (name == "midiChannel")
@@ -2684,6 +2689,8 @@ namespace gnubase::ui
 			list->SetValue(""); // so that the same option can be chosen again, as in the marker tracks' lists
 		if (value == "processBars")
 			m_display.actions().at("tempo.openProcessBars")();
+		else if (m_onClickPatternOption)
+			m_onClickPatternOption(value);
 	}
 
 	void TrackList::readOutputPorts(const Json& ports)
