@@ -1300,13 +1300,14 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		const uint64_t instance = manager.instanceOf(*remote);
 		// The state the engine keeps: the trigger is off, as it is when the plugin is saved.
 		const std::vector<uint8_t> saved = stateOf(*proxy);
+		const uint32_t trigger = id == "test:crash" ? g_crash : g_hang;
 		SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
 		Noise noise;
 		const std::vector<float> input = noise.block(64);
 
 		// The trigger makes the plugin crash or hang in its host process; the engine keeps running and the plugin
 		// fails.
-		CHECK(silent(graph.render(input, {parameter(0, 1, 1.0)})));
+		CHECK(silent(graph.render(input, {parameter(0, trigger, 1.0)})));
 		REQUIRE(eventually(
 			[&]
 			{
@@ -1332,7 +1333,7 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		REQUIRE(reload.ok());
 		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }, 10s));
 		CHECK(stateOf(*proxy) == saved);
-		CHECK(valueOf(*proxy, 1) == 0.0);
+		CHECK(valueOf(*proxy, trigger) == 0.0);
 		CHECK(!silent(graph.render(input)));
 		CHECK(proxy->failure() == plugin::remote::Failure::None);
 	}
