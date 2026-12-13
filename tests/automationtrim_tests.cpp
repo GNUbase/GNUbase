@@ -804,6 +804,35 @@ TEST_CASE("a trim curve moves with the points and stays in range when the projec
 	CHECK(laneJson(client, lane).at("trim")[0].at("value") == 150.0);
 }
 
+TEST_CASE("an imported track takes its trim curve along, limited to the project's range", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const gnubase::test::TempDir dir;
+	const std::string archive = (dir.path() / "loud.dawproject").u8string();
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	const auto [track, lane] = volumeLane(client);
+	setTrim(client, lane, 0, 155.0); // a change past the range of a project at +6 dB
+	run(client, "track.export", {{"tracks", {track}}, {"path", archive}});
+
+	run(client, "project.new");
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	run(client, "track.import", {{"path", archive}});
+	const auto importedTrim = [&client]()
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		REQUIRE(lanes.size() == 1);
+		return lanes[0].at("trim");
+	};
+	REQUIRE(importedTrim().size() == 1);
+	CHECK(importedTrim()[0].at("value") == 150.0);
+	const std::string path = (dir.path() / "imported.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	REQUIRE(importedTrim().size() == 1);
+	CHECK(importedTrim()[0].at("value") == 150.0);
+}
+
 TEST_CASE("automationLane.set edits a volume lane's trim curve, which is saved with the project", "[unit]")
 {
 	Engine engine;

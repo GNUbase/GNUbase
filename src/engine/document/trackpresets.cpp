@@ -443,11 +443,14 @@ namespace gnubase::engine
 						points[renumbered.id] = renumbered;
 					}
 					lane.points = std::move(points);
-					std::map<ObjectId, AutomationPoint> trim; // the trim curve kept apart (#122)
+					// The trim curve kept apart (#122), its changes limited to the target's range as project.set does.
+					const double span = m_to.maxVolume - g_minChannelVolume;
+					std::map<ObjectId, AutomationPoint> trim;
 					for (const auto& [pointId, point] : lane.trim)
 					{
 						AutomationPoint renumbered = point;
 						renumbered.id = m_to.newId();
+						renumbered.value = std::clamp(renumbered.value, -span, span);
 						trim[renumbered.id] = renumbered;
 					}
 					lane.trim = std::move(trim);
