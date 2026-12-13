@@ -48,7 +48,10 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   linked to them, as if one group linked everything, also while `linked` is false. They also take the changes no group
   links: the pre section's values by as much as they moved and its switches as they are, the combined panner's
   `panLeft` and `panRight` by as much as they moved and its `panBypass`, and a MIDI channel's `midiPan` by as much as
-  it moved; with `absolute` every value as it is now.
+  it moved; with `absolute` every value as it is now. `parameter.set` and `quickControl.set` take `absolute` and
+  `quickLink` alike (the plugins' parameters and the quick controls): with `absolute` the linked channels, and a
+  plugin's parameter in the same slot of theirs, take the value as given; the channels of `quickLink` take the change
+  with the channels linked to them, also the pre section's parameters and the combined panner's sides.
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
   stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
   volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA
@@ -154,8 +157,9 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 
 ## Not yet
 
-Abs and Q-Link for the changes that go out as `parameter.set` (plugin parameters, quick controls); the channels'
-automation tracks showing the combined curve (p. 519); VCA mute automation.
+The channels' automation tracks showing the combined curve (p. 519); VCA mute automation. The mixer's Abs and Q-Link
+reach only its own changes, which go out as `channel.set`: the plugin panels and the quick controls in the inspector
+send `parameter.set` and `quickControl.set` without them.
 
 ## Checks
 
@@ -164,7 +168,8 @@ automation tracks showing the combined curve (p. 519); VCA mute automation.
   as given; `quickLink` channels outside any group taking a change relatively, or as given with `absolute` and also with
   `linked` false, in one undo step, and refused for an unknown channel; `quickLink` channels taking the pre section, the
   combined panner and the MIDI pan, which a group doesn't pass on, and taking their own group mates along;
-  `parameter.set` passing on what the group links and not what it doesn't; a channel moving between groups, removing
+  `parameter.set` passing on what the group links and not what it doesn't, and taking `absolute` and `quickLink` as
+  `quickControl.set` does, a plugin's parameter and the pre section too; a channel moving between groups, removing
   tracks and unlinking; refusals. The group's JSON with the links that are on by default (`volume`, `sends`, `routing`
   and `selection`, p. 458); the routing passing the output on as it is given and the input on to every source an audio
   track can record, a MIDI channel keeping its own, a linked channel whose input or output would close a loop keeping

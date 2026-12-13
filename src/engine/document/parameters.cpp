@@ -345,23 +345,38 @@ namespace gnubase::engine
 		// Passes a parameter's new value on to the channels linked to the channel's, as channel.set does: the fader
 		// and the pan by as much as they moved, stopping at their ends, the mute as it is now, a section's parameter
 		// by as much as it moved (a switch as it is now, p. 460 without Abs), and a plugin's parameter to the same slot
-		// of the others, as the value given. Announces every channel and slot it changed.
+		// of the others. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
+		// (Q-Link, p. 461) take the change as if a group linked them all, with the channels linked to them, and also
+		// the pre section and the combined panner's sides, which no group links. Announces every channel and slot it
+		// changed.
 		void passOn(Project& project, const ProjectModel& model, const Channel& channel,
-			const ChannelParameter& parameter, double before, double newValue, bool linked, CommandContext& context)
+			const ChannelParameter& parameter, double before, double newValue, const Json& parameters,
+			CommandContext& context)
 		{
+			const bool linked = parameters.value("linked", true);
+			const bool absolute = parameters.value("absolute", false);
+			std::vector<ObjectId> quick;
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				if (other != channel.id && std::find(quick.begin(), quick.end(), other) == quick.end())
+					quick.push_back(other);
+			// By as much as it moved, stopping at the parameter's ends (p. 460), or as it is now with Abs or when
+			// stepped, as the sections' switches go on.
+			const auto follow = [&](double old, const processors::ParameterInfo& info)
+			{
+				return absolute || info.stepped ? newValue
+												: std::clamp(old + (newValue - before), info.minimum, info.maximum);
+			};
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
 				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
-				// channels that have the same plugin in it, by as much as it moved.
-				if (!linked)
-					return;
+				// channels that have the same plugin in it.
 				const std::vector<ObjectId>& slots = project.channels.at(channel.id).slots;
 				const auto at = std::find(slots.begin(), slots.end(), parameter.target.slot);
 				if (at == slots.end())
 					return;
 				const auto index = static_cast<size_t>(std::distance(slots.begin(), at));
 				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
-				for (const ObjectId other : linkedTo(project, channel.id, "inserts", true))
+				for (const ObjectId other : linkedTo(project, channel.id, "inserts", linked, quick))
 				{
 					const Channel& otherChannel = project.channels.at(other);
 					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
@@ -369,13 +384,10 @@ namespace gnubase::engine
 					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
 					if (otherSlot.plugin != plugin)
 						continue;
-					// Without Abs, the change goes on by as much as it moved, stopping at the parameter's ends
-					// (p. 460); a stepped parameter goes on as it is now, as the sections' switches do.
 					const processors::ParameterInfo& info = parameter.info;
 					const auto current = otherSlot.parameters.find(parameter.target.parameter);
 					const double old = current != otherSlot.parameters.end() ? current->second : info.defaultValue;
-					const double value =
-						info.stepped ? newValue : std::clamp(old + (newValue - before), info.minimum, info.maximum);
+					const double value = follow(old, info);
 					if (value == old)
 						continue;
 					otherSlot.parameters[parameter.target.parameter] = value;
@@ -383,10 +395,15 @@ namespace gnubase::engine
 				}
 				return;
 			}
-			const char* const key = linkKey(parameter.target);
-			if (key == nullptr)
-				return;
-			for (const ObjectId other : linkedTo(project, channel.id, key, linked))
+			const char* key = linkKey(parameter.target);
+			std::vector<ObjectId> targets;
+			if (key != nullptr)
+				targets = linkedTo(project, channel.id, key, linked, quick);
+			else if (parameter.target.type == AutomationTargetType::Strip ||
+				parameter.target.type == AutomationTargetType::PanLeft ||
+				parameter.target.type == AutomationTargetType::PanRight)
+				targets = quick; // the pre section and the combined panner's sides: Q-Link only
+			for (const ObjectId other : targets)
 			{
 				Channel& to = project.channels.at(other);
 				const Channel unchanged = to;
@@ -394,7 +411,17 @@ namespace gnubase::engine
 				{
 				case AutomationTargetType::Volume:
 				case AutomationTargetType::Pan:
-					followLinkedMove(project, to, key, newValue - before);
+					followLinkedMove(
+						project, to, key, absolute ? newValue - value(project, to, parameter) : newValue - before);
+					break;
+				case AutomationTargetType::PanLeft:
+				case AutomationTargetType::PanRight:
+					if (to.format != ChannelFormat::None)
+					{
+						double& side =
+							parameter.target.type == AutomationTargetType::PanLeft ? to.panLeft : to.panRight;
+						side = follow(side, parameter.info);
+					}
 					break;
 				case AutomationTargetType::Mute:
 					to.mute = newValue != 0.0;
@@ -403,13 +430,9 @@ namespace gnubase::engine
 					if (to.format != ChannelFormat::None)
 					{
 						const processors::ParameterInfo* info = findStripParameter(parameter.target.parameter);
-						if (info == nullptr || info->stepped)
-							setStripValue(to.sections, parameter.target.parameter, newValue);
-						else
-							// By as much as it moved, stopping at the parameter's ends (p. 460, without Abs).
-							setStripValue(to.sections, parameter.target.parameter,
-								std::clamp(stripValue(to.sections, parameter.target.parameter) + (newValue - before),
-									info->minimum, info->maximum));
+						setStripValue(to.sections, parameter.target.parameter,
+							info == nullptr ? newValue
+											: follow(stripValue(to.sections, parameter.target.parameter), *info));
 					}
 					break;
 				}
@@ -520,6 +543,8 @@ namespace gnubase::engine
 		{
 			const processors::ParameterInfo& info = parameter.info;
 			require(parameters.contains("value") != parameters.contains("text"), "give a value or text, not both");
+			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
+				require(project.channels.count(other) != 0, "no channel " + idText(other) + " in the project");
 			double newValue = 0.0;
 			if (parameters.contains("value"))
 			{
@@ -543,7 +568,7 @@ namespace gnubase::engine
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
 			else
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
-			passOn(project, model, channel, parameter, before, newValue, parameters.value("linked", true), context);
+			passOn(project, model, channel, parameter, before, newValue, parameters, context);
 			return {{"parameter", describe(project, channel, parameter)}};
 		}
 
@@ -962,7 +987,11 @@ namespace gnubase::engine
 				"section's "
 				"parameters likewise (a switch as it is now), unless linked "
 				"is false; a plugin's parameter in one of its slots goes on to the same slot of the others, by as much "
-				"as it moved, when the group links the inserts; all in the same undo step. While playback runs, a "
+				"as it moved, when the group links the inserts; all in the same undo step. With absolute (Abs, "
+				"reference manual p. 460) the linked channels take the value as given instead. quickLink (Q-Link, "
+				"p. 461) lists channels that take the change too, with the channels linked to them, as if one group "
+				"linked everything, also while linked is false; they also take the pre section's parameters and the "
+				"combined panner's sides, which no group links. While playback runs, a "
 				"change of a parameter whose automation lane has write on, or whose track writes automation "
 				"(track.set's writeAutomation, which adds the lane), is written as a point of the lane's write "
 				"pass (see automationLane.set and automation.set). With released (default false) and no value or "
@@ -970,9 +999,11 @@ namespace gnubase::engine
 				"locate or a cycle jump punched out while its control was held writes again from the next touch, "
 				"and in touch mode the release is the punch out of a running pass (reference manual p. 894). Returns "
 				"the parameter.",
-				objectSchema({{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
-								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
-								 {"released", {{"type", "boolean"}}}},
+				objectSchema(
+					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
+						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
+						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}},
+						{"released", {{"type", "boolean"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context)
@@ -1135,10 +1166,13 @@ namespace gnubase::engine
 				"quickControl.assign): values beyond the range stop at "
 				"its ends, stepped parameters round to whole numbers, and on a channel in a link group a change of the "
 				"fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other channels "
-				"unless linked is false. The slot must have a parameter assigned. One undo step. Returns the "
+				"unless linked is false, and absolute and quickLink work as parameter.set's (Abs and Q-Link, "
+				"reference manual pp. 460-461). The slot must have a parameter assigned. One undo step. Returns the "
 				"parameter.",
-				objectSchema({{"track", idSchema}, {"slot", slotSchema}, {"value", {{"type", "number"}}},
-								 {"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}}},
+				objectSchema(
+					{{"track", idSchema}, {"slot", slotSchema}, {"value", {{"type", "number"}}},
+						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
+						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}}},
 					{"track", "slot"}),
 				{{"type", "object"}, {"properties", {{"parameter", {{"type", "object"}}}}},
 					{"required", {"parameter"}}},

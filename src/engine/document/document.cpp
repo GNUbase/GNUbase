@@ -202,6 +202,24 @@ namespace gnubase::engine
 		return result;
 	}
 
+	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked,
+		const std::vector<ObjectId>& quick)
+	{
+		std::vector<ObjectId> result = linkedTo(project, channel, key, linked);
+		const auto add = [&](ObjectId other)
+		{
+			if (other != channel && std::find(result.begin(), result.end(), other) == result.end())
+				result.push_back(other);
+		};
+		for (const ObjectId other : quick)
+		{
+			add(other);
+			for (const ObjectId mate : linkedTo(project, other, key, linked))
+				add(mate);
+		}
+		return result;
+	}
+
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved)
 	{
 		const bool audio = to.format != ChannelFormat::None;

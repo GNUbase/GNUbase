@@ -1461,3 +1461,87 @@ TEST_CASE("newVca makes a new VCA track control the link group, in the same undo
 		ContainsSubstring("not both"));
 	CHECK(vcaChannels().size() == 1); // a refused command adds no track
 }
+
+TEST_CASE("parameter.set and quickControl.set take absolute and quickLink as channel.set does (Abs, Q-Link, "
+		  "pp. 460-461)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId c = add(client, "audio");
+	const ObjectId d = add(client, "audio");
+	run(client, "channel.set", {{"channel", b}, {"volume", -10.0}});
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"eq", true}, {"inserts", true}});
+	run(client, "linkGroup.add", {{"channels", {c, d}}}); // links the volume
+	const auto set = [&client](ObjectId channel, const Json& target, double value, const Json& more = Json::object())
+	{
+		Json parameters = {{"channel", channel}, {"target", target}, {"value", value}};
+		parameters.update(more);
+		run(client, "parameter.set", std::move(parameters));
+	};
+	const auto valueOf = [&client](ObjectId channel, const Json& target)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const Json volume = {{"type", "volume"}};
+	const Json eqGain = {{"type", "strip"}, {"parameter", 14}}; // EQ 1's gain
+	const Json preGain = {{"type", "strip"}, {"parameter", 0}};
+
+	// Abs: the linked channels take the value as given.
+	set(a, volume, -4.0, {{"absolute", true}});
+	CHECK(valueOf(b, volume) == -4.0);
+	set(b, eqGain, 2.0, {{"linked", false}});
+	set(a, eqGain, 5.0, {{"absolute", true}});
+	CHECK(valueOf(b, eqGain) == 5.0);
+	const auto insert = [&client](ObjectId channel)
+	{
+		return run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const Json pluginA = {{"type", "plugin"}, {"slot", insert(a)}, {"parameter", 0}};
+	const Json pluginB = {{"type", "plugin"}, {"slot", insert(b)}, {"parameter", 0}};
+	const Json pluginC = {{"type", "plugin"}, {"slot", insert(c)}, {"parameter", 0}};
+	set(b, pluginB, 0.2, {{"linked", false}});
+	set(a, pluginA, 0.7, {{"absolute", true}});
+	CHECK(valueOf(b, pluginB) == 0.7);
+
+	// Q-Link: the channels given take the change by as much as it moved, with their own group mates, in one undo
+	// step; the plugin's parameter in the same slot, and the pre section, which no group links.
+	set(a, volume, -6.0, {{"quickLink", {c}}});
+	CHECK(valueOf(b, volume) == -6.0);
+	CHECK(valueOf(c, volume) == -2.0);
+	CHECK(valueOf(d, volume) == -2.0);
+	run(client, "history.undo");
+	CHECK(valueOf(a, volume) == -4.0);
+	CHECK(valueOf(c, volume) == 0.0);
+	CHECK(valueOf(d, volume) == 0.0);
+	set(a, pluginA, 0.9, {{"quickLink", {c}}});
+	CHECK(valueOf(c, pluginC) == Catch::Approx(0.2)); // 0 + (0.9 - 0.7)
+	set(a, preGain, 3.0, {{"quickLink", {c}}});
+	CHECK(valueOf(c, preGain) == 3.0);
+	CHECK(valueOf(b, preGain) == 0.0); // the group doesn't link the pre section
+	// Also while linked is false, which suspends only the groups; with absolute, as given.
+	set(a, volume, -8.0, {{"quickLink", {c}}, {"linked", false}, {"absolute", true}});
+	CHECK(valueOf(c, volume) == -8.0);
+	CHECK(valueOf(b, volume) == -4.0);
+	CHECK(valueOf(d, volume) == 0.0);
+	CHECK_THAT(
+		reject(client, "parameter.set", {{"channel", a}, {"target", volume}, {"value", 0.0}, {"quickLink", {999}}}),
+		ContainsSubstring("no channel 999"));
+	CHECK(valueOf(a, volume) == -8.0);
+
+	// quickControl.set alike.
+	const ObjectId track = trackOf(client, a);
+	run(client, "quickControl.assign", {{"track", track}, {"slot", 0}, {"target", volume}});
+	run(client, "quickControl.set",
+		{{"track", track}, {"slot", 0}, {"value", -1.0}, {"quickLink", {c}}, {"absolute", true}});
+	CHECK(valueOf(c, volume) == -1.0);
+	CHECK(valueOf(b, volume) == -1.0);
+}
