@@ -656,7 +656,7 @@ namespace gnubase::app
 	std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> AppUi::instrumentPanels()
 	{
 		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> panels;
-		for (ui::Window* window : m_shell.windows())
+		for (const ui::Window* window : m_shell.windows())
 			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
 				if (Rml::ElementDocument* document = window->context().GetDocument(index);
 					document->GetId() == "instrument-panel")
@@ -695,8 +695,8 @@ namespace gnubase::app
 				{
 					Rml::ElementList lights;
 					for (const auto& panel : instrumentPanels())
-						if (Rml::Element* received = panel.second->GetElementById("instrument-received"))
-							lights.push_back(received);
+						lights.push_back(panel.second->GetElementById("instrument-received"));
+					lights.erase(std::remove(lights.begin(), lights.end(), nullptr), lights.end());
 					return lights;
 				});
 	}
