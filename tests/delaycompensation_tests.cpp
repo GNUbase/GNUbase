@@ -205,7 +205,7 @@ TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency
 
 	// The plugin slot is on one of the two paths, and its latency, which it reports when activated, reaches the
 	// compile: the direct path gets a delay line of the same length.
-	graph::CompiledGraph compiled(parallelPaths(slot), 48000.0, block);
+	const graph::CompiledGraph compiled(parallelPaths(slot), 48000.0, block);
 	CHECK(slot->latency() == initialLatency);
 	CHECK(compiled.pathLatency(1) == initialLatency);
 	CHECK(compiled.pathLatency(2) == initialLatency);
@@ -234,10 +234,10 @@ TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency
 	// The rebuilt graph reads the new latency and sizes its delay lines anew. Its rings start from silence, so the
 	// two paths carry input only once the longer delay has filled.
 	const uint32_t origin = frame;
-	graph::CompiledGraph rebuilt(parallelPaths(slot), 48000.0, block);
+	const graph::CompiledGraph rebuilt(parallelPaths(slot), 48000.0, block);
 	CHECK(rebuilt.pathLatency(1) == changedLatency);
 	CHECK(rebuilt.pathLatency(2) == changedLatency);
-	for (uint32_t start = origin; start < origin + 6 * block; start += block)
+	for (uint32_t start = origin; start < origin + (6 * block); start += block)
 	{
 		fill(rebuilt);
 		rebuilt.process(block);
