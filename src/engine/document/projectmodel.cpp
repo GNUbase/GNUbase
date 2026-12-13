@@ -2442,22 +2442,7 @@ namespace gnubase::engine
 			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
 				if (other != id && std::find(quick.begin(), quick.end(), other) == quick.end())
 					quick.push_back(other);
-			const auto targets = [&](const std::string& key)
-			{
-				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
-				const auto add = [&](ObjectId other)
-				{
-					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
-						result.push_back(other);
-				};
-				for (const ObjectId other : quick)
-				{
-					add(other);
-					for (const ObjectId mate : linkedTo(project, other, key, linked))
-						add(mate);
-				}
-				return result;
-			};
+			const auto targets = [&](const std::string& key) { return linkedTo(project, id, key, linked, quick); };
 			std::map<ObjectId, Channel> changed;
 			const auto follower = [&](ObjectId other) -> Channel&
 			{

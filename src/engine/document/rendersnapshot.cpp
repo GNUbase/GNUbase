@@ -927,11 +927,14 @@ namespace gnubase::engine
 		return decibels <= g_minChannelVolume ? 0.0 : std::pow(10.0, decibels / 20.0);
 	}
 
-	std::vector<RenderAutomationPoint> volumeWithVca(const Project& project, ObjectId channel, ObjectId vca)
+	std::vector<RenderAutomationPoint> volumeWithVca(
+		const Project& project, ObjectId channel, const std::vector<ObjectId>& vcas)
 	{
 		std::vector<Points> curves;
 		double factor = 1.0;
-		for (const ObjectId id : {channel, vca})
+		std::vector<ObjectId> ids{channel};
+		ids.insert(ids.end(), vcas.begin(), vcas.end());
+		for (const ObjectId id : ids)
 		{
 			const Channel& each = project.channels.at(id);
 			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),

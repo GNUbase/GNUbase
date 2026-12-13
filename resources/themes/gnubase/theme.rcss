@@ -1029,6 +1029,11 @@
 		stroke-color: #f1f4ff;
 		stroke-width: 1dp;
 	}
+	.event-display .combined-curve
+	{
+		stroke-color: #10dff2;
+		stroke-width: 1dp;
+	}
 	.event-display .automation-editor
 	{
 		border-width: 1dp;

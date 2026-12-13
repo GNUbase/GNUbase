@@ -2086,6 +2086,10 @@ namespace gnubase::engine
 	// key is one of its buttons, and from each of them on in the same way. key is one channel.set changes: volume,
 	// pan, eq, strip, sends, or one of its buttons (mute, solo, soloDefeat, listen, monitor, recordEnable).
 	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked);
+	// As above, and then the channels of quick (Q-Link, reference manual p. 461) with the channels linked to them, as
+	// if one group linked them all: each once, and not the channel itself.
+	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked,
+		const std::vector<ObjectId>& quick);
 
 	// Moves the fader (key volume) or the pan (key pan) of a channel linked to one whose own moved by moved, as
 	// channel.set and parameter.set both pass it on (docs/features/link-groups.md): by as much, stopping at its ends,

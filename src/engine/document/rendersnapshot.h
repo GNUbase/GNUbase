@@ -339,10 +339,11 @@ namespace gnubase::engine
 	double volumeGain(double decibels);
 
 	// Combine Automation of VCA and Linked Channels (reference manual p. 516): the volume curve a channel plays
-	// with one VCA fader that controls it, each's volume automation that plays or else its static volume, multiplied
+	// with VCA faders that control it, each's volume automation that plays or else its static volume, multiplied
 	// as compile plays them. Positions in samples, linear gains, no gaps (they play the static volumes). Empty if
-	// neither has volume automation that plays.
-	std::vector<RenderAutomationPoint> volumeWithVca(const Project& project, ObjectId channel, ObjectId vca);
+	// none has volume automation that plays.
+	std::vector<RenderAutomationPoint> volumeWithVca(
+		const Project& project, ObjectId channel, const std::vector<ObjectId>& vcas);
 
 	// The chord pads' remote keys (#174, reference manual p. 1386): per MIDI note, the pitches that a MIDI input's note
 	// there plays instead while the pad remote control is active; keys with none play themselves.
