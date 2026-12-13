@@ -1275,3 +1275,149 @@ TEST_CASE(
 	CHECK(combined.at("points").at(1).at("value").get<double>() == Catch::Approx(3.0).margin(1e-9));
 	CHECK(combined.at("points").at(1).at("position") == 960);
 }
+
+TEST_CASE("channels leaving a VCA fader keep the combined automation with keepAutomation (pp. 461, 516, 518)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId group = groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}, {"vca", vca}}));
+	run(client, "channel.set", {{"channel", a}, {"volume", -6.0}});
+	run(client, "channel.set", {{"channel", vca}, {"volume", 3.0}});
+	const ObjectId vcaLane =
+		run(client, "automationLane.add", {{"track", trackOf(client, vca)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", vcaLane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	const auto laneOf = [&client](ObjectId channel)
+	{
+		const Json lanes = run(client, "automationLane.list").at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("track") == trackOf(client, channel))
+				return each;
+		return Json();
+	};
+	// a plays its -6 dB plus the VCA fader's curve: -12 dB, then -6 dB.
+	const auto checkCombined = [&](ObjectId channel, double own)
+	{
+		CHECK(channelJson(client, channel).at("volume") == own + 3.0);
+		const Json lane = laneOf(channel);
+		REQUIRE(!lane.is_null());
+		REQUIRE(lane.at("points").size() == 2);
+		CHECK(lane.at("points").at(0).at("value").get<double>() == Catch::Approx(own - 6.0).margin(1e-9));
+		CHECK(lane.at("points").at(1).at("value").get<double>() == Catch::Approx(own).margin(1e-9));
+	};
+	const auto checkOwn = [&](ObjectId channel, double own)
+	{
+		CHECK(channelJson(client, channel).at("volume") == own);
+		CHECK(laneOf(channel).is_null());
+	};
+	const Json before = run(client, "project.get");
+	const bool keep = GENERATE(false, true);
+	SECTION("a channel leaves the group")
+	{
+		run(client, "linkGroup.set", {{"group", group}, {"channels", {b}}, {"keepAutomation", keep}});
+		if (keep)
+			checkCombined(a, -6.0);
+		else
+			checkOwn(a, -6.0);
+		checkOwn(b, 0.0); // still under the VCA fader
+	}
+	SECTION("a channel moves into another group")
+	{
+		run(client, "linkGroup.add", {{"channels", {a}}, {"keepAutomation", keep}});
+		if (keep)
+			checkCombined(a, -6.0);
+		else
+			checkOwn(a, -6.0);
+	}
+	SECTION("the VCA fader leaves the group, or the group goes")
+	{
+		if (GENERATE(false, true))
+			run(client, "linkGroup.set", {{"group", group}, {"vca", 0}, {"keepAutomation", keep}});
+		else
+			run(client, "linkGroup.remove", {{"group", group}, {"keepAutomation", keep}});
+		if (keep)
+		{
+			checkCombined(a, -6.0);
+			checkCombined(b, 0.0);
+		}
+		else
+		{
+			checkOwn(a, -6.0);
+			checkOwn(b, 0.0);
+		}
+	}
+	// The VCA fader keeps its own automation and fader.
+	CHECK(channelJson(client, vca).at("volume") == 3.0);
+	CHECK(laneOf(vca).at("points").size() == 2);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE(
+	"a channel leaving nested VCA faders keeps what all of them add, a nested fader leaving only its own", "[unit]")
+{
+	// The reference manual's example (p. 518): the channel at -3 dB, the nested VCA fader at -10 dB, the main one at
+	// +4 dB.
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId nested = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId inner = groupOf(run(client, "linkGroup.add", {{"channels", {a}}, {"vca", nested}}));
+	const ObjectId outer = groupOf(run(client, "linkGroup.add", {{"channels", {nested}}, {"vca", vca}}));
+	run(client, "channel.set", {{"channel", a}, {"volume", -3.0}});
+	run(client, "channel.set", {{"channel", nested}, {"volume", -10.0}});
+	run(client, "channel.set", {{"channel", vca}, {"volume", 4.0}});
+	SECTION("the channel leaves")
+	{
+		run(client, "linkGroup.remove", {{"group", inner}, {"keepAutomation", true}});
+		CHECK(channelJson(client, a).at("volume") == -9.0);
+		CHECK(channelJson(client, nested).at("volume") == -10.0);
+	}
+	SECTION("the nested VCA fader leaves: it takes the main one's, which the channel then plays through it")
+	{
+		run(client, "linkGroup.remove", {{"group", outer}, {"keepAutomation", true}});
+		CHECK(channelJson(client, a).at("volume") == -3.0);
+		CHECK(channelJson(client, nested).at("volume") == -6.0);
+	}
+}
+
+TEST_CASE("newVca makes a new VCA track control the link group, in the same undo step (p. 517)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const auto vcaChannels = [&client]()
+	{
+		std::vector<ObjectId> found;
+		const Json project = run(client, "project.get");
+		for (const Json& track : project.at("tracks"))
+			if (track.at("type") == "vca")
+				found.push_back(track.at("channel").get<ObjectId>());
+		return found;
+	};
+	const Json before = run(client, "project.get");
+	const Json added =
+		run(client, "linkGroup.add", {{"channels", {a}}, {"name", "Drums"}, {"newVca", true}}).at("group");
+	REQUIRE(vcaChannels().size() == 1);
+	CHECK(added.at("vca") == vcaChannels().at(0));
+	CHECK(added.at("name") == "Drums");
+	CHECK(added.at("volume") == false);
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == before);
+
+	const ObjectId plain = groupOf(run(client, "linkGroup.add", {{"channels", {b}}}));
+	const Json changed = run(client, "linkGroup.set", {{"group", plain}, {"newVca", true}}).at("group");
+	REQUIRE(vcaChannels().size() == 1);
+	CHECK(changed.at("vca") == vcaChannels().at(0));
+	CHECK_THAT(reject(client, "linkGroup.set", {{"group", plain}, {"newVca", true}, {"vca", 0}}),
+		ContainsSubstring("not both"));
+	CHECK(vcaChannels().size() == 1); // a refused command adds no track
+}

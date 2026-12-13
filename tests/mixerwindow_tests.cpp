@@ -2551,6 +2551,83 @@ TEST_CASE("a right click in the mixer's fader section adds a VCA track", "[ui]")
 	CHECK(element(app, window, ".mixer-channel[type=vca] .mixer-vca-group").at("attributes").at("value") == "0");
 }
 
+TEST_CASE("channels leaving a VCA fader ask whether they keep the combined automation; the Link Group Settings dialog "
+		  "adds a new VCA fader",
+	"[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Added vca = addTrack(app, "vca", "Band");
+	app.call("linkGroup.add", {{"channels", {guitar.channel, bass.channel}}, {"name", "Rhythm"}, {"vca", vca.channel}});
+	app.call("channel.set", {{"channel", vca.channel}, {"volume", 3.0}});
+	app.call("channel.set", {{"channel", guitar.channel}, {"volume", -6.0}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	const auto group = [&] { return app.call("project.get").at("linkGroups").at(0); };
+	const std::string keep = "#link-group-automation-dialog";
+	const std::string select = strip(vca.channel) + " .mixer-vca-group";
+	const auto openLineMenu = [&](const Added& added)
+	{
+		clock->advance(1.0); // no double click with the click before
+		click(app, window, strip(added.channel) + " .mixer-link");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-link-menu"), "open"); }));
+	};
+	REQUIRE(app.waitUntil([&] { return element(app, window, select).at("attributes").at("value") != "0"; }));
+
+	// None on the display line takes the channel out of the group (reference manual p. 461): it keeps the combined
+	// automation, the VCA fader's +3 dB in its fader.
+	openLineMenu(guitar);
+	app.ui().move(window, {"#mixer-link-menu > menuitem", 2, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, "#mixer-link-menu menuitem[link=\"0\"]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, keep).size() == 1; }));
+	click(app, window, keep + " button[result=keep]");
+	REQUIRE(app.waitUntil([&] { return group().at("channels") == Json::array({bass.channel}); }));
+	CHECK(channelJson(app, guitar.channel).at("volume") == -3.0);
+
+	// The VCA fader's drop-down list's None (p. 516): Cancel changes nothing and the list shows the group again,
+	// Revert takes the VCA fader away and leaves the channel's own fader.
+	const std::string controlled = element(app, window, select).at("attributes").at("value").get<std::string>();
+	const auto pickNone = [&]
+	{
+		click(app, window, select);
+		app.ui().key(window, "Up");
+		click(app, window, select);
+		REQUIRE(app.waitUntil([&] { return elements(app, window, keep).size() == 1; }));
+	};
+	pickNone();
+	click(app, window, keep + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return element(app, window, select).at("attributes").at("value") == controlled; }));
+	CHECK(group().at("vca") == vca.channel);
+	pickNone();
+	click(app, window, keep + " button[result=revert]");
+	REQUIRE(app.waitUntil([&] { return group().at("vca") == 0; }));
+	CHECK(channelJson(app, bass.channel).at("volume") == 0.0);
+
+	// The Link Group Settings dialog's Select VCA Fader lists the VCA faders and New VCA Fader, which adds one that
+	// controls the group (p. 517).
+	openLineMenu(bass);
+	click(app, window, "#mixer-link-menu menuitem[link=settings]");
+	const std::string dialog = "#link-group-settings-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	click(app, window, dialog + " [link=vca]");
+	CHECK(
+		element(app, window, dialog + " [link=vcaFader]").at("attributes").at("value") == std::to_string(vca.channel));
+	click(app, window, dialog + " [link=vcaFader]");
+	app.ui().key(window, "Down");
+	click(app, window, dialog + " [link=vcaFader]");
+	CHECK(element(app, window, dialog + " [link=vcaFader]").at("attributes").at("value") == "new");
+	click(app, window, dialog + " button[result=ok]");
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 6; }));
+	CHECK(group().at("vca") != 0);
+	CHECK(group().at("vca") != vca.channel);
+	CHECK(elements(app, window, keep).empty()); // nothing left a VCA fader
+}
+
 TEST_CASE("the display line's Edit Link Group Settings and a modifier double click open the Link Group Settings dialog",
 	"[ui]")
 {
@@ -2667,6 +2744,10 @@ TEST_CASE("the display line's Edit Link Group Settings and a modifier double cli
 	click(app, window, dialog + " [link=routing]");
 	click(app, window, dialog + " [link=selection]");
 	click(app, window, dialog + " button[result=ok]");
+	// Its channels leave the VCA fader: the mixer asks whether they keep the combined automation (p. 518).
+	const std::string keep = "#link-group-automation-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, keep).size() == 1; }));
+	click(app, window, keep + " button[result=revert]");
 	REQUIRE(app.waitUntil([&] { return group().at("vca") == 0; }));
 	CHECK(group().at("volume") == true);
 	CHECK(group().at("inserts") == true);
@@ -2715,7 +2796,7 @@ TEST_CASE("the toolbar's Link links the selected channels through the Link Group
 	CHECK(checked("selection"));
 	CHECK(!checked("pan"));
 	CHECK(!checked("vca"));
-	CHECK(field("vca").at("attributes").contains("disabled")); // no VCA fader to pick
+	CHECK(!field("vca").at("attributes").contains("disabled")); // New VCA Fader is always there (p. 517)
 	click(app, window, dialog + " [link=pan]");
 	click(app, window, dialog + " [link=name]");
 	app.ui().text(window, "Rhythm");

@@ -999,11 +999,12 @@ namespace gnubase::ui
 			dialog->RemoveEventListener(Rml::EventId::Change, this);
 			closeDialog(*dialog, "cancel");
 		}
-		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_latencyDialog.get()))
-		{
-			dialog->RemoveEventListener(g_dialogCloseEvent, this);
-			closeDialog(*dialog, "cancel");
-		}
+		for (auto* open : {m_latencyDialog.get(), m_keepDialog.get()})
+			if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(open))
+			{
+				dialog->RemoveEventListener(g_dialogCloseEvent, this);
+				closeDialog(*dialog, "cancel");
+			}
 		if (Rml::Element* window = m_window.get())
 			window->RemoveEventListener(Rml::EventId::Mouseup, this);
 		if (Rml::Element* root = m_root.get())
@@ -2769,6 +2770,8 @@ namespace gnubase::ui
 			return;
 		}
 
+		// A channel leaving a group with a VCA fader asks whether it keeps the combined automation (p. 461).
+		const bool asks = group != nullptr && group->at("vca") != 0;
 		if (item == "unlink" || item == "0")
 		{
 			if (group == nullptr)
@@ -2776,9 +2779,9 @@ namespace gnubase::ui
 			std::vector<uint64_t> channels = group->at("channels").get<std::vector<uint64_t>>();
 			channels.erase(std::remove(channels.begin(), channels.end(), m_linkChannel), channels.end());
 			if (item == "unlink" || channels.empty())
-				m_binding.send("linkGroup.remove", {{"group", group->at("id")}});
+				sendLeavingVca("linkGroup.remove", {{"group", group->at("id")}}, asks);
 			else
-				m_binding.send("linkGroup.set", {{"group", group->at("id")}, {"channels", channels}});
+				sendLeavingVca("linkGroup.set", {{"group", group->at("id")}, {"channels", channels}}, asks);
 			return;
 		}
 		for (const Json& each : m_project.value("linkGroups", Json::array()))
@@ -2786,7 +2789,7 @@ namespace gnubase::ui
 			{
 				std::vector<uint64_t> channels = each.at("channels").get<std::vector<uint64_t>>();
 				channels.push_back(m_linkChannel);
-				m_binding.send("linkGroup.set", {{"group", each.at("id")}, {"channels", channels}});
+				sendLeavingVca("linkGroup.set", {{"group", each.at("id")}, {"channels", channels}}, asks);
 			}
 	}
 
@@ -2822,7 +2825,8 @@ namespace gnubase::ui
 				faders.emplace_back(std::to_string(channel.id), channel.name);
 		const auto vca = group->at("vca").get<uint64_t>();
 		std::string fader = vca != 0 ? std::to_string(vca) : std::string();
-		if (fader.empty() && !faders.empty())
+		faders.emplace_back("new", "New VCA Fader"); // or a new one (p. 517)
+		if (fader.empty())
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
 			widgets::fill(*select, faders, fader);
@@ -2834,8 +2838,6 @@ namespace gnubase::ui
 					box->SetAttribute("checked", "");
 				else
 					box->RemoveAttribute("checked");
-				if (link == "vca" && faders.empty())
-					box->SetAttribute("disabled", "");
 			}
 		showLinkSettings(false);
 		dialog->AddEventListener(g_dialogCloseEvent, this);
@@ -3046,14 +3048,62 @@ namespace gnubase::ui
 			parameters["name"] = name->GetValue();
 		const auto* fader = dynamic_cast<Rml::ElementFormControl*>(field("vcaFader"));
 		const bool vca = checked("vca") && fader != nullptr && !fader->GetValue().empty();
-		if (vca || !add)
+		if (vca && fader->GetValue() == "new")
+			parameters["newVca"] = true; // a new VCA fader controls the group (p. 517)
+		else if (vca || !add)
 			parameters["vca"] = vca ? std::stoull(fader->GetValue()) : 0;
 		for (const char* link :
 			{"pan", "eq", "dynamics", "sends", "inserts", "mute", "automation", "routing", "selection", "record"})
 			parameters[link] = checked(link);
 		if (!vca)
 			parameters["volume"] = checked("volume");
-		m_binding.send(add ? "linkGroup.add" : "linkGroup.set", std::move(parameters));
+		// Taking the group from its VCA fader asks whether its channels keep the combined automation (p. 518).
+		Json vcaBefore = 0;
+		for (const Json& each : m_project.value("linkGroups", Json::array()))
+			if (!add && each.at("id") == m_linkDialogGroup)
+				vcaBefore = each.at("vca");
+		const bool asks = vcaBefore != 0 && parameters.value("vca", Json()) != vcaBefore;
+		sendLeavingVca(add ? "linkGroup.add" : "linkGroup.set", std::move(parameters), asks);
+	}
+
+	void Mixer::sendLeavingVca(const std::string& command, Json parameters, bool asks)
+	{
+		if (!asks || m_keepDialog || !m_root || m_root->GetContext() == nullptr)
+		{
+			if (!asks)
+				m_binding.send(command, std::move(parameters));
+			return;
+		}
+		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
+									 .replace_filename("link-group-automation.rml")
+									 .generic_u8string();
+		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+			return;
+		m_keepDialog = dialog->GetObserverPtr();
+		m_keepCommand = {command, std::move(parameters)};
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
+	void Mixer::keepAutomationEvent(Rml::Event& event)
+	{
+		if (event.GetType() != g_dialogCloseEvent)
+			return;
+		m_keepDialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_keepDialog.reset();
+		auto [command, parameters] = std::move(m_keepCommand);
+		const auto result = event.GetParameter<Rml::String>("result", "");
+		if (result == "keep" || result == "revert")
+		{
+			if (result == "keep")
+				parameters["keepAutomation"] = true;
+			m_binding.send(command, std::move(parameters));
+		}
+		else
+		{
+			requestProject(); // a drop-down that picked the change shows the group it still controls
+		}
 	}
 
 	void Mixer::ProcessEvent(Rml::Event& event)
@@ -3070,6 +3120,11 @@ namespace gnubase::ui
 		if (m_linkDialog && event.GetCurrentElement() == m_linkDialog.get())
 		{
 			linkSettingsEvent(event);
+			return;
+		}
+		if (m_keepDialog && event.GetCurrentElement() == m_keepDialog.get())
+		{
+			keepAutomationEvent(event);
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();
@@ -3175,10 +3230,12 @@ namespace gnubase::ui
 				{
 					const uint64_t group = std::stoull(event.GetParameter<Rml::String>("value", "0"));
 					const Json* controlled = linkGroup(m_project, channel->id, "vca").first;
+					// Its channels then leave it: are they to keep the combined automation (p. 516)?
 					if (group != 0)
-						m_binding.send("linkGroup.set", {{"group", group}, {"vca", channel->id}});
+						sendLeavingVca(
+							"linkGroup.set", {{"group", group}, {"vca", channel->id}}, controlled != nullptr);
 					else if (controlled != nullptr)
-						m_binding.send("linkGroup.set", {{"group", controlled->at("id")}, {"vca", 0}});
+						sendLeavingVca("linkGroup.set", {{"group", controlled->at("id")}, {"vca", 0}}, true);
 				}
 			}
 			else if (target->GetTagName() == "fader")
