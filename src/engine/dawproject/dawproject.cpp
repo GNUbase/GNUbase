@@ -120,7 +120,7 @@ namespace gnubase::engine
 				return "ClapPlugin";
 			if (format == "au")
 				return "AuPlugin";
-			if (format == "fst" || format == "vst2")
+			if (format == "fst")
 				return "Vst2Plugin";
 			return nullptr;
 		}
@@ -148,7 +148,7 @@ namespace gnubase::engine
 				return ".clap-preset";
 			if (format == "au")
 				return ".aupreset";
-			if (format == "fst" || format == "vst2")
+			if (format == "fst")
 				return ".fxp";
 			return ".state";
 		}
@@ -1642,7 +1642,8 @@ namespace gnubase::engine
 					std::filesystem::path file = pathOf(path);
 					if (file.is_relative())
 						file = (m_fileFolder / file).lexically_normal();
-					if (!std::filesystem::is_regular_file(file))
+					std::error_code error;
+					if (!std::filesystem::is_regular_file(file, error) || error)
 						return;
 					try
 					{
