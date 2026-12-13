@@ -2328,6 +2328,9 @@ TEST_CASE("plugin states are state files in the DAWproject container and come ba
 	const Json project = run(client, "project.get");
 	const Json list = run(client, "plugin.list", {{"channel", project.at("channels")[0].at("id")}});
 	REQUIRE(list.at("slots").size() == expected.size());
+	REQUIRE(project.at("slots").size() == expected.size());
+	for (const Json& slot : project.at("slots"))
+		CHECK(slot.contains("state"));
 	for (size_t i = 0; i < expected.size(); ++i)
 	{
 		const std::string prefix = expected[i].element == "Vst3Plugin" ? "vst3:"

@@ -27,11 +27,13 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -96,6 +98,59 @@ namespace gnubase::engine
 		{
 			const processors::BuiltinInfo* info = processors::findBuiltinPlugin(plugin);
 			return info != nullptr && !info->instrument ? info : nullptr;
+		}
+
+		// The format prefix of a plugin id ("clap" of "clap:<id>"), empty for none.
+		std::string_view pluginFormat(const std::string& plugin)
+		{
+			const size_t colon = plugin.find(':');
+			return colon == std::string::npos ? std::string_view() : std::string_view(plugin).substr(0, colon);
+		}
+
+		// The DAWproject element of a slot's plugin, or nullptr for a plugin the format can't name. Built-in devices
+		// are DAWproject devices too, so other applications keep them with GNUbase's state blob.
+		const char* deviceElement(const std::string& plugin)
+		{
+			if (builtinPlugin(plugin) != nullptr)
+				return "BuiltinDevice";
+			const std::string_view format = pluginFormat(plugin);
+			if (format == "vst3")
+				return "Vst3Plugin";
+			if (format == "clap")
+				return "ClapPlugin";
+			if (format == "au")
+				return "AuPlugin";
+			if (format == "fst" || format == "vst2")
+				return "Vst2Plugin";
+			return nullptr;
+		}
+
+		// The plugin id prefix of a DAWproject plugin element, or nullptr for other devices.
+		const char* pluginPrefix(std::string_view element)
+		{
+			if (element == "Vst3Plugin")
+				return "vst3:";
+			if (element == "ClapPlugin")
+				return "clap:";
+			if (element == "AuPlugin")
+				return "au:";
+			if (element == "Vst2Plugin")
+				return "fst:";
+			return nullptr;
+		}
+
+		// The extension of a plugin's state file: the format's own preset file (#72).
+		const char* stateExtension(std::string_view format)
+		{
+			if (format == "vst3")
+				return ".vstpreset";
+			if (format == "clap")
+				return ".clap-preset";
+			if (format == "au")
+				return ".aupreset";
+			if (format == "fst" || format == "vst2")
+				return ".fxp";
+			return ".state";
 		}
 
 		// A built-in parameter's unit as a DAWproject unit, which RealParameter requires; "linear" for the values that
@@ -632,6 +687,13 @@ namespace gnubase::engine
 
 			const std::map<ObjectId, std::string>& mediaPaths() const { return m_mediaPaths; }
 
+			// The plugin states, by their path in the container: what the State elements of project.xml refer to
+			// (#72). Always embedded, as DAWproject requires.
+			const std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>>& stateFiles() const
+			{
+				return m_stateFiles;
+			}
+
 			// Whether the file goes into the file, rather than being referred to where it is.
 			bool embedded(ObjectId media) const { return m_embed && m_referenced.count(media) == 0; }
 
@@ -834,45 +896,64 @@ namespace gnubase::engine
 				}
 			}
 
-			// The built-in plugins of a channel's slots as devices, with the values set on their parameters. Plugins
-			// of other formats stay in GNUbase's entry until their states are written in the formats' own files (#72).
-			void writeDevices(pugi::xml_node channelNode, const Channel& channel) const
+			// A channel's slots as DAWproject devices: a built-in device for a built-in processor and a plugin element
+			// of its format for another, with the values set on the built-in's parameters and the plugin's state as a
+			// file in the container (#72). A plugin whose format the element types don't cover stays in GNUbase's
+			// entry.
+			void writeDevices(pugi::xml_node channelNode, const Channel& channel)
 			{
 				pugi::xml_node devices;
 				for (const ObjectId id : channel.slots)
 				{
 					const Slot& slot = m_project.slots.at(id);
-					const processors::BuiltinInfo* info = builtinPlugin(slot.plugin);
-					if (info == nullptr)
+					const char* element = deviceElement(slot.plugin);
+					if (element == nullptr)
 						continue;
 					if (devices.empty())
 						devices = channelNode.prepend_child("Devices"); // the first of a Channel's elements
-					pugi::xml_node device = devices.append_child("BuiltinDevice");
+					pugi::xml_node device = devices.append_child(element);
+					const std::string_view format = pluginFormat(slot.plugin);
+					// A format's deviceID is the plugin's id in its format, without the format prefix; a built-in
+					// device keeps the whole id.
+					const bool builtin = builtinPlugin(slot.plugin) != nullptr;
+					const std::string deviceId =
+						builtin || format.empty() ? slot.plugin : slot.plugin.substr(format.size() + 1);
+					const std::string name = slot.name.empty() ? slot.plugin : slot.name;
 					device.append_attribute("id") = xmlId("d", slot.id).c_str();
-					device.append_attribute("name") = info->name.c_str();
-					device.append_attribute("deviceID") = slot.plugin.c_str();
-					device.append_attribute("deviceName") = info->name.c_str();
+					device.append_attribute("name") = name.c_str();
+					device.append_attribute("deviceID") = deviceId.c_str();
+					device.append_attribute("deviceName") = name.c_str();
 					device.append_attribute("deviceRole") = "audioFX";
 					device.append_attribute("loaded") = slot.active;
-					pugi::xml_node parameters = device.append_child("Parameters");
-					for (const auto& [parameter, value] : slot.parameters)
+					if (const processors::BuiltinInfo* info = builtinPlugin(slot.plugin))
 					{
-						const processors::ParameterInfo* found = processors::findParameter(*info, parameter);
-						if (found == nullptr)
-							continue;
-						pugi::xml_node real = parameters.append_child("RealParameter");
-						real.append_attribute("id") = (xmlId("d", slot.id) + "p" + std::to_string(parameter)).c_str();
-						real.append_attribute("name") = found->name.c_str();
-						real.append_attribute("parameterID") = parameter;
-						real.append_attribute("unit") = dawprojectUnit(found->unit);
-						real.append_attribute("min") = found->minimum;
-						real.append_attribute("max") = found->maximum;
-						real.append_attribute("value") = value;
+						pugi::xml_node parameters = device.append_child("Parameters");
+						for (const auto& [parameter, value] : slot.parameters)
+						{
+							const processors::ParameterInfo* found = processors::findParameter(*info, parameter);
+							if (found == nullptr)
+								continue;
+							pugi::xml_node real = parameters.append_child("RealParameter");
+							real.append_attribute("id") =
+								(xmlId("d", slot.id) + "p" + std::to_string(parameter)).c_str();
+							real.append_attribute("name") = found->name.c_str();
+							real.append_attribute("parameterID") = parameter;
+							real.append_attribute("unit") = dawprojectUnit(found->unit);
+							real.append_attribute("min") = found->minimum;
+							real.append_attribute("max") = found->maximum;
+							real.append_attribute("value") = value;
+						}
 					}
 					pugi::xml_node enabled = device.append_child("Enabled");
 					enabled.append_attribute("id") = (xmlId("d", slot.id) + "e").c_str();
 					enabled.append_attribute("name") = "On/Off";
 					enabled.append_attribute("value") = !slot.bypass;
+					if (slot.state && !slot.state->empty())
+					{
+						const std::string path = "plugins/" + std::to_string(slot.id) + stateExtension(format);
+						device.append_child("State").append_attribute("path") = path.c_str();
+						m_stateFiles[path] = slot.state;
+					}
 				}
 			}
 
@@ -1262,6 +1343,8 @@ namespace gnubase::engine
 			const Project& m_project;
 			std::map<ObjectId, std::string> m_mediaPaths; // the path project.xml uses for each media file
 			std::set<ObjectId> m_referenced;              // the media files that aren't there to embed
+			// The plugin states, by their path in the container (#72).
+			std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> m_stateFiles;
 			bool m_embed;
 		};
 
@@ -1542,36 +1625,101 @@ namespace gnubase::engine
 					readTrack(child, track.id);
 			}
 
-			// GNUbase's built-in devices, which another application may have kept, into the channel's slots: their
-			// parameters as far as the plugin has them, within their ranges. Other devices are left out until plugins
-			// of other formats are written as devices (#72).
+			// The state file a State element refers to: the entry in the container, or an external file next to the
+			// project. A missing or unsafe one leaves the plugin with no state; the slot stays, so saving the project
+			// again keeps what the file had (#72).
+			void readState(pugi::xml_node device, Slot& slot)
+			{
+				const pugi::xml_node state = device.child("State");
+				if (!state)
+					return;
+				const std::string path = state.attribute("path").as_string("");
+				if (path.empty())
+					return;
+				std::vector<uint8_t> bytes;
+				if (state.attribute("external").as_bool(false))
+				{
+					std::filesystem::path file = pathOf(path);
+					if (file.is_relative())
+						file = (m_fileFolder / file).lexically_normal();
+					if (!std::filesystem::is_regular_file(file))
+						return;
+					try
+					{
+						const std::vector<char> read = readBytes(file.u8string());
+						bytes.assign(read.begin(), read.end());
+					}
+					catch (const DawProjectError&)
+					{
+						return;
+					}
+				}
+				else
+				{
+					// Only plain relative paths inside the file, as for media: nothing outside it is read.
+					const std::filesystem::path inside = pathOf(path).lexically_normal();
+					if (inside.empty() || inside.is_absolute() || inside.has_root_name() ||
+						*inside.begin() == std::filesystem::path(".."))
+						return;
+					const std::string name = inside.generic_u8string();
+					if (!m_zip.contains(name))
+						return;
+					const std::string data = m_zip.text(name);
+					bytes.assign(data.begin(), data.end());
+				}
+				if (!bytes.empty())
+					slot.state = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+			}
+
+			// A channel's devices into its slots: built-in ones, which another application may have kept, with their
+			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
+			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
+			// state (#72).
 			void readDevices(pugi::xml_node devices, Channel& channel)
 			{
-				for (const pugi::xml_node device : devices.children("BuiltinDevice"))
+				for (const pugi::xml_node device : devices.children())
 				{
-					const std::string plugin = device.attribute("deviceID").as_string("");
-					const processors::BuiltinInfo* info = builtinPlugin(plugin);
-					if (info == nullptr || channel.slots.size() >= g_maxSlots)
+					const std::string_view element = device.name();
+					const std::string deviceId = device.attribute("deviceID").as_string("");
+					if (deviceId.empty() || channel.slots.size() >= g_maxSlots)
 						continue;
 					Slot slot;
+					const processors::BuiltinInfo* info = nullptr;
+					if (element == "BuiltinDevice")
+					{
+						info = builtinPlugin(deviceId);
+						if (info == nullptr)
+							continue;
+						slot.plugin = deviceId;
+					}
+					else
+					{
+						const char* prefix = pluginPrefix(element);
+						if (prefix == nullptr)
+							continue;
+						slot.plugin = std::string(prefix) + deviceId;
+					}
 					slot.id = m_project.newId();
 					slot.channel = channel.id;
-					slot.plugin = plugin;
-					slot.name = info->name;
+					slot.name = info != nullptr ? info->name : device.attribute("deviceName").as_string("");
+					if (slot.name.empty())
+						slot.name = slot.plugin;
 					slot.active = device.attribute("loaded").as_bool(true);
 					slot.bypass = !device.child("Enabled").attribute("value").as_bool(true);
-					for (const pugi::xml_node parameter : device.child("Parameters").children("RealParameter"))
-					{
-						const processors::ParameterInfo* found =
-							processors::findParameter(*info, parameter.attribute("parameterID").as_uint(UINT32_MAX));
-						if (found == nullptr)
-							continue;
-						double value = std::clamp(finiteNumber(parameter.attribute("value"), found->defaultValue),
-							found->minimum, found->maximum);
-						if (found->stepped)
-							value = std::round(value);
-						slot.parameters[found->id] = value;
-					}
+					if (info != nullptr)
+						for (const pugi::xml_node parameter : device.child("Parameters").children("RealParameter"))
+						{
+							const processors::ParameterInfo* found = processors::findParameter(
+								*info, parameter.attribute("parameterID").as_uint(UINT32_MAX));
+							if (found == nullptr)
+								continue;
+							double value = std::clamp(finiteNumber(parameter.attribute("value"), found->defaultValue),
+								found->minimum, found->maximum);
+							if (found->stepped)
+								value = std::round(value);
+							slot.parameters[found->id] = value;
+						}
+					readState(device, slot);
 					channel.slots.push_back(slot.id);
 					m_project.slots[slot.id] = std::move(slot);
 				}
@@ -2395,6 +2543,8 @@ namespace gnubase::engine
 			zip.add("project.xml", xml);
 			zip.add("metadata.xml", metadataXml.str());
 			zip.add(g_extensionEntry, extension.dump(1, '\t'));
+			for (const auto& [entry, state] : exporter.stateFiles())
+				zip.add(entry, state->data(), state->size(), false);
 			if (options.embedMedia)
 				for (const auto& [id, mediaPath] : exporter.mediaPaths())
 				{
