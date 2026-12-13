@@ -646,7 +646,9 @@ namespace gnubase::ui
 		const Json selection = m_view.value("selection", Json::array());
 		const std::optional<int> pitch = selectedPitch();
 		if (opened || selection.empty())
+		{
 			m_followedSelection = selection;
+		}
 		else if (pitch && selection != m_followedSelection)
 		{
 			m_followedSelection = selection;
