@@ -278,7 +278,7 @@ namespace gnubase::ui
 				}
 				else if (entry.at("type") == "separator")
 				{
-					rml += "<menuseparator/>";
+					rml += R"(<menuseparator class="instrument-separator"/>)";
 				}
 				else
 				{
@@ -672,12 +672,30 @@ namespace gnubase::ui
 				search->IsClassSet("insert-search") && m_selectorMenu &&
 				search->GetParentNode() == m_selectorMenu.get())
 			{
-				// The search keeps the instruments whose name or category has the text, in any case.
+				// The search keeps the instruments whose name or category has the text, in any case, and the headers
+				// with a kept instrument under them; the collection's separators only show without a search.
 				const std::string text = text::asciiLower(search->GetAttribute<Rml::String>("value", ""));
-				for (int i = 0; i < m_selectorMenu->GetNumChildren(); ++i)
-					if (Rml::Element* item = m_selectorMenu->GetChild(i); item->HasAttribute("match"))
-						item->SetClass(
-							"hidden", item->GetAttribute<Rml::String>("match", "").find(text) == std::string::npos);
+				bool below = false; // a kept instrument after this item, up to the next header or separator
+				for (int i = m_selectorMenu->GetNumChildren() - 1; i >= 0; --i)
+				{
+					Rml::Element* item = m_selectorMenu->GetChild(i);
+					if (item->HasAttribute("match"))
+					{
+						const bool kept = item->GetAttribute<Rml::String>("match", "").find(text) != std::string::npos;
+						item->SetClass("hidden", !kept);
+						below = below || kept;
+					}
+					else if (item->IsClassSet("instrument-group"))
+					{
+						item->SetClass("hidden", !below);
+						below = false;
+					}
+					else if (item->GetTagName() == "menuseparator")
+					{
+						item->SetClass("hidden", item->IsClassSet("instrument-separator") && !text.empty());
+						below = false;
+					}
+				}
 				return;
 			}
 			if (const Rml::Element* control = event.GetTargetElement();

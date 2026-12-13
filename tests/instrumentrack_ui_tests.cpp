@@ -1076,11 +1076,26 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 		REQUIRE(app.waitUntil([&] { return elements(app, menu + " " + selector)[0].at("visible") == true; }));
 		click(app, menu + " " + selector);
 	};
+	option(".instrument-sort-category");
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
+	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "instrument"); // the plugins' features
+	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("checked"));
+	app.ui().key(std::nullopt, "Escape");
 	option(".instrument-sort-vendor");
 	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
 	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "GNUbase");
 	CHECK(elements(app, menu + " .instrument-sort-vendor")[0].at("attributes").contains("checked"));
+	CHECK(
+		!elements(app, menu + " .instrument-sort-category")[0].value("attributes", Json::object()).contains("checked"));
+	app.ui().key(std::nullopt, "Escape");
+	// Choosing the checked sort again turns sorting off: the collection's own order, without headers.
+	option(".instrument-sort-vendor");
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+	CHECK(elements(app, menu + " .instrument-group").empty());
+	CHECK(!elements(app, menu + " .instrument-sort-vendor")[0].value("attributes", Json::object()).contains("checked"));
 	app.ui().key(std::nullopt, "Escape");
 
 	// Another collection: its folders and only its instruments; the Default's sort options don't apply to it.
@@ -1099,6 +1114,45 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "Synths");
 	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("disabled"));
 	CHECK(elements(app, R"(.instrument-collection[collection="Few & <far>"])")[0].at("attributes").contains("checked"));
+	app.ui().key(std::nullopt, "Escape");
+
+	// The search hides the headers with no instrument left under them, and the collection's separators.
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"},
+			{"entries",
+				Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}},
+					{{"type", "separator"}},
+					{{"type", "folder"}, {"name", "Probes"}, {"plugins", {"builtin:noteProbe"}}}})}});
+	const auto headers = [&]
+	{
+		std::vector<std::string> names;
+		for (const Json& header : elements(app, menu + " .instrument-group"))
+		{
+			const Json classes = header.value("classes", Json::array());
+			if (std::find(classes.begin(), classes.end(), "hidden") == classes.end())
+				names.push_back(header.at("text").get<std::string>());
+		}
+		return names;
+	};
+	const auto separatorShown = [&]
+	{
+		const Json found = elements(app, menu + " menuseparator.instrument-separator");
+		return !found.empty() && found[0].at("visible") == true;
+	};
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+	CHECK(headers() == std::vector<std::string>{"Synths", "Probes"});
+	CHECK(separatorShown());
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "probe");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
+	CHECK(headers() == std::vector<std::string>{"Probes"});
+	CHECK(!separatorShown());
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+	CHECK(headers() == std::vector<std::string>{"Synths", "Probes"});
+	CHECK(separatorShown());
 	app.ui().key(std::nullopt, "Escape");
 	option(R"(.instrument-collection[collection="Default"])");
 	REQUIRE(app.waitUntil([&]

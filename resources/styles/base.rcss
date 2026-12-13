@@ -2239,7 +2239,8 @@ menu input.automation-search
 	margin: 2dp 4dp;
 }
 
-menu menuitem.hidden
+menu menuitem.hidden,
+menu menuseparator.hidden
 {
 	display: none;
 }

@@ -53,7 +53,8 @@ The instrument selector (reference manual p. 984) lists No Instrument, then the 
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` marks
 `offered`, in the collection's order, with its folders as headers and its separators; the loaded one is checked.
 Third-party plugins in a collection are left out until they can be loaded (M05). The search field keeps the
-instruments whose name or category (the plugin's features from `plugins.get`) has the text, in any case. Plug-in
+instruments whose name or category (the plugin's features from `plugins.get`) has the text, in any case, and the
+headers with a kept instrument under them; the collection's separators show only without a search. Plug-in
 Collections and Options lists the instrument collections and activates the one chosen
 (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group its
 instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting is
@@ -191,18 +192,19 @@ Presets on a rack slot or in its generic panel opens Instrument Sound Presets in
 browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
 that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
 Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
-with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text. Missing sample files are named after saving. An unloaded slot
-disables Presets. Removing the target or replacing its instrument/project closes the browser. The docked rack, floating
-rack and panel share the same library.
+with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
+Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
+instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
 
 `instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
 `subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving
 replaces those the name had. They are kept by preset name in `Preset Attributes.json` next to the presets, which
-renaming follows and removing clears, and `instrument.presets` returns them as each preset's `attributes`. It stores the current instrument parameter values, a sampler's
-sample and drum pads with their names, settings and samples as `Instrument Presets/<name>.dawproject` in the settings
-folder. Sample media is embedded through the same file and clip-copying helpers as track presets. Missing media remains
-referenced and is returned in `missing`; the result also names `file`. The preset contains the current sound,
-independently of whether its source is a regular instrument track or a standalone return.
+renaming follows and removing clears, and `instrument.presets` returns them as each preset's `attributes`. It stores
+the current instrument parameter values, a sampler's sample and drum pads with their names, settings and samples as
+`Instrument Presets/<name>.dawproject` in the settings folder. Sample media is embedded through the same file and
+clip-copying helpers as track presets. Missing media remains referenced and is returned in `missing`; the result also
+names `file`. The preset contains the current sound, independently of whether its source is a regular instrument track
+or a standalone return.
 
 `instrument.presets` lists readable presets with `name`, `file` and `instrument`, sorted by file name. Optional
 `channel` limits it to that loaded instrument and returns its `track` and `instrument`; without it these are 0 and
@@ -283,12 +285,11 @@ Third-party instrument selection and native editors are waiting on M05 plugin co
 the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
 API.
 
-Current built-in instruments expose one output
-and no side-chain input, so the conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988)
-do not apply to them; support for those controls on future hosted instruments waits on M05. Global quick-control
-defaults and remote focus remain separate from the track assignments exposed in the rack. Preset attributes are the
-instrument presets' own; track presets don't have them yet, and nothing searches or filters by them before the
-media browser.
+Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
+Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted
+instruments waits on M05. Global quick-control defaults and remote focus remain separate from the track assignments
+exposed in the rack. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing
+searches or filters by them before the media browser.
 
 ## Checks
 
