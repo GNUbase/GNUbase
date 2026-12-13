@@ -1116,6 +1116,8 @@ namespace gnubase::engine
 		bool groupEditing = false;
 		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
 		bool lock = false;
+		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
+		bool showClickPatterns = false;
 		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
 		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
 		// project. Initialized like picture, so that Track{...} can leave it out.
@@ -2498,12 +2500,12 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock, a.quickControls,
-				   a.quickControlTracks, a.patternEvents) ==
+				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
+				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock, b.quickControls,
-				b.quickControlTracks, b.patternEvents);
+				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
+				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
