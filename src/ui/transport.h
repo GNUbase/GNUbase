@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -159,12 +160,6 @@ namespace gnubase::ui
 		void takeEditedAccents();
 		bool showClickPattern();
 		void openClickPattern();
-		void closeClickPattern();
-		void requestClickLibrary();
-		void showClickEditor();
-		void clickPatternEvent(Rml::Event& event);
-		void setClickPattern(std::vector<int> accents);
-		void sendClickEdit(const std::string& command, const engine::Json& parameters);
 		void followTransport(const engine::Json& status, engine::RequestId request = 0);
 		void followFormats(const engine::Json& formats);
 		void followTimeDisplay(const engine::Json& options, engine::RequestId request);
@@ -235,13 +230,7 @@ namespace gnubase::ui
 		bool m_autoQuantize = false; // quantize.get's autoQuantize
 		bool m_countIn = false;      // metronome.get's countIn.enabled
 		engine::Json m_clickPatterns = engine::Json::array();
-		engine::Json m_clickPresets = engine::Json::array();
-		Rml::ObserverPtr<Rml::Element> m_clickDialog;
-		time::TimeSignature m_clickSignature;
-		std::optional<int64_t> m_clickEventBar; // the signature event whose own pattern the editor edits, if any
-		std::vector<int> m_clickAccents;
-		size_t m_clickGridSize = 0;
-		bool m_fillingClick = false;
+		ClickPatternEditor m_clickEditor{m_binding};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode
 		std::optional<Subscription> m_tapPause;
