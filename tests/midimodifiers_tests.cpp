@@ -856,18 +856,18 @@ TEST_CASE("Merge MIDI in Loop puts poly pressure into the new part of the note i
 	ModifiedTrack track;
 	track.add({{60, 100}});
 	press(track, track.part, {{0, 60}});
-	// The later part's velocity stays on a part of its own for its note's velocity variance.
+	// The later part's velocity stays on a part of its own, as the track, merged onto itself, compresses the
+	// velocity before playback adds the part's.
 	const ObjectId later = track.addPart(4 * g_beatTicks);
 	run(track.client, "midiPart.set", {{"part", later}, {"velocity", 20}});
-	run(track.client, "note.add",
-		{{"part", later},
-			{"notes",
-				{{{"position", 0}, {"length", g_beatTicks / 2}, {"pitch", 64}, {"velocity", 0.5},
-					{"velocityVariance", -1.0}}}}});
+	track.add({{64, 64}}, later);
 	press(track, later, {{0, 64}});
+	track.modify({{"velocityCompression", {1, 2}}});
 
-	const Json merged = run(track.client, "midi.merge", {{"start", 0}, {"end", 8 * g_beat}, {"tracks", {track.track}}});
-	const auto destination = merged.at("tracks").at(0).get<ObjectId>();
+	run(track.client, "midi.merge",
+		{{"start", 0}, {"end", 8 * g_beat}, {"tracks", {track.track}}, {"destination", track.track},
+			{"eraseDestination", true}});
+	const ObjectId destination = track.track;
 	// The keys of each new part's poly pressure, by its part velocity.
 	std::map<int, std::vector<int>> pressedIn;
 	const Json project = run(track.client, "project.get");

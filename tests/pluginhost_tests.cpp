@@ -10,11 +10,16 @@
 #include "plugin/remote/hostconnection.h"
 #include "plugin/remote/protocol.h"
 #include "plugin/remote/proxy.h"
+#include "plugin/remote/stub.h"
 #include "pluginhost/testformat.h"
 #include "testutils/stopandjoin.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1965,4 +1970,153 @@ TEST_CASE("plugin hosts find the engine's process and their program", "[unit]")
 	const uint32_t id = child.id();
 	CHECK(child.wait(5000ms) == 2); // no connection given
 	CHECK(!platform::processExists(id));
+}
+
+namespace
+{
+	// A plugin that asks its host for a timer and, on POSIX, a pipe's read end, and counts what the host serves.
+	class TimedPlugin final : public plugin::Plugin, public plugin::Timers, public plugin::FileDescriptors
+	{
+	public:
+		// What the plugin unregistered in its destructor, for the test: the host's lists must still be alive then.
+		struct Unregistered
+		{
+			int timers = 0;
+			int files = 0;
+		};
+
+		TimedPlugin(plugin::Host& host, Unregistered& unregistered) : m_host(host), m_unregistered(unregistered) {}
+		// Many plugins unregister what they registered in their destructor, and that reaches the host's lists.
+		~TimedPlugin() override
+		{
+			if (m_timerId != 0)
+			{
+				if (auto* timers = plugin::extension<plugin::HostTimers>(m_host))
+					m_unregistered.timers += timers->unregisterTimer(m_timerId) ? 1 : 0;
+			}
+#ifndef _WIN32
+			if (m_pipe[0] >= 0)
+			{
+				if (auto* descriptors = plugin::extension<plugin::HostFileDescriptors>(m_host))
+					m_unregistered.files += descriptors->unregisterFileDescriptor(m_pipe[0]) ? 1 : 0;
+				::close(m_pipe[0]);
+			}
+			if (m_pipe[1] >= 0)
+				::close(m_pipe[1]);
+#endif
+		}
+		TimedPlugin(const TimedPlugin&) = delete;
+		TimedPlugin& operator=(const TimedPlugin&) = delete;
+
+		const plugin::Descriptor& descriptor() const override { return m_descriptor; }
+
+		bool init() override
+		{
+			auto* timers = plugin::extension<plugin::HostTimers>(m_host);
+			if (timers == nullptr)
+				return false;
+			m_timerId = timers->registerTimer(1);
+			if (m_timerId == 0)
+				return false;
+#ifndef _WIN32
+			auto* descriptors = plugin::extension<plugin::HostFileDescriptors>(m_host);
+			if (descriptors == nullptr || ::pipe(m_pipe) != 0)
+				return false;
+			if (!descriptors->registerFileDescriptor(m_pipe[0], plugin::FileDescriptorRead))
+				return false;
+#endif
+			return true;
+		}
+
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& /*process*/) noexcept override
+		{
+			return plugin::ProcessStatus::Continue;
+		}
+
+		void* extension(std::string_view id) override
+		{
+			return plugin::provide<plugin::Timers, plugin::FileDescriptors>(this, id);
+		}
+
+		// Timers, FileDescriptors
+		void timerFired(uint32_t timerId) noexcept override
+		{
+			lastTimer = timerId;
+			++timerCallbacks;
+		}
+
+		void fileDescriptorReady(int fd, uint32_t flags) noexcept override
+		{
+			lastFd = fd;
+			lastFlags = flags;
+			++fdCallbacks;
+		}
+
+		uint32_t timerId() const { return m_timerId; }
+#ifndef _WIN32
+		int readFd() const { return m_pipe[0]; }
+		int writeFd() const { return m_pipe[1]; }
+#endif
+
+		int timerCallbacks = 0;
+		uint32_t lastTimer = 0;
+		int fdCallbacks = 0;
+		int lastFd = -1;
+		uint32_t lastFlags = 0;
+
+	private:
+		plugin::Host& m_host;
+		Unregistered& m_unregistered;
+		plugin::Descriptor m_descriptor{"test:timed", "test", "org.gnubase.test.timed", "Timed", "GNUbase", "1", {}};
+		uint32_t m_timerId = 0;
+#ifndef _WIN32
+		int m_pipe[2] = {-1, -1};
+#endif
+	};
+}
+
+TEST_CASE("the host process serves the timers and file descriptor watches a plugin registers", "[unit]")
+{
+	TimedPlugin::Unregistered unregistered;
+	{
+		plugin::remote::PluginStub stub;
+		auto owned = std::make_unique<TimedPlugin>(stub, unregistered);
+		TimedPlugin& plugin = *owned;
+		REQUIRE(plugin.init()); // it registers with the stub before the stub gets it, as in the host process
+		stub.setPlugin(std::move(owned));
+		REQUIRE(stub.plugin() == &plugin);
+
+		const auto deadline = std::chrono::steady_clock::now() + 2s;
+		while (plugin.timerCallbacks == 0 && std::chrono::steady_clock::now() < deadline)
+		{
+			stub.idle();
+			std::this_thread::sleep_for(1ms);
+		}
+		CHECK(plugin.timerCallbacks > 0);
+		CHECK(plugin.lastTimer == plugin.timerId());
+
+#ifndef _WIN32
+		const char byte = 'x';
+		REQUIRE(::write(plugin.writeFd(), &byte, 1) == 1);
+		const auto fdDeadline = std::chrono::steady_clock::now() + 2s;
+		while (plugin.fdCallbacks == 0 && std::chrono::steady_clock::now() < fdDeadline)
+		{
+			stub.idle();
+			std::this_thread::sleep_for(1ms);
+		}
+		CHECK(plugin.fdCallbacks > 0);
+		CHECK(plugin.lastFd == plugin.readFd());
+		CHECK((plugin.lastFlags & plugin::FileDescriptorRead) != 0);
+#endif
+	}
+	// The stub destroys the plugin first, so its destructor still reaches live lists when it unregisters.
+	CHECK(unregistered.timers == 1);
+#ifndef _WIN32
+	CHECK(unregistered.files == 1);
+#endif
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/midifile/midiconvert.h"
 
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
 
 #include <algorithm>
@@ -362,14 +363,17 @@ namespace gnubase::engine::midifile
 					{ return std::tie(a->position, a->pitch) < std::tie(b->position, b->pitch); });
 				for (const Note* note : notes)
 				{
+					// With its play probability and velocity variance applied, as merge does (pp. 1171, 1173): what
+					// playback plays, which a file can't hold.
 					const Ticks at = partStart + note->position;
-					if (at >= partEnd || !inRange(at))
+					if (at >= partEnd || !inRange(at) || !midi::probabilityPlays(*note, part.id))
 						continue;
 					const Ticks ends = std::min({at + note->length, partEnd, m_options.end});
 					const int64_t on = toFile(at);
 					content.notes.push_back(
 						{on, std::max(toFile(ends), on + 1), static_cast<uint8_t>(note->channel & 0x0FU), note->pitch,
-							midi::noteOnVelocityToMidi1(note->velocity), midi::velocityToMidi1(note->releaseVelocity)});
+							midi::noteOnVelocityToMidi1(midi::playedVelocity(*note, part.id)),
+							midi::velocityToMidi1(note->releaseVelocity)});
 				}
 
 				for (const auto& [id, controller] : part.controllers)

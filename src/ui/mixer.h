@@ -18,6 +18,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Rml
@@ -327,6 +328,12 @@ namespace gnubase::ui
 		void openLinkSettings(uint64_t id, const std::vector<uint64_t>& channels = {});
 		void showLinkSettings(bool vcaChanged);
 		void linkSettingsEvent(Rml::Event& event);
+		// Sends a link group change that takes channels from the VCA fader that controls them once the user answered
+		// whether they keep the combined automation (link-group-automation.rml, reference manual pp. 461, 516, 518):
+		// with keepAutomation, or without it to revert to their own; Cancel sends nothing. Without such channels
+		// (asks false) it sends the change at once.
+		void sendLeavingVca(const std::string& command, engine::Json parameters, bool asks);
+		void keepAutomationEvent(Rml::Event& event);
 		// The Channel Latency section and overview (#119, reference manual pp. 498-499): requestLatencies reads
 		// channel.latency for the shown channels into m_latency, showLatencies writes each strip's readout from it,
 		// and openLatencyOverview opens the overview dialog (channel-latency.rml) for one channel, which
@@ -402,12 +409,14 @@ namespace gnubase::ui
 		uint64_t m_linkChannel = 0;                // the channel whose display line's or VCA fader's menu opened last
 		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls
 		uint64_t m_revealing = 0;                  // the channel Find Track/Channel picked, until its strip is in view
-		Rml::ObserverPtr<Rml::Element> m_linkDialog; // link-group-settings.rml while open
-		uint64_t m_linkDialogGroup = 0;              // the group it is for, 0 for a new one
-		std::vector<uint64_t> m_linkDialogChannels;  // the new group's channels
-		bool m_suspended = false;                    // Sus on the toolbar
-		bool m_absolute = false;                     // Abs on the toolbar
-		bool m_quickLink = false;                    // Q-Link on the toolbar
+		Rml::ObserverPtr<Rml::Element> m_linkDialog;        // link-group-settings.rml while open
+		uint64_t m_linkDialogGroup = 0;                     // the group it is for, 0 for a new one
+		std::vector<uint64_t> m_linkDialogChannels;         // the new group's channels
+		Rml::ObserverPtr<Rml::Element> m_keepDialog;        // link-group-automation.rml while open
+		std::pair<std::string, engine::Json> m_keepCommand; // the change it asks about
+		bool m_suspended = false;                           // Sus on the toolbar
+		bool m_absolute = false;                            // Abs on the toolbar
+		bool m_quickLink = false;                           // Q-Link on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
 		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
