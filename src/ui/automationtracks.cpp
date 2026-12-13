@@ -428,6 +428,32 @@ namespace gnubase::ui
 		reload();
 	}
 
+	void EventDisplay::showAutomationTargets(uint64_t track, const std::vector<Json>& targets)
+	{
+		if (targets.empty())
+			return;
+		std::vector<uint64_t>& open = m_openAutomation[track];
+		for (const Json& target : targets)
+		{
+			const auto shows = [&](uint64_t lane)
+			{
+				const auto found = m_automation.find(lane);
+				const Json* unadded = unaddedLane(lane);
+				return found != m_automation.end() ? found->second.target == target
+												   : unadded != nullptr && unadded->at("target") == target;
+			};
+			if (std::any_of(open.begin(), open.end(), shows))
+				continue;
+			uint64_t lane = 0;
+			for (const auto& [id, known] : m_automation)
+				if (known.track == track && known.target == target)
+					lane = id;
+			open.push_back(lane != 0 ? lane : addUnaddedLane(track, target));
+		}
+		requestTargets(track);
+		reload();
+	}
+
 	void EventDisplay::hideAllAutomation()
 	{
 		m_openAutomation.clear();

@@ -258,8 +258,10 @@ no editor is displayed in the lower zone.
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
   `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
-  Rename and Remove, p. 1011) and Remove All QC Assignments (`quickControl.clear`). A Ctrl+click on a slot's list opens
-  the selector of all automatable parameters, with the other tracks' in its Mixer folder (p. 1012). The slots and the
+  Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013) and Remove All QC Assignments
+  (`quickControl.clear`). A Ctrl+click on a slot's list opens the selector of all automatable parameters, with the other
+  tracks' in its Mixer folder (p. 1012). Above the slots, R and W switch reading and writing of the assigned
+  parameters' automation lanes (p. 1007) and Learn turns on QC Learn Mode (p. 1009). The slots and the
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
@@ -295,7 +297,9 @@ no editor is displayed in the lower zone.
   sent with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step). Bypass and
   Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's
   context menu selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it
-  (`plugin.remove`). A loaded slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and
+  (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick controls
+  (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row
+  (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and
   the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the lists show (the
   first two of the offered ones while the split was off) or `split: null` to turn it off, and a list sends
   `plugin.set` `split` for its side, keeping the other; the lists are disabled while the split is off and offer the
@@ -380,7 +384,8 @@ doesn't open, waits for #517.
   assigning parameters to slots from the drop-down lists, its value field and options list changing them in one undo
   step, No Parameter and Remove All QC Assignments clearing the slots, the Presets submenu saving, loading, renaming and
   removing a preset, a Ctrl+click assigning another track's parameter, the section unavailable on a track without a
-  channel, and another client's assignments and values showing.
+  channel, another client's assignments and values showing, R and W, Show Automated QC Assignments, QC Learn Mode and an
+  effect parameter's Add to Quick Controls.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
 
 The channel-choice regression test in `tests/inspector_tests.cpp` holds the engine before an older project read and

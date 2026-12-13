@@ -65,16 +65,39 @@ control. Assignments are saved with the project.
   another track's with that track in its target. Such a slot's list shows the track's name before the parameter's. The
   section is unavailable on tracks without a channel. The slots and the parameter list are read with `quickControl.list`
   and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
+- **Read and Write** (p. 1007). R and W above the slots (`[control=quickControls-read]`,
+  `[control=quickControls-write]`) switch the automation of the assigned parameters, another track's on that track's
+  lane: R makes their lanes read or stop reading, W write or stop writing, each click one undo step
+  (`history.transaction` of `automationLane.set`). W adds the lane a parameter lacks, writing (`automationLane.add`),
+  since only a lane can take the points a write pass records. R is lit while the assigned parameters have lanes and all
+  of them read, W while every assigned parameter's lane writes.
+- **Show Automated QC Assignments** (pp. 1012-1013), on the section header's context menu, opens the automation tracks
+  of the assigned parameters whose lanes have points, and of volume whether or not it has a lane ("it is always shown
+  as automated", unadded without one), below those already shown (`EventDisplay::showAutomationTargets`). It is view
+  state and no undo step.
+- **Effect parameters** (p. 1009). A right click on a parameter in an insert slot's control panel in the inspector opens
+  the slot's context menu with Add "x" to Quick Controls, which assigns the parameter to the first empty slot (nothing
+  while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
+  name; both send `quickControl.assign` with the plugin target as `parameter.list` names it. Elsewhere on the slot the
+  two items are disabled.
+- **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
+  list selects that slot (it takes the focus) instead of opening the list, and the next parameter moved — set through
+  `parameter.set` or `channel.set`, from any view or client — goes into it with `quickControl.assign`, another track's
+  with that track in its target. The inspector compares `automation.touched`'s most recent parameter, which it reads
+  when the event `automation.touched` or `channel.changed` comes, with the last one it saw; what was touched before
+  Learn was turned on assigns nothing. The slot stays selected until another is clicked, Learn is turned off or another
+  track shows. It is a mode of the inspector, not of the engine: a client does the same with `automation.touched` and
+  `quickControl.assign`.
 
 ## Not yet
 
-QC Learn Mode (assign a parameter by moving its control, p. 1009); factory quick control presets and resetting them to
-the default assignments (pp. 243–244), which the maintainers left out until someone specifies them, as the manual
-doesn't say what they contain; Show Automated QC Assignments (pp. 1012–1013); the Read/Write buttons in the section
-(p. 1007); assigning effect parameters from a plug-in panel's right click (p. 1009); the automatic assignment to an
-instrument, sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in (p. 1010); the Quick Controls
-section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote control: connecting a MIDI
-controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the MIDI remote setup.
+Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
+out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
+than the built-in ones (#283) and of the MIDI effects and instruments from their panels' right click (p. 1009); the
+automatic assignment to an instrument, sampler or drum track's parameters (p. 1007) and Get Default QCs from Plug-in
+(p. 1010); the Quick Controls section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote
+control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the
+MIDI remote setup.
 
 ## Checks
 
@@ -106,4 +129,9 @@ controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), wh
   the old name filled in and removes it, a Ctrl+click on a slot assigns another track's parameter from the Mixer
   folder, which the slot shows with that track's name, and No Parameter there clears it, the section is unavailable on
   a marker track, assignments and values from another client show, and every assignment list's box is at least as
-  wide as its selected text needs on one line.
+  wide as its selected text needs on one line; R making the assigned parameters' lanes read and W making them write,
+  adding the lane a parameter lacks, each in one undo step, and both switched off again with the buttons lit to match;
+  Show Automated QC Assignments opening a lane with points and volume unadded but not a lane without points; and QC
+  Learn Mode assigning the next parameter moved to the slot clicked, through `parameter.set` and through another
+  track's `channel.set` (with that track), and nothing once it is off; and a gain-and-pan insert's Gain added from its
+  control panel's context menu to the next empty slot and to the slot chosen, the items disabled off a parameter.

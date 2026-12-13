@@ -3763,6 +3763,17 @@ namespace gnubase::app
 							});
 			});
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
+		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
+		inspector->setShowAutomation(
+			[this](uint64_t track, const std::vector<engine::Json>& targets)
+			{
+				m_shell.post(
+					[this, track, targets]
+					{
+						if (m_eventDisplay)
+							m_eventDisplay->showAutomationTargets(track, targets);
+					});
+			});
 		// Freeze Channel in the inspector (reference manual pp. 220, 991-993): the track list opens the freeze or
 		// unfreeze options for the shown track in the project window, later in the step.
 		inspector->setFreezeChannel(
