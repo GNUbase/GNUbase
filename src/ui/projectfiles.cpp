@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/localization.h"
+#include "ui/meterpanel.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -198,17 +199,21 @@ namespace gnubase::ui
 		constexpr const char* g_recentList = "recent";
 
 		// The template categories of project.saveTemplate (reference manual p. 127): the value, the name the start
-		// screen shows and the string id of the name Save as Template shows. Both lists are built from here.
+		// screen's filter shows, the string id of the name Save as Template shows, and the icon its rows show for it
+		// (p. 123). Both lists are built from here.
 		struct TemplateCategory
 		{
 			const char* value;
 			const char* name;
 			const char* id;
+			const char* icon;
 		};
-		constexpr std::array<TemplateCategory, 5> g_templateCategories = {{{"recording", "Recording",
-																			   "files.categoryRecording"},
-			{"production", "Production", "files.categoryProduction"}, {"scoring", "Scoring", "files.categoryScoring"},
-			{"mastering", "Mastering", "files.categoryMastering"}, {"more", "More", "files.categoryMore"}}};
+		constexpr std::array<TemplateCategory, 5> g_templateCategories = {
+			{{"recording", "Recording", "files.categoryRecording", "template-recording"},
+				{"production", "Production", "files.categoryProduction", "template-production"},
+				{"scoring", "Scoring", "files.categoryScoring", "template-scoring"},
+				{"mastering", "Mastering", "files.categoryMastering", "template-mastering"},
+				{"more", "More", "files.categoryMore", "general-more"}}};
 
 		// The options of a select: each value with its text, the one of value current selected.
 		std::string selectOptions(
@@ -276,8 +281,8 @@ namespace gnubase::ui
 
 		// The rows of one of the start screen's lists, from items of project.templates, project.recent or
 		// project.inLocations: value is the row's index, title its file, and the text its name, after a template's
-		// category; with details (the hub's Display File Paths and Template Descriptions) a template's description or
-		// a project's file under it.
+		// category's icon; with details (the hub's Display File Paths and Template Descriptions) a template's
+		// description or a project's file under it.
 		std::string startListItems(const std::vector<Json>& items, bool details)
 		{
 			std::string rml;
@@ -290,7 +295,8 @@ namespace gnubase::ui
 					Rml::StringUtilities::EncodeRml(file) + "\">";
 				for (const TemplateCategory& known : g_templateCategories)
 					if (category == known.value)
-						rml += std::string("<span class=\"template-category\">") + known.name + "</span>";
+						rml += std::string(R"(<svg class="icon template-category" category=")") + known.value +
+							R"(" src="../icons/)" + known.icon + R"(.svg"/>)";
 				rml += Rml::StringUtilities::EncodeRml(items[i].at("name").get<std::string>());
 				if (details && !below.empty())
 					rml += "<br/>" + Rml::StringUtilities::EncodeRml(below);
@@ -534,9 +540,9 @@ namespace gnubase::ui
 			files + ".";
 	}
 
-	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, Shell& shell, const StringTable& strings,
-		std::filesystem::path folder)
-		: m_binding(binding), m_shell(shell), m_strings(strings), m_folder(std::move(folder)),
+	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, MeterReader& meters, Shell& shell,
+		const StringTable& strings, std::filesystem::path folder)
+		: m_binding(binding), m_meters(meters), m_shell(shell), m_strings(strings), m_folder(std::move(folder)),
 		  m_saved(binding.on("project.saved",
 			  [this](const engine::Event& event)
 			  {
@@ -750,6 +756,7 @@ namespace gnubase::ui
 			},
 			[this, &window](Rml::ElementDocument& closed, const std::string& result)
 			{
+				stopTestSignal();
 				// The Project Location fields, while they show, are the settings from now on.
 				if (const Rml::Element* location = closed.GetElementById("start-location");
 					location != nullptr && !location->IsClassSet("hidden"))
@@ -1123,6 +1130,76 @@ namespace gnubase::ui
 			else
 				panel->SetAttribute("disabled", "");
 		}
+		showTestSignal(dialog, current);
+	}
+
+	void ProjectFiles::showTestSignal(Rml::ElementDocument& dialog, const Json& current)
+	{
+		const Json testSignal = current.value("testSignal", Json::object());
+		m_testSignal = testSignal.value("playing", false);
+		if (Rml::Element* button = dialog.GetElementById("hub-test-signal"))
+		{
+			if (m_testSignal)
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+			// Only with a stereo output as the main mix (p. 122); one that plays can always be switched off.
+			if (m_testSignal || testSignal.value("available", false))
+				button->RemoveAttribute("disabled");
+			else
+				button->SetAttribute("disabled", "");
+		}
+		Rml::Element* meter = dialog.GetElementById("hub-output-level");
+		if (!m_testSignal || meter == nullptr)
+		{
+			m_outputLevel.reset();
+			m_outputShows.reset();
+			for (int c = 0; meter != nullptr && c < meter->GetNumChildren(); ++c)
+				meter->GetChild(c)->SetAttribute("value", meterValue(0.0F)); // silent while nothing plays
+			return;
+		}
+		if (m_outputLevel)
+			return;
+		// The main mix's peaks while the test signal plays, the only audio the start screen plays, so that the meter
+		// reads nothing once a frame while it would show silence.
+		m_outputShows = m_meters.show();
+		m_outputLevel.emplace(m_binding.watch<std::vector<std::string>>(
+			meter,
+			[this]
+			{
+				const engine::LevelReading& main = m_meters.frame().main;
+				return std::vector<std::string>{meterValue(main.channels > 0 ? main.peak.at(0) : 0.0F),
+					meterValue(main.channels > 1 ? main.peak.at(1) : 0.0F)};
+			},
+			[shown = meter->GetObserverPtr()](const std::vector<std::string>& levels)
+			{
+				for (int c = 0; shown && c < shown->GetNumChildren() && static_cast<size_t>(c) < levels.size(); ++c)
+					shown->GetChild(c)->SetAttribute("value", levels.at(static_cast<size_t>(c)));
+			}));
+	}
+
+	void ProjectFiles::toggleTestSignal(Rml::ElementDocument& dialog)
+	{
+		m_binding.send("audio.testSignal", {{"enabled", !m_testSignal}},
+			[this, shown = dialog.GetObserverPtr(), id = windowOf(m_shell, dialog)](const engine::Result& result)
+			{
+				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+				if (!result.ok())
+					showError(id, result.error);
+				else if (document != nullptr)
+					showTestSignal(*document, result.value);
+				else if (result.value.at("testSignal").at("playing").get<bool>())
+					m_binding.send("audio.testSignal", {{"enabled", false}}); // the start screen closed meanwhile
+			});
+	}
+
+	void ProjectFiles::stopTestSignal()
+	{
+		m_outputLevel.reset();
+		m_outputShows.reset();
+		if (m_testSignal)
+			m_binding.send("audio.testSignal", {{"enabled", false}});
+		m_testSignal = false;
 	}
 
 	void ProjectFiles::setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select)
@@ -1588,6 +1665,8 @@ namespace gnubase::ui
 				browseDefaultLocation(*dialog);
 			else if (inside(target, "hub-add-location"))
 				addUserLocation(*dialog);
+			else if (inside(target, "hub-test-signal"))
+				toggleTestSignal(*dialog);
 			else if (inside(target, "hub-control-panel"))
 				m_binding.send("audio.controlPanel", Json::object(),
 					[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)

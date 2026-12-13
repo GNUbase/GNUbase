@@ -733,7 +733,7 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
-		  m_files(m_keys, m_binding, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		ui::registerLocalization(m_rmlui, m_strings);

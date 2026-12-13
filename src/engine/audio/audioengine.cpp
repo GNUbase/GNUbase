@@ -55,6 +55,8 @@ namespace gnubase::engine
 		// thread keeps the played positions for it, so a new offset applies without resizing them.
 		constexpr int64_t g_maxRecordOffset = 3 * g_maxLatency;
 		constexpr auto g_reconnectInterval = std::chrono::milliseconds(500); // between tries to open a lost device
+		constexpr double g_testSignalFrequency = 1000.0;                     // audio.testSignal's sine, in Hz
+		constexpr double g_testSignalLevel = 0.1;                            // and its amplitude, -20 dBFS
 		// While a fallback plays, between tries of a lost device that its backend lists as unavailable without knowing
 		// whether it is there (Backend::listsPresence): each try interrupts the fallback.
 		constexpr auto g_uncertainReconnectInterval = std::chrono::seconds(3);
@@ -78,9 +80,17 @@ namespace gnubase::engine
 					"required": ["backend", "device", "name", "reason", "restart"]},
 				"failed": {"type": ["object", "null"], "properties": {"backend": {"type": "string"},
 					"device": {"type": "string"}, "reason": {"type": "string"}},
-					"required": ["backend", "device", "reason"]}},
+					"required": ["backend", "device", "reason"]},
+				"testSignal": {"type": "object", "properties": {"playing": {"type": "boolean"},
+					"available": {"type": "boolean"}}, "required": ["playing", "available"]}},
 			"required": ["device", "running", "position", "projectSampleRate", "recordBitDepth", "capturedFrames",
-				"droppedFrames", "playbackDropouts", "processing", "lost", "failed"]})");
+				"droppedFrames", "playbackDropouts", "processing", "lost", "failed", "testSignal"]})");
+		}
+
+		// Whether the test signal can play on the bus as the main mix: a stereo output bus of its own.
+		bool playsTestSignal(const RenderBus& bus)
+		{
+			return bus.direction == BusDirection::Output && bus.format == ChannelFormat::Stereo && bus.parent < 0;
 		}
 
 		bool supports(const audio::DeviceInfo& info, double sampleRate)
@@ -996,7 +1006,10 @@ namespace gnubase::engine
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
+			{
 				program->mainPorts = ports[b];
+				program->stereoMain = playsTestSignal(snapshot.busses[b]);
+			}
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			if (snapshot.busses[b].parent >= 0 || snapshot.busses[b].parentChannel != 0)
@@ -2253,6 +2266,7 @@ namespace gnubase::engine
 		m_playback.endBlock();
 		output(block, program);
 		m_audition.process(block.outputs, format.outputChannels, program.mainPorts, block.frames);
+		playTestSignal(block, program.mainPorts, program.stereoMain);
 		meterMainMix(block, program.mainPorts, transport.playing);
 
 		const std::chrono::duration<double> busy = std::chrono::steady_clock::now() - start;
@@ -2313,6 +2327,29 @@ namespace gnubase::engine
 			const float* in = listen[c];
 			for (uint32_t i = 0; i < block.frames; ++i)
 				out[i] += in[i] * (levelFrom + (step * static_cast<float>(i + 1)));
+		}
+	}
+
+	void AudioEngine::playTestSignal(
+		const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept
+	{
+		if (!stereo || !m_testSignal.load(std::memory_order_relaxed))
+		{
+			m_testSignalPhase = 0.0;
+			return;
+		}
+		// The manual doesn't say which signal: a 1 kHz sine at -20 dBFS, the same on every channel.
+		constexpr double twoPi = 6.283185307179586;
+		const double step = g_testSignalFrequency / m_device->format().sampleRate;
+		const int outputChannels = m_device->format().outputChannels;
+		for (uint32_t i = 0; i < block.frames; ++i)
+		{
+			const auto sample = static_cast<float>(g_testSignalLevel * std::sin(twoPi * m_testSignalPhase));
+			for (const int port : ports)
+				if (port >= 0 && port < outputChannels)
+					block.outputs[port][i] += sample;
+			m_testSignalPhase += step;
+			m_testSignalPhase -= std::floor(m_testSignalPhase);
 		}
 	}
 
@@ -3126,6 +3163,8 @@ namespace gnubase::engine
 		const Json processing = processingStatus();
 		const double projectRate = m_snapshots.latest().sampleRate;
 		const std::string recordBitDepth = m_snapshots.latest().recordBitDepth;
+		const Json testSignal = {
+			{"playing", m_testSignal.load(std::memory_order_relaxed)}, {"available", stereoMainMix()}};
 		Json lost = nullptr;
 		if (m_lost)
 			lost = {{"backend", m_lost->backend}, {"device", m_lost->device}, {"name", m_lost->name},
@@ -3135,7 +3174,7 @@ namespace gnubase::engine
 			return {{"device", nullptr}, {"running", false}, {"position", 0}, {"projectSampleRate", projectRate},
 				{"recordBitDepth", recordBitDepth}, {"capturedFrames", 0}, {"droppedFrames", 0},
 				{"playbackDropouts", m_playback.dropouts()}, {"processing", processing}, {"lost", std::move(lost)},
-				{"failed", m_failed}};
+				{"failed", m_failed}, {"testSignal", testSignal}};
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		const audio::DeviceLatency latency = m_device->latency();
@@ -3153,7 +3192,14 @@ namespace gnubase::engine
 			{"capturedFrames", m_dummy != nullptr ? m_dummy->capturedFrames() : 0},
 			{"droppedFrames", m_dummy != nullptr ? m_dummy->droppedFrames() : 0},
 			{"playbackDropouts", m_playback.dropouts()}, {"processing", processing}, {"lost", std::move(lost)},
-			{"failed", m_failed}};
+			{"failed", m_failed}, {"testSignal", testSignal}};
+	}
+
+	bool AudioEngine::stereoMainMix() const
+	{
+		const std::vector<RenderBus>& busses = m_snapshots.latest().busses;
+		return std::any_of(
+			busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix && playsTestSignal(bus); });
 	}
 
 	void AudioEngine::publishPerformance(const PerformanceData& data)
@@ -3629,6 +3675,27 @@ namespace gnubase::engine
 				require(m_device->info().controlPanel, "the audio device has no control panel");
 				m_device->openControlPanel();
 				return status();
+			});
+		engine.registerCommand(
+			{"audio.testSignal", 1,
+				"The hub's Play Test Signal (reference manual p. 122): with enabled, plays a test signal, a 1 kHz "
+				"sine at -20 dBFS, on the main mix's device outputs, where the master meter (meter.get's main) "
+				"measures it, until it is switched off; also while the transport stands, without changing the "
+				"project. Only while a stereo output bus is the main mix: testSignal in audio.get says whether it "
+				"plays and whether it is available. Switching it off always works. Sends audio.changed when it "
+				"changes.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["enabled"],
+					"properties": {"enabled": {"type": "boolean"}}})"),
+				statusSchema(), false},
+			[this](CommandContext& context)
+			{
+				const bool enabled = context.parameters().at("enabled").get<bool>();
+				require(!enabled || stereoMainMix(), "the test signal needs a stereo output bus as the main mix");
+				const bool changed = m_testSignal.exchange(enabled, std::memory_order_relaxed) != enabled;
+				Json result = status();
+				if (changed)
+					context.emit("audio.changed", result);
+				return result;
 			});
 		engine.registerCommand(
 			{"audio.render", 1,

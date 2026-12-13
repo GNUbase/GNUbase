@@ -3019,28 +3019,33 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 		return value.empty() ? std::string() : texts(list + " listitem[value=" + value + "]").at(0);
 	};
 
-	// By default the templates by name, whatever its case, after their category, and the recent projects by when they
-	// were opened (reference manual pp. 122-123).
+	// By default the templates by name, whatever its case, after their category's icon, and the recent projects by
+	// when they were opened (reference manual pp. 122-123).
 	app.appUi().openStartScreen();
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-templates listitem").size() == 3; }));
-	CHECK(texts("#start-templates listitem") == Names{"album", "Recording Band", "Scoring Strings"});
+	CHECK(texts("#start-templates listitem") == Names{"album", "Band", "Strings"});
+	const Json icons = elements(app, "#start-templates svg.template-category");
+	REQUIRE(icons.size() == 2);
+	CHECK(icons.at(0).at("attributes").at("category") == "recording");
+	CHECK(icons.at(0).at("attributes").at("src") == "../icons/template-recording.svg");
+	CHECK(icons.at(1).at("attributes").at("category") == "scoring");
 	CHECK(texts("#start-recent listitem") == Names{"Zulu", "Alpha"});
 	CHECK(texts("#start-location-0 listitem") == Names{"Beta", "Older"});
 
 	// Each list's Sorting Options, kept in the user setting hub.sorting, and the templates' category filter, kept in
 	// hub.templateCategory. The selected row stays on its template while the list is sorted and filtered again.
 	click(app, "#start-templates listitem[value=2]");
-	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	CHECK(selectedRow("#start-templates") == "Strings");
 	choose("#start-templates-sorting", "date");
-	CHECK(texts("#start-templates listitem") == Names{"Recording Band", "Scoring Strings", "album"});
-	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	CHECK(texts("#start-templates listitem") == Names{"Band", "Strings", "album"});
+	CHECK(selectedRow("#start-templates") == "Strings");
 	choose("#start-recent-sorting", "name");
 	CHECK(texts("#start-recent listitem") == Names{"Alpha", "Zulu"});
 	choose("#start-location-0-sorting", "date");
 	CHECK(texts("#start-location-0 listitem") == Names{"Older", "Beta"});
 	choose("#start-template-category", "scoring");
-	CHECK(texts("#start-templates listitem") == Names{"Scoring Strings"});
-	CHECK(selectedRow("#start-templates") == "Scoring Strings");
+	CHECK(texts("#start-templates listitem") == Names{"Strings"});
+	CHECK(selectedRow("#start-templates") == "Strings");
 	choose("#start-template-category", "recording"); // the selected template isn't listed: no row is selected
 	CHECK(selectedRow("#start-templates").empty());
 	choose("#start-template-category", "scoring");
@@ -3056,8 +3061,7 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 	// opens sorted and filtered as the settings say.
 	app.call("settings.set", {{"key", "hub.showFilePaths"}, {"value", true}});
 	app.appUi().openStartScreen();
-	REQUIRE(app.waitUntil(
-		[&texts] { return texts("#start-templates listitem") == Names{"Scoring Strings Four sections"}; }));
+	REQUIRE(app.waitUntil([&texts] { return texts("#start-templates listitem") == Names{"Strings Four sections"}; }));
 	CHECK(test::selectedOption(app, "#start-templates-sorting") == "Date Modified");
 	CHECK(test::selectedOption(app, "#start-template-category") == "Scoring");
 	CHECK(test::selectedOption(app, "#start-recent-sorting") == "Name");
@@ -3122,6 +3126,54 @@ TEST_CASE("the start screen's audio settings choose the audio driver, and the Co
 	CHECK(app.call("audio.get").at("device").at("backend") == "test");
 	CHECK(app.call("audio.get").at("device").at("id") == "test");
 	CHECK(elements(app, "#hub-audio-driver").at(0).at("attributes").at("value") == "1");
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's Play Test Signal plays the test signal, which its Output Level meter shows", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const auto checked = [&app]
+	{ return elements(app, "#hub-test-signal").at(0).value("attributes", Json::object()).contains("checked"); };
+	const auto playing = [&app] { return app.call("audio.get").at("testSignal").at("playing").get<bool>(); };
+	const auto levels = [&app]
+	{
+		std::vector<std::string> found;
+		for (const Json& meter : elements(app, "#hub-output-level meter"))
+			found.push_back(meter.value("attributes", Json::object()).value("value", std::string()));
+		return found;
+	};
+	const auto openStartScreen = [&app]
+	{
+		app.appUi().openStartScreen();
+		// audio.get answered: the Audio Driver select lists the current device.
+		REQUIRE(app.waitUntil([&app] { return !test::selectOptions(app, "#hub-audio-driver").empty(); }));
+	};
+
+	// With the default stereo output as the main mix, Play Test Signal switches audio.testSignal on, and the Output
+	// Level meter shows the main mix's peaks while it plays (reference manual p. 122).
+	openStartScreen();
+	CHECK(!disabled(app, "#hub-test-signal"));
+	CHECK(!checked());
+	click(app, "#hub-test-signal");
+	REQUIRE(app.waitUntil([&] { return playing() && checked(); }));
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-20.0", "-20.0"}; }));
+	click(app, "#hub-test-signal");
+	REQUIRE(app.waitUntil([&] { return !playing() && !checked(); }));
+	CHECK(levels() == std::vector<std::string>{"-200", "-200"}); // silence once it is off
+
+	// Closing the start screen switches it off.
+	click(app, "#hub-test-signal");
+	REQUIRE(app.waitUntil(playing));
+	click(app, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !playing(); }));
+
+	// Without a stereo output as the main mix it is disabled.
+	const Json surround = app.call("bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	app.call("bus.set", {{"bus", surround}, {"mainMix", true}});
+	openStartScreen();
+	CHECK(disabled(app, "#hub-test-signal"));
 	click(app, "#start-screen button[result=cancel]");
 }
 
