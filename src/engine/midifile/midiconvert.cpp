@@ -598,13 +598,12 @@ namespace gnubase::engine::midifile
 						controller.data.assign(text.begin(), text.end());
 						target(0).controllers.push_back(std::move(controller));
 					}
-					else if (event.status == g_statusMeta && event.meta < 0x80 && event.meta != g_metaTrackName &&
-						event.meta != g_metaEndOfTrack && event.meta != g_metaTempo &&
-						event.meta != g_metaTimeSignature && event.meta != g_metaMarker)
+					else if (event.status == g_statusMeta && event.meta < 0x80 && event.meta != g_metaEndOfTrack &&
+						event.meta != g_metaTempo && event.meta != g_metaTimeSignature && event.meta != g_metaMarker)
 					{
-						// The track name is the track's name (a first occurrence, as above; later ones are SMF events
-						// like any other); the end of track isn't an event, and the tempo, time signature and marker
-						// events are read as tempo, signatures and markers elsewhere in this file.
+						// A track name after the first (the first is the track's name, as above) is an SMF event like
+						// any other; the end of track isn't an event, and the tempo, time signature and marker events
+						// are read as tempo, signatures and markers elsewhere in this file.
 						Controller controller;
 						controller.position = toProject(event.tick);
 						controller.type = ControllerType::Smf;

@@ -1247,12 +1247,12 @@ TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integ
 	const Bytes specific = {0xFF, 0x7F, 0x02, 0x00, 0x21};
 	const Bytes cue = {0xFF, 0x07, 0x03, 'a', 'b', 'c'};
 	const Bytes metaTrack = join({{0x00, 0xFF, 0x03, 0x04}, text("Band"), {0x00}, key, {0x60}, specific, {0x60}, cue,
-		{0x00, 0x91, 60, 0x64}, {0x60, 0x81, 60, 0x40}, {0x00}, endOfTrack()});
+		{0x00, 0xFF, 0x03, 0x05}, text("Later"), {0x00, 0x91, 60, 0x64}, {0x60, 0x81, 60, 0x40}, {0x00}, endOfTrack()});
 	const midifile::Import meta =
 		midifile::importFile(midifile::read(join({header(0, 1, 96), chunk("MTrk", metaTrack)})));
 	REQUIRE(meta.tracks.size() == 1);
 	CHECK(meta.tracks[0].notes.size() == 1);
-	REQUIRE(meta.tracks[0].controllers.size() == 3);
+	REQUIRE(meta.tracks[0].controllers.size() == 4);
 	CHECK(meta.tracks[0].controllers[0].type == ControllerType::Smf);
 	CHECK(meta.tracks[0].controllers[0].number == 0x59);
 	CHECK(meta.tracks[0].controllers[0].data == Bytes{0x00, 0x00});
@@ -1265,6 +1265,11 @@ TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integ
 	CHECK(meta.tracks[0].controllers[2].number == 0x07);
 	CHECK(meta.tracks[0].controllers[2].data == Bytes{'a', 'b', 'c'});
 	CHECK(meta.tracks[0].controllers[2].position == 2 * g_quarter);
+	// A track name after the first is an SMF event of number 3, as the export writes it.
+	CHECK(meta.tracks[0].controllers[3].type == ControllerType::Smf);
+	CHECK(meta.tracks[0].controllers[3].number == 0x03);
+	CHECK(meta.tracks[0].controllers[3].data == text("Later"));
+	CHECK(meta.tracks[0].name == "Band (Channel 2)"); // the second name didn't rename the track
 
 	// A conductor track of nothing but SMF events makes no track: its SMF events go with it.
 	const midifile::Import conductorSmf = midifile::importFile(
