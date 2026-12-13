@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -264,24 +265,22 @@ namespace gnubase::engine
 			std::map<ObjectId, std::vector<ObjectId>> chains;
 			for (const auto& [id, group] : project.linkGroups)
 				for (const ObjectId channel : group.channels)
-				{
-					std::vector<ObjectId>& chain = chains[channel];
-					for (const LinkGroup* above = &group; above != nullptr && above->vca != 0 &&
-						std::find(chain.begin(), chain.end(), above->vca) == chain.end();
-						above = linkGroupOf(project, above->vca))
-						chain.push_back(above->vca);
-				}
+					chains[channel] = vcaChain(project, channel);
 			return chains;
 		}
 
 		// Keeping the combined automation (pp. 461, 516, 518): a channel that a change took from the VCA fader that
 		// controlled it takes the VCA faders it lost into its own (combineInto). One whose own VCA fader still
-		// controls it plays the rest through that one, which takes them as a channel itself.
+		// controls it plays the rest through that one, which takes them as a channel itself. The channels with the
+		// longest chains go first, so each takes in the VCA faders above it before those take in theirs.
 		void keepCombined(
 			Project& project, const std::map<ObjectId, std::vector<ObjectId>>& before, CommandContext& context)
 		{
 			const std::map<ObjectId, std::vector<ObjectId>> after = vcaChains(project);
-			for (const auto& [channel, chain] : before)
+			std::vector<std::pair<ObjectId, std::vector<ObjectId>>> ordered(before.begin(), before.end());
+			std::stable_sort(ordered.begin(), ordered.end(),
+				[](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+			for (const auto& [channel, chain] : ordered)
 			{
 				const auto now = after.find(channel);
 				const auto lost = [&](ObjectId vca)

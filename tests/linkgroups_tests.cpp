@@ -1386,6 +1386,20 @@ TEST_CASE(
 		CHECK(channelJson(client, a).at("volume") == -3.0);
 		CHECK(channelJson(client, nested).at("volume") == -6.0);
 	}
+	// The nested VCA fader was made first, so it has the smaller id: the channel still takes in the faders as they
+	// were before the change, not the nested one after it took in the main one.
+	SECTION("the main VCA fader takes the inner group: the channel keeps the nested one's, which keeps the main one's")
+	{
+		run(client, "linkGroup.set", {{"group", inner}, {"vca", vca}, {"keepAutomation", true}});
+		CHECK(channelJson(client, a).at("volume") == -13.0);
+		CHECK(channelJson(client, nested).at("volume") == -6.0);
+	}
+	SECTION("the channel and the nested VCA fader are linked in a new group")
+	{
+		run(client, "linkGroup.add", {{"channels", {a, nested}}, {"keepAutomation", true}});
+		CHECK(channelJson(client, a).at("volume") == -9.0);
+		CHECK(channelJson(client, nested).at("volume") == -6.0);
+	}
 }
 
 TEST_CASE("newVca makes a new VCA track control the link group, in the same undo step (p. 517)", "[unit]")

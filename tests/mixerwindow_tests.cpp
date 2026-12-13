@@ -2626,6 +2626,17 @@ TEST_CASE("channels leaving a VCA fader ask whether they keep the combined autom
 	CHECK(group().at("vca") != 0);
 	CHECK(group().at("vca") != vca.channel);
 	CHECK(elements(app, window, keep).empty()); // nothing left a VCA fader
+
+	// The toolbar's Link on a linked channel unlinks its group, asking first as Unlink Selected Channels does
+	// (pp. 459-461): Keep leaves the new VCA fader's +2 dB in the channel's fader.
+	app.call("channel.set", {{"channel", group().at("vca")}, {"volume", 2.0}});
+	clock->advance(1.0);
+	click(app, window, strip(bass.channel) + " .mixer-channel-name");
+	click(app, window, "#mixer-link-channels");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, keep).size() == 1; }));
+	click(app, window, keep + " button[result=keep]");
+	REQUIRE(app.waitUntil([&] { return app.call("project.get").at("linkGroups").empty(); }));
+	CHECK(channelJson(app, bass.channel).at("volume") == 2.0);
 }
 
 TEST_CASE("the display line's Edit Link Group Settings and a modifier double click open the Link Group Settings dialog",

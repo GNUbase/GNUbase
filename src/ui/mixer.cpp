@@ -2356,7 +2356,9 @@ namespace gnubase::ui
 		}
 		else if (const Json* group = command == "link" ? selectedGroup(false) : nullptr)
 		{
-			m_binding.send("linkGroup.remove", {{"group", group->at("id")}}); // Link on a linked channel unlinks
+			// Link on a linked channel unlinks, asking like Unlink Selected Channels when the group has a VCA fader
+			// (pp. 459-461).
+			sendLeavingVca("linkGroup.remove", {{"group", group->at("id")}}, group->at("vca") != 0);
 		}
 		else if (!channels.empty())
 		{

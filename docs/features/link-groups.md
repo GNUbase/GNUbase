@@ -141,9 +141,10 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   the names of that group's channels. The channel type filter has VCA Channels.
 - A change that takes channels from their VCA fader asks first whether they keep the combined automation
   (`resources/ui/link-group-automation.rml`, pp. 461, 516, 518): None or another group on a channel's display line
-  and Unlink Selected Channels while its group has a VCA fader, None or another group in a VCA strip's drop-down list
-  while it controls one, and OK in the Link Group Settings dialog with Use VCA Fader off or another VCA fader. Keep
-  sends the change with `keepAutomation`, Revert without it, and Cancel nothing.
+  and Unlink Selected Channels or the toolbar's Link on a linked channel while its group has a VCA fader, None or
+  another group in a VCA strip's drop-down list while it controls one, and OK in the Link Group Settings dialog with
+  Use VCA Fader off or another VCA fader. Keep sends the change with `keepAutomation`, Revert without it, and Cancel
+  nothing.
 - A right click in the mixer's fader section opens its context menu with Add VCA Track (p. 516), which adds a VCA
   track that controls no group with `track.add`.
 - The add track dialog has a VCA page with Add to Project 'VCA' Folder, the name and the count (p. 154). The track
@@ -194,17 +195,17 @@ automation tracks showing the combined curve (p. 519); VCA mute automation.
   click with Ctrl, showing the group's settings including Inserts, Automation Read/Write, Routing and Selection, Use VCA
   Fader turning the links but the sends and the routing off, OK sending the settings and Cancel nothing; None on the
   display line and in the VCA strip's list asking whether the channels keep the combined automation, Keep, Revert and
-  Cancel, and the dialog's New VCA Fader adding one; the VCA fader's
-  pop-up menu with Edit Link Group Settings and Combine Automation off without a group, and with one Linked Channels,
-  the group's dialog and Combine Automation passing the VCA fader's volume on; Add VCA Track in the fader section's
-  context menu; the toolbar's Link opening the dialog for the selected channels with the default links and OK linking
-  them, Edit Link Group Settings for their group and Link again unlinking it; selecting a channel selecting its group
-  while the group links the selection, also out of it; a Shift-click range keeping a group mate of a channel in it; a
-  strip's context menu's Link Selected Channels and Add VCA Track to Selected Tracks; Sus keeping the fader, the mute
-  and Shift-Alt routing of the selection to their channels; an Alt-click changing the channel alone, Abs passing a fader
-  drag on as given, Q-Link and Shift+Alt passing a selected channel's mute on to the other selected channel, outside its
-  group, and on to that channel's group mate, and keeping the selection; Edit Link Group Settings for a selected nested
-  VCA fader opening the group it controls.
+  Cancel, the toolbar's Link on a linked channel asking too, and the dialog's New VCA Fader adding one; the VCA
+  fader's pop-up menu with Edit Link Group Settings and Combine Automation off without a group, and with one Linked
+  Channels, the group's dialog and Combine Automation passing the VCA fader's volume on; Add VCA Track in the fader
+  section's context menu; the toolbar's Link opening the dialog for the selected channels with the default links and OK
+  linking them, Edit Link Group Settings for their group and Link again unlinking it; selecting a channel selecting its
+  group while the group links the selection, also out of it; a Shift-click range keeping a group mate of a channel in
+  it; a strip's context menu's Link Selected Channels and Add VCA Track to Selected Tracks; Sus keeping the fader, the
+  mute and Shift-Alt routing of the selection to their channels; an Alt-click changing the channel alone, Abs passing a
+  fader drag on as given, Q-Link and Shift+Alt passing a selected channel's mute on to the other selected channel,
+  outside its group, and on to that channel's group mate, and keeping the selection; Edit Link Group Settings for a
+  selected nested VCA fader opening the group it controls.
 - `tests/dawproject_tests.cpp`: VCA fader loops in a file are left out; groups whose VCA fader is an audio channel, a
   channel that isn't there or one that controls an earlier group lose it and link the volume again; another
   application's VCA channel loses its pan, sends and destination, and one in a hand-edited GNUbase entry its audio
