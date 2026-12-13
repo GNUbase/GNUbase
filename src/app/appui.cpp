@@ -107,7 +107,7 @@ namespace gnubase::app
 
 			void ProcessEvent(Rml::Event& event) override
 			{
-				Rml::Element* button = m_button.get();
+				const Rml::Element* button = m_button.get();
 				if (event.GetId() == Rml::EventId::Click && button != nullptr && !button->HasAttribute("disabled") &&
 					m_reload)
 					m_reload();
