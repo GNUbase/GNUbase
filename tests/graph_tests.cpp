@@ -495,7 +495,7 @@ TEST_CASE("a node delays its shorter input paths so all of them arrive at the sa
 	{
 		for (uint32_t i = 0; i < frames; ++i)
 		{
-			const uint32_t frame = block * frames + i;
+			const uint32_t frame = (block * frames) + i;
 			compiled.audio(0)[0][i] = input(frame, 0);
 			compiled.audio(0)[1][i] = input(frame, 1);
 			for (int c = 0; c < 2; ++c)
@@ -506,7 +506,7 @@ TEST_CASE("a node delays its shorter input paths so all of them arrive at the sa
 		// Both paths reach the output aligned, whichever block they cross.
 		for (int c = 0; c < 2; ++c)
 			for (uint32_t i = 0; i < frames; ++i)
-				CHECK(compiled.audio(2)[c][i] == expected[c][block * frames + i]);
+				CHECK(compiled.audio(2)[c][i] == expected[c][(block * frames) + i]);
 	}
 }
 

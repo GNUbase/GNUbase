@@ -23,7 +23,7 @@ namespace
 	constexpr uint32_t g_limiterLatency = 48; // the limiter's 1 ms look-ahead at 48 kHz
 
 	// How the two monitored tracks reach the main mix.
-	enum class Route
+	enum class Route : uint8_t
 	{
 		Direct,    // both tracks play into the main mix
 		Group,     // both play into a group channel, which plays into the main mix
