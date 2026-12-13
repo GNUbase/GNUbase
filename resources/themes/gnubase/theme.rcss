@@ -149,6 +149,10 @@
 	{
 		background-color: #104759;
 	}
+	.inspector-row.quick-control.selected
+	{
+		background-color: #104759;
+	}
 	listview thead td.sorted
 	{
 		color: #10dff2;

@@ -579,7 +579,9 @@ TEST_CASE("QC Learn Mode assigns the parameter moved next to the selected slot",
 
 	// A click selects the slot instead of opening its list, and the next parameter moved goes into it.
 	window.click(slot2);
-	CHECK(elements(window.app, slot2 + ":focus").size() == 1);
+	const std::string row2 = section() + ".quick-control[slot=2]";
+	const std::string row3 = section() + ".quick-control[slot=3]";
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, row2, "selected"); }));
 	window.call(
 		"parameter.set", {{"channel", window.channel(keys).at("id")}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
 	const Json pan = {{"type", "pan"}};
@@ -587,6 +589,8 @@ TEST_CASE("QC Learn Mode assigns the parameter moved next to the selected slot",
 
 	// Another track's control goes in with that track (p. 1012).
 	window.click(slot3);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, row3, "selected"); }));
+	CHECK_FALSE(hasClass(window.app, row2, "selected"));
 	window.call("channel.set", {{"channel", window.channel(bass).at("id")}, {"volume", -3.0}});
 	const Json bassVolume = {{"type", "volume"}, {"track", bass}};
 	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(3) == bassVolume; }));
@@ -595,11 +599,92 @@ TEST_CASE("QC Learn Mode assigns the parameter moved next to the selected slot",
 	// Off again, a moved control assigns nothing.
 	window.click(learn);
 	REQUIRE(window.app.waitUntil([&] { return !checked(window.app, learn); }));
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, row3, "selected"); }));
 	window.call(
 		"parameter.set", {{"channel", window.channel(keys).at("id")}, {"target", {{"type", "mute"}}}, {"value", 1.0}});
 	REQUIRE(window.app.waitUntil([&] { return window.channel(keys).at("mute") == true; }));
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.find("tracks", keys).at("quickControls").at(3) == bassVolume);
+}
+
+TEST_CASE("QC Learn Mode assigns the parameter touched last before it was turned on when it is moved again", "[ui]")
+{
+	// Reference manual p. 1009: whatever control is moved goes into the selected slot, also the one tweaked just
+	// before, and the one just learned into another slot.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "audio"}, {"name", "Keys"}});
+	const Json channel = window.channel(keys).at("id");
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	const std::string slot0 = section() + "select[control=quickControl-0]";
+	REQUIRE(window.app.waitUntil([&] { return window.optionCount(slot0) > 1; }));
+	window.call("channel.set", {{"channel", channel}, {"pan", 0.25}});
+
+	const std::string learn = section() + "button[control=quickControls-learn]";
+	window.click(learn);
+	REQUIRE(window.app.waitUntil([&] { return checked(window.app, learn); }));
+	window.click(slot0);
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, section() + ".quick-control[slot=0]", "selected"); }));
+	// A drag: several changes of the one parameter.
+	for (const double value : {0.3, 0.35, 0.4})
+		window.call("channel.set", {{"channel", channel}, {"pan", value}});
+	const Json pan = {{"type", "pan"}};
+	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(0) == pan; }));
+
+	// The parameter just learned, into another slot.
+	window.click(section() + "select[control=quickControl-4]");
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, section() + ".quick-control[slot=4]", "selected"); }));
+	window.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
+	REQUIRE(window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(4) == pan; }));
+	CHECK(window.find("tracks", keys).at("quickControls").at(0) == pan);
+}
+
+TEST_CASE("W writes each assigned parameter's lane once and skips the slots whose parameter is gone", "[ui]")
+{
+	// Reference manual p. 1007, with a parameter in two slots and a slot whose insert was removed, which keeps its
+	// target but lists no parameter.
+	Window window;
+	const uint64_t keys = window.addTrack({{"type", "audio"}, {"name", "Keys"}});
+	const Json volume = {{"type", "volume"}};
+	const Json channel = window.channel(keys).at("id");
+	const Json slot =
+		window.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	const Json gain = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
+	window.call("quickControl.assign", {{"track", keys}, {"slot", 0}, {"target", volume}});
+	window.call("quickControl.assign", {{"track", keys}, {"slot", 1}, {"target", volume}});
+	window.call("quickControl.assign", {{"track", keys}, {"slot", 2}, {"target", gain}});
+	window.call("plugin.remove", {{"slot", slot}});
+	window.list.select({keys});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.shows(section() + "select[control=quickControl-1]", volume.dump()));
+	const std::string write = section() + "button[control=quickControls-write]";
+	CHECK_FALSE(checked(window.app, write));
+
+	window.click(write);
+	REQUIRE(window.app.waitUntil([&] { return !laneOf(window, keys, volume).is_null(); }));
+	CHECK(laneOf(window, keys, volume).at("write") == true);
+	const Json automation = window.call("project.get").at("automation");
+	CHECK(std::count_if(
+			  automation.begin(), automation.end(), [&](const Json& lane) { return lane.at("track") == keys; }) == 1);
+	REQUIRE(window.app.waitUntil([&] { return checked(window.app, write); }));
+
+	// Show Automated QC Assignments opens volume's lane alone, none for the removed insert's parameter.
+	window.click(section() + ".section-header", ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-quickcontrols-menu", "open"); }));
+	window.click("#inspector-quickcontrols-menu .quickcontrols-show-automated");
+	const uint64_t volumeLane = laneOf(window, keys, volume).at("id").get<uint64_t>();
+	const auto shown = [&]
+	{
+		std::vector<uint64_t> found;
+		const auto& automation = window.display.laneAutomation();
+		for (size_t i = 0; i < automation.size(); ++i)
+			if (automation[i] != 0 && window.display.laneTracks().at(i) == keys)
+				found.push_back(automation[i]);
+		return found;
+	};
+	REQUIRE(window.app.waitUntil([&] { return shown() == std::vector<uint64_t>{volumeLane}; }));
 }
 
 TEST_CASE("an effect parameter's context menu adds it to the quick controls", "[ui]")
@@ -649,4 +734,17 @@ TEST_CASE("an effect parameter's context menu adds it to the quick controls", "[
 	window.click(first + " .insert-name", ui::MouseButton::Right);
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-insert-menu", "open"); }));
 	CHECK(element(window.app, menu + ".insert-menu-add-qc").at("attributes").contains("disabled"));
+	window.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#inspector-insert-menu", "open"); }));
+
+	// With all 8 slots taken, Add to Quick Controls assigns nothing.
+	for (const int each : {2, 3, 4, 6, 7})
+		window.call("quickControl.assign", {{"track", keys}, {"slot", each}, {"target", volume}});
+	REQUIRE(window.shows(section() + "select[control=quickControl-7]", volume.dump()));
+	const Json before = window.find("tracks", keys).at("quickControls");
+	window.click(gain, ui::MouseButton::Right);
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#inspector-insert-menu", "open"); }));
+	window.click(menu + ".insert-menu-add-qc");
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.find("tracks", keys).at("quickControls") == before);
 }

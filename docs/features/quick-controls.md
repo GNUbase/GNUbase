@@ -81,13 +81,13 @@ control. Assignments are saved with the project.
   name; both send `quickControl.assign` with the plugin target as `parameter.list` names it. Elsewhere on the slot the
   two items are disabled.
 - **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
-  list selects that slot (it takes the focus) instead of opening the list, and the next parameter moved — set through
-  `parameter.set` or `channel.set`, from any view or client — goes into it with `quickControl.assign`, another track's
-  with that track in its target. The inspector compares `automation.touched`'s most recent parameter, which it reads
-  when the event `automation.touched` or `channel.changed` comes, with the last one it saw; what was touched before
-  Learn was turned on assigns nothing. The slot stays selected until another is clicked, Learn is turned off or another
-  track shows. It is a mode of the inspector, not of the engine: a client does the same with `automation.touched` and
-  `quickControl.assign`.
+  list selects that slot (its row gets `.selected`, which the themes style) instead of opening the list, and the next
+  parameter moved — set through `parameter.set` or `channel.set`, from any view or client — goes into it with
+  `quickControl.assign`, another track's with that track in its target. Each `automation.touched` event is a touch, and
+  its most recent parameter is the one moved: also the one moved last before Learn was turned on, and the one just
+  learned, into another slot. A parameter that the slot has, or that just went into it, isn't assigned again, so a drag
+  assigns once. The slot stays selected until another is clicked, Learn is turned off or another track shows. It is a
+  mode of the inspector, not of the engine: a client does the same with `automation.touched` and `quickControl.assign`.
 
 ## Not yet
 

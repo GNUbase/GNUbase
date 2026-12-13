@@ -5196,9 +5196,12 @@ namespace gnubase::engine
 			{"undo", position > 0 ? Json(steps[position - 1].action) : Json(nullptr)},
 			{"redo", position < steps.size() ? Json(steps[position].action) : Json(nullptr)}};
 		// Only where the events tell the whole change: not inside another command, which may announce more after it
-		// (eventNames is empty there), nor for undo and redo, which put back what the steps recorded.
-		if (const std::vector<std::string> events = step ? context.eventNames() : std::vector<std::string>();
-			!events.empty())
+		// (eventNames is empty there), nor for undo and redo, which put back what the steps recorded. Without
+		// automation.touched: the last touched parameters are no part of the project, so a fader drag's steps stay
+		// channel changes only.
+		std::vector<std::string> events = step ? context.eventNames() : std::vector<std::string>();
+		events.erase(std::remove(events.begin(), events.end(), "automation.touched"), events.end());
+		if (!events.empty())
 			data["events"] = events;
 		context.emit("history.changed", std::move(data));
 	}
@@ -6315,18 +6318,27 @@ namespace gnubase::engine
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
 				Json result = setChannel(project, context);
 				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
-				// fader, pan knob and mute button send them. Recorded without announcing: channel.set already
-				// announces channel.changed with its result, and the views read the list anew with the project.
+				// fader, pan knob and mute button send them, announced once per call that touched any, so that a
+				// touch shows even when the parameter was the last touched one already (QC Learn Mode, p. 1009).
 				const Json& parameters = context.parameters();
 				const ObjectId channel = parameters.at("channel").get<ObjectId>();
+				bool touched = false;
 				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
 					if (parameters.contains(key))
+					{
 						recordTouchedParameter(project, channel, Json{{"type", key}});
+						touched = true;
+					}
 				if (parameters.contains("sends"))
 					for (const Json& send : parameters.at("sends"))
 						if (send.contains("level"))
+						{
 							recordTouchedParameter(
 								project, channel, {{"type", "sendLevel"}, {"number", send.at("send")}});
+							touched = true;
+						}
+				if (touched)
+					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
 				writeChangedChannelAutomation(project, context, parameters, sections);
@@ -6932,8 +6944,8 @@ namespace gnubase::engine
 				"each with its track, channel and target, as parameter.list names the target. The automation panel's "
 				"Last Touched Parameter setting (automation.set) says how the last one shows; the parameter selector "
 				"lists them at the top (reference manual p. 880). A new or loaded project starts with none. "
-				"parameter.set announces the list in the event automation.touched; channel.set records without "
-				"announcing, as it already announces channel.changed.",
+				"parameter.set and channel.set announce the list in the event automation.touched, once per call that "
+				"touched a parameter.",
 				objectSchema({}), objectSchema({{"touched", arraySchema(touchedItem)}}, {"touched"}), true},
 			[this](CommandContext&) { return touchedParametersJson(); });
 		add(engine,

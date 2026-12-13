@@ -144,10 +144,8 @@ namespace gnubase::ui
 		std::vector<QuickLane> quickLanes() const;
 		void sendQuickAutomation(bool write, bool on);
 		void showAutomatedQuickControls(); // Show Automated QC Assignments (pp. 1012-1013)
-		// QC Learn Mode (p. 1009): the last touched parameter (automation.touched's first), seen while it is on; one
-		// that changes goes into the selected slot.
+		// QC Learn Mode (p. 1009): the parameter touched (automation.touched's first) goes into the selected slot.
 		void learnQuickControl(const engine::Json& touched);
-		void readQuickTouched();
 		// Input without the controllers of ui.hiddenControllers (#2120).
 		void hideControllers(const engine::Json& hidden);
 		void sendExpressionInput(engine::Json change);
@@ -305,8 +303,7 @@ namespace gnubase::ui
 		std::string m_quickRenaming;                        // the preset it renames, empty when it saves one
 		bool m_quickLearning = false;                       // QC Learn Mode is on
 		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected
-		engine::Json m_quickTouched;                        // the last touched parameter it saw
-		bool m_quickTouchedKnown = false;                   // whether it saw one since it was turned on
+		engine::Json m_quickLearned;                        // the target it assigned last, since the slot was selected
 		std::function<void(uint64_t, const std::vector<engine::Json>&)> m_showAutomation;
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
 		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
@@ -323,7 +320,6 @@ namespace gnubase::ui
 		Subscription m_portsChanged;        // midi.changed, for them
 		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
 		Subscription m_quickTouchedEvent;   // automation.touched, for QC Learn Mode
-		Subscription m_quickChannelChanged; // channel.changed, which channel.set touches without announcing
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

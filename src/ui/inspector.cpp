@@ -818,8 +818,7 @@ namespace gnubase::ui
 			  {
 				  const Json& touched = event.data.at("touched");
 				  learnQuickControl(touched.empty() ? Json() : touched.at(0));
-			  })),
-		  m_quickChannelChanged(binding.on("channel.changed", [this](const engine::Event&) { readQuickTouched(); }))
+			  }))
 	{
 		root.SetClass("inspector", true);
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
@@ -1190,6 +1189,7 @@ namespace gnubase::ui
 		{
 			m_quickTrack = m_track;
 			m_quickLearnSlot = -1;
+			m_quickLearned = Json();
 			m_quickControls = Json::array();
 			m_quickParameters = Json::array();
 			m_quickLoads = 0;
@@ -2063,6 +2063,9 @@ namespace gnubase::ui
 			}
 			if (Rml::Element* select = element("select[control=" + prefix + "]"))
 				widgets::fill(*select, choices, target.is_null() ? "" : target.dump());
+			// The slot QC Learn Mode assigns (p. 1009).
+			if (Rml::Element* row = element(".quick-control[slot=" + std::to_string(slot) + "]"))
+				row->SetClass("selected", m_quickLearning && static_cast<int>(slot) == m_quickLearnSlot);
 			// The value control: a drop-down list for a stepped parameter with options, a value field for the others,
 			// none for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
 			std::string rml;
@@ -2315,8 +2318,10 @@ namespace gnubase::ui
 		std::vector<QuickLane> result;
 		for (const Json& slot : m_quickControls)
 		{
+			// A slot that lists no parameter (its track or plugin is gone) has no lane to read or write, and a
+			// parameter in two slots has one lane.
 			Json target = slot.value("target", Json());
-			if (!target.is_object())
+			if (!target.is_object() || !slot.contains("name"))
 				continue;
 			QuickLane lane{m_track, target, nullptr};
 			if (target.contains("track")) // another track's parameter (p. 1012) is on its lane there
@@ -2328,7 +2333,9 @@ namespace gnubase::ui
 				for (const Json& each : m_project->at("automation"))
 					if (each.at("track") == lane.track && each.at("target") == lane.target)
 						lane.lane = &each;
-			result.push_back(std::move(lane));
+			if (std::none_of(result.begin(), result.end(), [&lane](const QuickLane& other)
+					{ return other.track == lane.track && other.target == lane.target; }))
+				result.push_back(std::move(lane));
 		}
 		return result;
 	}
@@ -2364,29 +2371,11 @@ namespace gnubase::ui
 				m_showAutomation(track, targets);
 	}
 
-	void Inspector::readQuickTouched()
-	{
-		if (!m_quickLearning)
-			return;
-		m_binding.sendQuietly("automation.touched", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				const Json& touched = result.value.at("touched");
-				learnQuickControl(touched.empty() ? Json() : touched.at(0));
-			});
-	}
-
 	void Inspector::learnQuickControl(const Json& touched)
 	{
-		if (!m_quickLearning)
-			return;
-		// The first one seen after turning it on is what was touched before.
-		const bool moved = m_quickTouchedKnown && touched != m_quickTouched;
-		m_quickTouched = touched;
-		m_quickTouchedKnown = true;
-		if (!moved || m_quickLearnSlot < 0 || m_track == 0 || !touched.is_object())
+		// Every automation.touched is a touch (parameter.set and channel.set announce each): its parameter goes into
+		// the selected slot unless the slot has it already or it just went there, so that a drag assigns once.
+		if (!m_quickLearning || m_quickLearnSlot < 0 || m_track == 0 || !touched.is_object())
 			return;
 		const auto track = touched.value("track", uint64_t{0});
 		if (track == 0)
@@ -2394,6 +2383,11 @@ namespace gnubase::ui
 		Json target = touched.at("target");
 		if (track != m_track)
 			target["track"] = track;
+		const auto slot = static_cast<size_t>(m_quickLearnSlot);
+		if (target == m_quickLearned ||
+			(slot < m_quickControls.size() && m_quickControls.at(slot).value("target", Json()) == target))
+			return;
+		m_quickLearned = target;
 		m_binding.send(
 			"quickControl.assign", {{"track", m_track}, {"slot", m_quickLearnSlot}, {"target", target}}, whenRefused());
 	}
@@ -3187,7 +3181,8 @@ namespace gnubase::ui
 				// QC Learn Mode (p. 1009): a click selects the slot that the next control moved goes into.
 				event.StopPropagation();
 				m_quickLearnSlot = slot;
-				list->Focus();
+				m_quickLearned = Json();
+				m_stale = true; // the slot shows selected
 			}
 			return;
 		}
@@ -3442,9 +3437,11 @@ namespace gnubase::ui
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
-			// Remove All QC Assignments (p. 1010), from the Quick Controls section header's context menu.
+			// Add "x" to Quick Controls Slot (p. 1009), from an insert slot's context menu: the slot of its submenu.
 			if (target->HasAttribute("qc-insert-slot") && !target->HasAttribute("disabled"))
 				assignMenuParameter(target->GetAttribute<int>("qc-insert-slot", -1));
+			// Show Automated QC Assignments (pp. 1012-1013) and Remove All QC Assignments (p. 1010), from the Quick
+			// Controls section header's context menu.
 			if (target->IsClassSet("quickcontrols-show-automated") && m_track != 0)
 				showAutomatedQuickControls();
 			if (target->IsClassSet("quickcontrols-remove-all") && m_track != 0)
@@ -3866,8 +3863,8 @@ namespace gnubase::ui
 		{
 			m_quickLearning = event.GetParameter<bool>("value", false);
 			m_quickLearnSlot = -1;
-			m_quickTouchedKnown = false;
-			readQuickTouched();
+			m_quickLearned = Json();
+			m_stale = true; // no slot shows selected
 			return;
 		}
 		if (name.rfind("modifiers-", 0) == 0)
