@@ -151,6 +151,8 @@ namespace gnubase::engine
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
 		m_pluginManager = std::make_unique<plugins::PluginManager>(*this, *m_settings, *m_plugins);
 		m_pluginManager->registerCommands(*this);
+		m_plugins->onRepeatedFailure([this](CommandContext& context, const plugins::PluginFailure& failure)
+			{ m_pluginManager->blocklist(context, failure.plugin, failure.path, failure.reason); });
 		m_plugins->onPluginLoaded(
 			[this](const plugins::PluginRef& ref, const plugin::Descriptor& descriptor)
 			{

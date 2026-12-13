@@ -3,9 +3,10 @@
 The plugin manager window (#117, reference manual pp. 999–1006) manages the plugins GNUbase knows: the list per
 format, the plug-in collections, hidden plugins, the blocklist and each plugin's information. Its engine side is the
 `plugins.*` commands in `src/engine/plugins/pluginmanager.{h,cpp}`; the window itself is the UI's and only talks to
-them. The plugin scan (#66) and the blocklist it writes are a separate ticket: until the scan lands, the known
-plugins are the built-in ones and every third-party plugin that a plugin host process created, which
-`HostManager::onPluginLoaded` reports to the plugin manager.
+them. The plugin scan (#66) is a separate ticket: until it lands, the known plugins are the built-in ones and every
+third-party plugin that a plugin host process created, which `HostManager::onPluginLoaded` reports to the plugin
+manager. The blocklist is also written when a plugin fails twice in its host process (#65,
+[plugin-recovery.md](plugin-recovery.md)), through `PluginManager::blocklist`, the one function the scan can reuse.
 
 ## The known plugins
 
@@ -30,7 +31,9 @@ stay unknown to `plugin.insert`.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with
 their `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out
-of the Default collections, not in the list.
+of the Default collections, not in the list. `PluginManager::blocklist` writes an entry unless its id is there
+already and emits `plugins.changed`; the plugin host manager calls it when a plugin fails twice
+([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
 
 ## What the selectors offer
 
@@ -78,4 +81,6 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
   `plugins.setHidden`, and lists it again once it is shown.
+- `tests/pluginhost_tests.cpp`: a plugin that fails twice in its host process is put on the blocklist with its reason
+  (see [plugin-recovery.md](plugin-recovery.md)).
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.
