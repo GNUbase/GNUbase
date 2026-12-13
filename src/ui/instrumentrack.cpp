@@ -53,9 +53,10 @@ namespace gnubase::ui
 
 	}
 
-	InstrumentRack::InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
-		std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
-		std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
+	InstrumentRack::InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads,
+		Rml::Element& element, std::function<void()> addTrack, std::function<void()> addRack,
+		std::function<void(uint64_t)> editInstrument, std::function<void(uint64_t)> selectTrack,
+		std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 		std::function<void(Rml::Element&, uint64_t)> presetInstrument)
 		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)), m_addRack(std::move(addRack)),
 		  m_editInstrument(std::move(editInstrument)), m_selectTrack(std::move(selectTrack)),
@@ -86,6 +87,14 @@ namespace gnubase::ui
 			inputMenu->AddEventListener(Rml::EventId::Click, this);
 			m_inputsMenu = inputMenu->GetObserverPtr();
 		}
+		m_lights.emplace(meters, binding,
+			[this]
+			{
+				Rml::ElementList lights;
+				if (m_view)
+					m_view->QuerySelectorAll(lights, ".instrument-received");
+				return lights;
+			});
 
 		for (const char* name : {"history.changed", "project.reset"})
 			m_changed.push_back(binding.on(name,
@@ -267,8 +276,9 @@ namespace gnubase::ui
 					R"(")" + std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
 					std::string(instrument.empty() && !entry.at("frozen").get<bool>() ? " disabled" : "") +
 					R"( title="Freeze/Unfreeze Instrument">Freeze</button><button class="instrument-inputs" channel=")" +
+					entry.at("channel").dump() + R"("><span class="sampler-received instrument-received" channel=")" +
 					entry.at("channel").dump() +
-					R"(">Input Options</button><button class="instrument-add-midi" channel=")" +
+					R"("/>Input Options</button><button class="instrument-add-midi" channel=")" +
 					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button>)";
 				const auto track = entry.at("track").get<uint64_t>();
 				rml += R"(<button class="instrument-quick-toggle" track=")" + std::to_string(track) +

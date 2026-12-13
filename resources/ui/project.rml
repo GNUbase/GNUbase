@@ -786,6 +786,9 @@
 	</menu>
 
 	<menu id="window-menu">
+		<menuitem command="window.hidePluginWindows">Hide Plug-in Windows</menuitem>
+		<menuitem command="window.closePluginWindows">Close All Plug-in Windows</menuitem>
+		<menuseparator/>
 		<menuitem command="window.windows">Windows...</menuitem>
 	</menu>
 

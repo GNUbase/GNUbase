@@ -68,7 +68,30 @@ managed through its own track controls; it is not a separate incoming route in t
 
 The input menu reads the rack's cached project. Channel-only steps update that cache and its menu without another full
 project read. Each rack window owns its menu and removes its event listeners and document elements when it closes.
-Per-instrument MIDI activity indication is still pending.
+
+## MIDI activity
+
+The light in each slot's Input Options button and the Event Received Indicator in the instrument panel's toolbar light
+up while the instrument receives MIDI (reference manual pp. 982, 987): for 100 ms of audio after each note-on or
+controller that reaches it, from its own track's input and parts or from the MIDI tracks and sends routed to a
+standalone return. Note-offs and other messages don't light them. The engine measures this per instrument channel on
+the audio thread: the channel strip whose source is the instrument (`ChannelStrip::playsInstrument`) looks at what
+its `InstrumentChannel` played in the block and publishes through an atomic in the channel's `ChannelState`, without
+allocating or locking, as the level meters do. `meter.get` returns it as each channel's `midiActivity`, false for
+channels without a built-in instrument, and `Engine::readMeters` in the meter frame's `midi`, which the UI reads once
+a frame.
+
+`ui::MidiActivityLights` sets `.lit` on the lights through the UI's one meter reader while a rack or a panel is open;
+the panels' lights stop reading the meters when the last panel closes. The lights use the sampler's themed event
+received indicator (`.sampler-received`).
+
+## Plug-in windows
+
+Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual p. 983) minimizes every open instrument
+panel, the plug-in windows of GNUbase's built-in instruments, and is checked while they are hidden; choosing it again
+(Show Plug-in Windows) restores them. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them all.
+Both are disabled while no panel is open, and hiding ends when the last panel closes. A panel opened while the others
+are hidden opens normally. They are UI commands, which the MCP UI tools reach (`ui.command`).
 
 Freeze on a track-instrument or standalone-return slot opens the existing Freeze Channel Options dialog in that rack's
 window (reference manual pp. 991–993). It targets that instrument independently of the project track-list selection.
@@ -243,7 +266,8 @@ Third-party instrument selection and native editors are waiting on M05 plugin co
 the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
 API.
 
-Per-instrument MIDI activity remains. Current built-in instruments expose one output and no side-chain input, so the
+The instrument selector's search and plug-in collections (p. 984) remain. Current built-in instruments expose one
+output and no side-chain input, so the
 conditional Activate Outputs and Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for
 those controls on future hosted instruments waits on M05. Global quick-control defaults and remote focus remain separate
 from the track assignments exposed in the rack. Preset attributes (the Attribute Inspector, p. 989) wait on a preset
@@ -334,3 +358,9 @@ The UI tests rename, set, clear and remove presets in the docked rack's browser 
 at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.
+
+`tests/meter_tests.cpp` checks `midiActivity` for an instrument track's input and a return's MIDI track: on after a
+note-on and a controller, off 100 ms of audio later and after a note-off, and false for an audio channel. The UI tests
+light the slot's Input Options light and the panel's indicator for both instrument types, leave another instrument's
+light dark, and put them out again, rendering the audio offline, so no wall-clock time decides. The Window menu test
+hides, shows and closes two panels through the menu commands and checks their checked and disabled states.

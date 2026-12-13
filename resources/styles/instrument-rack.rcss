@@ -90,3 +90,12 @@
 {
 	nav: none;
 }
+
+/* An instrument's MIDI activity light in its rack slot's Input Options button and its panel's toolbar (the Event
+   Received Indicator, reference manual pp. 982, 987): code sets .lit, the themes color it as the sampler's. */
+.instrument-received
+{
+	display: inline-block;
+	vertical-align: middle;
+	margin-right: 4dp;
+}

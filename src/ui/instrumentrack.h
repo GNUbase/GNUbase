@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ui/enginebinding.h"
+#include "ui/meterpanel.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -18,11 +20,12 @@
 namespace gnubase::ui
 {
 	// The right zone's track instruments and standalone returns (#118), also shown in a separate window.
-	// Reads and writes only through the engine API. The binding and shared project reads must outlive the rack.
+	// Reads and writes only through the engine API. Each slot's Input Options light shows its instrument's MIDI
+	// activity (MidiActivityLights). The binding, the meter reader and shared project reads must outlive the rack.
 	class InstrumentRack final : private Rml::EventListener
 	{
 	public:
-		InstrumentRack(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+		InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads, Rml::Element& element,
 			std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
 			std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 			std::function<void(Rml::Element&, uint64_t)> presetInstrument);
@@ -75,5 +78,6 @@ namespace gnubase::ui
 		ChannelSteps m_channelSteps; // channel-only steps update controls without full reads unless the slot changes
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
+		std::optional<MidiActivityLights> m_lights;
 	};
 }

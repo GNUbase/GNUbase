@@ -561,7 +561,7 @@ namespace gnubase::app
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
 				return std::make_shared<ui::InstrumentRack>(
-					m_binding, m_projectReads, element,
+					m_binding, m_meters, m_projectReads, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
@@ -615,6 +615,34 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
+		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 983-984): the plug-in
+		// windows are the instrument panels. Hiding minimizes them; the command shows them again while it is checked.
+		m_keys.add({"window.hidePluginWindows",
+			"Hides the plug-in windows, the instrument panels, by minimizing them; while they are hidden (the menu "
+			"item is checked), shows them again.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_pluginWindowsHidden = !m_pluginWindowsHidden;
+				for (const auto& panel : instrumentPanels())
+					if (m_pluginWindowsHidden)
+						m_shell.minimize(panel.first);
+					else
+						m_shell.restore(panel.first);
+			}});
+		m_keys.checkWhen("window.hidePluginWindows", [this](const engine::Json&) { return m_pluginWindowsHidden; });
+		m_keys.add({"window.closePluginWindows", "Closes all plug-in windows, the instrument panels.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				// Not under the event handler of a panel's own menu.
+				m_shell.post(
+					[this]
+					{
+						for (const auto& panel : instrumentPanels())
+							m_shell.close(panel.first);
+					});
+			}});
+		for (const char* command : {"window.hidePluginWindows", "window.closePluginWindows"})
+			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return !instrumentPanels().empty(); });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -625,18 +653,24 @@ namespace gnubase::app
 			}});
 	}
 
+	std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> AppUi::instrumentPanels()
+	{
+		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> panels;
+		for (ui::Window* window : m_shell.windows())
+			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
+				if (Rml::ElementDocument* document = window->context().GetDocument(index);
+					document->GetId() == "instrument-panel")
+					panels.emplace_back(window->id(), document);
+		return panels;
+	}
+
 	void AppUi::openInstrumentPanel(uint64_t channel)
 	{
-		for (const ui::Window* window : m_shell.windows())
-			for (int index = 0; index < window->context().GetNumDocuments(); ++index)
+		for (const auto& [window, document] : instrumentPanels())
+			if (document->GetAttribute<uint64_t>("channel", 0) == channel)
 			{
-				const Rml::ElementDocument* document = window->context().GetDocument(index);
-				if (document->GetId() == "instrument-panel" &&
-					document->GetAttribute<uint64_t>("channel", 0) == channel)
-				{
-					m_shell.raise(window->id());
-					return;
-				}
+				m_shell.raise(window);
+				return;
 			}
 		ui::WindowSpec spec;
 		spec.title = "Instrument";
@@ -652,7 +686,19 @@ namespace gnubase::app
 		}
 		document->SetAttribute("channel", std::to_string(channel));
 		document->SetAttribute("window", std::to_string(window.id()));
+		if (Rml::Element* received = document->GetElementById("instrument-received"))
+			received->SetAttribute("channel", std::to_string(channel));
 		document->Show();
+		if (!m_panelLights)
+			m_panelLights.emplace(m_meters, m_binding,
+				[this]
+				{
+					Rml::ElementList lights;
+					for (const auto& panel : instrumentPanels())
+						if (Rml::Element* received = panel.second->GetElementById("instrument-received"))
+							lights.push_back(received);
+					return lights;
+				});
 	}
 
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
@@ -713,6 +759,12 @@ namespace gnubase::app
 					}
 				}
 				updateMenus();
+				// The panels' lights read the meters once a frame only while a panel is open.
+				if (m_panelLights && instrumentPanels().empty())
+				{
+					m_panelLights.reset();
+					m_pluginWindowsHidden = false;
+				}
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->update();
 				// The cutting positions show while the quantize panel is open.
