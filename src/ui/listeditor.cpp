@@ -60,7 +60,7 @@ namespace gnubase::ui
 			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
-		constexpr std::array<std::pair<const char*, const char*>, 10> g_types = {{
+		constexpr std::array<std::pair<const char*, const char*>, 13> g_types = {{
 			{"note", "Note"},
 			{"controller", "Controller"},
 			{"registered", "Registered"},
@@ -71,6 +71,9 @@ namespace gnubase::ui
 			{"pitchBend", "Pitchbend"},
 			{"sysEx", "SysEx"},
 			{"articulation", "Articulation"}, // directions (#1112, p. 1291), which have no channel
+			{"text", "Text"},                 // a MIDI file's meta events (#719), which have no channel either
+			{"lyrics", "Lyrics"},
+			{"smf", "SMF"},
 		}};
 
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_tools = {{
@@ -126,10 +129,36 @@ namespace gnubase::ui
 			{"userFrames", "fps (User)"},
 		}};
 
-		// Whether events of the type have a MIDI channel: SysEx and directions don't.
+		// Whether events of the type are a MIDI file's meta events, which play nothing.
+		bool isMeta(const std::string& type)
+		{
+			return type == "text" || type == "lyrics" || type == "smf";
+		}
+
+		// Whether events of the type have a MIDI channel: SysEx, directions and meta events don't.
 		bool hasChannel(const std::string& type)
 		{
-			return type != "sysEx" && type != "articulation";
+			return type != "sysEx" && type != "articulation" && !isMeta(type);
+		}
+
+		// Bytes typed as two hexadecimal digits each, separated by spaces, as hex() shows them; none for anything
+		// else.
+		std::optional<std::vector<int>> parseHex(const std::string& typed)
+		{
+			Rml::StringList parts;
+			Rml::StringUtilities::ExpandString(parts, typed, ' ');
+			std::vector<int> bytes;
+			for (const std::string& each : parts)
+			{
+				if (each.empty())
+					continue;
+				char* end = nullptr;
+				const long byte = std::strtol(each.c_str(), &end, 16);
+				if (each.size() > 2 || end == nullptr || *end != 0)
+					return std::nullopt;
+				bytes.push_back(static_cast<int>(byte));
+			}
+			return bytes;
 		}
 
 		const char* typeLabel(const std::string& type)
@@ -704,6 +733,7 @@ namespace gnubase::ui
 						row.bank = controller.at("bank").get<int>();
 					row.data = controller.value("data", std::vector<int>());
 					row.articulation = controller.value("articulation", std::string());
+					row.text = controller.value("text", std::string());
 					row.reset = controller.value("reset", false);
 					row.muted = controller.value("muted", false);
 					row.unknown =
@@ -789,7 +819,7 @@ namespace gnubase::ui
 		if (field == "subtype")
 		{
 			if (type == "note" || type == "polyPressure" || type == "controller" || type == "program" ||
-				type == "registered" || type == "assignable")
+				type == "registered" || type == "assignable" || type == "smf") // an SMF event's meta type
 				return row.number;
 			if (type == "channelPressure")
 				return controllerValueMidi1(row.value);
@@ -816,9 +846,12 @@ namespace gnubase::ui
 	{
 		if (field == "attributes")
 		{
-			// SysEx's bytes, a direction's name, a note's attributes (#1112, p. 1291).
-			if (row.type == "sysEx")
+			// SysEx's and SMF events' bytes, the text of text and lyrics, a direction's name, a note's attributes
+			// (#1112, p. 1291).
+			if (row.type == "sysEx" || row.type == "smf")
 				return hex(row.data);
+			if (row.type == "text" || row.type == "lyrics")
+				return row.text;
 			if (row.type == "articulation")
 				return row.articulation + (row.reset ? " (Reset)" : "");
 			return joinNames(row.articulations);
@@ -868,7 +901,7 @@ namespace gnubase::ui
 
 	std::optional<double> ListEditor::bar(const Row& row)
 	{
-		if (row.type == "sysEx" || row.type == "articulation")
+		if (!hasChannel(row.type)) // SysEx, directions and meta events have no value (p. 1253)
 			return std::nullopt;
 		if (row.type == "program")
 			return row.number / g_maxVelocity;
@@ -977,7 +1010,8 @@ namespace gnubase::ui
 				// SysEx's bytes are edited in the MIDI SysEx Editor, which a click on them opens (p. 1255).
 				const bool editable = row.editable &&
 					(number(row, field) || (field == std::string("value") && row.type == "program") ||
-						(field == std::string("attributes") && (row.type == "articulation" || row.isNote())));
+						(field == std::string("attributes") &&
+							(row.type == "articulation" || row.isNote() || isMeta(row.type))));
 				const bool menu =
 					field == std::string("attributes") && row.editable && (row.isNote() || row.type == "articulation");
 				rml += std::string(R"(<textdisplay class="list-cell" field=")") + field + '"' +
@@ -1657,6 +1691,20 @@ namespace gnubase::ui
 					edit(std::move(changes));
 				}
 			}
+			else if (edited.type == "text" || edited.type == "lyrics")
+			{
+				changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"text", typed}});
+				edit(std::move(changes));
+			}
+			else if (edited.type == "smf")
+			{
+				// The bytes in hexadecimal, as the column shows them (p. 1252).
+				if (const std::optional<std::vector<int>> bytes = parseHex(typed))
+				{
+					changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"data", *bytes}});
+					edit(std::move(changes));
+				}
+			}
 			return;
 		}
 		if (field == "value" && edited.type == "program")
@@ -1762,7 +1810,15 @@ namespace gnubase::ui
 			return;
 		}
 		Json controller = {{"position", position}, {"type", m_insertType}};
-		if (m_insertType == "sysEx")
+		if (m_insertType == "text" || m_insertType == "lyrics")
+		{
+			controller["text"] = "";
+		}
+		else if (m_insertType == "smf")
+		{
+			controller["number"] = 0x7F; // sequencer-specific, the meta event meant for data of an application's own
+		}
+		else if (m_insertType == "sysEx")
 		{
 			controller["data"] = {0xF0, 0xF7};
 		}

@@ -407,6 +407,53 @@ TEST_CASE("the list editor shows, filters, draws and edits registered and assign
 	REQUIRE(f.app.waitUntil([&] { return f.cell(reg, "value") == "16383"; }));
 }
 
+TEST_CASE("the list editor shows, draws, filters and edits text, lyrics and SMF events", "[ui]")
+{
+	// #719, pp. 1251-1254: their text or bytes are their Attributes, an SMF event's meta type its Subtype; they have
+	// no channel and no value.
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 0}, {"type", "text"}, {"text", "Intro"}},
+					{{"position", g_quarter}, {"type", "smf"}, {"number", 0x7F}, {"data", {0x00, 0x21}}}})}});
+	const uint64_t text = added.at("controllers").at(0).at("id").get<uint64_t>();
+	const uint64_t smf = added.at("controllers").at(1).at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10 && f.app.appUi().binding().waiting() == 0; }));
+
+	const std::string textRow = row("controller", text);
+	const std::string smfRow = row("controller", smf);
+	CHECK(f.elements(textRow + " .list-type").at(0).value("text", "") == "Text");
+	CHECK(f.cell(textRow, "attributes") == "Intro");
+	CHECK(f.cell(textRow, "channel").empty());
+	CHECK(f.elements(textRow + " .list-value").empty());
+	CHECK(f.elements(smfRow + " .list-type").at(0).value("text", "") == "SMF");
+	CHECK(f.cell(smfRow, "subtype") == "127");
+	CHECK(f.cell(smfRow, "attributes") == "00 21");
+
+	// Typed text and bytes in hexadecimal edit them (p. 1252).
+	f.type(textRow + " textdisplay[field=attributes]", "Chorus");
+	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", text).at("text") == "Chorus"; }));
+	f.type(smfRow + " textdisplay[field=attributes]", "01 7f FF");
+	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", smf).at("data") == Json{1, 127, 255}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(smfRow, "attributes") == "01 7F FF"; }));
+	f.type(smfRow + " textdisplay[field=subtype]", "33");
+	REQUIRE(f.app.waitUntil([&] { return f.event("controllers", smf).at("number") == 33; }));
+
+	// The Insert Event Type menu draws a lyrics event, and the filters bar hides it (p. 1254).
+	f.tool("draw");
+	f.click(of("#list-insert-type"));
+	f.click(of("#list-insert-type-menu menuitem[insert-type=lyrics]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#list-insert-type").at(0).value("text", "") == "Lyrics"; }));
+	f.click(f.at(".list-filler .list-event-lane", 0.51));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 11; }));
+	const Json drawn = f.app.call("project.get").at("midiParts").at(0).at("controllers").back();
+	CHECK(drawn.at("type") == "lyrics");
+	CHECK(drawn.at("text") == "");
+	f.click(of(".list-filter[event-type=lyrics]"));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 10; }));
+}
+
 TEST_CASE("the draw tool shows the pencil over the event display and the erase tool the eraser over the rows", "[ui]")
 {
 	Fixture f;
