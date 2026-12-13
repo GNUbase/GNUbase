@@ -770,7 +770,7 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
-m_pluginFailedEvent(
+		  m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
 		  m_pluginRecoveredEvent(m_binding.on(
 			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
