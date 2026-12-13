@@ -4,6 +4,7 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/document/automationtrim.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/rendersnapshot.h"
@@ -991,21 +992,17 @@ namespace gnubase::engine
 					point.append_attribute("value") = v;
 					point.append_attribute("interpolation") = hold ? "hold" : "linear";
 				};
-				std::vector<const AutomationPoint*> sorted;
-				sorted.reserve(lane.points.size());
-				for (const auto& [id, point] : lane.points)
-					sorted.push_back(&point);
-				std::stable_sort(sorted.begin(), sorted.end(), [](const AutomationPoint* a, const AutomationPoint* b)
-					{ return a->position.value < b->position.value; });
+				// With its trim curve, if it keeps one apart (#122): the curve as it plays.
+				const std::vector<AutomationPoint> sorted = playedCurve(m_project, lane);
 				for (size_t i = 0; i < sorted.size(); ++i)
 				{
-					const AutomationPoint& point = *sorted[i];
+					const AutomationPoint& point = sorted[i];
 					const int64_t at = point.position.value;
 					write(at, value(point.value), point.shape == AutomationShape::Step);
 					if (point.shape != AutomationShape::Curve || i + 1 == sorted.size())
 						continue;
 					// The curve's own shape, in straight pieces between the two points.
-					const AutomationPoint& next = *sorted[i + 1];
+					const AutomationPoint& next = sorted[i + 1];
 					const int64_t nextAt = next.position.value;
 					const std::vector<RenderAutomationPoint> curve{{at, value(point.value), point.shape, point.curve},
 						{nextAt, value(next.value), next.shape, next.curve}};

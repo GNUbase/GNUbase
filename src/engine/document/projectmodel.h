@@ -488,9 +488,11 @@ namespace gnubase::engine
 			// playback blocks only a held pass (p. 894).
 			bool held = true;
 			// Trim mode (p. 888): the pass writes the change to the curve it started with (before) as a trim curve,
-			// and the lane's points are that curve trimmed by it.
+			// over the trim curve the lane kept apart when the pass started (trimBefore). The lane keeps it apart,
+			// or with Freeze Trim On Pass End its points are that curve trimmed by it (pp. 889, 894).
 			bool trim = false;
 			std::map<ObjectId, AutomationPoint> trimCurve;
+			std::map<ObjectId, AutomationPoint> trimBefore;
 			double lastTrim = 0.0; // the last change written
 			// Punched out by a jump of playback while the control was held (p. 894): the lane writes nothing until
 			// it is released (channel.set's or parameter.set's released, or automation.punchOut) or playback stops.

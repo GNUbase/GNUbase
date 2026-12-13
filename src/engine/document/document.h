@@ -1474,6 +1474,10 @@ namespace gnubase::engine
 		bool suspendRead = false;
 		bool suspendWrite = false;
 		std::map<ObjectId, AutomationPoint> points;
+		// Volume and send level lanes: the trim curve that write passes in trim mode wrote, kept apart from the points
+		// until it is frozen (#122, reference manual pp. 888-889). The lane plays its points with the trim curve's
+		// values added (trimmedCurve); its values are changes in dB.
+		std::map<ObjectId, AutomationPoint> trim;
 	};
 
 	// Whether a lane's curve plays: read on and not suspended.
