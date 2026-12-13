@@ -793,7 +793,7 @@ TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus 
 	// click pattern; a double click on an event's plus sign opens the Click Pattern Editor on its own pattern.
 	test::UiApp app{{1000, 600}};
 	const ui::EventDisplay& display = app.appUi().showProject();
-	app.call("track.add", {{"type", "signature"}});
+	const Json track = app.call("track.add", {{"type", "signature"}}).at("track").at("id");
 	Json own = change(1, 3, 4);
 	own["clickPattern"] = {1, 0, 3};
 	app.call("signature.add", own);
@@ -858,6 +858,39 @@ TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus 
 	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
 	REQUIRE(app.waitUntil([&clicks]
 		{ return clicks(2) == std::vector<std::string>{"click accent-1", "click accent-1", "click accent-3"}; }));
+	const auto ownPattern = [&app]
+	{ return app.call("project.get").at("signatures").at(2).value("clickPattern", Json()); };
+	const auto checked = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).at("attributes").contains("checked"); };
+
+	// While the signature track is locked, the engine refuses an edit: the editor says why, and it and the event keep
+	// the pattern.
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	// Time for the lane to read the locked project, so that only the refusal can put the pattern back.
+	app.waitUntil([] { return false; }, milliseconds(300));
+	app.ui().click(std::nullopt, {"#click-pattern-beat-3-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.ui()
+					   .dom(std::nullopt, "#click-pattern-error", 0)
+					   .at("elements")
+					   .at(0)
+					   .value("text", "")
+					   .find("locked") != std::string::npos;
+		}));
+	REQUIRE(app.waitUntil([&checked] { return checked("#click-pattern-beat-3-3"); }));
+	CHECK_FALSE(checked("#click-pattern-beat-3-1"));
+	CHECK(ownPattern() == Json{1, 1, 3});
+
+	// Unlocked, an edit and its undo: the editor follows the undo.
+	app.call("track.set", {{"track", track}, {"lock", false}});
+	app.ui().click(std::nullopt, {"#click-pattern-beat-3-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&ownPattern] { return ownPattern() == Json{1, 1, 1}; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&ownPattern] { return ownPattern() == Json{1, 1, 3}; }));
+	REQUIRE(app.waitUntil([&checked] { return checked("#click-pattern-beat-3-3"); }));
+	CHECK_FALSE(checked("#click-pattern-beat-3-1"));
 
 	// It closes when its event goes; hidden again, the patterns go.
 	app.call("signature.remove", {{"bars", {2}}});

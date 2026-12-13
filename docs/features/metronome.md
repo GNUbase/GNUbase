@@ -202,7 +202,8 @@ display alike.
 ## Still to do
 
 The Click Pattern Editor in the signature track's Inspector and on the info line (pp. 163, 321,
-[signature-track.md](signature-track.md)), and grid line emphasis in the key and drum editors' rulers (p. 320), which come with those editors' rulers.
+[signature-track.md](signature-track.md)), and grid line emphasis in the key and drum editors' rulers (p. 320), which
+come with those editors' rulers.
 
 ## Checks
 
