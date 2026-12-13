@@ -1249,7 +1249,7 @@ namespace gnubase::engine
 			if (engine.settingsDirectory().empty())
 				return Json::object();
 			const std::optional<std::string> text = files::readFile(presetAttributesFile(engine));
-			Json attributes = text ? Json::parse(*text, nullptr, false) : Json::object();
+			const Json attributes = text ? Json::parse(*text, nullptr, false) : Json::object();
 			return attributes.is_object() ? attributes : Json::object();
 		}
 

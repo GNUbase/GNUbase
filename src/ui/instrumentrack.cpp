@@ -269,12 +269,17 @@ namespace gnubase::ui
 					rml += header(group) + items;
 		}
 		else if (collection != nullptr)
+		{
 			for (const Json& entry : collection->at("entries"))
 			{
 				if (entry.at("type") == "plugin")
+				{
 					rml += item(entry.at("id").get<std::string>());
+				}
 				else if (entry.at("type") == "separator")
+				{
 					rml += "<menuseparator/>";
+				}
 				else
 				{
 					rml += header(entry.at("name").get<std::string>());
@@ -282,6 +287,7 @@ namespace gnubase::ui
 						rml += item(id.get<std::string>());
 				}
 			}
+		}
 		rml += R"(<menuseparator/><menuitem submenu="collections">Plug-in Collections and Options<menu>)";
 		for (const Json& each : state.at("collections"))
 			rml += R"(<menuitem class="instrument-collection" collection=")" +
