@@ -159,6 +159,19 @@ menuitem.has-events > svg.lane-events
 	cursor: tool-erase;
 }
 
+/* The mute tool toggles the controller events clicked or enclosed by its rectangle, as on the Articulations lane
+   (#2454, reference manual p. 1255), so its pointer shows over the whole controller lane. */
+.key-editor[tool=mute] .controller-lane[lane-kind=controller] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=pitchBend] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=channelPressure] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=polyPressure] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=program] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=registered] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=assignable] .controller-lane-area
+{
+	cursor: tool-mute;
+}
+
 .key-editor[tool=mute] .articulation-item:not(.inactive)
 {
 	cursor: tool-mute;

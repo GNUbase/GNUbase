@@ -1222,6 +1222,18 @@
 	{
 		background-color: #3c3c3c;
 	}
+	.controller-step.muted
+	{
+		background-color: #747474;
+	}
+	.controller-step.muted.selected
+	{
+		background-color: #82dbdb;
+	}
+	.controller-step.muted.inactive
+	{
+		background-color: #181818;
+	}
 	.controller-lane[lane-kind=probability] .controller-bar, .controller-lane[lane-kind=velocityVariance] .controller-bar
 	{
 		background-color: transparent;

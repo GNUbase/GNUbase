@@ -1130,6 +1130,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-bar.selected, .controller-step.selected", {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
+        # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
+        (".controller-step.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55)}),
+        (".controller-step.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".controller-step.muted.inactive", {"background-color": mix(c["surface"], c["textMuted"], .12)}),
         # Play probability and velocity variance bars are dashed (reference manual pp. 1169, 1171), in the same colors
         *[(", ".join(f".controller-lane[lane-kind={kind}] .controller-bar{state}"
                      for kind in ("probability", "velocityVariance")),

@@ -2482,6 +2482,14 @@ TEST_CASE("the lower zone's key editor takes Shift+M, and the project window's E
 		return false;
 	};
 	const auto allMuted = [&] { return muted(first) && muted(second); };
+	const auto partMuted = [&](uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == id)
+				return part.value("mute", false);
+		return false;
+	};
 	// Selects both notes: a click on the empty grid deselects, and a shift click toggles a note in the selection, so
 	// the selection starts from the empty grid's click.
 	const auto selectBoth = [&]
@@ -2499,7 +2507,8 @@ TEST_CASE("the lower zone's key editor takes Shift+M, and the project window's E
 	REQUIRE(f.app.waitUntil([&] { return !muted(first) && !muted(second); }));
 
 	// The project window's own Edit > Mute, with the lower zone's key editor focused and another part selected in
-	// the project window: it mutes the key editor's notes, not the project window's selected part.
+	// the project window: it mutes the key editor's notes, not the project window's selected part, whose own mute
+	// stays false.
 	display.select({otherPart});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	selectBoth();
@@ -2517,6 +2526,7 @@ TEST_CASE("the lower zone's key editor takes Shift+M, and the project window's E
 	f.click(of(item));
 	REQUIRE(f.app.waitUntil(allMuted));
 	CHECK(!muted(otherNote));
+	CHECK(!partMuted(otherPart));
 	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
 }
 
