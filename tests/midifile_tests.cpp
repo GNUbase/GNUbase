@@ -3,6 +3,7 @@
 // trips, and the midiFile.export and midiFile.import commands.
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midifile/midiconvert.h"
 #include "engine/midifile/smf.h"
@@ -810,6 +811,34 @@ TEST_CASE("MIDI file export ends a note where the next one of its pitch and chan
 			all.notes.insert(all.notes.end(), track.notes.begin(), track.notes.end());
 		CHECK(absoluteNotes(all) == expected);
 	}
+}
+
+TEST_CASE("MIDI file export writes what the notes' play probability and velocity variance play", "[unit]")
+{
+	// A file can't hold them: it gets the notes playback plays, with the velocities it plays them with
+	// (reference manual pp. 1171, 1173).
+	Project project = midiProject();
+	MidiPart& part = addPart(project, 3, 0, 8 * g_quarter);
+	for (ObjectId id = 1; id <= 32; ++id)
+		part.notes[id] = Note{id, static_cast<Ticks>(id - 1) * g_quarter / 4, g_quarter / 8, 60,
+			midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 0.5, -0.5, -1, false, {}, {}, {}};
+	std::vector<std::pair<int64_t, int>> expected;
+	for (const auto& [id, note] : part.notes)
+		if (midi::probabilityPlays(note, part.id))
+			expected.emplace_back(
+				note.position * 480 / g_quarter, midi::noteOnVelocityToMidi1(midi::playedVelocity(note, part.id)));
+	// Some are left out and some varied, so the draws matter.
+	REQUIRE(!expected.empty());
+	REQUIRE(expected.size() < 32);
+	REQUIRE(std::any_of(expected.begin(), expected.end(), [](const auto& each) { return each.second != 100; }));
+
+	const midifile::File file = midifile::exportProject(project, {});
+	REQUIRE(file.tracks.size() == 2);
+	std::vector<std::pair<int64_t, int>> noteOns;
+	for (const midifile::Event& event : file.tracks[1].events)
+		if ((event.status & 0xF0) == 0x90 && event.data2 != 0)
+			noteOns.emplace_back(event.tick, event.data2);
+	CHECK(noteOns == expected);
 }
 
 TEST_CASE("MIDI file import lays a type 2 file's sequences out one after another", "[unit]")

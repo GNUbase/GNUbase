@@ -710,12 +710,21 @@ namespace gnubase::ui
 				const uint64_t id = event.at("id").get<uint64_t>();
 				events.push_back({part.id, id, part.start + event.at("position").get<int64_t>(), part.end,
 					eventValue(event), event.value("channel", 0), part.editable,
-					m_controllerSelection.count({part.id, id}) != 0, std::string()});
+					m_controllerSelection.count({part.id, id}) != 0, std::string(), event.value("muted", false)});
 			}
 			std::stable_sort(
 				events.begin(), events.end(), [](const Item& a, const Item& b) { return a.start < b.start; });
-			for (size_t i = 0; i + 1 < events.size(); ++i)
-				events[i].end = events[i + 1].start; // a value holds until the next event (p. 1157)
+			for (size_t i = 0; i < events.size(); ++i)
+			{
+				// A value holds until the next event, and a muted event neither plays nor ends the value before it:
+				// that one goes on through it to the next event that plays (#1799, #2454).
+				size_t next = i + 1;
+				if (!events[i].muted)
+					while (next < events.size() && events[next].muted)
+						++next;
+				if (next < events.size())
+					events[i].end = events[next].start;
+			}
 			found.insert(found.end(), events.begin(), events.end());
 		}
 		return found;
@@ -838,9 +847,9 @@ namespace gnubase::ui
 			m_items.push_back(items(lane));
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
-					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") + R"(" part=")" +
-					std::to_string(item.part) + (notes ? R"(" note=")" : R"(" controller=")") +
-					std::to_string(item.id) + R"("/>)";
+					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
+					(item.muted ? " muted" : "") + R"(" part=")" + std::to_string(item.part) +
+					(notes ? R"(" note=")" : R"(" controller=")") + std::to_string(item.id) + R"("/>)";
 			// The selection rectangle a drag on the lane draws, and the controller event editor that opens over it
 			// (p. 1187), with its smart controls' handles: the upper left corner tilts or, with Alt (Opt), compresses
 			// the left part, the upper right corner the right part, the middle of the upper border scales vertically,
@@ -954,6 +963,9 @@ namespace gnubase::ui
 		for (const Item& item : m_items.at(lane))
 		{
 			const Part& part = m_parts.at(m_partIndex.at(item.part));
+			// A muted controller event plays nothing: the value before it is the one at the cursor (#2454).
+			if (item.muted)
+				continue;
 			if (part.start <= cursor && cursor < part.end && item.start <= cursor &&
 				(found == nullptr || item.start >= found->start))
 				found = &item;
@@ -1774,6 +1786,21 @@ namespace gnubase::ui
 		const Rml::Element* editor = withAttribute(event.GetTargetElement(), "smart-editor", m_root.get());
 		if (m_editor && editor == nullptr)
 			closeEditor();
+		if (m_tool == "mute" && !notes)
+		{
+			// A click on an event toggles its mute; a drag from beside the events draws the rectangle whose release
+			// toggles those it encloses, as in the list editor (#2454, p. 1255).
+			if (m_pressed)
+			{
+				muteControllers({*m_pressed});
+				return;
+			}
+			const int64_t atTicks = std::llround(m_pressedAt.first);
+			m_range = {{m_lane, {atTicks, atTicks, m_pressedAt.second, m_pressedAt.second}}};
+			m_gesture = Gesture::Range;
+			placeItems(); // shows the rectangle
+			return;
+		}
 		if (m_tool == "objectSelection")
 		{
 			// A press on one of the editor's smart controls drags it (p. 1187); Alt (Opt) chooses the control's
@@ -2223,14 +2250,26 @@ namespace gnubase::ui
 		rect->valueTo = std::max(rect->valueTo, end.second);
 		if (rect->from == rect->to && rect->valueFrom == rect->valueTo)
 		{
-			// A click beside the events, which deselects them.
-			if (!snapOff)
+			// A click beside the events, which deselects them; with the mute tool it changes and selects nothing.
+			if (!snapOff && m_tool == "objectSelection")
 				setView({{"controllerSelection", Json::array()}});
 			return;
 		}
 		// The edges snap to the quantize grid, as the line tool's do.
 		rect->from = snap(static_cast<double>(rect->from), snapOff);
 		rect->to = snap(static_cast<double>(rect->to), snapOff);
+		if (m_tool == "mute")
+		{
+			// The mute tool's rectangle toggles the mute of the events it encloses, as the list editor's (#2454,
+			// p. 1255), without selecting them or opening the editor.
+			std::vector<Item> targets;
+			for (const Item& item : items(m_lanes[lane]))
+				if (item.editable && item.start >= rect->from && item.start <= rect->to &&
+					item.value >= rect->valueFrom && item.value <= rect->valueTo)
+					targets.push_back(item);
+			muteControllers(targets);
+			return;
+		}
 		Json selection = Json::array();
 		for (const Item& item : items(m_lanes[lane]))
 			if (item.editable && item.start >= rect->from && item.start <= rect->to && item.value >= rect->valueFrom &&
@@ -2706,6 +2745,21 @@ namespace gnubase::ui
 				(*entry)["articulations"] = names;
 		}
 		setView({{"selection", notes}, {"controllerSelection", controllers}});
+	}
+
+	// The mute tool on a controller lane (#2454, p. 1255): toggles the mute of the events named, the events of several
+	// parts in one undo step named as controller.set's, as the list editor's mute tool does.
+	void ControllerLanes::muteControllers(const std::vector<Item>& targets)
+	{
+		std::map<uint64_t, Json> changes;
+		for (const Item& item : targets)
+			if (item.editable)
+				changes[item.part].push_back({{"id", item.id}, {"muted", !item.muted}});
+		Json commands = Json::array();
+		for (auto& [part, items] : changes)
+			commands.push_back(
+				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+		edit("Change controllers", std::move(commands));
 	}
 
 	// The mute tool on the lane (#1684, p. 1289): a click on a direction or an attribute mutes it, or unmutes it.
