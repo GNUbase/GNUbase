@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -51,6 +52,69 @@ TEST_CASE("a failed plugin's notice reloads it and reports it again", "[ui]")
 
 	// The plugin runs again in a new host process, the notice goes away, and the engine keeps running.
 	REQUIRE(app.waitUntil([&] { return remote->failure() == plugin::remote::Failure::None; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").empty(); }));
+	CHECK(app.call("engine.version").is_object());
+}
+
+TEST_CASE("a failed reload's error stays in the plugin notice", "[ui]")
+{
+	test::UiApp app;
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		app.engine().pluginHosts().create({"test:gain", "", "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(app.engine().pluginHosts().kill(remote->host()->processId()));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").size() == 1; }));
+
+	// No new host process can start, so the reload fails: the notice stays open and shows why.
+	app.engine().pluginHosts().setExecutable(std::filesystem::path("no-such-pluginhost"));
+	click(app, "#plugin-failed-reload");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const engine::Json dialog = elements(app, "#plugin-failed-dialog");
+			if (dialog.empty())
+				return false;
+			const engine::Json message = elements(app, "#plugin-failed-message");
+			return !message.empty() &&
+				message.at(0).at("text").get<std::string>().find("couldn't be reloaded") != std::string::npos;
+		}));
+	CHECK(remote->failure() != plugin::remote::Failure::None);
+	CHECK(app.call("engine.version").is_object());
+}
+
+TEST_CASE("the plugin notice reloads every failed plugin of a crashed process at once", "[ui]")
+{
+	test::UiApp app;
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> gain =
+		app.engine().pluginHosts().create({"test:gain", "", "GNUbase"});
+	REQUIRE(gain->init());
+	std::unique_ptr<plugin::remote::RemotePlugin> synth =
+		app.engine().pluginHosts().create({"test:synth", "", "GNUbase"});
+	REQUIRE(synth->init());
+	REQUIRE(app.engine().pluginHosts().hosts().size() == 1); // the same vendor: the same process
+	REQUIRE(app.engine().pluginHosts().kill(gain->host()->processId()));
+
+	// Both failures collect in the one notice.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const engine::Json message = elements(app, "#plugin-failed-message");
+			if (message.empty())
+				return false;
+			const std::string text = message.at(0).at("text").get<std::string>();
+			return text.find("Test Gain") != std::string::npos && text.find("Test Synth") != std::string::npos;
+		}));
+	click(app, "#plugin-failed-reload");
+
+	// Reload reloads both, and the notice goes away once they run.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return gain->failure() == plugin::remote::Failure::None &&
+				synth->failure() == plugin::remote::Failure::None;
+		}));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").empty(); }));
 	CHECK(app.call("engine.version").is_object());
 }

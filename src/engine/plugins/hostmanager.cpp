@@ -926,8 +926,9 @@ namespace gnubase::engine::plugins
 			{"pluginhost.check", 1,
 				"Reports the plugins that failed since the last check because their host process crashed, missed a "
 				"processing deadline (reason \"hung\") or broke the protocol, and emits plugin.failed for each with "
-				"its instance, plugin id, name, file, process, reason, how often the plugin failed (repeat, from 1) "
-				"and "
+				"its instance, plugin id, name, file, process, reason, how often the plugin itself failed and was "
+				"counted "
+				"(repeat, from 1; 0 when only its host failed) and "
 				"whether that put it on the blocklist (blocklisted). A failed plugin is bypassed and outputs silence. "
 				"Also emits plugin.recovered or plugin.reloadFailed for each reload that was done, and "
 				"pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on its own "
