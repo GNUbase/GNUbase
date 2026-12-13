@@ -97,10 +97,10 @@ namespace gnubase::engine
 		// Registers audio.devices, audio.setDevice, audio.ports, audio.setProcessing, audio.get, audio.performance,
 		// audio.resetPerformance, audio.simulateOverload, audio.simulateDeviceLoss, audio.reset, audio.reconnect,
 		// audio.updateLatency, audio.updatePlugins,
-		// audio.controlPanel, audio.render, audio.start, audio.stop, audio.capture and audio.captureInput, the
-		// transport commands transport.play, transport.stop, transport.toggle, transport.record, transport.locate,
-		// transport.set, transport.exchangeLocators and transport.get, and the MIDI port commands (MidiPorts).
-		// audition.start, audition.scrub and audition.stop are in audition.cpp.
+		// audio.controlPanel, audio.testSignal, audio.render, audio.start, audio.stop, audio.capture and
+		// audio.captureInput, the transport commands transport.play, transport.stop, transport.toggle,
+		// transport.record, transport.locate, transport.set, transport.exchangeLocators and transport.get, and the MIDI
+		// port commands (MidiPorts). audition.start, audition.scrub and audition.stop are in audition.cpp.
 		// audio.analyze, audio.compare and audio.record are in analysiscommands.cpp, midi.inject and midi.capture in
 		// miditap.cpp.
 		void registerCommands(Engine& engine);
@@ -512,6 +512,10 @@ namespace gnubase::engine
 		void stopMonitoringDirectly();
 		// Audio thread: the master meter and the loudness meter on the main mix's device channels.
 		void meterMainMix(const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept;
+		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on.
+		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports) noexcept;
+		// Command thread: whether a stereo output bus is the main mix, which the test signal needs.
+		bool stereoMainMix() const;
 		// Audio thread: the device's input where recording places it (audio.captureInput).
 		void captureInput(const audio::DeviceBlock& block) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
@@ -741,6 +745,10 @@ namespace gnubase::engine
 		std::atomic<bool> m_meterResetOnStart{false};
 		std::atomic<bool> m_meterMeasureLoudness{true};
 		std::atomic<bool> m_meterHoldOnStop{true};
+		// The hub's Play Test Signal (audio.testSignal, reference manual p. 122): on, set by the command thread, and
+		// the sine's phase in cycles, which the audio thread keeps.
+		std::atomic<bool> m_testSignal{false};
+		double m_testSignalPhase = 0.0;
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread

@@ -199,8 +199,15 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   `hub.projectsPageOrder`: one per list, in that order. Its audio settings section (reference manual p. 121) has the
   Audio Driver select, filled from `audio.devices` with the current device of `audio.get` selected, which sends
   `audio.setDevice` for the chosen one with `remember`, so that it becomes the settings `audio.backend` and
-  `audio.device` the app opens at its start, and the Control Panel button, which sends `audio.controlPanel` and is
-  disabled while the current driver has no control panel.
+  `audio.device` the app opens at its start, the Control Panel button, which sends `audio.controlPanel` and is
+  disabled while the current driver has no control panel, and Play Test Signal with the Output Level meter (p. 122).
+  `audio.testSignal` plays the test signal, a 1 kHz sine at -20 dBFS (the manual doesn't say which signal), on the main
+  mix's device outputs, added after the auditions and before the master meter measures them, while the transport
+  stands too; it only switches on while a stereo output bus is the main mix, and `audio.get`'s `testSignal` says
+  whether it plays and whether it is available. Play Test Signal is checked while it plays and disabled while it isn't
+  available; while it plays, the Output Level meter shows the peaks of the main mix's first two channels, read once a
+  frame through the UI's meter reader, which reads nothing while no test signal plays. Closing the start screen
+  switches the test signal off.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
@@ -213,8 +220,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Sorting Options and templates.** Each list of the start screen has its Sorting Options select at its foot, after
   its buttons so that Tab still goes from a list to its buttons: Name and Last Opened for the recent projects, Name and
   Date Modified for the others, which set `hub.sorting` and sort the list at once. The templates' column also has the
-  category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's name in
-  place of the reference's icon. Save as Template (`save-template.rml`) asks for the template's Description and
+  category filter, All or one category (`hub.templateCategory`). A template's row starts with its category's icon
+  (p. 123, `resources/icons/template-*.svg`, and `general-more.svg` for More). Save as Template (`save-template.rml`) asks for the template's Description and
   Category besides its name; the start screen's Rename... hides them. Sorting or filtering a list again keeps its
   selected row on the same file, or selects none when that file is filtered out.
 - **Hub Settings.** The start screen's Hub Settings... button opens `hub-settings.rml` with the hub's user settings
@@ -282,9 +289,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, and its audio driver and control panel (the audio settings' stereo
-output, test signal with its output meter, project previews, web content); category icons; Recent Projects in the File
-menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
+sorting, template descriptions and categories, its audio driver and control panel, and its test signal (the audio
+settings' Select Stereo Output, project previews, web content, Open Hub When Closing Projects); Recent Projects in the
+File menu; asking whether to keep audio recorded since the last save on Revert; Close and several open projects with Activate
 Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last Project on Startup.
 
 Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
@@ -326,7 +333,9 @@ and filtering its lists, a user location's too, with the selected row kept on it
 `hub.sorting` and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions
 (with `project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver
 select choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a
-driver without one, Show in File Explorer in the lists' menus showing the row's file, its context menus removing recent
+driver without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it,
+closing the start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp`
+renders the signal of `audio.testSignal` on its own), the templates' category icons, Show in File Explorer in the lists' menus showing the row's file, its context menus removing recent
 projects and renaming and deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on
 their own), a failed rename's error opening before the start screen again and quitting while they ask not opening it
 again, Save as Template and Back up Project, and the error dialog for a failed save and backup, and for failed auto

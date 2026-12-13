@@ -414,6 +414,43 @@ TEST_CASE("busses take consecutive device channels, and channels no bus reaches 
 	CHECK(capture(client, 3, 64) == std::vector<float>(64, 0.0f));
 }
 
+TEST_CASE("audio.testSignal plays a sine on the main mix's device outputs while it is on", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 4}});
+	CHECK(run(client, "audio.get").at("testSignal") == Json{{"playing", false}, {"available", true}});
+
+	// 1 kHz at -20 dBFS on both channels of the stereo main mix, the device's first two outputs (reference manual
+	// p. 122); audio.changed says that it plays.
+	Json status = run(client, "audio.testSignal", {{"enabled", true}});
+	CHECK(status.at("testSignal").at("playing") == true);
+	run(client, "audio.render", {{"frames", 4800}});
+	for (const int channel : {0, 1})
+	{
+		const std::vector<float> samples = capture(client, channel, 480);
+		for (size_t i = 0; i < samples.size(); ++i)
+			REQUIRE_THAT(samples[i], WithinAbs(0.1 * std::sin(2.0 * 3.141592653589793 * 1000.0 * i / 48000.0), 1e-5));
+	}
+	CHECK(capture(client, 2, 480) == std::vector<float>(480, 0.0f));
+	CHECK(capture(client, 3, 480) == std::vector<float>(480, 0.0f));
+	const Json meters = run(client, "meter.get");
+	CHECK_THAT(meters.at("main").at("peak").at(0).get<double>(), WithinAbs(-20.0, 0.1));
+
+	// Off, the outputs are silent again.
+	CHECK(run(client, "audio.testSignal", {{"enabled", false}}).at("testSignal").at("playing") == false);
+	run(client, "audio.render", {{"frames", 64}});
+	const std::vector<float> after = capture(client, 0, 4864);
+	CHECK(std::vector<float>(after.begin() + 4800, after.end()) == std::vector<float>(64, 0.0f));
+
+	// Only while a stereo output is the main mix.
+	const Json surround = run(client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(client, "bus.set", {{"bus", surround}, {"mainMix", true}});
+	CHECK(run(client, "audio.get").at("testSignal").at("available") == false);
+	CHECK_THAT(reject(client, "audio.testSignal", {{"enabled", true}}), ContainsSubstring("stereo"));
+	CHECK(run(client, "audio.testSignal", {{"enabled", false}}).at("testSignal").at("playing") == false);
+}
+
 TEST_CASE("audio.get reports the device, and audio commands check what they can do", "[unit]")
 {
 	Engine engine;
