@@ -1607,7 +1607,7 @@ namespace gnubase::engine::midi
 				else if (sampleOf(at) < settings.start &&
 					(controller.type == ControllerType::Articulation
 							? group >= 0
-							: settings.includeChase && controller.type != ControllerType::SysEx))
+							: settings.includeChase && hasChannel(controller.type)))
 				{
 					LaneKey key = laneOf(copy);
 					if (group >= 0)
@@ -2096,9 +2096,7 @@ namespace gnubase::engine::midi
 		const auto controllerKey = [by](const Controller& controller) -> int
 		{
 			if (by == DissolveBy::Channel)
-				return controller.type == ControllerType::SysEx || controller.type == ControllerType::Articulation
-					? -1
-					: controller.channel;
+				return hasChannel(controller.type) ? controller.channel : -1;
 			return controller.type == ControllerType::PolyPressure ? controller.number : -1;
 		};
 		const auto suffixOf = [by](int key)

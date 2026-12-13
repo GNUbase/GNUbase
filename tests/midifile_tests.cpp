@@ -1166,3 +1166,76 @@ TEST_CASE("MIDI marker files preserve an empty active marker track on a round tr
 	run(client, "history.redo");
 	CHECK(run(client, "marker.list").at("markers").empty());
 }
+
+TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integration]")
+{
+	// #719, reference manual pp. 1251-1253: the list editor's text, lyrics and SMF events are the file's meta events.
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const auto track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	run(client, "controller.add",
+		{{"part", part},
+			{"controllers",
+				{{{"position", 0}, {"type", "text"}, {"text", "Verse"}},
+					{{"position", g_quarter}, {"type", "lyrics"}, {"text", "Br\xC3\xBC"}},
+					{{"position", 2 * g_quarter}, {"type", "smf"}, {"number", 0x7F}, {"data", {0x00, 0x21}}}}}});
+	const std::filesystem::path file = dir.path() / "text.mid";
+	run(client, "midiFile.export", {{"path", utf8(file)}, {"ppq", 96}});
+	std::vector<std::tuple<int64_t, uint8_t, Bytes>> written;
+	for (const midifile::Track& each : midifile::read(readBytes(file)).tracks)
+		for (const midifile::Event& event : each.events)
+			if (event.status == midifile::g_statusMeta &&
+				(event.meta == 0x01 || event.meta == 0x05 || event.meta == 0x7F))
+				written.emplace_back(event.tick, event.meta, event.data);
+	CHECK(written ==
+		std::vector<std::tuple<int64_t, uint8_t, Bytes>>{
+			{0, 0x01, text("Verse")}, {96, 0x05, {'B', 'r', 0xC3, 0xBC}}, {192, 0x7F, {0x00, 0x21}}});
+
+	// The import reads text and lyrics, not other meta events.
+	run(client, "project.new");
+	run(client, "midiFile.import", {{"path", utf8(file)}});
+	const Json controllers = run(client, "project.get").at("midiParts").at(0).at("controllers");
+	REQUIRE(controllers.size() == 2);
+	CHECK(
+		controllers[0] == Json{{"id", controllers[0].at("id")}, {"position", 0}, {"type", "text"}, {"text", "Verse"}});
+	CHECK(controllers[1] ==
+		Json{{"id", controllers[1].at("id")}, {"position", g_quarter}, {"type", "lyrics"}, {"text", "Br\xC3\xBC"}});
+
+	// Text alone, as in a conductor track, makes no track; text that isn't UTF-8 is read as Windows-1252.
+	const midifile::Import imported = midifile::importFile(midifile::read(
+		join({header(1, 2, 96), chunk("MTrk", join({{0x00, 0xFF, 0x01, 0x04}, text("Song"), {0x00}, endOfTrack()})),
+			chunk("MTrk",
+				join({{0x00, 0xFF, 0x05, 0x02, 'l', 0xE4}, {0x00, 0x90, 60, 0x64}, {0x60, 0x80, 60, 0x40}, {0x00},
+					endOfTrack()}))})));
+	REQUIRE(imported.tracks.size() == 1);
+	REQUIRE(imported.tracks[0].controllers.size() == 1);
+	CHECK(imported.tracks[0].controllers[0].type == ControllerType::Lyrics);
+	CHECK(imported.tracks[0].controllers[0].data == Bytes{'l', 0xC3, 0xA4});
+
+	// Only a type 1 file's first track is a conductor track: a lyrics track after it is a track.
+	const Bytes notes = join({{0x00, 0x91, 60, 0x64}, {0x60, 0x81, 60, 0x40}});
+	const midifile::Import karaoke = midifile::importFile(midifile::read(
+		join({header(1, 3, 96), chunk("MTrk", join({{0x00, 0xFF, 0x01, 0x04}, text("Song"), {0x00}, endOfTrack()})),
+			chunk("MTrk", join({{0x00, 0xFF, 0x05, 0x02}, text("la"), {0x00}, endOfTrack()})),
+			chunk("MTrk", join({notes, {0x00}, endOfTrack()}))})));
+	REQUIRE(karaoke.tracks.size() == 2);
+	REQUIRE(karaoke.tracks[0].controllers.size() == 1);
+	CHECK(karaoke.tracks[0].controllers[0].type == ControllerType::Lyrics);
+	CHECK(karaoke.tracks[1].notes.size() == 1);
+
+	// A type 0 file read by channel keeps its lyrics when channel 1 plays nothing: the next channel's track has them.
+	const midifile::Import single = midifile::importFile(midifile::read(join(
+		{header(0, 1, 96), chunk("MTrk", join({{0x00, 0xFF, 0x05, 0x02}, text("la"), notes, {0x00}, endOfTrack()}))})));
+	REQUIRE(single.tracks.size() == 1);
+	CHECK(single.tracks[0].name == "Channel 2");
+	CHECK(single.tracks[0].notes.size() == 1);
+	REQUIRE(single.tracks[0].controllers.size() == 1);
+	CHECK(single.tracks[0].controllers[0].type == ControllerType::Lyrics);
+}

@@ -97,6 +97,9 @@ namespace gnubase::engine
 			case ControllerType::PolyPressure:
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
+			case ControllerType::Text:
+			case ControllerType::Lyrics:
+			case ControllerType::Smf:
 				return -1;
 			}
 			return -1;
@@ -264,6 +267,9 @@ namespace gnubase::engine
 			case ControllerType::Articulation: // never rendered: directions play through the slots' output events
 			case ControllerType::Registered:   // never rendered: they play as control changes
 			case ControllerType::Assignable:
+			case ControllerType::Text: // never rendered: meta events play nothing
+			case ControllerType::Lyrics:
+			case ControllerType::Smf:
 				event.type = Type::SysEx;
 				event.channel = 0;
 				event.key = 0;

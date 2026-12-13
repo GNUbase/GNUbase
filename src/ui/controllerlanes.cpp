@@ -1412,13 +1412,14 @@ namespace gnubase::ui
 		}
 		else if (action == "showUsed")
 		{
-			// Every lane that has controller events, after the lanes shown (p. 1162). SysEx and directions (#175)
-			// have no controller lane.
+			// Every lane that has controller events, after the lanes shown (p. 1162). SysEx, directions (#175) and
+			// text, lyrics and SMF events (#719) have no controller lane.
 			for (const Part& part : m_parts)
 				for (const Json& event : part.json.at("controllers"))
 				{
 					const std::string type = event.at("type").get<std::string>();
-					if (type == "sysEx" || type == "articulation")
+					if (type == "sysEx" || type == "articulation" || type == "text" || type == "lyrics" ||
+						type == "smf")
 						continue;
 					const Lane lane{type, lanePerNumber(type) ? event.value("number", 0) : 0};
 					if (std::none_of(lanes.begin(), lanes.end(),

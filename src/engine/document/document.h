@@ -902,6 +902,12 @@ namespace gnubase::engine
 		// number and data entry control changes (midi::parameterControls).
 		Registered,
 		Assignable,
+		// A MIDI file's meta events (#719, reference manual pp. 1251-1253), which play nothing: a text event and a
+		// lyrics event, data their text as UTF-8, and any other, an SMF event, number its meta type (0-127, not the
+		// end of track) and data its bytes.
+		Text,
+		Lyrics,
+		Smf,
 	};
 
 	inline constexpr uint32_t g_noBank = 0xFFFFFFFFU;
@@ -913,6 +919,18 @@ namespace gnubase::engine
 	{
 		return type == ControllerType::Control || type == ControllerType::PolyPressure ||
 			type == ControllerType::Program || type == ControllerType::Registered || type == ControllerType::Assignable;
+	}
+
+	// Whether events of the type are a MIDI file's meta events.
+	constexpr bool isMeta(ControllerType type)
+	{
+		return type == ControllerType::Text || type == ControllerType::Lyrics || type == ControllerType::Smf;
+	}
+
+	// Whether events of the type have a MIDI channel: all but SysEx, directions and meta events.
+	constexpr bool hasChannel(ControllerType type)
+	{
+		return type != ControllerType::SysEx && type != ControllerType::Articulation && !isMeta(type);
 	}
 
 	// Whether a controller lane of the type shows the events of one number: all but a program change lane, whose
@@ -930,7 +948,7 @@ namespace gnubase::engine
 		uint16_t number = 0;       // 0-127; Registered and Assignable: 0-g_maxParameterNumber
 		uint32_t value = 0;        // 0-4294967295
 		uint8_t channel = 0;       // 0-15
-		std::vector<uint8_t> data; // SysEx
+		std::vector<uint8_t> data; // SysEx, and meta events
 		std::string articulation;  // Articulation
 		bool muted = false;        // Articulation: muted (#1684, p. 1289), it selects no sound slot
 	};

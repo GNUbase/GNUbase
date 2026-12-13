@@ -62,6 +62,9 @@ namespace gnubase::engine
 			case ControllerType::Articulation:
 			case ControllerType::Registered:
 			case ControllerType::Assignable:
+			case ControllerType::Text:
+			case ControllerType::Lyrics:
+			case ControllerType::Smf:
 				return nullptr;
 			}
 			return nullptr;

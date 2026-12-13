@@ -79,6 +79,9 @@ namespace gnubase::engine
 			{ControllerType::Articulation, "articulation"},
 			{ControllerType::Registered, "registered"},
 			{ControllerType::Assignable, "assignable"},
+			{ControllerType::Text, "text"},
+			{ControllerType::Lyrics, "lyrics"},
+			{ControllerType::Smf, "smf"},
 		};
 
 		constexpr struct
@@ -1006,6 +1009,14 @@ namespace gnubase::engine
 			json["articulation"] = controller.articulation;
 			json["reset"] = controller.value != 0;
 			return json;
+		case ControllerType::Text:
+		case ControllerType::Lyrics:
+			json["text"] = std::string(controller.data.begin(), controller.data.end());
+			return json;
+		case ControllerType::Smf:
+			json["number"] = controller.number;
+			json["data"] = controller.data;
+			return json;
 		}
 		json["channel"] = controller.channel;
 		return json;
@@ -1019,9 +1030,9 @@ namespace gnubase::engine
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
 		controller.muted = json.value("muted", false);
-		if (hasNumber(type))
+		if (hasNumber(type) || type == ControllerType::Smf)
 			controller.number = json.value("number", uint16_t{0});
-		if (type != ControllerType::SysEx && type != ControllerType::Articulation)
+		if (hasChannel(type))
 			controller.channel = json.value("channel", uint8_t{0});
 		if (type == ControllerType::Articulation)
 		{
@@ -1032,13 +1043,20 @@ namespace gnubase::engine
 		{
 			controller.value = json.value("bank", g_noBank);
 		}
-		else if (type != ControllerType::SysEx && json.contains("value"))
+		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
+		{
+			const std::string text = json.value("text", std::string());
+			controller.data.assign(text.begin(), text.end());
+		}
+		else if (hasChannel(type) && json.contains("value"))
 		{
 			controller.value =
 				static_cast<uint32_t>(std::llround(json.at("value").get<double>() * g_maxControllerValue));
 		}
 		if (type == ControllerType::SysEx)
 			controller.data = json.at("data").get<std::vector<uint8_t>>();
+		if (type == ControllerType::Smf)
+			controller.data = json.value("data", std::vector<uint8_t>());
 		return controller;
 	}
 
