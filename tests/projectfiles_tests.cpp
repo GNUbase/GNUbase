@@ -1151,6 +1151,21 @@ namespace
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
+	// Chooses the value in the first drop-down list that the selector matches in the main window, as the user does.
+	void choose(test::UiApp& app, const std::string& selector, const std::string& value)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* select =
+					dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
+			{
+				select->SetValue(value);
+				app.shell().step(std::chrono::milliseconds(0));
+				return;
+			}
+		FAIL("there is no " + selector);
+	}
+
 	// File > item.
 	void fileMenu(test::UiApp& app, const std::string& command)
 	{
@@ -2965,19 +2980,6 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 			found.push_back(element.at("text").get<std::string>());
 		return found;
 	};
-	const auto choose = [&app](const std::string& selector, const std::string& value)
-	{
-		Rml::Context& context = app.main().context();
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-			if (auto* select =
-					dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(selector)))
-			{
-				select->SetValue(value);
-				app.shell().step(std::chrono::milliseconds(0));
-				return;
-			}
-		FAIL("there is no " + selector);
-	};
 	using Names = std::vector<std::string>;
 
 	// Save as Template's Description and Category: the Content Summary and Template Category attributes (reference
@@ -2987,7 +2989,7 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 	app.ui().text(std::nullopt, "Strings");
 	click(app, "#template-description");
 	app.ui().text(std::nullopt, "Four sections");
-	choose("#template-category", "scoring");
+	choose(app, "#template-category", "scoring");
 	click(app, "#save-template-dialog button.primary");
 	REQUIRE(app.waitUntil([&app] { return app.call("project.templates").at("templates").size() == 1; }));
 	const Json strings = app.call("project.templates").at("templates").at(0);
@@ -3036,19 +3038,19 @@ TEST_CASE("Save as Template gives templates a description and a category, and th
 	// hub.templateCategory. The selected row stays on its template while the list is sorted and filtered again.
 	click(app, "#start-templates listitem[value=2]");
 	CHECK(selectedRow("#start-templates") == "Strings");
-	choose("#start-templates-sorting", "date");
+	choose(app, "#start-templates-sorting", "date");
 	CHECK(texts("#start-templates listitem") == Names{"Band", "Strings", "album"});
 	CHECK(selectedRow("#start-templates") == "Strings");
-	choose("#start-recent-sorting", "name");
+	choose(app, "#start-recent-sorting", "name");
 	CHECK(texts("#start-recent listitem") == Names{"Alpha", "Zulu"});
-	choose("#start-location-0-sorting", "date");
+	choose(app, "#start-location-0-sorting", "date");
 	CHECK(texts("#start-location-0 listitem") == Names{"Older", "Beta"});
-	choose("#start-template-category", "scoring");
+	choose(app, "#start-template-category", "scoring");
 	CHECK(texts("#start-templates listitem") == Names{"Strings"});
 	CHECK(selectedRow("#start-templates") == "Strings");
-	choose("#start-template-category", "recording"); // the selected template isn't listed: no row is selected
+	choose(app, "#start-template-category", "recording"); // the selected template isn't listed: no row is selected
 	CHECK(selectedRow("#start-templates").empty());
-	choose("#start-template-category", "scoring");
+	choose(app, "#start-template-category", "scoring");
 	REQUIRE(app.waitUntil(
 		[&app] { return app.call("settings.get", {{"key", "hub.templateCategory"}}).at("value") == "scoring"; }));
 	CHECK(app.call("settings.get", {{"key", "hub.sorting"}}).at("value") ==
@@ -3102,21 +3104,7 @@ TEST_CASE("the start screen's audio settings choose the audio driver, and the Co
 
 	// Choosing a device sends audio.setDevice, which opens it, and remembers it as the settings audio.backend and
 	// audio.device; the select then shows the device that runs.
-	const auto choose = [&app](const std::string& value)
-	{
-		Rml::Context& context = app.main().context();
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-			if (Rml::ElementDocument* document = context.GetDocument(i))
-				if (auto* select =
-						dynamic_cast<Rml::ElementFormControlSelect*>(document->QuerySelector("#hub-audio-driver")))
-				{
-					select->SetValue(value);
-					app.shell().step(std::chrono::milliseconds(0));
-					return;
-				}
-		FAIL("there is no #hub-audio-driver");
-	};
-	choose("1");
+	choose(app, "#hub-audio-driver", "1");
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
@@ -3174,6 +3162,99 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	app.call("bus.set", {{"bus", surround}, {"mainMix", true}});
 	openStartScreen();
 	CHECK(disabled(app, "#hub-test-signal"));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+namespace
+{
+	// The device ports of the main mix, as audio.ports gives them.
+	Json mainMixPorts(test::UiApp& app)
+	{
+		const Json ports = app.call("audio.ports");
+		for (const Json& bus : ports.at("busses"))
+			if (bus.at("bus") == ports.at("mainMix"))
+				return bus.at("ports");
+		return nullptr;
+	}
+
+	// Opens the start screen and waits until its Select Stereo Output lists the device's output pairs.
+	void openWithStereoOutputs(test::UiApp& app, size_t pairs)
+	{
+		app.appUi().openStartScreen();
+		REQUIRE(
+			app.waitUntil([&app, pairs] { return test::selectOptions(app, "#hub-stereo-output").size() == pairs; }));
+	}
+
+	std::string stereoOutput(test::UiApp& app)
+	{
+		return elements(app, "#hub-stereo-output").at(0).at("attributes").value("value", std::string());
+	}
+
+	bool modified(test::UiApp& app)
+	{
+		return app.call("project.revision").at("modified").get<bool>();
+	}
+}
+
+TEST_CASE("the start screen's Select Stereo Output sets the main mix's ports, of the project or for new ones", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"outputChannels", 4}});
+	const Json front = Json::array({"Output 1", "Output 2"});
+	const Json back = Json::array({"Output 3", "Output 4"});
+
+	// The device's outputs as stereo pairs, with the main mix's selected (reference manual pp. 121-122).
+	openWithStereoOutputs(app, 2);
+	std::vector<std::string> texts;
+	for (const Json& option : test::selectOptions(app, "#hub-stereo-output"))
+		texts.push_back(option.at("text").get<std::string>());
+	CHECK(texts == std::vector<std::string>{"Output 1 - Output 2", "Output 3 - Output 4"});
+	CHECK(stereoOutput(app) == "0");
+	CHECK(!disabled(app, "#hub-stereo-output"));
+
+	// Without a project open, as when GNUbase starts, it sets the output that new empty projects take: the project
+	// that stands for none gets it without an undo step, so that creating one doesn't ask to save it (p. 120).
+	choose(app, "#hub-stereo-output", "1");
+	REQUIRE(app.waitUntil([&] { return mainMixPorts(app) == back && !modified(app) && stereoOutput(app) == "1"; }));
+	app.call("project.new");
+	CHECK(mainMixPorts(app) == back);
+	click(app, "#start-screen button[result=cancel]");
+
+	// With a project open, here the one project.new made, it changes that project's main mix, as one undo step.
+	openWithStereoOutputs(app, 2);
+	CHECK(stereoOutput(app) == "1");
+	choose(app, "#hub-stereo-output", "0");
+	REQUIRE(app.waitUntil([&] { return mainMixPorts(app) == front && stereoOutput(app) == "0"; }));
+	CHECK(modified(app));
+	app.call("history.undo");
+	CHECK(mainMixPorts(app) == back);
+	click(app, "#start-screen button[result=cancel]");
+
+	// Like Play Test Signal, it is disabled without a stereo output as the main mix, which is on no pair: an empty
+	// option stands for it.
+	const Json surround = app.call("bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	app.call("bus.set", {{"bus", surround}, {"mainMix", true}});
+	openWithStereoOutputs(app, 3);
+	CHECK(stereoOutput(app).empty());
+	CHECK(disabled(app, "#hub-stereo-output"));
+	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's Select Stereo Output changes the Default output preset that new projects take", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"outputChannels", 4}});
+	// A Default output preset is what new empty projects take, rather than the last used busses (p. 120).
+	app.call("bus.savePreset", {{"direction", "output"}, {"name", "Default"}});
+
+	openWithStereoOutputs(app, 2);
+	choose(app, "#hub-stereo-output", "1");
+	const Json back = Json::array({"Output 3", "Output 4"});
+	REQUIRE(app.waitUntil([&] { return mainMixPorts(app) == back && !modified(app) && stereoOutput(app) == "1"; }));
+	const Json presets = app.call("settings.get", {{"key", "audio.busPresets"}}).at("value");
+	CHECK(presets.at("output").at("Default").at(0).at("ports") == back);
 	click(app, "#start-screen button[result=cancel]");
 }
 

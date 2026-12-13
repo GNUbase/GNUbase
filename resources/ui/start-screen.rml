@@ -20,9 +20,11 @@
      project asks for its folder unless they say where it goes. The audio settings section (reference manual p. 121)
      has the Audio Driver select, filled from audio.devices with the current device of audio.get selected, which sends
      audio.setDevice for the chosen one, remembering it, and the Control Panel button, which sends audio.controlPanel
-     and is disabled while the current driver has no control panel, and Play Test Signal (#hub-test-signal), which
-     switches audio.testSignal, is checked while it plays and disabled without a stereo output as the main mix; while it
-     plays, the Output Level meter (#hub-output-level) shows the main mix's peaks. Each list has its Sorting Options
+     and is disabled while the current driver has no control panel, Select Stereo Output (#hub-stereo-output), the
+     device's output pairs of audio.ports with the main mix's selected, which sets the main mix's ports (bus.set), and
+     Play Test Signal (#hub-test-signal), which switches audio.testSignal, is checked while it plays; both are disabled
+     without a stereo output as the main mix. While it plays, the Output Level meter (#hub-output-level) shows the main
+     mix's peaks. Each list has its Sorting Options
      select (select.sorting, the user setting hub.sorting: by name or by date) at the column's foot, and the templates
      the category filter #start-template-category (hub.templateCategory); a template's row starts with its category's
      icon (svg.template-category, whose category attribute is the category), and with Display File Paths and Template
@@ -115,6 +117,11 @@
 			margin-left: 6dp;
 		}
 
+		.audio-settings button + label
+		{
+			margin-left: 12dp;
+		}
+
 		#hub-output-level
 		{
 			margin-left: 6dp;
@@ -161,6 +168,8 @@
 			<label for="hub-audio-driver">Audio Driver</label>
 			<select id="hub-audio-driver"></select>
 			<button id="hub-control-panel">Control Panel...</button>
+			<label for="hub-stereo-output">Select Stereo Output</label>
+			<select id="hub-stereo-output"></select>
 			<button id="hub-test-signal" type="toggle">Play Test Signal</button>
 			<div id="hub-output-level" title="Output Level"><meter/><meter/></div>
 		</div>

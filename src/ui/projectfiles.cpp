@@ -591,6 +591,13 @@ namespace gnubase::ui
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); }))
 	{
 		readLocation();
+		// The project GNUbase started with, which stands for no project open while it has no file or changes.
+		m_binding.send("project.revision", Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_startProject = result.value.at("project");
+			});
 
 		keys.add({"file.new", "Opens the start screen, where new projects are created and recent ones opened.",
 			[this](Window& window, Rml::Element*) { openStartScreen(window); }});
@@ -1131,6 +1138,118 @@ namespace gnubase::ui
 				panel->SetAttribute("disabled", "");
 		}
 		showTestSignal(dialog, current);
+		showStereoOutput(dialog, current);
+	}
+
+	void ProjectFiles::showStereoOutput(Rml::ElementDocument& dialog, const Json& current)
+	{
+		// Only with a stereo output as the main mix, as Play Test Signal (p. 122).
+		const bool available = current.value("testSignal", Json::object()).value("available", false);
+		m_binding.send("audio.ports", Json::object(),
+			[this, available, shown = dialog.GetObserverPtr()](const engine::Result& result)
+			{
+				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+				auto* select = document != nullptr
+					? dynamic_cast<Rml::ElementFormControlSelect*>(document->GetElementById("hub-stereo-output"))
+					: nullptr;
+				if (select == nullptr || !result.ok())
+					return;
+				m_mainMix = result.value.at("mainMix");
+				m_mainMixPorts = nullptr;
+				for (const Json& bus : result.value.at("busses"))
+					if (bus.at("bus") == m_mainMix)
+						m_mainMixPorts = bus.at("ports");
+				// The outputs in pairs from the first, as the hardware bus presets pair them (bus.presets), without
+				// the hidden ports that routing menus don't offer either.
+				const Json& outputs = result.value.at("outputs");
+				m_stereoOutputs = Json::array();
+				std::string options;
+				std::string selected;
+				for (size_t p = 0; p + 1 < outputs.size(); p += 2)
+				{
+					const Json& left = outputs[p];
+					const Json& right = outputs[p + 1];
+					if (!left.at("visible").get<bool>() || !right.at("visible").get<bool>())
+						continue;
+					m_stereoOutputs.push_back(Json::array({left.at("name"), right.at("name")}));
+					const std::string value = std::to_string(m_stereoOutputs.size() - 1);
+					if (m_stereoOutputs.back() == m_mainMixPorts)
+						selected = value;
+					options += "<option value=\"" + value + "\">" +
+						Rml::StringUtilities::EncodeRml(
+							left.at("showAs").get<std::string>() + " - " + right.at("showAs").get<std::string>()) +
+						"</option>";
+				}
+				select->SetInnerRML(options);
+				// A main mix on no pair of the list has an empty option, as the Audio Driver select's unlisted device.
+				if (selected.empty())
+					select->Add("", "");
+				select->SetAttribute("value", selected);
+				if (available)
+					select->RemoveAttribute("disabled");
+				else
+					select->SetAttribute("disabled", "");
+			});
+	}
+
+	void ProjectFiles::setStereoOutput(Rml::ElementDocument& dialog, const Rml::Element* select)
+	{
+		const auto value = select->GetAttribute<Rml::String>("value", "");
+		if (value.empty() || m_mainMix.is_null())
+			return;
+		const auto index = static_cast<size_t>(std::stoul(value));
+		if (index >= m_stereoOutputs.size() || m_stereoOutputs.at(index) == m_mainMixPorts)
+			return;
+		const WindowId id = windowOf(m_shell, dialog);
+		const auto failed = [this, id](const engine::Result& result)
+		{
+			if (!result.ok())
+				showError(id, result.error);
+		};
+		// What the main mix has once that is done, or still has after a failure.
+		const auto refresh = [this, shown = dialog.GetObserverPtr()]
+		{
+			m_binding.send("audio.get", Json::object(),
+				[this, shown](const engine::Result& current)
+				{
+					if (auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+						document != nullptr && current.ok())
+						showStereoOutput(*document, current.value);
+				});
+		};
+		m_binding.send("project.revision", Json::object(),
+			[this, failed, refresh, bus = m_mainMix, ports = m_stereoOutputs.at(index)](const engine::Result& revision)
+			{
+				const bool noProject = revision.ok() && !revision.value.at("modified").get<bool>() && m_file.empty() &&
+					revision.value.at("project") == m_startProject;
+				m_binding.send("bus.set", {{"bus", bus}, {"ports", ports}},
+					[this, noProject, failed, refresh](const engine::Result& result)
+					{
+						failed(result);
+						if (!result.ok() || !noProject)
+						{
+							refresh();
+							return;
+						}
+						m_binding.send("settings.get", {{"key", "audio.busPresets"}},
+							[this, failed, refresh](const engine::Result& presets)
+							{
+								// The Default output preset wins over the last used busses for new empty projects.
+								if (presets.ok() &&
+									presets.value.at("value").value("output", Json::object()).contains("Default"))
+									m_binding.send(
+										"bus.savePreset", {{"direction", "output"}, {"name", "Default"}}, failed);
+								m_binding.send("project.new", Json::object(), failed);
+								m_binding.send("project.revision", Json::object(),
+									[this](const engine::Result& started)
+									{
+										if (started.ok())
+											m_startProject = started.value.at("project");
+									});
+								refresh();
+							});
+					});
+			});
 	}
 
 	void ProjectFiles::showTestSignal(Rml::ElementDocument& dialog, const Json& current)
@@ -1688,8 +1807,8 @@ namespace gnubase::ui
 				}
 			return;
 		}
-		// The start screen's Audio Driver select: audio.setDevice for the device it chose. A row selected in one of
-		// the user location lists leaves the others without one.
+		// The start screen's Audio Driver select: audio.setDevice for the device it chose; its Select Stereo Output:
+		// the main mix's ports. A row selected in one of the user location lists leaves the others without one.
 		if (event.GetId() == Rml::EventId::Change)
 		{
 			const Rml::Element* target = event.GetTargetElement();
@@ -1697,6 +1816,8 @@ namespace gnubase::ui
 				return;
 			if (target->GetId() == "hub-audio-driver")
 				setAudioDriver(*dialog, target);
+			else if (target->GetId() == "hub-stereo-output")
+				setStereoOutput(*dialog, target);
 			else if (target->IsClassSet("sorting") || target->GetId() == "start-template-category")
 				sortStartLists(*dialog, *target);
 			else if (target->IsClassSet("start-location") && !event.GetParameter<Rml::String>("value", "").empty())
