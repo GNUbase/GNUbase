@@ -1545,3 +1545,60 @@ TEST_CASE("parameter.set and quickControl.set take absolute and quickLink as cha
 	CHECK(valueOf(c, volume) == -1.0);
 	CHECK(valueOf(b, volume) == -1.0);
 }
+
+TEST_CASE("automationLane.combined gives the volume curve a channel plays through the VCA faders that control it "
+		  "(p. 519)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId outer = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId free = add(client, "audio");
+	const ObjectId midi = add(client, "midi");
+	run(client, "linkGroup.add", {{"channels", {a, midi}}, {"vca", vca}});
+	run(client, "linkGroup.add", {{"channels", {vca}}, {"vca", outer}}); // nested (p. 518)
+	run(client, "channel.set", {{"channel", a}, {"volume", -6.0}});
+	run(client, "channel.set", {{"channel", outer}, {"volume", 2.0}});
+	const auto combined = [&client](ObjectId channel)
+	{ return run(client, "automationLane.combined", {{"track", trackOf(client, channel)}}).at("points"); };
+
+	// Static faders only: no curve.
+	CHECK(combined(a).empty());
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackOf(client, vca)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+
+	// A channel without automation shows the VCA fader's curve, moved by its fader and the outer VCA fader's.
+	Json points = combined(a);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 0);
+	CHECK(points.at(0).at("value").get<double>() == Catch::Approx(-10.0).margin(1e-9)); // -6 - 6 + 2
+	CHECK(points.at(1).at("position") == 960);
+	CHECK(points.at(1).at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // -6 + 0 + 2
+	// A channel with its own automation shows both combined.
+	const ObjectId own =
+		run(client, "automationLane.add", {{"track", trackOf(client, a)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", own}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	points = combined(a);
+	REQUIRE(points.size() >= 2);
+	CHECK(points.front().at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // 0 - 6 + 2
+	CHECK(points.back().at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));   // 0 + 0 + 2
+	// No curve for a channel no VCA fader controls, or for a MIDI channel, which has no volume.
+	CHECK(combined(free).empty());
+	CHECK(combined(midi).empty());
+	CHECK_THAT(reject(client, "automationLane.combined", {{"track", 12345}}), ContainsSubstring("no track"));
+	// A query: the project stays as it is.
+	const Json before = run(client, "project.get");
+	combined(a);
+	CHECK(run(client, "project.get") == before);
+}
