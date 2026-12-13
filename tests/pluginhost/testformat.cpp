@@ -443,7 +443,7 @@ namespace gnubase::testformat
 				if (param == g_noParam)
 				{
 					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "Reset Value", true, false});
-					items.push_back(MenuItem{MenuItem::Kind::Separator});
+					items.push_back(MenuItem{MenuItem::Kind::Separator, 0, "", true, false});
 					items.push_back(MenuItem{MenuItem::Kind::Entry, 2, "Set Value", true, false});
 					return true;
 				}

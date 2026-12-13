@@ -946,7 +946,7 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	CHECK(info.channelCount == 1);
 
 	// A layout it can't take is refused, and nothing changes.
-	std::vector<plugin::AudioPortRequest> refused = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
+	const std::vector<plugin::AudioPortRequest> refused = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
 	CHECK(!configurable->applyAudioPortRequests(refused));
 	REQUIRE(plugin.audioPortInfo(false, 0, info));
 	CHECK(info.channelCount == 1);
@@ -1060,7 +1060,7 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	// Main thread, inactive: the port calls work.
 	auto* configurable = plugin::extension<plugin::ConfigurableAudioPorts>(checked);
 	REQUIRE(configurable != nullptr);
-	std::vector<plugin::AudioPortRequest> requests = {{false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	const std::vector<plugin::AudioPortRequest> requests = {{false, 0, 1, plugin::ChannelLayout::Mono, 0}};
 	CHECK(configurable->applyAudioPortRequests(requests));
 	auto* activation = plugin::extension<plugin::AudioPortsActivation>(checked);
 	REQUIRE(activation != nullptr);

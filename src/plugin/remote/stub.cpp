@@ -671,7 +671,9 @@ namespace gnubase::plugin::remote
 			return false; // the event ring is out of step with the blocks: the engine broke the protocol
 		const bool valid = validBlock(input, info, segments);
 		if (!valid)
+		{
 			logging::error("The engine sent an invalid block of {} frames", input.frames);
+		}
 		else if (m_audioPortActivation != nullptr)
 		{
 			for (uint32_t i = 0; i < m_blockActivationCount; ++i)
