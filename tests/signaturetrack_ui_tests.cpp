@@ -680,6 +680,8 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 		app.ui().click(
 			std::nullopt, {"select[control=signatureOptions]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		app.shell().step(milliseconds(0));
+		// An open drop-down lays its options out when drawn, also in a hidden test window.
+		app.ui().screenshot(std::nullopt, {});
 		auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(options());
 		REQUIRE(list != nullptr);
 		Rml::Element* item = nullptr;
@@ -762,6 +764,7 @@ TEST_CASE("Signature Track Options in the track list copy and paste click patter
 		if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "copyClickPattern")
 			copy = list->GetOption(i);
 	REQUIRE(copy != nullptr);
+	app.ui().screenshot(std::nullopt, {}); // lays the open list's options out, as in choose
 	app.ui().click(std::nullopt, centre(*copy), ui::MouseButton::Left, 1, {});
 	app.shell().step(milliseconds(0));
 	CHECK(options()->GetValue().empty());
