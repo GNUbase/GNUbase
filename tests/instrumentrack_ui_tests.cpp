@@ -278,13 +278,13 @@ TEST_CASE("standalone rack entries follow external changes and select or unload 
 	const Json rack =
 		app.call("track.add", {{"type", "rackInstrument"}, {"name", "Shared <synth>"}, {"instrument", "testSynth"}});
 	open(app);
+	// The selector's menu follows the plugin manager while it is closed too.
 	const auto offered = [&](const std::string& id)
-	{
-		const Json choices = test::selectOptions(app, row(rack) + " .instrument-selector");
-		return std::any_of(
-			choices.begin(), choices.end(), [&](const Json& option) { return option.at("value") == id; });
-	};
+	{ return !elements(app, R"(#instrument-selector-menu menuitem[instrument=")" + id + R"("])").empty(); };
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(rack) + " .instrument-selector").empty(); }));
+	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return offered("noteProbe"); }));
+	app.ui().key(std::nullopt, "Escape");
 	app.call("plugins.setHidden", {{"plugin", "builtin:noteProbe"}, {"hidden", true}});
 	REQUIRE(app.waitUntil([&] { return !offered("noteProbe"); }));
 	app.call("plugins.setHidden", {{"plugin", "builtin:noteProbe"}, {"hidden", false}});
@@ -302,10 +302,7 @@ TEST_CASE("standalone rack entries follow external changes and select or unload 
 	const ui::WindowId window = edit(app, rack);
 	const int position = app.call("history.get").at("position").get<int>();
 	click(app, row(rack) + " .instrument-selector");
-	const Json choices = test::selectOptions(app, row(rack) + " .instrument-selector");
-	for (size_t option = 1; option < choices.size(); ++option)
-		app.ui().key(std::nullopt, "Up"); // No Instrument is first
-	click(app, row(rack) + " .instrument-selector");
+	click(app, "#instrument-selector-menu menuitem.instrument-none");
 	const bool unloaded =
 		app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "No Instrument"; });
 	INFO(elements(app, row(rack)).dump());
@@ -1033,6 +1030,107 @@ TEST_CASE("rack freeze controls use the existing dialogs in their own window for
 	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).empty(); }));
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&] { return elements(app, freeze + ".checked", window).size() == 1; }));
+}
+
+TEST_CASE("the instrument selector searches the offered instruments and chooses the active collection", "[ui]")
+{
+	test::UiApp app({900, 640});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string menu = "#instrument-selector-menu";
+	const auto item = [&](const std::string& id) { return menu + R"( menuitem[instrument=")" + id + R"("])"; };
+	const auto shown = [&](const std::string& id)
+	{
+		const Json found = elements(app, item(id));
+		if (found.empty())
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(rack) + " .instrument-selector").empty(); }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+	CHECK(elements(app, item("testSynth"))[0].at("attributes").contains("checked")); // the loaded one
+
+	// The search finds instruments by a part of their name or their category, in any case (reference manual p. 984).
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "PROBE");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	app.ui().text(std::nullopt, "instrument"); // every built-in instrument's category
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, item("noteProbe"));
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "Note probe"; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+
+	// The Default collection sorts by category or vendor, under their headers.
+	const std::string options = menu + " menuitem[submenu=collections]";
+	const auto option = [&](const std::string& selector)
+	{
+		click(app, row(rack) + " .instrument-selector");
+		REQUIRE(app.waitUntil([&] { return !elements(app, options).empty(); }));
+		app.ui().move(std::nullopt, {options, 0, std::nullopt});
+		REQUIRE(app.waitUntil([&] { return elements(app, menu + " " + selector)[0].at("visible") == true; }));
+		click(app, menu + " " + selector);
+	};
+	option(".instrument-sort-vendor");
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
+	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "GNUbase");
+	CHECK(elements(app, menu + " .instrument-sort-vendor")[0].at("attributes").contains("checked"));
+	app.ui().key(std::nullopt, "Escape");
+
+	// Another collection: its folders and only its instruments; the Default's sort options don't apply to it.
+	app.call("plugins.collectionAdd", {{"kind", "instrument"}, {"name", "Few & <far>"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"},
+			{"entries", Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}}})}});
+	option(R"(.instrument-collection[collection="Few & <far>"])");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("plugins.get").at("collections").at("instrument").at("activeCollection") == "Few & <far>";
+		}));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return !shown("noteProbe") && shown("testSynth"); }));
+	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "Synths");
+	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("disabled"));
+	CHECK(elements(app, R"(.instrument-collection[collection="Few & <far>"])")[0].at("attributes").contains("checked"));
+	app.ui().key(std::nullopt, "Escape");
+	option(R"(.instrument-collection[collection="Default"])");
+	REQUIRE(app.waitUntil([&]
+		{ return app.call("plugins.get").at("collections").at("instrument").at("activeCollection") == "Default"; }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+}
+
+TEST_CASE("the save preset dialog's attribute inspector saves the preset's attributes", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(synth) + " .instrument-presets").empty(); }));
+	click(app, row(synth) + " .instrument-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	// Hidden until Show Attribute Inspector (reference manual p. 989).
+	CHECK(elements(app, "#instrument-preset-attributes")[0].at("visible") == false);
+	click(app, "#instrument-preset-show-attributes");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-preset-attributes")[0].at("visible") == true; }));
+	click(app, R"(#instrument-preset-attributes input[attribute="category"])");
+	app.ui().text(std::nullopt, "Synth Lead");
+	click(app, R"(#instrument-preset-attributes input[attribute="author"])");
+	app.ui().text(std::nullopt, "Me & <you>");
+	click(app, "#instrument-preset-name");
+	app.ui().text(std::nullopt, "Tagged");
+	click(app, "#instrument-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("instrument.presets").at("presets").size() == 1; }));
+	CHECK(app.call("instrument.presets").at("presets")[0].at("attributes") ==
+		Json{{"category", "Synth Lead"}, {"author", "Me & <you>"}});
+	click(app, "#instrument-preset-show-attributes");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-preset-attributes")[0].at("visible") == false; }));
 }
 
 namespace

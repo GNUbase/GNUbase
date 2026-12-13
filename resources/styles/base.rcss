@@ -3030,6 +3030,15 @@ splitter.column .splitter-grip-horizontal
 	margin-right: 4dp;
 }
 
+/* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the
+   themes color it. */
+.event-indicator
+{
+	flex-shrink: 0;
+	width: 8dp;
+	height: 8dp;
+}
+
 /* The effect selector's search field (docs/features/inspector.md), and its favorite star on an item's right. */
 menu input.insert-search
 {

@@ -238,7 +238,7 @@ namespace gnubase::ui
 			R"(<div class="sampler-toolbar">)"
 			R"(<button id="sampler-read" type="toggle" title="Read Automation" disabled="">Read</button>)"
 			R"(<button id="sampler-ab" type="toggle" title="Switch between A/B Settings">A</button>)"
-			R"(<span id="sampler-received" class="sampler-received" title="Event Received Indicator"/>)"
+			R"(<span id="sampler-received" class="event-indicator" title="Event Received Indicator"/>)"
 			R"(<button id="sampler-zero" type="toggle" title="Snap to Zero Crossing">Zero</button>)"
 			R"(<button id="sampler-import" title="Import Audio File">Import</button>)"
 			R"(<span id="sampler-file" class="sampler-file"/>)"

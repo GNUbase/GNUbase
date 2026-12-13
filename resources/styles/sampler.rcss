@@ -66,13 +66,6 @@
 	width: 64dp;
 }
 
-.sampler-received
-{
-	flex-shrink: 0;
-	width: 8dp;
-	height: 8dp;
-}
-
 /* The vertical zoom and the format's list keep 6dp off the display and the ruler, where the End marker's flag reaches
    when End is at the sample's end. */
 .sampler-timeline, .sampler-zoom
