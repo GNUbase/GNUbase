@@ -79,7 +79,7 @@ namespace
 
 TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the scan", "[integration]")
 {
-	test::TempDir dir;
+	const test::TempDir dir;
 	const std::string crash = scanPath(dir.path(), "crash.test");
 	const std::string hang = scanPath(dir.path(), "hang.test");
 	const std::string gain = scanPath(dir.path(), "gain.test");
@@ -106,7 +106,7 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 
 TEST_CASE("plugins.scan caches a file's plugins by its path, modification time and hash", "[integration]")
 {
-	test::TempDir dir;
+	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "gain.test";
 	writeFile(file, "one");
 	const std::string path = file.string();
@@ -155,7 +155,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 
 TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "[integration]")
 {
-	test::TempDir dir;
+	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "gain.test";
 	writeFile(file, "gain");
 	const std::string path = file.string();

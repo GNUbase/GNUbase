@@ -602,7 +602,7 @@ namespace gnubase::engine::plugins
 			{
 				if (const auto hit = cachedScan(cache, path, *key))
 				{
-					result = std::move(*hit);
+					result = *hit;
 					cached = true;
 				}
 			}
