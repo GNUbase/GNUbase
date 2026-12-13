@@ -247,7 +247,8 @@ no editor is displayed in the lower zone.
   or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
   control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
   with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
-  drag, wheel turns or a held arrow key on a value are one undo step.
+  drag, wheel turns or a held arrow key on a value are one undo step. A right click on a parameter of the panel adds it
+  to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)).
 - **Note Expression** (pp. 1300-1304, [note-expression-setup.md](note-expression-setup.md)): Bypass, the expressions
   with their visibility in the key editor and their inputs' short names in the In column, the selected one's Parameter
   Details: Input, MIDI Learn and its Max. and Min. Value, and Show Additional Functions: Show only used Expressions,

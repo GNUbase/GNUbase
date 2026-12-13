@@ -91,7 +91,9 @@ control. Assignments are saved with the project.
   the slot's context menu with Add "x" to Quick Controls, which assigns the parameter to the first empty slot (nothing
   while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
   name; both send `quickControl.assign` with the plugin target as `parameter.list` names it. Elsewhere on the slot the
-  two items are disabled.
+  two items are disabled. A MIDI insert's or send's control panel has the same two items on a parameter's right click,
+  with its MIDI effect target (`number` the MIDI slot, the sends after the 4 inserts); Select Effect and Remove Insert
+  are disabled there, as they act on the inserts.
 - **Get Default QCs from Plug-in** (p. 1010), on the section header's context menu, sends `quickControl.loadDefaults`;
   it is disabled unless the track plays an instrument, its own or as a MIDI track the one of the channel it plays into.
 - **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
@@ -107,7 +109,7 @@ control. Assignments are saved with the project.
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
-than the built-in ones (#283) and of the MIDI effects and instruments from their panels' right click (p. 1009); the
+than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the
 default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); the Quick
 Controls section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote
 control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the
@@ -154,4 +156,5 @@ MIDI remote setup.
   track's `channel.set` (with that track), and nothing once it is off; and a gain-and-pan insert's Gain added from its
   control panel's context menu to the next empty slot and to the slot chosen, the items disabled off a parameter; and
   Get Default QCs from Plug-in disabled on an audio track and giving an instrument track its defaults back in one undo
-  step.
+  step; and an arpeggiator's Gate added from a MIDI insert's and a MIDI send's control panel, with Select Effect and
+  Remove Insert disabled there.
