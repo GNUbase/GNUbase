@@ -463,6 +463,13 @@ namespace gnubase::app
 		// channel, it first opens the warning (resources/ui/mixer-snapshot-warning.rml, reference manual p. 454) over
 		// the window, and recalls only for its Recall. MCP and Lua recall at once.
 		void recallSnapshot(ui::Window& window, engine::Json parameters);
+		// The notice that plugins stopped working (resources/ui/plugin-failed.rml, #65): shows what the engine reports
+		// and adds a failure that arrives meanwhile to it. Its Reload sends pluginhost.reload for every instance that
+		// isn't blocklisted, with the last saved state the engine kept for it.
+		void showPluginFailed(const engine::Json& failure);
+		// The answer to pluginhost.reload: drops the instance from the notice on success and closes the notice once
+		// none is left, shows why it failed otherwise, reopening the notice if it was closed meanwhile.
+		void pluginReloaded(const engine::Json& recovery, bool recovered);
 		// The articulation map setup (resources/ui/articulation-maps.rml, #175) for a MIDI or instrument track, or with
 		// 0 for the first one selected in the track list, if any; one at a time (openOnce).
 		void openArticulationMaps(ui::Window& window, uint64_t track);
@@ -571,8 +578,11 @@ namespace gnubase::app
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_projectDialogs;
 		uint64_t m_resets = 0;
 		ui::Subscription m_projectReset;
-		ui::ProjectFiles m_files;             // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
+		ui::Subscription m_pluginFailedEvent;       // plugin.failed
+		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
+		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
+		ui::ProjectFiles m_files;                   // the File menu's project commands
+		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -613,7 +623,21 @@ namespace gnubase::app
 		std::vector<ui::Subscription> m_snapshotRecallChanged;         // settings.changed of mixer.snapshotRecall
 		Rml::ObserverPtr<Rml::Element> m_snapshotWarning;              // the automation warning's document
 		std::unique_ptr<Rml::EventListener> m_snapshotWarningListener; // its Recall
-		MixerWindow m_channelSettings;                                 // the first channel settings window
+		Rml::ObserverPtr<Rml::Element> m_pluginFailed;                 // the failed plugins notice's document
+		std::unique_ptr<Rml::EventListener> m_pluginFailedListener;    // its Reload
+		// One failed plugin in the notice: what it shows, and why reloading it failed last.
+		struct PluginFailureNoticeEntry
+		{
+			uint64_t instance = 0;
+			std::string name;
+			std::string reason;
+			bool blocklisted = false;
+			std::string error;
+		};
+		std::vector<PluginFailureNoticeEntry> m_pluginFailures; // the instances the notice lists
+		void updatePluginFailedNotice();
+		void reloadFailedPlugins();
+		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
 		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there
 		struct EditorWindow
