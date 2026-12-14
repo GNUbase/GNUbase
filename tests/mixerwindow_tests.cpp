@@ -4319,3 +4319,68 @@ TEST_CASE("mixer sends choose group effect children and follow feedback through 
 	app.call("channel.set", {{"channel", group.channel}, {"sends", {{{"send", 1}, {"destination", effect.channel}}}}});
 	REQUIRE(app.waitUntil([&] { return !contains(effect.channel, child); }));
 }
+
+// Link Mixer Windows (reference manual p. 462): the linked windows continue one another, so that together they show
+// all channels of the fader section; their scrollbars, visibility and filter are linked, the lower zone is not.
+TEST_CASE("linked mixer windows continue one another and share what their fader sections show", "[ui]")
+{
+	test::UiApp app({1400, 800});
+	app.appUi().showProject();
+	for (int i = 1; i <= 30; ++i)
+		addTrack(app, "audio", "Track " + std::to_string(i));
+	const Window first = openMixer(app, 1);
+	const Window second = openMixer(app, 2);
+	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
+	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
+	const float width = findElement(app, first, ".mixer-channel")->GetOffsetWidth();
+	REQUIRE(width > 0.0F);
+	const auto visible = [&](Window window) { return static_cast<int>(channels(window)->GetClientWidth() / width); };
+	const auto at = [&](Window window)
+	{ return static_cast<int>(std::lround(channels(window)->GetScrollLeft() / width)); };
+	const auto near = [](int a, int b) { return std::abs(a - b) <= 1; };
+	REQUIRE(visible(first) > 2);
+
+	// Link both windows from the Functions menu.
+	for (const Window& window : {first, second})
+	{
+		click(app, window, "#mixer-functions");
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+		click(app, window, "#mixer-functions-menu menuitem[function=linkMixers]");
+	}
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("mixer.get", {{"mixer", "window1"}}).at("linked") == true &&
+				app.call("mixer.get", {{"mixer", "window2"}}).at("linked") == true;
+		}));
+	CHECK(app.call("mixer.get", {{"mixer", "lower"}}).at("linked") == false);
+
+	// The second window starts where the first one's visible channels end.
+	REQUIRE(app.waitUntil([&] { return near(at(second), visible(first)); }));
+	// Scrolling the first moves the second along by the same amount.
+	channels(first)->SetScrollLeft(5.0F * width);
+	REQUIRE(app.waitUntil([&] { return near(at(first), 5) && near(at(second), 5 + visible(first)); }));
+	// And scrolling the second moves the first the same way.
+	channels(second)->SetScrollLeft(static_cast<float>(visible(first) + 3) * width);
+	REQUIRE(app.waitUntil([&] { return near(at(first), 3) && near(at(second), visible(first) + 3); }));
+
+	// What one hides and its filter reach the other window.
+	const Added hidden = addTrack(app, "audio", "Hidden");
+	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 33 && strips(app, second).size() == 33; }));
+	app.call("mixer.set", {{"mixer", "window1"}, {"hidden", {hidden.channel}}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t> left = strips(app, first);
+			return left == strips(app, second) && std::find(left.begin(), left.end(), hidden.channel) == left.end();
+		}));
+	const uint64_t input = bus(app, "input");
+	app.call("mixer.set", {{"mixer", "window2"}, {"hiddenTypes", {"input"}}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t> left = strips(app, first);
+			return left == strips(app, second) && !left.empty() && left.front() != input;
+		}));
+}

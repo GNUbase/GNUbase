@@ -793,7 +793,10 @@ namespace gnubase::ui
 					R"(<menuitem submenu="meters">Global Meter Settings<menu>)" +
 					g_meterItems +
 					"</menu></menuitem>"
-					R"(<menuitem function="resetChannels">Reset Mixer Channels</menuitem>)"},
+					R"(<menuitem function="resetChannels">Reset Mixer Channels</menuitem>)" +
+					std::string(m_kind == MixerKind::Window
+							? R"(<menuitem type="toggle" function="linkMixers">Link Mixer Windows</menuitem>)"
+							: "")},
 		};
 		if (settings)
 			menus = {{R"(<menu id="settings-functions-menu">)",
@@ -825,11 +828,15 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // before the notepad takes Escape
 		root.AddEventListener(Rml::EventId::Click, this, true);   // a routing option already selected emits no change
 		// Every mouseup ends a channel name's drag, also one outside the mixer.
+		m_strips->AddEventListener(Rml::EventId::Scroll, this);
 		if (Rml::Context* context = root.GetContext())
 		{
 			m_window = context->GetRootElement()->GetObserverPtr();
 			m_window->AddEventListener(Rml::EventId::Mouseup, this);
 		}
+		// The linked windows scroll one after another (Link Mixer Windows, reference manual p. 462).
+		if (m_kind == MixerKind::Window && m_actions.link)
+			m_actions.link->add(*this);
 
 		// Every change to the project is an undo step or a new project. A step that changed only channels or busses,
 		// such as each step of a fader drag, needs no read: their events bring them (#1881).
@@ -1005,6 +1012,10 @@ namespace gnubase::ui
 				dialog->RemoveEventListener(g_dialogCloseEvent, this);
 				closeDialog(*dialog, "cancel");
 			}
+		if (m_actions.link)
+			m_actions.link->remove(*this);
+		if (Rml::Element* strips = m_strips.get())
+			strips->RemoveEventListener(Rml::EventId::Scroll, this);
 		if (Rml::Element* window = m_window.get())
 			window->RemoveEventListener(Rml::EventId::Mouseup, this);
 		if (Rml::Element* root = m_root.get())
@@ -1350,6 +1361,7 @@ namespace gnubase::ui
 		m_channelCount = view.at("channelCount").get<int>();
 		m_lockedLeft = view.at("lockedLeft").get<std::set<uint64_t>>();
 		m_lockedRight = view.at("lockedRight").get<std::set<uint64_t>>();
+		m_linked = view.value("linked", false);
 		showZoom();
 		show();
 	}
@@ -1422,6 +1434,8 @@ namespace gnubase::ui
 		if (Rml::Element* field = m_root ? m_root->QuerySelector("#mixer-channel-count") : nullptr;
 			field != nullptr && field->GetAttribute<int>("value", -1) != count)
 			field->SetAttribute("value", count);
+		if (m_actions.link)
+			m_actions.link->update(); // a new strip width or section width moves where the next window starts
 	}
 
 	Rml::Element* Mixer::menu(const std::string& id) const
@@ -1454,6 +1468,10 @@ namespace gnubase::ui
 					? functions->QuerySelector(std::string("menuitem[function=") + function + "]")
 					: nullptr)
 				setEnabled(*item, any);
+		// Link Mixer Windows (reference manual p. 462), checked while its mixer is linked.
+		if (Rml::Element* item =
+				functions != nullptr ? functions->QuerySelector("menuitem[function=linkMixers]") : nullptr)
+			setChecked(*item, m_linked);
 	}
 
 	void Mixer::show()
@@ -1535,6 +1553,8 @@ namespace gnubase::ui
 		scrollToRevealed();
 		showLatencies();
 		requestLatencies();
+		if (m_kind == MixerKind::Window && m_actions.link)
+			m_actions.link->update(); // the linked windows continue one another (reference manual p. 462)
 		if (Rml::Context* context = strips->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -2709,6 +2729,59 @@ namespace gnubase::ui
 		m_revealing = 0;
 	}
 
+	int Mixer::mixerNumber() const
+	{
+		return m_view.rfind("window", 0) == 0 ? std::stoi(m_view.substr(6)) : 0;
+	}
+
+	int Mixer::scrolledChannels() const
+	{
+		return static_cast<int>(
+			std::count(m_shownSides.begin(), m_shownSides.end(), 0)); // the Zones tab's locked ones stay put
+	}
+
+	float Mixer::stripWidth() const
+	{
+		if (m_strips.get() == nullptr)
+			return 0.0F;
+		for (size_t i = 0; i < m_shown.size(); ++i)
+		{
+			if (i >= m_shownSides.size() || m_shownSides[i] != 0)
+				continue;
+			const auto strip = m_stripOf.find(m_shown[i]);
+			if (strip != m_stripOf.end() && strip->second != nullptr)
+				return strip->second->GetOffsetWidth();
+		}
+		return 0.0F;
+	}
+
+	int Mixer::visibleChannels() const
+	{
+		const int scrolled = scrolledChannels();
+		if (m_channelCount > 0)
+			return std::min(m_channelCount, scrolled);
+		const float width = stripWidth();
+		return width > 0.0F && m_strips.get() != nullptr
+			? std::min(scrolled, static_cast<int>(m_strips->GetClientWidth() / width))
+			: 0;
+	}
+
+	int Mixer::firstVisibleChannel() const
+	{
+		const float width = stripWidth();
+		if (width <= 0.0F || m_strips.get() == nullptr)
+			return 0;
+		return std::clamp(static_cast<int>(std::lround(m_strips->GetScrollLeft() / width)), 0, scrolledChannels());
+	}
+
+	void Mixer::scrollToChannel(int index)
+	{
+		const float width = stripWidth();
+		if (width <= 0.0F || m_strips.get() == nullptr)
+			return;
+		m_strips->SetScrollLeft(static_cast<float>(std::clamp(index, 0, scrolledChannels())) * width);
+	}
+
 	void Mixer::showLinkMenu(uint64_t channel, bool vca)
 	{
 		const auto menu = std::find_if(m_menus.begin(), m_menus.end(),
@@ -3132,6 +3205,13 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Scroll && target == m_strips.get())
+		{
+			// A linked mixer's fader section scrolled: the windows after it move along (reference manual p. 462).
+			if (m_actions.link)
+				m_actions.link->scrolled(*this);
+			return;
+		}
 		if (event.GetId() == Rml::EventId::Mousedown || event.GetId() == Rml::EventId::Keydown)
 		{
 			m_routeAll = held(event, "shift_key") && held(event, "alt_key");
@@ -3206,6 +3286,10 @@ namespace gnubase::ui
 			{
 				m_binding.send("settings.set",
 					{{"key", "mixer.scrollToSelectedChannel"}, {"value", event.GetParameter("value", true)}});
+			}
+			else if (attribute(*target, "function") == "linkMixers") // Link Mixer Windows (p. 462)
+			{
+				sendView({{"linked", event.GetParameter("value", true)}});
 			}
 			else if (target->HasAttribute("meter") && attribute(*target, "meter") != "reset")
 			{
@@ -3664,5 +3748,64 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void MixerLink::add(Mixer& mixer)
+	{
+		m_mixers.erase(std::remove(m_mixers.begin(), m_mixers.end(), &mixer), m_mixers.end());
+		m_mixers.push_back(&mixer);
+		std::sort(m_mixers.begin(), m_mixers.end(),
+			[](const Mixer* a, const Mixer* b) { return a->mixerNumber() < b->mixerNumber(); });
+		update();
+	}
+
+	void MixerLink::remove(Mixer& mixer)
+	{
+		m_mixers.erase(std::remove(m_mixers.begin(), m_mixers.end(), &mixer), m_mixers.end());
+		update();
+	}
+
+	void MixerLink::update()
+	{
+		if (m_aligning)
+			return;
+		// The first linked window keeps its place; the others continue from it.
+		for (const Mixer* mixer : m_mixers)
+			if (mixer->m_linked && mixer->m_kind == MixerKind::Window)
+			{
+				align(mixer->firstVisibleChannel());
+				return;
+			}
+	}
+
+	void MixerLink::scrolled(Mixer& from)
+	{
+		if (m_aligning || !from.m_linked)
+			return;
+		int before = 0;
+		for (const Mixer* mixer : m_mixers)
+		{
+			if (mixer == &from)
+				break;
+			if (mixer->m_linked)
+				before += mixer->visibleChannels();
+		}
+		align(from.firstVisibleChannel() - before);
+	}
+
+	void MixerLink::align(int start)
+	{
+		if (m_aligning)
+			return;
+		m_aligning = true;
+		int next = std::max(0, start);
+		for (Mixer* mixer : m_mixers)
+		{
+			if (!mixer->m_linked || mixer->m_kind != MixerKind::Window)
+				continue;
+			mixer->scrollToChannel(next);
+			next += mixer->visibleChannels();
+		}
+		m_aligning = false;
 	}
 }

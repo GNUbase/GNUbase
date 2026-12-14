@@ -617,6 +617,9 @@ namespace gnubase::app
 			std::unique_ptr<ui::Mixer> mixer;
 		};
 		std::array<MixerWindow, 4> m_mixers;
+		// The linked mixer windows (Link Mixer Windows, reference manual p. 462), which the windows' mixers share so
+		// that they scroll one after another.
+		std::shared_ptr<ui::MixerLink> m_mixerLink = std::make_shared<ui::MixerLink>();
 		// The mixer snapshots' recall settings (reference manual pp. 453-454), which every mixer shares: the user
 		// setting mixer.snapshotRecall, so they last across projects and restarts.
 		std::shared_ptr<engine::Json> m_snapshotRecall = std::make_shared<engine::Json>(engine::Json::object());

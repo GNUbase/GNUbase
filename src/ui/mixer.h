@@ -30,6 +30,8 @@ namespace Rml
 namespace gnubase::ui
 {
 	class Docking;
+	class Mixer;
+	class MixerLink;
 
 	// A channel as the mixer shows it, from project.get: an input bus, a track's channel or an output bus.
 	struct MixerChannel
@@ -135,6 +137,9 @@ namespace gnubase::ui
 		// Recalls a snapshot with mixer.recallSnapshot's parameters, in the window of the element: the app warns first
 		// when the recall might delete plug-in automation (reference manual p. 454). Empty: sent at once.
 		std::function<void(const Rml::Element& from, engine::Json parameters)> recallSnapshot;
+		// The linked mixer windows (Link Mixer Windows, reference manual p. 462): the windows' mixers scroll one
+		// after another. Null: each scrolls on its own.
+		std::shared_ptr<MixerLink> link;
 	};
 
 	// Fills an element with a mixer: a toolbar and the fader section, a strip per channel that the mixer shows, which
@@ -166,6 +171,8 @@ namespace gnubase::ui
 	// docking system must outlive it.
 	class Mixer final : private Rml::EventListener
 	{
+		friend class MixerLink;
+
 	public:
 		Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
 			MixerKind kind, MixerActions actions);
@@ -320,6 +327,17 @@ namespace gnubase::ui
 		void find(const std::string& text);
 		void reveal(uint64_t channel);
 		void scrollToRevealed();
+		// Link Mixer Windows (reference manual p. 462, MixerLink): the linked windows continue one another, so that
+		// each starts where the previous one's visible channels end. The scrolled strips that fit, the index of the
+		// one at the left edge, and scrolling to an index count only the channels in the scrolled part, not the Zones
+		// tab's locked ones.
+		int mixerNumber() const;
+		int scrolledChannels() const;
+		int visibleChannels() const;
+		int firstVisibleChannel() const;
+		void scrollToChannel(int index);
+		// The strip width of a scrolled channel, or 0 before layout.
+		float stripWidth() const;
 		void link(const std::string& item);
 		// The Link Group Settings dialog (link-group-settings.rml, reference manual pp. 457-459) for the link group id,
 		// filled from it, or with id 0 for a new group of the channels; OK sends what it shows with linkGroup.set, or
@@ -405,6 +423,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_selected;             // the selected channels
 		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
 		bool m_scrollToSelected = false;           // the Functions menu's Scroll to Selected Channel (p. 461)
+		bool m_linked = false;                     // Link Mixer Windows (p. 462)
 		int m_viewSends = 0;                       // its mixer.set commands not answered yet
 		uint64_t m_linkChannel = 0;                // the channel whose display line's or VCA fader's menu opened last
 		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls
@@ -456,5 +475,26 @@ namespace gnubase::ui
 		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
+	};
+
+	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that
+	// together they show every channel of the fader section on several monitors. Each linked window starts where the
+	// previous one's visible channels end, and scrolling one moves the whole chain by that amount. The mixers
+	// register while their windows are open; the app owns the link and gives it to each mixer.
+	class MixerLink
+	{
+	public:
+		void add(Mixer& mixer);
+		void remove(Mixer& mixer);
+		// The windows' widths, their number of channels or the link state changed: the chain is laid out again.
+		void update();
+		// A linked mixer's fader section scrolled: the chain follows.
+		void scrolled(Mixer& from);
+
+	private:
+		// Places the windows in window order, window1 first at start, each the previous one's visible channels on.
+		void align(int start);
+		std::vector<Mixer*> m_mixers; // in window order
+		bool m_aligning = false;      // while the chain scrolls its windows, which each would report
 	};
 }
