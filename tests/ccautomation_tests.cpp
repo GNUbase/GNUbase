@@ -10,7 +10,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -65,7 +67,7 @@ namespace
 		explicit Setup(bool writeAutomation)
 		{
 			run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
-			const Json added = run(client, "track.add", {{"type", "instrument"}});
+			const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
 			track = added.at("track").at("id").get<ObjectId>();
 			channel = added.at("channel").at("id").get<ObjectId>();
 			run(client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}, {"recordEnable", true}});
@@ -252,4 +254,163 @@ TEST_CASE("controller input writes no automation when the track doesn't write", 
 	setup.stop();
 
 	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
+}
+
+TEST_CASE("controller input keeps writing across cycle laps", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.set", {{"left", 0}, {"right", 2400}, {"cycle", true}});
+	run(client, "transport.record");
+	// One controller move per lap, at a value of its own.
+	setup.inject({message(500, {0xB0, 1, 32}), message(2900, {0xB0, 1, 64}), message(5300, {0xB0, 1, 96})});
+	run(client, "audio.render", {{"frames", 2400}});
+	run(client, "automation.writeInput");
+	run(client, "audio.render", {{"frames", 2400}});
+	run(client, "automation.writeInput");
+	run(client, "audio.render", {{"frames", 2400}});
+	run(client, "automation.writeInput");
+	setup.stop();
+
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	// The last lap wrote: the laps after the first didn't leave the pass blocked as a held control.
+	const bool written = std::any_of(lane.at("points").begin(), lane.at("points").end(),
+		[](const Json& point) { return std::abs(point.at("value").get<double>() - (96.0 / 127.0)) < 0.01; });
+	CHECK(written);
+}
+
+TEST_CASE("controller input after a locate isn't blocked as a held control", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 32})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	run(client, "transport.locate", {{"position", 10000}});
+	setup.inject({message(2100, {0xB0, 1, 96})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	setup.stop();
+
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	const bool written = std::any_of(lane.at("points").begin(), lane.at("points").end(),
+		[](const Json& point) { return std::abs(point.at("value").get<double>() - (96.0 / 127.0)) < 0.01; });
+	CHECK(written);
+}
+
+TEST_CASE("controller input from just before a stop is written before the automation pass punches out", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 2000}});
+	// No automation.writeInput: the stop writes what waited before it punches the pass out.
+	setup.stop();
+
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	REQUIRE(!lane.at("points").empty());
+	CHECK(lane.at("points")[0].at("value").get<double>() == 1.0);
+}
+
+TEST_CASE("controller input before the punch in isn't written as automation", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.set", {{"left", 2000}, {"right", 6000}, {"punchIn", true}});
+	run(client, "transport.record");
+	// 1990 lies in the block that crosses the punch in, but before recording runs.
+	setup.inject({message(1990, {0xB0, 1, 127}), message(2100, {0xB0, 1, 64})});
+	run(client, "audio.render", {{"frames", 4000}});
+	run(client, "automation.writeInput");
+	setup.stop();
+
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	bool written = false;
+	for (const Json& point : lane.at("points"))
+	{
+		CHECK(point.at("position").get<int64_t>() >= 2000);
+		if (point.at("position") == 2100)
+			written = std::abs(point.at("value").get<double>() - (64.0 / 127.0)) < 0.01;
+	}
+	CHECK(written);
+}
+
+TEST_CASE("a controller caught by the catch range before recording starts goes into the MIDI part", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.recordCatchRange"}, {"value", 100.0}});
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	// Played while stopped: the catch range takes it into the recording's start, which is the part, because the
+	// automation capture only queues input while the transport records.
+	setup.inject({message(500, {0xB0, 1, 100})});
+	run(client, "audio.render", {{"frames", 1000}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 2000}});
+	setup.stopAndWait();
+
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts[0].at("controllers").size() == 1);
+	CHECK(parts[0].at("controllers")[0].at("number") == 1);
+	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
+}
+
+TEST_CASE("changing the record destination mid-take sends a controller to only one place", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	// midiPart by default: the first controller records into the part.
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 32})});
+	run(client, "audio.render", {{"frames", 2000}});
+	// Switching to the automation track mid-take moves the controllers after it there, and out of the part.
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	setup.inject({message(3000, {0xB0, 1, 96})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	setup.stopAndWait();
+
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts[0].at("controllers").size() == 1);
+	CHECK(parts[0].at("controllers")[0].at("number") == 1);
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	const bool written = std::any_of(lane.at("points").begin(), lane.at("points").end(),
+		[](const Json& point) { return std::abs(point.at("value").get<double>() - (96.0 / 127.0)) < 0.01; });
+	CHECK(written);
+}
+
+TEST_CASE("an automation.writeInput that writes nothing leaves the project unchanged", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	run(client, "transport.record");
+	setup.inject({message(1000, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 2000}});
+	setup.stop(); // writes the queued controller and punches the pass out, which modifies the project
+
+	const Json before = run(client, "project.revision");
+	REQUIRE(before.at("modified") == true);
+	run(client, "automation.writeInput"); // the queue is empty now
+	CHECK(run(client, "project.revision") == before);
+
+	// Without a device at all, the queue is empty too.
+	Engine engine;
+	Client bare{engine};
+	CHECK(run(bare, "project.revision").at("modified") == false);
+	run(bare, "automation.writeInput");
+	CHECK(run(bare, "project.revision").at("modified") == false);
 }
