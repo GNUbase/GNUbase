@@ -77,6 +77,7 @@ add_executable(gnubase-tests
 	coverage_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
+	delaycompensation_tests.cpp
 	device_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
@@ -173,6 +174,7 @@ add_executable(gnubase-tests
 	patterns_tests.cpp
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
+	pluginrecovery_ui_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp

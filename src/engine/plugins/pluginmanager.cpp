@@ -165,6 +165,31 @@ namespace gnubase::engine::plugins
 		return "other";
 	}
 
+	bool PluginManager::blocklist(
+		CommandContext& context, const std::string& id, const std::string& path, const std::string& reason)
+	{
+		bool added = false;
+		m_engine.modifySetting(context, g_blocklistKey,
+			[&](const Json& current)
+			{
+				Json list = current.is_array() ? current : Json::array();
+				if (std::any_of(list.begin(), list.end(), [&id](const Json& entry) { return entry.at("id") == id; }))
+					return list;
+				list.push_back({{"id", id}, {"path", path}, {"reason", reason}});
+				added = true;
+				return list;
+			});
+		if (!added)
+			return false;
+		Json plugin = entry(id);
+		if (plugin.is_null())
+			plugin = {{"id", id}, {"blocklisted", true}};
+		else
+			plugin["blocklisted"] = true;
+		context.emit("plugins.changed", {{"plugins", Json::array({std::move(plugin)})}});
+		return true;
+	}
+
 	std::optional<PluginManager::Known> PluginManager::lookup(const std::string& id) const
 	{
 		const std::scoped_lock lock(m_mutex);

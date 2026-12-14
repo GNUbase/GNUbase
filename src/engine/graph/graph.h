@@ -23,7 +23,8 @@ namespace gnubase::rt
 // The real-time audio processing graph. The command thread describes it from a render snapshot (describe), adds
 // processors and compiles it (CompiledGraph), and hands it to the audio thread with rt::SnapshotPublisher. The audio
 // thread processes one block at a time: every node after the nodes it receives from, on its own or with a worker
-// pool (#212). Latency compensation follows in #71.
+// pool (#212). At each node, the audio inputs whose paths are shorter than its longest one are delayed so that all of
+// them line up (#71).
 namespace gnubase::engine::graph
 {
 	enum class NodeKind : uint8_t
@@ -118,15 +119,17 @@ namespace gnubase::engine::graph
 	// std::invalid_argument if a connection refers to a missing node or the connections form a cycle.
 	std::vector<int> processingOrder(const GraphDesc& graph);
 
-	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and prepares
-	// the processors; processing one block then neither allocates, locks nor blocks. The structure is immutable;
-	// audio and event buffers are the audio thread's scratch memory, so they can be used through a const graph, as
-	// rt::SnapshotPublisher hands it out.
+	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and the input
+	// delays and prepares the processors; processing one block then neither allocates, locks nor blocks. The structure
+	// is immutable; audio, delay and event buffers are the audio thread's scratch memory, so they can be used through a
+	// const graph, as rt::SnapshotPublisher hands it out.
 	//
 	// A node's input is the sum of its audio inputs, added in the order of their node indices once all of them are
 	// done, so the output is bit-identical for the same graph and input, however many threads process it. Each input
 	// is converted to the node's format with conversionGains: speakers that both formats have connect one to one, the
-	// others are mixed down or up; mono reaches L and R at the graph's centerGain where there is no C.
+	// others are mixed down or up; mono reaches L and R at the graph's centerGain where there is no C. An input whose
+	// path latency is shorter than the node's longest one first passes a delay line of that difference, so all of them
+	// arrive at the same time (#71).
 	class CompiledGraph
 	{
 	public:
@@ -191,6 +194,16 @@ namespace gnubase::engine::graph
 			float gain = 1.0f;
 		};
 
+		// The delay that lines one audio input up with the node's other inputs: its path latency, below the longest
+		// one, is made up here. A ring of frames samples per channel of the input, written by the audio thread as the
+		// node processes.
+		struct InputDelay
+		{
+			uint32_t frames = 0;    // 0: the input arrives with the longest path, so it needs no delay
+			size_t firstSample = 0; // into m_delaySamples, the first channel's ring
+			mutable uint32_t position = 0;
+		};
+
 		struct Node
 		{
 			NodeKind kind = NodeKind::Channel;
@@ -200,6 +213,7 @@ namespace gnubase::engine::graph
 			Processor* processor = nullptr;     // owned by m_processors
 			std::vector<int> audioInputs;       // node indices, ascending
 			std::vector<std::vector<Tap>> taps; // per audio input, how its channels reach this node's
+			std::vector<InputDelay> delays;     // per audio input, to line it up with the others
 			std::vector<int> eventInputs;       // node indices, ascending
 			std::vector<int> receivers;         // the nodes that receive its audio or events, ascending, once each
 			int senders = 0;                    // the nodes it receives from, once each
@@ -208,7 +222,8 @@ namespace gnubase::engine::graph
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
-		void mix(const Node& from, const std::vector<Tap>& taps, const Node& to, uint32_t frames) const noexcept;
+		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
+			uint32_t frames) const noexcept;
 
 		double m_sampleRate;
 		uint32_t m_maxFrames;
@@ -219,7 +234,8 @@ namespace gnubase::engine::graph
 
 		// The audio thread's scratch memory: sized here, never resized.
 		mutable std::vector<float> m_samples;
-		mutable std::vector<float*> m_channels; // into m_samples, maxFrames apart
+		mutable std::vector<float*> m_channels;    // into m_samples, maxFrames apart
+		mutable std::vector<float> m_delaySamples; // the input delays' rings
 		mutable std::vector<EventBuffer> m_eventsIn;
 		mutable std::vector<EventBuffer> m_eventsOut;
 		std::unique_ptr<Scheduler> m_scheduler; // the parallel cycle's state

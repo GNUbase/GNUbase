@@ -1,0 +1,43 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Tells that plugins stopped working in their host process and offers to reload them with the state the engine last
+     saved of them (#65): ui::AppUi opens it when the engine emits plugin.failed and adds to it while it is open, Reload
+     sends pluginhost.reload for every plugin that isn't blocklisted, and plugin.recovered closes it once all of them
+     run again. Reload has no result attribute, so the notice stays open to show a failed reload's error. A plugin that
+     failed often enough to be blocklisted has no reload. -->
+<rml>
+<head>
+	<title>Plugin Failed</title>
+	<style>
+		dialog
+		{
+			width: 420dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-document-title="plugin.failedTitle">
+	<dialog id="plugin-failed-dialog">
+		<div class="dialog-titlebar" data-i18n="plugin.failedTitle">Plugin Failed</div>
+		<div class="row" id="plugin-failed-message"></div>
+		<div class="row buttons">
+			<button id="plugin-failed-dismiss" result="dismiss" data-i18n="common.close">Close</button>
+			<button id="plugin-failed-reload" class="primary" data-i18n="plugin.failedReload">Reload</button>
+		</div>
+	</dialog>
+</body>
+</rml>
