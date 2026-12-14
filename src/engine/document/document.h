@@ -1169,12 +1169,6 @@ namespace gnubase::engine
 		// any track's automatable parameter (p. 1012). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		std::array<ObjectId, g_maxQuickControls> quickControlTracks = {};
-		// Tracks that play an instrument: the instrument's global (VST) quick controls (#195, reference manual pp.
-		// 985-986, 1089-1090), the parameters of the instrument each slot is assigned, or none. The rack shows up to 8
-		// for each loaded instrument; they are not a track's own quick controls, which follow above. Saved with the
-		// project. Initialized like picture.
-		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
-		std::array<std::optional<AutomationTarget>, g_maxQuickControls> globalQuickControls = {};
 		// Tracks with a channel: Write Automation, the track's W (#122, reference manual pp. 870-871). While it is on,
 		// every parameter of the channel writes as its lane's write enable does, and a parameter without a lane gets
 		// one (reading) when it is first written. Saved with the project.
@@ -2564,12 +2558,11 @@ namespace gnubase::engine
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
-				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.globalQuickControls,
-				   a.patternEvents) ==
+				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
-				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.globalQuickControls, b.patternEvents);
+				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

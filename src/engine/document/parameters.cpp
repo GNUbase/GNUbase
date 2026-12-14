@@ -769,8 +769,9 @@ namespace gnubase::engine
 			return quickControlSlots(project, track);
 		}
 
-		// A track's global (VST) quick controls (#195, reference manual pp. 985-986, 1089-1090): up to 8 for each
-		// loaded instrument, shown in the rack, assigned the instrument's own parameters. Only the track that plays the
+		// A track's global (VST) quick controls (#195, reference manual pp. 243-244, 1089-1090): the instrument's own
+		// up to 8 default quick controls, which the rack shows for each loaded instrument. The user doesn't assign
+		// them, and they aren't saved with the project: the instrument provides them. Only the track that plays the
 		// instrument has them: an instrument track's or rack return's, not a MIDI track's that plays another one.
 		Track& globalQuickControlTrack(Project& project, const Json& parameters)
 		{
@@ -780,18 +781,32 @@ namespace gnubase::engine
 			return track;
 		}
 
-		// What quickControl.globalList reports for one slot, as describeQuickControl does for a track's own.
-		Json describeGlobalQuickControl(const Project& project, const Track& track, size_t slot)
+		// The targets of the instrument's own default global quick controls, in slot order (reference manual pp.
+		// 243-244, 1089-1090). A built-in instrument keeps its default quick controls, what
+		// processors::defaultQuickControls gives: its main sound parameters, or else its first 8. A plugin instrument
+		// provides its remote controls page, or its first 8 automatable parameters when it has none, once this build
+		// can host one (#283).
+		std::vector<AutomationTarget> globalQuickControlTargets(const Channel& channel)
 		{
-			const std::optional<AutomationTarget>& assigned = track.globalQuickControls.at(slot);
-			Json target = assigned ? toJson(assigned.value()) : Json(nullptr);
+			std::vector<AutomationTarget> targets;
+			for (const uint32_t id : processors::defaultQuickControls(channel.instrument))
+				targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
+			return targets;
+		}
+
+		// What quickControl.globalList reports for one slot, as describeQuickControl does for a track's own. The
+		// values change through parameter.set, with the slot's target.
+		Json describeGlobalQuickControl(
+			const Project& project, const Channel& channel, const std::vector<AutomationTarget>& targets, size_t slot)
+		{
+			if (slot >= targets.size())
+				return {{"slot", slot}, {"target", nullptr}};
+			const AutomationTarget& assigned = targets.at(slot);
+			Json target = toJson(assigned);
 			Json item = {{"slot", slot}, {"target", target}};
-			if (!assigned.has_value())
-				return item;
-			const Channel& channel = project.channels.at(track.channel);
 			const std::vector<ChannelParameter> parameters = channelParameters(project, channel);
 			const auto found = std::find_if(parameters.begin(), parameters.end(),
-				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned.value(); });
+				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned; });
 			if (found == parameters.end())
 				return item;
 			Json description = describe(project, channel, *found);
@@ -800,85 +815,19 @@ namespace gnubase::engine
 			return description;
 		}
 
-		Json globalQuickControlSlots(const Project& project, const Track& track)
+		Json globalQuickControlSlots(const Project& project, const Channel& channel)
 		{
+			const std::vector<AutomationTarget> targets = globalQuickControlTargets(channel);
 			Json slots = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-				slots.push_back(describeGlobalQuickControl(project, track, slot));
+				slots.push_back(describeGlobalQuickControl(project, channel, targets, slot));
 			return {{"quickControls", std::move(slots)}};
 		}
 
 		Json listGlobalQuickControls(Project& project, CommandContext& context)
 		{
 			const Track& track = globalQuickControlTrack(project, context.parameters());
-			return globalQuickControlSlots(project, track);
-		}
-
-		// Assigns one of the instrument's own parameters to a global slot (null clears it), or refuses a target that
-		// isn't one of them.
-		Json assignGlobalQuickControl(Project& project, CommandContext& context)
-		{
-			const Json& parameters = context.parameters();
-			Track& track = globalQuickControlTrack(project, parameters);
-			const size_t slot = quickControlSlot(parameters);
-			if (parameters.contains("target") && !parameters.at("target").is_null())
-			{
-				const AutomationTarget assigned = target(parameters.at("target"));
-				require(assigned.type == AutomationTargetType::Instrument,
-					"a global quick control takes an instrument parameter");
-				findParameter(project, project.channels.at(track.channel), assigned);
-				track.globalQuickControls.at(slot) = assigned;
-			}
-			else
-			{
-				track.globalQuickControls.at(slot) = std::nullopt;
-			}
-			context.emit("track.changed", {{"track", toJson(track)}});
-			return globalQuickControlSlots(project, track);
-		}
-
-		// Changes the value of the instrument parameter assigned to a global slot, as parameter.set does.
-		Json setGlobalQuickControl(Project& project, CommandContext& context, const ProjectModel& model)
-		{
-			const Json& parameters = context.parameters();
-			Track& track = globalQuickControlTrack(project, parameters);
-			const size_t slot = quickControlSlot(parameters);
-			const std::optional<AutomationTarget>& assigned = track.globalQuickControls.at(slot);
-			if (!assigned.has_value())
-				throw CommandError("slot " + std::to_string(slot) + " has no parameter assigned");
-			Channel& channel = project.channels.at(track.channel);
-			const ChannelParameter parameter = findParameter(project, channel, *assigned);
-			return applyParameterValue(project, context, model, channel, parameter, parameters);
-		}
-
-		Json clearGlobalQuickControls(Project& project, CommandContext& context)
-		{
-			Track& track = globalQuickControlTrack(project, context.parameters());
-			bool hadAny = false;
-			for (std::optional<AutomationTarget>& slot : track.globalQuickControls)
-			{
-				hadAny = hadAny || slot.has_value();
-				slot = std::nullopt;
-			}
-			if (hadAny)
-			{
-				context.emit("track.changed", {{"track", toJson(track)}});
-			}
-			return globalQuickControlSlots(project, track);
-		}
-
-		// The instrument's default global quick controls (processors::defaultQuickControls, pp. 985-986).
-		Json loadDefaultGlobalQuickControls(Project& project, CommandContext& context)
-		{
-			Track& track = globalQuickControlTrack(project, context.parameters());
-			const std::vector<uint32_t> ids =
-				processors::defaultQuickControls(project.channels.at(track.channel).instrument);
-			track.globalQuickControls = {};
-			for (size_t slot = 0; slot < ids.size() && slot < g_maxQuickControls; ++slot)
-				track.globalQuickControls.at(slot) =
-					AutomationTarget{AutomationTargetType::Instrument, ids.at(slot), 0, 0, 0};
-			context.emit("track.changed", {{"track", toJson(track)}});
-			return globalQuickControlSlots(project, track);
+			return globalQuickControlSlots(project, project.channels.at(track.channel));
 		}
 
 		// A quick control preset (reference manual pp. 1011, 243-244): the 8 slots' targets or nulls, as the user's
@@ -1065,15 +1014,6 @@ namespace gnubase::engine
 		{
 			track.quickControls.at(slot) = AutomationTarget{AutomationTargetType::Instrument, ids.at(slot), 0, 0, 0};
 			track.quickControlTracks.at(slot) = owner;
-		}
-		// The instrument's own track also gets the instrument's default global (VST) quick controls, which the rack
-		// shows; a MIDI track that plays another track's instrument has none.
-		if (owner == 0)
-		{
-			track.globalQuickControls = {};
-			for (size_t slot = 0; slot < ids.size() && slot < g_maxQuickControls; ++slot)
-				track.globalQuickControls.at(slot) =
-					AutomationTarget{AutomationTargetType::Instrument, ids.at(slot), 0, 0, 0};
 		}
 		return true;
 	}
@@ -1355,59 +1295,15 @@ namespace gnubase::engine
 
 		add(engine,
 			{"quickControl.globalList", 1,
-				"A track's 8 global (VST) quick controls (reference manual pp. 985-986, 1089-1090), the ones the rack "
-				"shows for each loaded instrument. Only the track that plays the instrument has them: an instrument "
-				"track or a rack return. Each slot has its index (slot, 0 to 7) and its target, the instrument "
-				"parameter assigned to it, or null; an assigned slot also has the parameter as parameter.list "
-				"describes it, with its slot. Assignments are saved with the project.",
+				"A track's global (VST) quick controls (reference manual pp. 243-244, 1089-1090), the up to 8 the "
+				"rack shows for each loaded instrument. They are the instrument's own default quick controls, which "
+				"the instrument provides; the user doesn't assign them, and they aren't saved with the project. Only "
+				"the track that plays the instrument has them: an instrument track or a rack return. Each slot has "
+				"its index (slot, 0 to 7) and its target, the instrument parameter the instrument puts there, or "
+				"null; a target also has the parameter as parameter.list describes it, with its slot. Change a "
+				"value with parameter.set, its target the slot's.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, true},
 			listGlobalQuickControls);
-		add(engine,
-			{"quickControl.globalAssign", 1,
-				"Assigns one of the parameters of the instrument a track plays to one of its global (VST) quick "
-				"control "
-				"slots (reference manual pp. 985-986, 1089-1090): the target as parameter.list names it, whose type "
-				"must "
-				"be instrument, or null to remove the slot's assignment. One undo step. Emits track.changed. Returns "
-				"the "
-				"track's global quick controls as quickControl.globalList does.",
-				objectSchema({{"track", idSchema}, {"slot", slotSchema}, {"target", {{"type", {"object", "null"}}}}},
-					{"track", "slot"}),
-				slotsResult, false},
-			assignGlobalQuickControl);
-		add(engine,
-			{"quickControl.globalSet", 1,
-				"Sets the static value of the instrument parameter assigned to one of a track's global (VST) quick "
-				"control slots, from either value or text, exactly as parameter.set does for the channel: values "
-				"beyond "
-				"the range stop at its ends and stepped parameters round to whole numbers. The slot must have a "
-				"parameter assigned. One undo step. Returns the parameter.",
-				objectSchema(
-					{{"track", idSchema}, {"slot", slotSchema}, {"value", {{"type", "number"}}},
-						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
-						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}}},
-					{"track", "slot"}),
-				{{"type", "object"}, {"properties", {{"parameter", {{"type", "object"}}}}},
-					{"required", {"parameter"}}},
-				false},
-			[this](Project& project, CommandContext& context)
-			{ return setGlobalQuickControl(project, context, *this); });
-		add(engine,
-			{"quickControl.globalClear", 1,
-				"Removes all of a track's global (VST) quick control assignments (reference manual pp. 985-986, "
-				"1089-1090). One undo step. Emits track.changed. Returns the track's global quick controls as "
-				"quickControl.globalList does.",
-				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
-			clearGlobalQuickControls);
-		add(engine,
-			{"quickControl.globalLoadDefaults", 1,
-				"Gives a track the default global (VST) quick controls of the instrument it plays in place of its "
-				"assignments (reference manual pp. 985-986, 1089-1090), as a new instrument track gets them: the "
-				"instrument's first 8 parameters, or the built-in instrument's own default ones. Refused for a track "
-				"that plays no instrument. One undo step. Emits track.changed. Returns the track's global quick "
-				"controls as quickControl.globalList does.",
-				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
-			loadDefaultGlobalQuickControls);
 
 		static const std::vector<QuickControlPreset> none;
 		const auto presets = std::make_shared<RulePresets<QuickControlPreset>>(
