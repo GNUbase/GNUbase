@@ -93,8 +93,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
-      .mixer-quick-controls[section=quickControls]   Quick Controls (track channels), hidden by default (quick-controls.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
+      .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md)
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
@@ -180,7 +180,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
   the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters, p. 467), which
   follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
-  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Quick Controls, Sends, Notepad and Fader,
+  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
   and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and
   hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the
   reduced menus are in [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1`
