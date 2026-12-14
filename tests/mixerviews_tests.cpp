@@ -620,3 +620,28 @@ TEST_CASE("linked mixer windows share what the fader section shows, and the lowe
 	CHECK(f.view("window2").at("linked") == true);
 	CHECK(f.view("window1").at("hidden") == Json{first});
 }
+
+// Undo Visibility Change acts on linked mixer windows as one chain: after an undo or redo every linked window shows
+// what the one that acted shows, also a window that joined later, whose last change was the join (#542).
+TEST_CASE("undo and redo act on linked mixer windows as one chain", "[unit]")
+{
+	Fixture f;
+	const uint64_t x = f.track("audio").second;
+	const uint64_t y = f.track("audio").second;
+	f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {x}}, {"linked", true}});
+	f.call("mixer.set", {{"mixer", "window2"}, {"hidden", {y}}});
+	REQUIRE(f.call("mixer.set", {{"mixer", "window2"}, {"linked", true}}).at("hidden") == Json{x});
+	REQUIRE(f.view("window1").at("hidden") == Json{x});
+
+	// Undo in the window that hid X shows everything in both, not Y again in the one that joined.
+	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden").empty());
+	CHECK(f.view("window2").at("hidden").empty());
+
+	// Redo in the other window brings X back in both.
+	CHECK(f.call("mixer.redoVisibility", {{"mixer", "window2"}}).at("hidden") == Json{x});
+	CHECK(f.view("window1").at("hidden") == Json{x});
+
+	// And undo in the window that joined takes the chain's last change back too, not its join.
+	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window2"}}).at("hidden").empty());
+	CHECK(f.view("window1").at("hidden").empty());
+}
