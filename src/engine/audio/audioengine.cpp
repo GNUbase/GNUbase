@@ -932,7 +932,9 @@ namespace gnubase::engine
 			monitorDirectly(snapshot, desc, ports);
 		attachMetronome(snapshot, desc, generation);
 
-		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize);
+		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
+		const graph::CompiledGraph* previous = m_programs ? &m_programs->latest().graph : nullptr;
+		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
 		program->tempo = snapshot.tempo;
 		program->arranger = snapshot.arranger;
 		rotatePlans(

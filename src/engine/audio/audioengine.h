@@ -264,8 +264,9 @@ namespace gnubase::engine
 
 		struct Program
 		{
-			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames)
-				: graph(desc, sampleRate, maxFrames)
+			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
+				const graph::CompiledGraph* previous)
+				: graph(desc, sampleRate, maxFrames, previous)
 			{
 			}
 

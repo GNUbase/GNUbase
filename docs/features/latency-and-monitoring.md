@@ -48,7 +48,12 @@ How recorded input lines up with what played, and how input is heard while it is
   busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses and
   the listen bus are all nodes and are compensated alike; the graph has no side-chains yet. The main mix is late by its
   longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the output is
-  bit-identical for any number of processing threads. A plugin that reports a new latency asks for a restart as before:
+  bit-identical for any number of processing threads. A graph built to replace a playing one takes over the delay lines
+  of the input paths whose compensation stayed the same, matched by node and input, so a routing change, a plugin
+  inserted or removed, or a reported latency change does not make those paths drop out (#2510). A line whose
+  compensation changed is shifted to the new length, or crossfaded into it over a block when the older samples it
+  would need are gone; the take-over happens on the audio thread at the swap, moving or copying into storage allocated
+  at compile, so nothing allocates, locks or blocks. A plugin that reports a new latency asks for a restart as before:
   the engine builds the graph again off the audio thread and reads the new latency, which sizes the delay lines anew;
   tails are handled as they were. Adjusting a recording for the plugin latency on its path ("Adjust for Record Latency")
   is not done yet (#71). `tests/delaycompensation_tests.cpp` plays the same sine on two monitored tracks, one through a
@@ -56,5 +61,8 @@ How recorded input lines up with what played, and how input is heard while it is
   at 1 and 8 threads that the main mix is the uncompensated mix delayed by the look-ahead: sample-aligned, and
   bit-identical across thread counts. It also puts the latency reporter test plugin in a slot on one of two parallel
   paths, checks that the slot's own reported latency reaches the compile, and changes it once to check that the rebuilt
-  graph sizes its delay lines anew. `tests/graph_tests.cpp` covers the delay lines across blocks, a delay shorter than a
-  block, and a node with one input, which gets none.
+  graph sizes its delay lines anew. It also plays a limiter-compensated path while an unrelated track gets a send, so
+  the graph is rebuilt during playback, and checks at 1 and 8 threads that the mix is the same as without the rebuild:
+  no gap after the swap. `tests/graph_tests.cpp` covers the delay lines across blocks, a delay shorter than a block, a
+  node with one input, which gets none, and a graph that replaces another and keeps the delay line of a path whose
+  compensation stayed the same, or shifts and crossfades one whose compensation changed.
