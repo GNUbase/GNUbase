@@ -493,7 +493,6 @@ namespace gnubase::engine::graph
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
 			node.processor = desc.processor.get();
 			node.firstChannel = channels;
-			node.firstSideChain = sideChainBuses;
 			channels += static_cast<size_t>(std::max(node.channels, node.outputChannels));
 			if (desc.processor)
 			{
@@ -518,6 +517,7 @@ namespace gnubase::engine::graph
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
 			Node& node = m_nodes[i];
+			node.firstSideChain = sideChainBuses;
 			std::sort(node.audioInputs.begin(), node.audioInputs.end());
 			std::sort(node.eventInputs.begin(), node.eventInputs.end());
 			int ports = 0;
