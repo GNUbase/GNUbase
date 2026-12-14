@@ -266,8 +266,26 @@ namespace
 		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
 		{
 			info = gnubase::plugin::ParamInfo{};
-			info.name = index == 0 ? "Reported" : index == 1 ? "Bell" : index == 2 ? "Meter" : "Stepped";
-			info.id = index == 0 ? g_reported : index == 1 ? g_bellGain : index == 2 ? g_meter : g_stepped;
+			if (index == 0)
+			{
+				info.name = "Reported";
+				info.id = g_reported;
+			}
+			else if (index == 1)
+			{
+				info.name = "Bell";
+				info.id = g_bellGain;
+			}
+			else if (index == 2)
+			{
+				info.name = "Meter";
+				info.id = g_meter;
+			}
+			else
+			{
+				info.name = "Stepped";
+				info.id = g_stepped;
+			}
 			info.flags = gnubase::plugin::ParamInfo::Automatable;
 			if (index == 2)
 				info.flags |= gnubase::plugin::ParamInfo::ReadOnly;
@@ -730,10 +748,10 @@ TEST_CASE("a plugin.parameters batch skips a removed slot and keeps the others",
 	waitForPlugin(client, otherSlot, "active");
 	REQUIRE(until([&] { return !parameterOf(client, otherChannel, "Reported").is_null(); }));
 	// A slot that went before the posted list ran: the batch must skip it and still apply the other slot's list.
-	constexpr ObjectId g_gone = 999999;
+	constexpr ObjectId goneSlot = 999999;
 	run(client, "plugin.parameters",
 		{{"slots",
-			{{{"slot", g_gone},
+			{{{"slot", goneSlot},
 				 {"parameters",
 					 {{{"id", ScriptedPlugin::g_reported}, {"name", "Gone"}, {"module", ""}, {"minimum", 0.0},
 						 {"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
