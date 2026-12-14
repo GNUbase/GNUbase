@@ -1841,7 +1841,7 @@ namespace gnubase::engine
 					while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 						++sendNode;
 					const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
-					ChannelState::SendGain& gainState = state->sideChainSends[index][0];
+					ChannelState::SendGain& gainState = state->sideChainSends[index];
 					const ObjectId sourceChannel = snapshot.channels[static_cast<size_t>(sideChain.channel)].id;
 					const bool fromSilence =
 						gainState.destination != sourceChannel && state->played.load(std::memory_order_relaxed);

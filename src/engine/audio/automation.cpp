@@ -1079,7 +1079,7 @@ namespace gnubase::engine
 				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
 		if (context.frames == 0)
 			return;
-		std::atomic<float>& stored = m_state->sideChainSends[m_source][0].gain;
+		std::atomic<float>& stored = m_state->sideChainSends[m_source].gain;
 		float gain = m_fromSilence ? 0.0f : stored.load(std::memory_order_relaxed);
 		m_fromSilence = false;
 		ChannelStrip::glide(context, context.channels, gain, m_gain);

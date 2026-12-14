@@ -423,8 +423,8 @@ namespace gnubase::engine
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74), by slot index times g_maxSideChainSources plus the source's
-		// index in the slot: two per source, as a send's.
-		std::array<std::array<SendGain, 2>, g_maxSlots * g_maxSideChainSources> sideChainSends;
+		// index in the slot.
+		std::array<SendGain, g_maxSlots * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
