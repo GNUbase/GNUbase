@@ -1299,16 +1299,21 @@ namespace gnubase::ui
 
 	void ProjectFiles::toggleTestSignal(Rml::ElementDocument& dialog)
 	{
-		m_binding.send("audio.testSignal", {{"enabled", !m_testSignal}},
-			[this, shown = dialog.GetObserverPtr(), id = windowOf(m_shell, dialog)](const engine::Result& result)
+		// The button switched itself already, and the engine switches before the answer comes: the next click and the
+		// start screen's close go from what this click asked for, and an answer that a later click or the close
+		// overtook would set the button back.
+		m_testSignal = !m_testSignal;
+		m_binding.send("audio.testSignal", {{"enabled", m_testSignal}},
+			[this, shown = dialog.GetObserverPtr(), id = windowOf(m_shell, dialog), request = ++m_testSignalRequests](
+				const engine::Result& result)
 			{
 				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
 				if (!result.ok())
 					showError(id, result.error);
-				else if (document != nullptr)
+				else if (request == m_testSignalRequests && document != nullptr)
 					showTestSignal(*document, result.value);
-				else if (result.value.at("testSignal").at("playing").get<bool>())
-					m_binding.send("audio.testSignal", {{"enabled", false}}); // the start screen closed meanwhile
+				else if (request == m_testSignalRequests && result.value.at("testSignal").at("playing").get<bool>())
+					m_binding.send("audio.testSignal", {{"enabled", false}}); // the start screen went meanwhile
 			});
 	}
 
@@ -1319,6 +1324,7 @@ namespace gnubase::ui
 		if (m_testSignal)
 			m_binding.send("audio.testSignal", {{"enabled", false}});
 		m_testSignal = false;
+		++m_testSignalRequests; // a toggle's late answer doesn't show on the closing start screen
 	}
 
 	void ProjectFiles::setAudioDriver(Rml::ElementDocument& dialog, const Rml::Element* select)

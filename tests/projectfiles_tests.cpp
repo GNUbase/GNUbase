@@ -3144,12 +3144,18 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	CHECK(!disabled(app, "#hub-test-signal"));
 	CHECK(!checked());
 	click(app, "#hub-test-signal");
+	// The button switches itself and the engine before its answer comes, which starts the meter's reading: render
+	// until the meter has read it.
 	REQUIRE(app.waitUntil([&] { return playing() && checked(); }));
-	app.call("audio.render", {{"frames", 4800}});
-	REQUIRE(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-20.0", "-20.0"}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("audio.render", {{"frames", 4800}});
+			return levels() == std::vector<std::string>{"-20.0", "-20.0"};
+		}));
 	click(app, "#hub-test-signal");
 	REQUIRE(app.waitUntil([&] { return !playing() && !checked(); }));
-	CHECK(levels() == std::vector<std::string>{"-200", "-200"}); // silence once it is off
+	CHECK(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-200", "-200"}; })); // silence
 
 	// Closing the start screen switches it off.
 	click(app, "#hub-test-signal");
