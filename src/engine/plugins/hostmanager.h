@@ -128,6 +128,10 @@ namespace gnubase::engine::plugins
 		void setDeactivated(bool deactivated) { m_deactivated = deactivated; }
 		bool deactivated() const { return m_deactivated; }
 
+		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
+		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
+		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
+
 		// [any] Runs `job` on the job thread after the jobs before it. The future reports its exception, if any.
 		std::future<void> run(std::function<void()> job);
 
