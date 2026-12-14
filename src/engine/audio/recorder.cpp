@@ -1043,8 +1043,8 @@ namespace gnubase::engine
 					if (kept->deviceFrame < start &&
 						kept->deviceFrame + static_cast<uint64_t>(m_midiCurrent.catchFrames) >= start &&
 						m_midiCurrent.midiFilter.records(kept->event) &&
-						!(kept->event.type == EventType::Controller &&
-							track.controllersToAutomation.test(kept->event.key % 128U)))
+						(kept->event.type != EventType::Controller ||
+							!track.controllersToAutomation.test(kept->event.key % 128U)))
 						m_midiBuilders[track.channel].add(chunk.position, kept->event);
 			buffer.recorded = buffer.events.size();
 		}
