@@ -1288,6 +1288,8 @@ namespace gnubase::engine
 		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
 		std::map<ObjectId, Instrument> instruments;
 		const bool replaced = snapshot.opened != m_opened; // another project
+		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
+		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
@@ -1415,7 +1417,7 @@ namespace gnubase::engine
 				if (auto* drums = dynamic_cast<processors::DrumMachine*>(instrument.player.get()))
 					drums->setPadValues(channel.instrumentParameters, automatedInstrumentParameters(channel));
 				else if (auto* sampler = dynamic_cast<processors::Sampler*>(instrument.player.get()))
-					sampler->setModulationValues(channel.instrumentParameters);
+					sampler->setModulationValues(channel.instrumentParameters, tempo);
 				instrument.sources = from;
 				processor = instrument.channel;
 				// Its drum sounds on an output of their own leave for it before its instrument gets them.

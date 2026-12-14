@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/dsp/delay.h"
 #include "engine/dsp/dsp.h"
+#include "engine/dsp/timestretch.h"
 #include "engine/processors/builtin.h"
 
 #include <algorithm>
@@ -128,6 +129,30 @@ namespace gnubase::engine::processors
 		{
 			const auto found = values.find(id);
 			return found != values.end() ? found->second : parameterDefault(id);
+		}
+
+		// The sample time-stretched by ratio through the engine's offline stretcher (p. 718), the same input and
+		// settings giving the same output. Mono samples keep their right channel empty. Command thread only.
+		std::shared_ptr<const Sample> warpSample(const Sample& source, double ratio)
+		{
+			std::vector<std::vector<float>> input;
+			input.push_back(source.left);
+			if (!source.right.empty())
+				input.push_back(source.right);
+			dsp::StretchSettings settings;
+			settings.channels = static_cast<int>(input.size());
+			settings.sampleRate = source.sampleRate;
+			settings.mode = dsp::StretchMode::Offline;
+			settings.preset = dsp::StretchPreset::Quality;
+			settings.ratio = ratio;
+			const std::vector<std::vector<float>> output = dsp::stretch(input, settings);
+			auto sample = std::make_shared<Sample>();
+			sample->sampleRate = source.sampleRate;
+			if (!output.empty())
+				sample->left = output[0];
+			if (output.size() > 1)
+				sample->right = output[1];
+			return sample;
 		}
 
 		// One envelope's shape from the channel's parameter values (pp. 722-727): its node count, sustain node and
@@ -296,15 +321,52 @@ namespace gnubase::engine::processors
 
 	void Sampler::setSample(std::shared_ptr<const Sample> sample)
 	{
-		m_sample.publish(std::make_unique<const std::shared_ptr<const Sample>>(std::move(sample)));
+		m_source = std::move(sample);
+		publishPlayed();
 	}
 
-	void Sampler::setModulationValues(const std::map<uint32_t, double>& values)
+	void Sampler::setModulationValues(const std::map<uint32_t, double>& values, double tempo)
 	{
 		auto modulations = std::make_shared<Modulations>(modulationsFrom(values));
-		if (same(*m_modulations.latest(), *modulations))
+		if (!same(*m_modulations.latest(), *modulations))
+			m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
+		m_warpRatio = warpRatio(values, tempo);
+		publishPlayed();
+	}
+
+	double Sampler::warpRatio(const std::map<uint32_t, double>& values, double tempo) const noexcept
+	{
+		if (valueOr(values, Warp) < 0.5)
+			return 1.0;
+		const double ratio = valueOr(values, WarpSync) >= 0.5
+			? valueOr(values, WarpTempo) / std::max(tempo, 1e-9)
+			: 100.0 / std::max(valueOr(values, WarpSpeed), 1e-9);
+		return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
+	}
+
+	void Sampler::publishPlayed()
+	{
+		if (!m_source)
 			return;
-		m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
+		const double ratio = m_warpRatio;
+		if (m_published && m_publishedSource == m_source && std::abs(ratio - m_publishedRatio) <= 1e-9)
+			return;
+		std::shared_ptr<const Sample> played = m_source;
+		if (m_source->frames() > 0 && std::abs(ratio - 1.0) > 1e-6)
+		{
+			// A file the stretcher can't take plays as it is, rather than failing the graph rebuild that asked.
+			try
+			{
+				played = warpSample(*m_source, ratio);
+			}
+			catch (const std::exception&)
+			{
+			}
+		}
+		m_sample.publish(std::make_unique<const std::shared_ptr<const Sample>>(std::move(played)));
+		m_publishedSource = m_source;
+		m_publishedRatio = ratio;
+		m_published = true;
 	}
 
 	void Sampler::collect()

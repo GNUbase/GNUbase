@@ -332,8 +332,9 @@ namespace gnubase::engine::processors
 		void setSample(size_t /*slot*/, std::shared_ptr<const Sample> sample) override { setSample(std::move(sample)); }
 		// Command thread: the envelopes' node values (those not given: their defaults), from the next block on. Like
 		// the drum machine's pads, the nodes have more parameters than a block's events can hold, so they come with
-		// the channel's values instead of parameter events, and aren't automatable.
-		void setModulationValues(const std::map<uint32_t, double>& values);
+		// the channel's values instead of parameter events, and aren't automatable. The warp settings come with them
+		// too, and tempo is the project tempo they sync to (p. 718). Off the audio thread: a new stretch renders here.
+		void setModulationValues(const std::map<uint32_t, double>& values, double tempo = 120.0);
 		void collect() override;
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -427,8 +428,19 @@ namespace gnubase::engine::processors
 		double lfoFrequency(int lfo, double bpm) const noexcept;
 		double lfoWave(int lfo, double phase) const noexcept;
 		void retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept;
+		// The stretch ratio the warp settings ask for (p. 718): the sample's tempo over the project's with Sync, else
+		// the inverse of Speed; 1 without Warp. Real-time safe.
+		double warpRatio(const std::map<uint32_t, double>& values, double tempo) const noexcept;
+		// Command thread: publishes the sample the voices play, stretched by the warp ratio when it isn't 1. Renders
+		// only when the source or the ratio changed since the last publish.
+		void publishPlayed();
 
 		rt::SnapshotPublisher<std::shared_ptr<const Sample>> m_sample;
+		std::shared_ptr<const Sample> m_source;          // the file's sample before warping
+		std::shared_ptr<const Sample> m_publishedSource; // the source the played sample was made from
+		double m_publishedRatio = 1.0;                   // the ratio it was stretched by, 1 when it plays as it is
+		double m_warpRatio = 1.0;                        // the ratio the warp settings ask for
+		bool m_published = false;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr;      // what the block that runs plays: m_sample's, acquired once per block
 		const Modulations* m_current = nullptr; // likewise, for the slices' markers
