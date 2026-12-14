@@ -778,18 +778,18 @@ TEST_CASE("concurrent plugin gestures join one undo step", "[integration]")
 	Engine engine;
 	Client client(engine);
 	const ScriptedSetup setup = setUpScripted(engine, client);
-	constexpr uint32_t g_band3Gain = 22;
+	constexpr uint32_t band3Gain = 22;
 	using Type = gnubase::plugin::EventType;
 	setup.plugin->script(
-		{{0, Type::ParamGestureBegin, g_bellGain, 10, 0.0}, {0, Type::ParamGestureBegin, g_band3Gain, 20, 0.0},
-			{0, Type::ParamValue, g_bellGain, 30, 1.0}, {0, Type::ParamValue, g_band3Gain, 40, 2.0},
-			{1, Type::ParamValue, g_bellGain, 10, 1.5}, {1, Type::ParamValue, g_band3Gain, 20, 2.5},
-			{2, Type::ParamGestureEnd, g_bellGain, 10, 0.0}, {2, Type::ParamGestureEnd, g_band3Gain, 20, 0.0}});
+		{{0, Type::ParamGestureBegin, g_bellGain, 10, 0.0}, {0, Type::ParamGestureBegin, band3Gain, 20, 0.0},
+			{0, Type::ParamValue, g_bellGain, 30, 1.0}, {0, Type::ParamValue, band3Gain, 40, 2.0},
+			{1, Type::ParamValue, g_bellGain, 10, 1.5}, {1, Type::ParamValue, band3Gain, 20, 2.5},
+			{2, Type::ParamGestureEnd, g_bellGain, 10, 0.0}, {2, Type::ParamGestureEnd, band3Gain, 20, 0.0}});
 	run(client, "automationLane.add",
 		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
 			{"write", true}});
 	run(client, "automationLane.add",
-		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_band3Gain}}},
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", band3Gain}}},
 			{"write", true}});
 	run(client, "transport.play");
 	const size_t before = historySteps(client);
