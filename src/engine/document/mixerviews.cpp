@@ -18,8 +18,6 @@
 
 namespace gnubase::engine
 {
-	std::vector<std::string> shareLinkedView(Project& project, const std::string& source);
-
 	namespace
 	{
 		constexpr std::array<const char*, 5> g_mixers = {"lower", "window1", "window2", "window3", "window4"};
