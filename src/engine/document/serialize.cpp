@@ -529,7 +529,7 @@ namespace gnubase::engine
 		const auto splicePoint = [&json](const char* key)
 		{
 			const double value = json.value(key, 0.5);
-			if (!(value > 0.0 && value < 1.0))
+			if (!std::isfinite(value) || value <= 0.0 || value >= 1.0)
 				throw std::invalid_argument(std::string(key) + " must be between 0 and 1");
 			return value;
 		};

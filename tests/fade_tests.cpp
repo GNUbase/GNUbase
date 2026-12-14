@@ -888,9 +888,11 @@ TEST_CASE("crossfade splice points move where its fades are halfway", "[integrat
 
 	SECTION("the same splice point in mirrored curves keeps equal gain at 1")
 	{
-		for (const auto& [inShape, outShape] : {std::pair<std::string, std::string>{"linear", "linear"},
-				 {"sCurve", "sCurve"}, {"exponential", "logarithmic"}, {"logarithmic", "exponential"}})
+		for (const auto& shapes : {std::pair<std::string, std::string>{"linear", "linear"}, {"sCurve", "sCurve"},
+				 {"exponential", "logarithmic"}, {"logarithmic", "exponential"}})
 		{
+			const std::string inShape = shapes.first;
+			const std::string outShape = shapes.second;
 			INFO(inShape << " into " << outShape);
 			run(session.client, "crossfade.set",
 				{{"from", a}, {"to", b}, {"mode", "custom"}, {"shape", inShape}, {"outShape", outShape},
