@@ -877,6 +877,53 @@ TEST_CASE("MIDI file export writes what the notes' play probability and velocity
 	CHECK(noteOns == expected);
 }
 
+TEST_CASE("MIDI file export leaves out muted parts, muted notes and muted controller events", "[unit]")
+{
+	// A muted event can't play (reference manual p. 276), and the export writes what plays: a muted part, a muted
+	// note and a muted controller event are left out, the events that aren't muted stay, in type 0 and type 1 files.
+	Project project = midiProject();
+	const uint16_t velocity = midi::velocityFromMidi1(100);
+	const auto note = [velocity](MidiPart& part, ObjectId id, Ticks position, uint8_t pitch, bool mute)
+	{
+		part.notes[id] = Note{
+			id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1, mute, {}, {}, {}};
+	};
+	const auto controller = [](MidiPart& part, ObjectId id, Ticks position, uint16_t number, bool muted)
+	{
+		part.controllers[id] =
+			Controller{id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted};
+	};
+	MidiPart& played = addPart(project, 3, 0, 4 * g_quarter);
+	note(played, 10, 0, 60, false);
+	note(played, 11, g_quarter, 62, true);
+	controller(played, 20, 0, 7, false);
+	controller(played, 21, g_quarter, 11, true);
+	MidiPart& muted = addPart(project, 4, 4 * g_quarter, 4 * g_quarter);
+	muted.mute = true;
+	note(muted, 12, 0, 64, false);
+	controller(muted, 22, 0, 1, false);
+
+	const std::vector<NoteKey> notes = {NoteKey{0, g_quarter, 60, velocity, g_defaultReleaseVelocity, 0}};
+	const std::vector<ControllerKey> controllers = {
+		ControllerKey{0, ControllerType::Control, 7, midi::controllerFromMidi1(90), 0, {}}};
+	for (const int format : {0, 1})
+	{
+		CAPTURE(format);
+		midifile::ExportOptions options;
+		options.format = format;
+		const midifile::Import imported =
+			midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, options))));
+		midifile::ImportedTrack all;
+		for (const midifile::ImportedTrack& track : imported.tracks)
+		{
+			all.notes.insert(all.notes.end(), track.notes.begin(), track.notes.end());
+			all.controllers.insert(all.controllers.end(), track.controllers.begin(), track.controllers.end());
+		}
+		CHECK(absoluteNotes(all) == notes);
+		CHECK(absoluteControllers(all) == controllers);
+	}
+}
+
 TEST_CASE("MIDI file import lays a type 2 file's sequences out one after another", "[unit]")
 {
 	const Bytes first = join({{0x00, 0xFF, 0x51, 0x03, 0x09, 0x27, 0xC0},           // 100 BPM
