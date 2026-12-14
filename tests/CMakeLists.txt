@@ -77,6 +77,7 @@ add_executable(gnubase-tests
 	coverage_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
+	delaycompensation_tests.cpp
 	device_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
