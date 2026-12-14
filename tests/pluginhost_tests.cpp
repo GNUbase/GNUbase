@@ -276,6 +276,14 @@ namespace
 				{graph::NodeKind::OutputBus, 5, engine::ChannelFormat::Stereo, nullptr}};
 			// The last connection is the side-chain source into the side-chain plugin's first side-chain input.
 			desc.audio = {{0, 2}, {2, 3}, {1, 3, 0}, {3, 4}};
+			// Silent roots make the graph wide enough for eight workers to take part, as an engine setting of eight
+			// threads would.
+			for (int node = 0; node < 8; ++node)
+			{
+				desc.nodes.push_back({graph::NodeKind::InputBus, static_cast<ObjectId>(6 + node),
+					engine::ChannelFormat::Stereo, nullptr});
+				desc.audio.push_back({5 + node, 4});
+			}
 			m_graph = std::make_unique<graph::CompiledGraph>(desc, g_sampleRate, g_maxFrames);
 		}
 

@@ -201,6 +201,20 @@ TEST_CASE("a processing graph with a cycle is rejected", "[unit]")
 	CHECK_THROWS_WITH(processingOrder(graph), ContainsSubstring("no node 7"));
 }
 
+TEST_CASE("a side-chain connection orders its source before its node and counts in the cycle check", "[unit]")
+{
+	GraphDesc graph;
+	for (int i = 0; i < 3; ++i)
+		graph.nodes.push_back(node(NodeKind::Channel, 2));
+	// Node 0 feeds node 2's first side-chain input, and node 2 feeds node 1.
+	graph.audio = {{0, 2, 0}, {2, 1}};
+	CHECK(processingOrder(graph) == std::vector<int>{0, 2, 1});
+
+	// A side-chain from a node to itself closes a cycle, as any other connection does.
+	graph.audio.push_back({2, 2, 0});
+	CHECK_THROWS_WITH(processingOrder(graph), ContainsSubstring("cycle"));
+}
+
 TEST_CASE("a node sums its inputs in a fixed order, so the output is bit-identical", "[unit]")
 {
 	// In float, (1e8 + 1) - 1e8 is 0 but (1e8 - 1e8) + 1 is 1: the order of the sum shows in the result.
