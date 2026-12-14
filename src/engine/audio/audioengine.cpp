@@ -2429,7 +2429,7 @@ namespace gnubase::engine
 					continue;
 				// recordedAt is -1 for the frames before a punch in or after a punch out in the block that crosses
 				// them: the recorder keeps those out of the part, and the lane takes only what recording played.
-				const int64_t frame = static_cast<int64_t>(block.position + event.offset);
+				const auto frame = static_cast<int64_t>(block.position + event.offset);
 				const time::Samples position = m_played.recordedAt(frame);
 				if (position < 0)
 					continue;

@@ -4601,7 +4601,7 @@ namespace gnubase::engine
 		}
 		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
 			return false;
-		int64_t at = write.position
+		const int64_t at = write.position
 			? time::rebase({time::TimeBase::Linear, *write.position}, track.timeBase, project.tempo, project.sampleRate)
 				  .value
 			: cursorInBase(project, track, transport);
