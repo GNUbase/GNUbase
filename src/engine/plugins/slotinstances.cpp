@@ -53,8 +53,9 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
-		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot for
-		// which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host process
+		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot
+		// for which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host
+		// process
 		// (#73).
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, bool instrument,
 			plugin::Host& host, const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
