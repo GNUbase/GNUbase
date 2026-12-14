@@ -91,11 +91,21 @@ undo step per command and obeys Lock. Moves, removal, undo and Process Bars pres
   Pattern Editor on that event (p. 322, `ui::ClickPatternEditor`, [metronome.md](metronome.md)): its edits give the
   event a pattern of its own, one `signature.set` and undo step each, which Lock refuses. The editor follows undo and
   other clients, and closes when its event goes or gets another signature.
+- **The Signature Track Inspector** (p. 183): with the signature track selected, the inspector's Signature Track
+  section lists every time signature event with its bar, its signature and the click pattern it clicks, its own or
+  else the project's for its signature, else the default one. A double click on a pattern opens the Click Pattern
+  Editor on that event (p. 321, `ui::ClickPatternEditor`, [metronome.md](metronome.md)): its edits give the event a
+  pattern of its own, one `signature.set` and undo step each, which Lock refuses. The list follows the project, undo,
+  other clients and `metronome.changed`, and the editor closes when its event goes or gets another signature.
+- **The info line** (p. 321): while time signature events are selected on the project window's lane, it shows the first
+  one in timeline order with its signature (Sign.), its bar (Bar) and the click pattern it clicks (Pattern); a click
+  on the pattern opens the Click Pattern Editor on that event ([inspector.md](inspector.md)). The editor closes when
+  another event shows or none does.
 
 ## Not yet
 
-The Click Pattern Editor in the signature track's Inspector and on the info line (p. 321, #101), rendering the click
-between the locators (p. 164); its Inspector list (p. 183) and signature events in the middle of a bar.
+Rendering the click between the locators (p. 164); the Signature Track Inspector's Bar and Sign editing (p. 183) and
+signature events in the middle of a bar.
 
 ## Tests
 
@@ -113,6 +123,8 @@ Time Signature Event, and the click pattern options: copying an event's own, the
 pasting it into equal signatures only, applying it, resetting the selected events or all, each in one undo step, from
 the track list with the refusals in the event display, and Show Click Patterns with each event's own, the project's or
 the default pattern, as wide as its bar, the editor that its plus sign opens editing the event's own pattern in one
-undo step and closing when the event goes. `tests/timeformat_tests.cpp`: lengths in bars across signature
+undo step and closing when the event goes, the Signature Track Inspector's list of the events with the pattern each
+clicks and its editor on the event's own pattern, and the info line's Sign., Bar and Pattern fields for the first
+selected event with the editor the pattern opens. `tests/timeformat_tests.cpp`: lengths in bars across signature
 changes.
 `tests/tracklist_tests.cpp`: the track list's commands leaving the signature track out, its Lock and its options.

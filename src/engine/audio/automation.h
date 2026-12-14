@@ -425,6 +425,9 @@ namespace gnubase::engine
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
+		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
+		// g_maxSideChainSources plus the source's index in the slot.
+		std::array<SendGain, g_maxSlots * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
@@ -674,6 +677,26 @@ namespace gnubase::engine
 		bool m_fromSilence = false; // audio thread: until the first block
 		std::shared_ptr<PreFaderTap> m_levels;
 		bool m_on = false;
+	};
+
+	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
+	// gets the channel's output, one before it the channel's PreFaderTap. It scales the audio by the source's gain,
+	// gliding over a block from the gain of the last block, which the slot's channel state keeps across graphs by
+	// slot and source index, or from silence when fromSilence.
+	class SideChainStrip : public graph::Processor
+	{
+	public:
+		SideChainStrip(std::shared_ptr<ChannelState> state, size_t source, float gain, std::shared_ptr<PreFaderTap> tap,
+			bool fromSilence);
+
+		void process(const graph::ProcessContext& context) noexcept override;
+
+	private:
+		std::shared_ptr<ChannelState> m_state;
+		size_t m_source = 0; // the slot's index in its channel times g_maxSideChainSources plus the source's index
+		float m_gain = 0.0f;
+		std::shared_ptr<PreFaderTap> m_tap;
+		bool m_fromSilence = false; // audio thread: until the first block
 	};
 
 	// The processor of a VCA fader's meter node (graph::NodeKind::VcaMeter), which measures the sum of the outputs of

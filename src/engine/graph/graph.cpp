@@ -99,6 +99,7 @@ namespace gnubase::engine::graph
 			int right = 0;
 		};
 		std::vector<SplitOutput> splits;
+		std::map<ObjectId, int> slotNodes; // a slot's node, for its side-chain sources (#74)
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
@@ -113,6 +114,7 @@ namespace gnubase::engine::graph
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, slotNodeFormat(channel.format, slot), nullptr});
+				slotNodes[slot.id] = node;
 				if (!splitBefore)
 					graph.audio.push_back({previous, node});
 				splitBefore = splitOutput(slot);
@@ -216,6 +218,26 @@ namespace gnubase::engine::graph
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
 					addSend(send.destination, send.preFader, send.bus);
+			// A side-chain source is a send from its channel into a slot's side-chain input (#74), whichever channel
+			// the slot is on. It comes after the channel's other sends and follows them by an event connection when
+			// it is pre-fader, as those do.
+			for (const RenderChannel& destination : snapshot.channels)
+				for (const RenderSlot& slot : destination.slots)
+				{
+					const auto target = slotNodes.find(slot.id);
+					if (target == slotNodes.end())
+						continue;
+					for (const RenderSideChainSource& source : slot.sideChain)
+					{
+						if (source.channel != static_cast<int>(i))
+							continue;
+						const int node = static_cast<int>(graph.nodes.size());
+						graph.nodes.push_back({NodeKind::Send, channel.id,
+							source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr});
+						(source.preFader ? graph.events : graph.audio).push_back({from, node});
+						graph.audio.push_back({node, target->second, static_cast<int>(source.input)});
+					}
+				}
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
@@ -464,6 +486,7 @@ namespace gnubase::engine::graph
 		rt::assertNotRealtime("compiling a processing graph");
 
 		size_t channels = 0;
+		size_t sideChainBuses = 0;
 		m_nodes.reserve(graph.nodes.size());
 		for (const NodeDesc& desc : graph.nodes)
 		{
@@ -482,15 +505,49 @@ namespace gnubase::engine::graph
 			}
 			m_nodes.push_back(std::move(node));
 		}
+		// Side-chain connections first, by node and side-chain input, so that each input gets its bus in the order of
+		// its sources' node indices.
+		std::vector<std::map<int, std::vector<int>>> sideChainInputs(m_nodes.size());
 		for (const Connection& connection : graph.audio)
-			m_nodes[static_cast<size_t>(connection.to)].audioInputs.push_back(connection.from);
+		{
+			Node& to = m_nodes[static_cast<size_t>(connection.to)];
+			if (connection.port < 0)
+				to.audioInputs.push_back(connection.from);
+			else
+				sideChainInputs[static_cast<size_t>(connection.to)][connection.port].push_back(connection.from);
+		}
 		for (const Connection& connection : graph.events)
 			m_nodes[static_cast<size_t>(connection.to)].eventInputs.push_back(connection.from);
-		for (Node& node : m_nodes)
+		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
+			Node& node = m_nodes[i];
+			node.firstSideChain = sideChainBuses;
 			std::sort(node.audioInputs.begin(), node.audioInputs.end());
 			std::sort(node.eventInputs.begin(), node.eventInputs.end());
+			int ports = 0;
+			for (const auto& [port, froms] : sideChainInputs[i])
+				ports = std::max(ports, port + 1);
+			node.sideChains.resize(static_cast<size_t>(ports));
+			for (auto& [port, froms] : sideChainInputs[i])
+			{
+				SideChainBus& bus = node.sideChains[static_cast<size_t>(port)];
+				bus.channels = node.channels;
+				std::sort(froms.begin(), froms.end());
+				for (const int from : froms)
+				{
+					SideChainSource source;
+					source.from = from;
+					bus.inputs.push_back(std::move(source));
+				}
+			}
+			sideChainBuses += node.sideChains.size();
 		}
+		for (Node& node : m_nodes)
+			for (SideChainBus& bus : node.sideChains)
+			{
+				bus.firstChannel = channels;
+				channels += static_cast<size_t>(bus.channels);
+			}
 		std::map<std::pair<int, int>, const std::vector<int>*> mapped;
 		for (const ChannelMap& map : graph.channelMaps)
 			mapped[{map.from, map.to}] = &map.channels;
@@ -521,10 +578,27 @@ namespace gnubase::engine::graph
 					if (gains[g] != 0.0f)
 						taps.push_back({static_cast<int>(g) % sources, static_cast<int>(g) / sources, gains[g]});
 			}
+		// A side-chain bus carries the node's format, so its sources convert into it as the main inputs do.
+		for (size_t i = 0; i < m_nodes.size(); ++i)
+			for (SideChainBus& bus : m_nodes[i].sideChains)
+				for (SideChainSource& source : bus.inputs)
+				{
+					const NodeDesc& sender = graph.nodes[static_cast<size_t>(source.from)];
+					const ChannelFormat from = sender.output == ChannelFormat::None ? sender.format : sender.output;
+					const std::vector<float> gains = conversionGains(from, graph.nodes[i].format, graph.centerGain);
+					const int sources = channelCount(from);
+					for (size_t g = 0; g < gains.size() && sources > 0; ++g)
+						if (gains[g] != 0.0f)
+							source.taps.push_back(
+								{static_cast<int>(g) % sources, static_cast<int>(g) / sources, gains[g]});
+				}
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
 			Node& node = m_nodes[i];
 			std::vector<int> senders = node.audioInputs;
+			for (const SideChainBus& bus : node.sideChains)
+				for (const SideChainSource& source : bus.inputs)
+					senders.push_back(source.from);
 			senders.insert(senders.end(), node.eventInputs.begin(), node.eventInputs.end());
 			std::sort(senders.begin(), senders.end());
 			senders.erase(std::unique(senders.begin(), senders.end()), senders.end());
@@ -542,28 +616,39 @@ namespace gnubase::engine::graph
 			for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
 				for (const int input : *inputs)
 					latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
+			// A side-chain input is an audio input of the node too: it counts in the path latency like any other.
+			for (const SideChainBus& bus : node.sideChains)
+				for (const SideChainSource& source : bus.inputs)
+					latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
 			node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
 		}
 
-		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up. The
-		// rings are allocated here, once, so the audio thread never allocates.
+		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up, the
+		// side-chain inputs with the main ones. The rings are allocated here, once, so the audio thread never
+		// allocates.
 		size_t delaySamples = 0;
 		for (Node& node : m_nodes)
 		{
 			uint32_t longest = 0;
 			for (const int input : node.audioInputs)
 				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
-			node.delays.resize(node.audioInputs.size());
-			for (size_t input = 0; input < node.audioInputs.size(); ++input)
+			for (const SideChainBus& bus : node.sideChains)
+				for (const SideChainSource& source : bus.inputs)
+					longest = std::max(longest, m_nodes[static_cast<size_t>(source.from)].pathLatency);
+			const auto addDelay = [&delaySamples, longest](const Node& from, InputDelay& delay)
 			{
-				const Node& from = m_nodes[static_cast<size_t>(node.audioInputs[input])];
-				InputDelay& delay = node.delays[input];
 				if (from.pathLatency >= longest)
-					continue;
+					return;
 				delay.frames = longest - from.pathLatency;
 				delay.firstSample = delaySamples;
 				delaySamples += size_t{delay.frames} * static_cast<size_t>(std::max(0, from.outputChannels));
-			}
+			};
+			node.delays.resize(node.audioInputs.size());
+			for (size_t input = 0; input < node.audioInputs.size(); ++input)
+				addDelay(m_nodes[static_cast<size_t>(node.audioInputs[input])], node.delays[input]);
+			for (SideChainBus& bus : node.sideChains)
+				for (SideChainSource& source : bus.inputs)
+					addDelay(m_nodes[static_cast<size_t>(source.from)], source.delay);
 		}
 
 		// The most nodes at one depth: they are independent, so that many threads can work at once.
@@ -581,6 +666,14 @@ namespace gnubase::engine::graph
 		m_channels.resize(channels);
 		for (size_t c = 0; c < channels; ++c)
 			m_channels[c] = m_samples.data() + (c * maxFrames);
+		m_sideChainBuses.assign(sideChainBuses, AudioBus{});
+		for (const Node& node : m_nodes)
+			for (size_t bus = 0; bus < node.sideChains.size(); ++bus)
+			{
+				AudioBus& audio = m_sideChainBuses[node.firstSideChain + bus];
+				audio.channels = node.sideChains[bus].channels;
+				audio.audio = audio.channels > 0 ? m_channels.data() + node.sideChains[bus].firstChannel : nullptr;
+			}
 		m_delaySamples.assign(delaySamples, 0.0f);
 		m_eventsIn.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
 		m_eventsOut.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
@@ -648,6 +741,15 @@ namespace gnubase::engine::graph
 		for (size_t input = 0; input < node.audioInputs.size(); ++input)
 			mix(m_nodes[static_cast<size_t>(node.audioInputs[input])], node.taps[input], node.delays[input], node,
 				frames);
+		// The side-chain buses are the node's other inputs, each summed in its sources' node order.
+		for (const SideChainBus& bus : node.sideChains)
+		{
+			float* const* samples = m_channels.data() + bus.firstChannel;
+			for (int c = 0; c < bus.channels; ++c)
+				std::memset(samples[c], 0, frames * sizeof(float));
+			for (const SideChainSource& source : bus.inputs)
+				mixInto(m_nodes[static_cast<size_t>(source.from)], source.taps, source.delay, samples, frames);
+		}
 
 		EventBuffer& eventsIn = m_eventsIn[i];
 		for (const int input : node.eventInputs)
@@ -656,7 +758,9 @@ namespace gnubase::engine::graph
 		EventBuffer& eventsOut = m_eventsOut[i];
 		eventsOut.clear();
 		if (node.processor != nullptr)
-			node.processor->process({audio, node.channels, frames, eventsIn, eventsOut, transport});
+			node.processor->process({audio, node.channels, frames, eventsIn, eventsOut, transport,
+				node.sideChains.empty() ? nullptr : m_sideChainBuses.data() + node.firstSideChain,
+				static_cast<int>(node.sideChains.size())});
 		else
 			for (const ProcessEvent& event : eventsIn)
 				eventsOut.add(event);
@@ -666,8 +770,13 @@ namespace gnubase::engine::graph
 	void CompiledGraph::mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
 		uint32_t frames) const noexcept
 	{
+		mixInto(from, taps, delay, m_channels.data() + to.firstChannel, frames);
+	}
+
+	void CompiledGraph::mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay,
+		float* const* target, uint32_t frames) const noexcept
+	{
 		float* const* source = m_channels.data() + from.firstChannel;
-		float* const* target = m_channels.data() + to.firstChannel;
 		if (delay.frames != 0)
 		{
 			// Read the delay first, channel by channel for each frame, then write this block's samples into the

@@ -225,9 +225,9 @@ keys, so Delete deletes the notes, not the project window's selected events.
   and the attributes are set for all. With a controller event of a lane selected last, the info line shows that
   event's Type (the lane's name), Start position in the ruler's format, Value in the same units the list editor shows
   (`controllerValueMidi1`, `pitchBendValueMidi1` and `parameterValueMidi1` of ui/controllerlanes.h: MIDI 1.0's 0-127,
-  -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type (Step until the ramps
-  between events, pp. 1159, 1181, come); its fields show only. Which was selected last decides which fields show: the
-  line's class is `controllers` then.
+  -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type (Step or Ramp, pp. 1159,
+  1181); its fields show only. Which was selected last decides which fields show: the line's class is `controllers`
+  then.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes

@@ -11,6 +11,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | crash | `org.gnubase.test.crash` | Crashes with an access violation as soon as Crash is set to On, on whichever thread sets it, or when it loads a state saved with Crash on load On (see below). | Crash, Crash on load (Off, On) |
 | hang | `org.gnubase.test.hang` | Stops responding forever as soon as Hang is set to On, on whichever thread sets it, or when it loads a state saved with Hang on load On. | Hang, Hang on load (Off, On) |
 | stateblob | `org.gnubase.test.stateblob` | Saves "Size" bytes of pseudo-random data generated from "Seed", with a header and a checksum, and refuses to load a state whose length or checksum is wrong. | Seed, Size (0 to 16 MiB, default 64 KiB) |
+| sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the test format gives it a side-chain input port. | none |
 
 Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values.
 

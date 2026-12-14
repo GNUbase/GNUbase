@@ -43,6 +43,25 @@ namespace gnubase::ui
 		}
 	}
 
+	engine::metronome::MetronomeSettings readClickPatterns(const engine::Json& metronome)
+	{
+		engine::metronome::MetronomeSettings settings;
+		engine::metronome::apply(settings, metronome, false);
+		return settings;
+	}
+
+	std::string clickPatternText(const std::vector<uint8_t>& accents)
+	{
+		std::string text;
+		for (const uint8_t accent : accents)
+		{
+			if (!text.empty())
+				text += ' ';
+			text += accent == 0 ? std::string("-") : std::to_string(accent);
+		}
+		return text;
+	}
+
 	ClickPatternEditor::ClickPatternEditor(EngineBinding& binding) : m_binding(binding)
 	{
 		m_subscriptions.push_back(m_binding.on("metronome.patternLibraryChanged",

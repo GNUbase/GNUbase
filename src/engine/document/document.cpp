@@ -555,6 +555,12 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 			if (bus.direction == BusDirection::Output && bus.parent != 0)
 				recorded[bus.id].push_back(bus.parent);
+		// A side-chain source's channel feeds the channel whose slot it feeds (#74), so the source is upstream of
+		// it.
+		std::map<ObjectId, std::vector<ObjectId>> sideChained;
+		for (const auto& [slotId, slot] : project.slots)
+			for (const SideChainSource& source : slot.sideChain)
+				sideChained[source.channel].push_back(slot.channel);
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;
 		while (!pending.empty())
@@ -567,6 +573,8 @@ namespace gnubase::engine
 				continue;
 			if (const auto recording = recorded.find(next); recording != recorded.end())
 				pending.insert(pending.end(), recording->second.begin(), recording->second.end());
+			if (const auto chained = sideChained.find(next); chained != sideChained.end())
+				pending.insert(pending.end(), chained->second.begin(), chained->second.end());
 			const Channel* found = routed(next);
 			if (found == nullptr)
 				continue;

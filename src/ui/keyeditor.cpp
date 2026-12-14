@@ -449,7 +449,7 @@ namespace gnubase::ui
 						: std::string()) +
 				"</div>";
 		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
-		// Its fields show only: changing the curve type comes with the ramps between events (pp. 1159, 1181).
+		// Its fields show only.
 		for (const auto& [field, label] :
 			std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"}, {"controllerStart", "Start"},
 				{"controllerValue", "Value"}, {"controllerChannel", "Channel"}, {"curveType", "Curve Type"}})
@@ -2069,7 +2069,7 @@ namespace gnubase::ui
 			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
 				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},
-				{"curveType", "Step"}}; // the ramps between events come later (pp. 1159, 1181)
+				{"curveType", event->value("curve", std::string("step")) == "ramp" ? "Ramp" : "Step"}};
 			for (const auto& [field, text] : texts)
 				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
 					display != nullptr && attribute(*display, "value") != text)

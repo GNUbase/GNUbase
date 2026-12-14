@@ -140,6 +140,10 @@ namespace gnubase::engine
 
 			from.slots.erase(std::find(from.slots.begin(), from.slots.end(), slot.id));
 			to.slots.insert(to.slots.begin() + index, slot.id);
+			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
+			// another one (reference manual p. 558).
+			if (to.id != from.id)
+				slot.sideChain.clear();
 			slot.channel = to.id;
 			Json described = describe(project, slot, status);
 			// As undo and redo announce it (ProjectModel): the channels by id; for another channel then the slot and
@@ -193,6 +197,39 @@ namespace gnubase::engine
 						"splitting slot " + std::to_string(slot.id) + "'s output to channel " + std::to_string(left) +
 							" or " + std::to_string(right) + " would make a loop");
 				}
+			}
+			if (parameters.contains("sideChain"))
+			{
+				std::vector<SideChainSource> sources;
+				const Json& sideChain = parameters.at("sideChain");
+				if (!sideChain.is_null())
+				{
+					require(sideChain.is_array(), "sideChain must be an array or null");
+					require(sideChain.size() <= g_maxSideChainSources,
+						"a slot has at most " + std::to_string(g_maxSideChainSources) + " side-chain sources");
+					for (const Json& item : sideChain)
+					{
+						SideChainSource source;
+						source.input = item.value("input", 0U);
+						source.channel = item.at("channel").get<ObjectId>();
+						source.level = item.value("level", 0.0);
+						source.preFader = item.value("preFader", false);
+						require(source.input < g_maxSideChainInputs,
+							"a side-chain input index must be below " + std::to_string(g_maxSideChainInputs));
+						const auto channel = project.channels.find(source.channel);
+						require(channel != project.channels.end(),
+							"no channel " + std::to_string(source.channel) + " for a side-chain source");
+						require(channel->second.format != ChannelFormat::None,
+							"a MIDI channel cannot be a side-chain source");
+						require(source.level >= g_minChannelVolume && source.level <= project.maxVolume,
+							"a side-chain level must be from " + std::to_string(g_minChannelVolume) + " to " +
+								std::to_string(project.maxVolume) + " dB");
+						require(!routingLoops(project, source.channel, slot.channel),
+							"a side-chain from channel " + std::to_string(source.channel) + " would make a loop");
+						sources.push_back(source);
+					}
+				}
+				slot.sideChain = std::move(sources);
 			}
 			// The inserts link at the slot level (reference manual p. 460): the switches the parameters give go on
 			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
@@ -258,7 +295,8 @@ namespace gnubase::engine
 		const std::string slotText =
 			"A slot has its id, channel, index (0 is the top), plugin, name, bypass, active, the parameters set on its "
 			"plugin (see parameter.list), its split (the mono channels its stereo output is routed to, left and right, "
-			"absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
+			"absent when off), its sideChain (the sources of its side-chain inputs: each input, channel, level and "
+			"preFader, absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
 			"open). A command reports the status as of the command; plugin.changed announces it when it changes.";
@@ -315,14 +353,29 @@ namespace gnubase::engine
 				"and routing to them must not close a loop. split null turns it off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
 				"switches given go on to the same slot of the other channels, whatever plugin is in it, unless linked "
-				"is false (reference manual p. 460); the split stays the slot's own. Emits plugin.changed with the "
-				"slot, and for every slot it passed the change on to. Returns the slot.",
+				"is false (reference manual p. 460); the split stays the slot's own. sideChain gives the sources of "
+				"the "
+				"plugin's side-chain inputs, each a send from a channel into the side-chain input named by its index "
+				"(0 "
+				"for the first), at a level in dB, before or after that channel's fader. A channel that would come "
+				"back "
+				"to the slot's channel through other routing is refused as a loop, and so is a MIDI channel or a level "
+				"outside the fader's range. sideChain null or an empty array turns side-chaining off. Emits "
+				"plugin.changed with the slot, and for every slot it passed the change on to. Returns the slot.",
 				objectSchema(
 					{{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
 						{"linked", {{"type", "boolean"}}},
 						{"split",
 							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
-								{"required", {"left", "right"}}, {"additionalProperties", false}}}},
+								{"required", {"left", "right"}}, {"additionalProperties", false}}},
+						{"sideChain",
+							{{"type", {"array", "null"}},
+								{"items",
+									{{"type", "object"},
+										{"properties",
+											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
+												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
+										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
 					{"slot"}),
 				slotResult, false},
 			with(setPlugin));

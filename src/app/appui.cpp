@@ -1981,6 +1981,8 @@ namespace gnubase::app
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+		floating->line->followSignatures([this]
+			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		m_docking.arrangeSections(*floating->element.get());
 	}
 
@@ -2661,6 +2663,8 @@ namespace gnubase::app
 				[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 			m_infoLine->followArranger(
 				[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+			m_infoLine->followSignatures([this]
+				{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		}
 		const auto deselectPoints = [this]
 		{
