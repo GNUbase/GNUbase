@@ -81,7 +81,7 @@ Assignments are saved with the project.
   and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
 - **Mixer** (p. 495). Each strip of a track's channel has the Quick Controls section (`[section=quickControls]`, label
   Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none,
-  and the channel settings window doesn't show it, as the reference has the section in its mixer window. It shows the
+  and the channel settings window doesn't show it, as the reference has the section in the mixer only. It shows the
   track's 8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first),
   and below it the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value
   field for the others; a slot with another track's parameter shows that track's name before the parameter's. A
