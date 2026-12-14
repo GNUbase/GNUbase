@@ -115,6 +115,20 @@ namespace gnubase::engine::dsp
 		return stepped ? std::round(value) : value;
 	}
 
+	// The same for a parameter whose steps aren't whole numbers: stepped ones with a step count round to the nearest
+	// of its stepCount + 1 values, from minimum to maximum.
+	inline double clampParameterStep(double value, double minimum, double maximum, uint32_t stepCount, bool stepped)
+	{
+		value = clampParameter(value, minimum, maximum);
+		if (stepCount > 0 && maximum > minimum)
+			value = minimum +
+				std::round((value - minimum) * static_cast<double>(stepCount) / (maximum - minimum)) *
+					((maximum - minimum) / static_cast<double>(stepCount));
+		else if (stepped)
+			value = std::round(value);
+		return std::clamp(value, minimum, maximum);
+	}
+
 	// A deterministic pseudo-random generator (xorshift32): the same seed gives the same numbers on every platform.
 	class Random
 	{

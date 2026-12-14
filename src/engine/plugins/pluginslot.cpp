@@ -596,18 +596,26 @@ namespace gnubase::engine::plugins
 		}
 	}
 
-	int64_t PluginSlot::positionAt(const graph::ProcessContext& context, uint32_t offset) noexcept
+	TransportStamp PluginSlot::stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept
 	{
+		TransportStamp stamp;
 		const graph::TransportBlock& transport = context.transport;
 		if (!transport.playing)
-			return -1;
+			return stamp;
 		const graph::TransportSegment* found = nullptr;
 		for (size_t i = 0; i < transport.segmentCount; ++i)
 			if (transport.segments[i].offset <= offset)
 				found = &transport.segments[i];
-		if (found == nullptr)
-			return transport.position + offset;
-		return found->position + (static_cast<int64_t>(offset) - static_cast<int64_t>(found->offset));
+		// A frame after the block's last segment (a stop in it) didn't play.
+		if (found == nullptr || offset >= found->offset + found->frames)
+			return stamp;
+		stamp.playing = true;
+		stamp.position = found->position + (static_cast<int64_t>(offset) - static_cast<int64_t>(found->offset));
+		stamp.lap = found->laps;
+		stamp.arrangerJumps = found->arrangerJumps;
+		stamp.lapFrom = found->lapFrom;
+		stamp.arrangerJumpFrom = found->arrangerJumpFrom;
+		return stamp;
 	}
 
 	void PluginSlot::reportParameterChanges(const graph::ProcessContext& context) noexcept
@@ -626,7 +634,7 @@ namespace gnubase::engine::plugins
 			change.slot = m_slot;
 			change.parameter = event.param;
 			change.value = event.value;
-			change.position = positionAt(context, event.offset);
+			change.stamp = stampAt(context, event.offset);
 			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
 				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
 			const bool known = found != m_parameterIndex.end() && found->first == event.param;

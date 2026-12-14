@@ -21,13 +21,14 @@ namespace gnubase::engine::processors
 		ParameterInfo ranged(uint32_t id, std::string name, double minimum, double maximum, double defaultValue,
 			std::string unit = {}, bool stepped = true)
 		{
-			return {id, std::move(name), minimum, maximum, defaultValue, std::move(unit), stepped, {}};
+			return {id, std::move(name), minimum, maximum, defaultValue, std::move(unit), stepped, 0, {}};
 		}
 
 		ParameterInfo choice(uint32_t id, std::string name, std::vector<std::string> options)
 		{
 			const auto maximum = static_cast<double>(options.size() - 1);
-			return {id, std::move(name), 0.0, maximum, 0.0, {}, true, std::move(options)};
+			return {id, std::move(name), 0.0, maximum, 0.0, {}, true, static_cast<uint32_t>(options.size() - 1),
+				std::move(options)};
 		}
 
 		uint16_t indexOf(const graph::ProcessEvent& event)

@@ -442,6 +442,9 @@ namespace gnubase::engine
 		bool hidden = false;
 		bool readOnly = false;
 		double value = 0.0; // the plugin's value, as it reported it, at the last change or when it was made
+		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
+		// to the plugin it came from (#70).
+		bool fromPlugin = true;
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.

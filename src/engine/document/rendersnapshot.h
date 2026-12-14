@@ -182,6 +182,8 @@ namespace gnubase::engine
 		double defaultValue = 0.0;
 		double value = 0.0; // what the plugin had when it was made
 		bool stepped = false;
+		// Whether value is the plugin's own report; the automation then doesn't send it back (#70).
+		bool fromPlugin = true;
 	};
 
 	// A plugin slot of a channel, as the engine makes and runs its plugin.

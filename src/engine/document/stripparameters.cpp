@@ -17,13 +17,14 @@ namespace gnubase::engine
 		ParameterInfo number(
 			uint32_t id, std::string name, double minimum, double maximum, double defaultValue, std::string unit = {})
 		{
-			return {id, std::move(name), minimum, maximum, defaultValue, std::move(unit), false, {}};
+			return {id, std::move(name), minimum, maximum, defaultValue, std::move(unit), false, 0, {}};
 		}
 
 		ParameterInfo choice(uint32_t id, std::string name, double defaultValue, std::vector<std::string> options)
 		{
 			const auto maximum = static_cast<double>(options.size() - 1);
-			return {id, std::move(name), 0.0, maximum, defaultValue, {}, true, std::move(options)};
+			return {id, std::move(name), 0.0, maximum, defaultValue, {}, true,
+				static_cast<uint32_t>(options.size() - 1), std::move(options)};
 		}
 
 		ParameterInfo onOff(uint32_t id, std::string name)

@@ -12,6 +12,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
+#include "engine/dsp/dsp.h"
 #include "engine/engine.h"
 #include "engine/midi/chords.h"
 #include "engine/processors/builtin.h"
@@ -88,13 +89,13 @@ namespace gnubase::engine
 		{
 			std::vector<ChannelParameter> parameters;
 			const ChannelParameter mute{
-				{AutomationTargetType::Mute, 0, 0, 0, 0}, {0, "Mute", 0.0, 1.0, 0.0, {}, true, {"Off", "On"}}};
+				{AutomationTargetType::Mute, 0, 0, 0, 0}, {0, "Mute", 0.0, 1.0, 0.0, {}, true, 1, {"Off", "On"}}};
 			if (channel.format != ChannelFormat::None)
 			{
 				const auto pan = [](const char* name, double defaultValue)
-				{ return processors::ParameterInfo{0, name, -1.0, 1.0, defaultValue, {}, false, {}}; };
+				{ return processors::ParameterInfo{0, name, -1.0, 1.0, defaultValue, {}, false, 0, {}}; };
 				parameters.push_back({{AutomationTargetType::Volume, 0, 0, 0, 0},
-					{0, "Volume", g_minChannelVolume, project.maxVolume, 0.0, "dB", false, {}}});
+					{0, "Volume", g_minChannelVolume, project.maxVolume, 0.0, "dB", false, 0, {}}});
 				parameters.push_back({{AutomationTargetType::Pan, 0, 0, 0, 0}, pan("Pan", 0.0)});
 				parameters.push_back({{AutomationTargetType::PanLeft, 0, 0, 0, 0}, pan("Pan left", -1.0)});
 				parameters.push_back({{AutomationTargetType::PanRight, 0, 0, 0, 0}, pan("Pan right", 1.0)});
@@ -103,7 +104,7 @@ namespace gnubase::engine
 			else if (project.trackById.at(channel.track).type == TrackType::Vca) // a VCA fader: its fader only
 			{
 				parameters.push_back({{AutomationTargetType::Volume, 0, 0, 0, 0},
-					{0, "Volume", g_minChannelVolume, project.maxVolume, 0.0, "dB", false, {}}});
+					{0, "Volume", g_minChannelVolume, project.maxVolume, 0.0, "dB", false, 0, {}}});
 			}
 			else // a MIDI track: its mute, which silences its notes and controllers
 			{
@@ -119,7 +120,7 @@ namespace gnubase::engine
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
 					parameters.push_back({{AutomationTargetType::SendLevel, 0, number, 0, 0},
 						{0, "Send " + std::to_string(number) + " level", g_minChannelVolume, project.maxVolume, 0.0,
-							"dB", false, {}}});
+							"dB", false, 0, {}}});
 			}
 			// The MIDI effects in its MIDI insert and send slots.
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
@@ -154,6 +155,7 @@ namespace gnubase::engine
 					info.maximum = parameter.maximum;
 					info.defaultValue = parameter.defaultValue;
 					info.stepped = parameter.stepped;
+					info.stepCount = parameter.stepCount;
 					parameters.push_back({{AutomationTargetType::Plugin, parameter.id, 0, 0, id}, std::move(info)});
 				}
 			}
@@ -258,15 +260,28 @@ namespace gnubase::engine
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
 				const Slot& slot = project.slots.at(parameter.target.slot);
-				if (processors::findBuiltinPlugin(slot.plugin) != nullptr)
+				const processors::BuiltinInfo* builtin = processors::findBuiltinPlugin(slot.plugin);
+				// A parameter of the built-in plugin itself: its state and the values set on top of it.
+				if (builtin != nullptr && processors::findParameter(*builtin, parameter.target.parameter) != nullptr)
 					return processors::BuiltinPlugin::staticValue(parameter.info, slot.parameters, slot.state.get());
-				if (const auto set = slot.parameters.find(parameter.target.parameter); set != slot.parameters.end())
-					return set->second;
+				// A plugin that isn't built in, or a parameter the built-in plugin reported of its own: its reports
+				// are the current value, which a value set updates.
 				if (const auto reported = project.pluginParameters.find(slot.id);
 					reported != project.pluginParameters.end())
 					for (const PluginParameter& each : reported->second)
 						if (each.id == parameter.target.parameter)
+						{
+							if (each.fromPlugin)
+								return each.value;
+							if (const auto set = slot.parameters.find(parameter.target.parameter);
+								set != slot.parameters.end())
+								return set->second;
 							return each.value;
+						}
+				if (const auto set = slot.parameters.find(parameter.target.parameter); set != slot.parameters.end())
+					return set->second;
+				if (builtin != nullptr)
+					return processors::BuiltinPlugin::staticValue(parameter.info, slot.parameters, slot.state.get());
 				return parameter.info.defaultValue;
 			}
 			switch (parameter.target.type)
@@ -303,7 +318,17 @@ namespace gnubase::engine
 		{
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
-				project.slots.at(parameter.target.slot).parameters[parameter.target.parameter] = value;
+				Slot& slot = project.slots.at(parameter.target.slot);
+				slot.parameters[parameter.target.parameter] = value;
+				// The document's value follows what the plugin has, and it came from the host: the automation sends it.
+				if (const auto reported = project.pluginParameters.find(slot.id);
+					reported != project.pluginParameters.end())
+					for (PluginParameter& each : reported->second)
+						if (each.id == parameter.target.parameter)
+						{
+							each.value = value;
+							each.fromPlugin = false;
+						}
 				return;
 			}
 			switch (parameter.target.type)
@@ -591,9 +616,7 @@ namespace gnubase::engine
 			{
 				newValue = parameters.at("value").get<double>();
 				require(std::isfinite(newValue), "value must be a finite number");
-				newValue = std::clamp(newValue, info.minimum, info.maximum);
-				if (info.stepped)
-					newValue = std::round(newValue);
+				newValue = dsp::clampParameterStep(newValue, info.minimum, info.maximum, info.stepCount, info.stepped);
 			}
 			else
 			{
@@ -1018,7 +1041,8 @@ namespace gnubase::engine
 				"name the slot (number: 0-3 the inserts, 4-7 the sends), then those of the built-in "
 				"plugins in its slots, top to bottom, with targets of type plugin that name the slot. Each "
 				"has its target, as automationLane.add takes it, its name, minimum, maximum, default, unit, whether "
-				"it is stepped (whole numbers only), options (the names of a stepped parameter's values from the "
+				"it is stepped (whole numbers, or the step count's values when it has one), options (the names of a "
+				"stepped parameter's values from the "
 				"minimum on, if it has any), its static value and text, the value as it is displayed. Automation "
 				"overrides the static value while it plays. MIDI channels have only mute, which silences their notes "
 				"and controllers, and their MIDI effects: their volume and pan are MIDI controllers (channel.set "
@@ -1038,7 +1062,7 @@ namespace gnubase::engine
 				"Sets the static value of a channel's parameter (see parameter.list), named by its target, from "
 				"either value or text: the name of one of its options, or a number, optionally followed by its unit, "
 				"in any case (\"-6 dB\"). Values beyond the range stop at its ends, and stepped parameters round to "
-				"whole numbers. Volume and pan changes glide over 5 ms. A channel that gets another instrument "
+				"their steps. Volume and pan changes glide over 5 ms. A channel that gets another instrument "
 				"starts with its parameters at their defaults. On a channel in a link group (linkGroup.add) a change "
 				"of the fader's volume, pan or mute, of a send's level or of the strip's equalizer or dynamics goes on "
 				"to its other channels as channel.set passes it on, the fader, the pan, the send levels and the "
@@ -1222,7 +1246,7 @@ namespace gnubase::engine
 				"Sets the static value of the parameter assigned to one of a track's quick control slots, from either "
 				"value or text, exactly as parameter.set does for the track's channel (or the other track's, see "
 				"quickControl.assign): values beyond the range stop at "
-				"its ends, stepped parameters round to whole numbers, and on a channel in a link group a change of the "
+				"its ends, stepped parameters round to their steps, and on a channel in a link group a change of the "
 				"fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other channels "
 				"unless linked is false, and absolute and quickLink work as parameter.set's (Abs and Q-Link, "
 				"reference manual pp. 460-461). The slot must have a parameter assigned. One undo step. Returns the "

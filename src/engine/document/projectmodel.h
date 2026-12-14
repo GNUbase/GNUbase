@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/automationstamp.h"
 #include "engine/document/document.h"
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
@@ -515,29 +516,30 @@ namespace gnubase::engine
 		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
 		// released): a lane that a jump punched out while its control was held writes again from the next touch,
 		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
-		// punch a running pass out, it only says the control is no longer held (reference manual pp. 885, 894).
-		void releaseAutomationLane(
-			Project& project, CommandContext& context, ObjectId track, const AutomationTarget& target);
+		// punch a running pass out, it only says the control is no longer held (reference manual pp. 885, 894). write,
+		// given, is a queued plugin gesture's end, which punches out where it happened (#70).
+		void releaseAutomationLane(Project& project, CommandContext& context, ObjectId track,
+			const AutomationTarget& target, const AutomationWrite* write = nullptr);
 		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
 		// the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
-		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
-		// none runs; punches out if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of
-		// since its last write punches out where playback was first (reference manual p. 885), and then, as a lane a
-		// locate punched out, the lane writes nothing until the control is released or playback stops, unless
-		// Continue Writing on Transport Jump is on or the control was released before the jump (p. 894). transport is
-		// the transport.get result to use. at, given, is the project position in samples of the change (a plugin's own
-		// gesture, #70) instead of the project cursor.
+		// Writes one parameter change as a point of its lane's write pass, starting the pass if none runs; punches out
+		// if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of since its last write
+		// punches out where playback was first (reference manual p. 885), and then, as a lane a locate punched out, the
+		// lane writes nothing until the control is released or playback stops, unless Continue Writing on Transport
+		// Jump is on or the control was released before the jump (p. 894). transport is the transport.get result to
+		// use. write, given, is a queued write whose position, lap, arranger turns and whether it played are judged by
+		// what playback had when it happened, not by the transport now (a plugin's own gesture, #70).
 		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
-			const AutomationTarget& target, double value, const Json& transport,
-			std::optional<int64_t> at = std::nullopt);
+			const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write = {});
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
 		// chain turned. transport is the transport.get result to take the cursor, the locators and the arranger's
-		// jumps from. held: the control is still held where playback jumped with Continue Writing on Transport Jump,
-		// so the pass ends keeping the last value, without the fill options.
+		// jumps from. write, given, says where a queued write happened (#70). held: the control is still held where
+		// playback jumped with Continue Writing on Transport Jump, so the pass ends keeping the last value, without the
+		// fill options.
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
-			const Json& transport, bool held = false);
+			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
 		// suspended, punches a running pass out (reference manual pp. 885, 892).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);

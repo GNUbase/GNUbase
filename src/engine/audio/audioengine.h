@@ -716,6 +716,10 @@ namespace gnubase::engine
 		std::unique_ptr<plugins::SlotInstances> m_slots;
 		// What the slots' plugins change themselves and their gestures, from the audio thread to the cue thread (#70).
 		rt::MpmcQueue<plugins::ParameterChange> m_parameterChanges{4096};
+		// The gesture session commands share a merge key in, so that concurrent gestures are one undo step: it grows
+		// when the first gesture begins after none runs.
+		uint64_t m_pluginGestureSession = 0;
+		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last

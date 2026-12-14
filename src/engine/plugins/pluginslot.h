@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/automationstamp.h"
 #include "engine/graph/processor.h"
 #include "platform/rt/mpmcqueue.h"
 #include "plugin/events.h"
@@ -27,9 +28,9 @@ namespace gnubase::engine::plugins
 		double value = 0.0;
 	};
 
-	// A parameter change or gesture the plugin made itself in a block, with the project position of its frame, for
-	// the engine's touch automation (#70). A gesture's begin, changes and end share a gesture id, which the merge key
-	// of the command that writes them uses, so that they are one undo step.
+	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the
+	// engine's touch automation (#70). A gesture's begin, changes and end share a gesture id, which the merge key of
+	// the command that writes them uses, so that they are one undo step.
 	struct ParameterChange
 	{
 		enum class Kind : uint8_t
@@ -43,7 +44,7 @@ namespace gnubase::engine::plugins
 		Kind kind = Kind::Value;
 		uint32_t parameter = 0;
 		double value = 0.0;
-		int64_t position = 0; // the project position in samples of the event's frame; -1 while not playing
+		TransportStamp stamp; // the project position of the event's frame, with its lap and whether it played
 		uint64_t gesture = 0; // 0 for a value that no gesture of the plugin is open for
 	};
 
@@ -94,8 +95,9 @@ namespace gnubase::engine::plugins
 
 		plugin::Plugin& plugin() const { return *m_plugin; }
 
-		// [command thread] The plugin's parameters as it reported them when it was last activated, and their values
-		// then. A plugin's Params calls only happen on its main thread, so the slot keeps the copy.
+		// [command thread] The plugin's parameters as it reported them when the engine made it and after it loaded a
+		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
+		// copy.
 		std::vector<PluginParameter> parameters() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
@@ -147,8 +149,9 @@ namespace gnubase::engine::plugins
 		void allocate(bool input, uint32_t maxFrames);
 		void addParameterChanges() noexcept;
 		void captureParameters();
-		// The project position in samples of a frame of the block, or -1 while the transport isn't playing.
-		static int64_t positionAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
+		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
+		// not playing.
+		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
 		// Reports the plugin's own parameter changes and gestures for the document and the automation. Real-time safe.
 		void reportParameterChanges(const graph::ProcessContext& context) noexcept;
 		// The plugin's main output as the node's audio, and its notes unless bypassed.

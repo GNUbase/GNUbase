@@ -257,6 +257,7 @@ namespace gnubase::engine
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
 		time::Samples m_stopAt = -1;   // after an automatic punch out: where playback stops
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there
+		time::Samples m_lapFrom = -1;  // where the current cycle lap jumped from: the right locator it began at
 		uint64_t m_locate = 0;         // the last locate applied
 		uint8_t m_published = 0;       // what m_state says
 		std::vector<graph::TransportSegment> m_segments;
