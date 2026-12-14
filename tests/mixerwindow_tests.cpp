@@ -2605,7 +2605,9 @@ TEST_CASE("channels leaving a VCA fader ask whether they keep the combined autom
 	CHECK(group().at("vca") == vca.channel);
 	pickNone();
 	click(app, window, keep + " button[result=revert]");
-	REQUIRE(app.waitUntil([&] { return group().at("vca") == 0; }));
+	// The mixer reads the project again after the engine's history.changed, which comes before the answer: once the UI
+	// has every answer, the Link Group Settings dialog below opens without the VCA fader, not from the read before.
+	REQUIRE(app.waitUntil([&] { return group().at("vca") == 0 && app.appUi().binding().waiting() == 0; }));
 	CHECK(channelJson(app, bass.channel).at("volume") == 0.0);
 
 	// The Link Group Settings dialog's Select VCA Fader lists the VCA faders and New VCA Fader, which adds one that
@@ -2614,6 +2616,7 @@ TEST_CASE("channels leaving a VCA fader ask whether they keep the combined autom
 	click(app, window, "#mixer-link-menu menuitem[link=settings]");
 	const std::string dialog = "#link-group-settings-dialog";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	CHECK(!element(app, window, dialog + " [link=vca]").at("attributes").contains("checked"));
 	click(app, window, dialog + " [link=vca]");
 	CHECK(
 		element(app, window, dialog + " [link=vcaFader]").at("attributes").at("value") == std::to_string(vca.channel));
