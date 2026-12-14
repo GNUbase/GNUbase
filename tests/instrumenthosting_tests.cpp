@@ -58,12 +58,16 @@ namespace
 
 	// An instrument track playing the test synth, rendered offline in the engine's process (the tests' plugin factory)
 	// or through a plugin host process, with the given number of processing threads.
-	std::vector<float> renderSynth(bool hosted, int threads)
+	std::vector<float> renderSynth(bool hosted, int threads, const std::string& mode = std::string())
 	{
 		Engine engine;
 		Client client(engine);
 		if (hosted)
+		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+			if (!mode.empty())
+				run(client, "pluginhost.setMode", {{"mode", mode}});
+		}
 		else
 			engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
 											  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
@@ -106,18 +110,52 @@ namespace
 	}
 }
 
+TEST_CASE("a standalone rack instrument plays the test synth through a host process", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	const Json rack = run(client, "track.add", {{"type", "rackInstrument"}, {"instrument", "test:synth"}});
+	const ObjectId rackChannel = rack.at("channel").at("id").get<ObjectId>();
+	const Json midiTrack = run(client, "track.add", {{"type", "midi"}});
+	const ObjectId midi = midiTrack.at("channel").at("id").get<ObjectId>();
+	const ObjectId midiTrackId = midiTrack.at("track").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", midi}, {"output", rackChannel}});
+	const ObjectId part =
+		run(client, "midiPart.add", {{"track", midiTrackId}, {"position", 0}, {"length", ticks(24000)}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(12000)}, {"pitch", 60}, {"velocity", 1.0}}}}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 24000}});
+	const std::vector<float> samples = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 24000}})
+										   .at("samples")
+										   .get<std::vector<float>>();
+	CHECK(audible(samples));
+}
+
 TEST_CASE("an instrument track plays the test synth in process and through a host process", "[integration]")
 {
 	const std::vector<float> inProcess = renderSynth(false, 1);
 	const std::vector<float> inProcessThreads = renderSynth(false, 8);
-	const std::vector<float> hosted = renderSynth(true, 1);
-	const std::vector<float> hostedThreads = renderSynth(true, 8);
 	REQUIRE(audible(inProcess));
-	// The graph and the plugin render the same output for any number of threads, and whether the plugin runs in the
-	// engine's process or in a host process.
 	CHECK(inProcess == inProcessThreads);
-	CHECK(hosted == hostedThreads);
-	CHECK(inProcess == hosted);
+	// Every hosting mode gives the same output too, in a host process, and for any number of threads.
+	for (const char* mode : {"shared", "perVendor", "perPlugin", "perInstance"})
+	{
+		CAPTURE(mode);
+		const std::vector<float> hosted = renderSynth(true, 1, mode);
+		CHECK(inProcess == hosted);
+	}
+	const std::vector<float> hostedThreads = renderSynth(true, 8, "perVendor");
+	CHECK(inProcess == hostedThreads);
 
 	gnubase::test::Audio audio;
 	audio.channels = 1;

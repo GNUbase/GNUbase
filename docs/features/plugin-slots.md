@@ -18,16 +18,17 @@ when the device stops, when another plugin is to leave, and when the slots close
 
 ## Instrument slots (#73)
 
-An instrument track's `instrument` may name a plugin id (`<format>:<id>`) instead of a built-in instrument. The render
-snapshot then carries the instrument as a slot of its own (`RenderChannel::instrumentSlot`), with the channel's id, and
-`engine::plugins::SlotInstances` makes it like any other slot: a built-in plugin id through the slot factory, another
-format through a plugin host process (`HostManager::loadHere`, on the plugin job thread). A plugin instrument needs no
-device input: the channel's `InstrumentChannel` plays the track's parts and the MIDI tracks routed to it into the
-plugin, sample-accurately, and takes the plugin's main output as the channel's source, before its insert slots. The
-plugin's reported latency reaches the graph through the instrument channel, so delay compensation covers it like a
-built-in instrument's (which reports none) and like an effect slot's (#71). Until the plugin is active, the track plays
-silence, and when the plugin's processor changes, e.g. after a restart, the instrument channel is made again. The
-instrument slot's status is not a `plugin.changed` event yet: only a channel's insert slots are announced.
+An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
+built-in instrument. The render snapshot then carries the instrument as a slot of its own
+(`RenderChannel::instrumentSlot`), with the channel's id, and `engine::plugins::SlotInstances` makes it like any other
+slot: a built-in plugin id through the slot factory, another format through a plugin host process
+(`HostManager::loadHere`, on the plugin job thread). A plugin instrument needs no device input: the channel's
+`InstrumentChannel` plays the track's parts and the MIDI tracks routed to it into the plugin, sample-accurately, and
+takes the plugin's main output as the channel's source, before its insert slots. The plugin's reported latency reaches
+the graph through the instrument channel, so delay compensation covers it like a built-in instrument's (which reports
+none) and like an effect slot's (#71). Until the plugin is active, the track plays silence, and when the plugin's
+processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
+`plugin.changed` event yet: only a channel's insert slots are announced.
 
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
@@ -114,9 +115,10 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
-  tests' plugin factory (in process) and through the test plugin host, at 1 and 8 processing threads; all four renders
-  are bit-identical and match `tests/golden/instrument-hosted-synth.wav`. It also checks that an instrument channel
-  reports its instrument's latency.
+  tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
+  plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
+  `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
+  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency.
 
 ## Not yet
 
