@@ -328,14 +328,21 @@ namespace gnubase::ui
 		void reveal(uint64_t channel);
 		void scrollToRevealed();
 		// Link Mixer Windows (reference manual p. 462, MixerLink): the linked windows continue one another, so that
-		// each starts where the previous one's visible channels end. The scrolled strips that fit, the index of the
-		// one at the left edge, and scrolling to an index count only the channels in the scrolled part, not the Zones
-		// tab's locked ones.
+		// each starts where the previous one's visible channels end. The chain counts positions in the list of all
+		// channels the mixer shows, the same for every linked window, so a channel a window locks to a side of its
+		// fader section, out of its scrolling, still counts where it belongs.
 		int mixerNumber() const;
 		int scrolledChannels() const;
-		int visibleChannels() const;
+		// The positions in the shown list of the channels in the scrolled part, in order.
+		std::vector<int> scrolledIndices() const;
+		// The shown list index of the chain's first channel, whose lock, if it has one, shows first.
 		int firstVisibleChannel() const;
+		// The shown list positions the window covers, from its first channel to the end of the scrolled strips that
+		// fit.
+		int visibleChannels() const;
 		void scrollToChannel(int index);
+		// Where the chain starts after the user's scroll: the first channel in the scrolled part at the left edge.
+		void syncChainStart();
 		// The strip width of a scrolled channel, or 0 before layout.
 		float stripWidth() const;
 		void link(const std::string& item);
@@ -424,6 +431,7 @@ namespace gnubase::ui
 		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
 		bool m_scrollToSelected = false;           // the Functions menu's Scroll to Selected Channel (p. 461)
 		bool m_linked = false;                     // Link Mixer Windows (p. 462)
+		int m_chainStart = 0;                      // its first channel in the shown list, for MixerLink
 		int m_viewSends = 0;                       // its mixer.set commands not answered yet
 		uint64_t m_linkChannel = 0;                // the channel whose display line's or VCA fader's menu opened last
 		bool m_linkVca = false;                    // the VCA fader's menu, for the group the channel controls

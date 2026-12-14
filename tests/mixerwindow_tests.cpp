@@ -4384,3 +4384,58 @@ TEST_CASE("linked mixer windows continue one another and share what their fader 
 			return left == strips(app, second) && !left.empty() && left.front() != input;
 		}));
 }
+
+// Link Mixer Windows (reference manual p. 462): the chain counts the channels in one list, so a channel a window
+// locks to a side of its fader section, out of its scrolling, doesn't shift where the next window starts.
+TEST_CASE("a channel locked in one linked window doesn't shift the chain", "[ui]")
+{
+	test::UiApp app({1400, 800});
+	app.appUi().showProject();
+	for (int i = 1; i <= 30; ++i)
+		addTrack(app, "audio", "Track " + std::to_string(i));
+	const Window first = openMixer(app, 1);
+	const Window second = openMixer(app, 2);
+	REQUIRE(app.waitUntil([&] { return strips(app, first).size() == 32 && strips(app, second).size() == 32; }));
+	const auto channels = [&](Window window) { return findElement(app, window, ".mixer-channels"); };
+	REQUIRE(app.waitUntil([&] { return channels(first) != nullptr && channels(second) != nullptr; }));
+	const auto stripWidth = [&](Window window)
+	{
+		Rml::Element* strip = findElement(app, window, ".mixer-channels .mixer-channel");
+		return strip != nullptr ? strip->GetOffsetWidth() : 0.0F;
+	};
+	const auto at = [&](Window window)
+	{
+		const float width = stripWidth(window);
+		return width > 0.0F ? static_cast<int>(std::lround(channels(window)->GetScrollLeft() / width)) : 0;
+	};
+	const auto visible = [&](Window window)
+	{
+		const float width = stripWidth(window);
+		return width > 0.0F ? static_cast<int>(channels(window)->GetClientWidth() / width) : 0;
+	};
+	const auto near = [](int a, int b) { return std::abs(a - b) <= 1; };
+
+	for (const char* mixer : {"window1", "window2"})
+		app.call("mixer.set", {{"mixer", mixer}, {"linked", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("mixer.get", {{"mixer", "window1"}}).at("linked") == true &&
+				app.call("mixer.get", {{"mixer", "window2"}}).at("linked") == true;
+		}));
+	REQUIRE(app.waitUntil([&] { return near(at(second), visible(first)); }));
+	REQUIRE(visible(first) > 3);
+
+	// Lock the third channel in the first window: it leaves the scrolling but stays in the chain's list, so the
+	// second window starts after it rather than a channel early.
+	const std::vector<uint64_t> all = strips(app, second, ".mixer-channels");
+	REQUIRE(all.size() > 4);
+	app.call("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {all[2]}}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t> scrolled = strips(app, first, ".mixer-channels");
+			return std::find(scrolled.begin(), scrolled.end(), all[2]) == scrolled.end() && !scrolled.empty();
+		}));
+	REQUIRE(app.waitUntil([&] { return near(at(second), visible(first) + 1); }));
+}

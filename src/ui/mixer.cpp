@@ -2740,6 +2740,15 @@ namespace gnubase::ui
 			std::count(m_shownSides.begin(), m_shownSides.end(), 0)); // the Zones tab's locked ones stay put
 	}
 
+	std::vector<int> Mixer::scrolledIndices() const
+	{
+		std::vector<int> indices;
+		for (size_t i = 0; i < m_shown.size() && i < m_shownSides.size(); ++i)
+			if (m_shownSides[i] == 0)
+				indices.push_back(static_cast<int>(i));
+		return indices;
+	}
+
 	float Mixer::stripWidth() const
 	{
 		if (m_strips.get() == nullptr)
@@ -2755,23 +2764,24 @@ namespace gnubase::ui
 		return 0.0F;
 	}
 
-	int Mixer::visibleChannels() const
-	{
-		const int scrolled = scrolledChannels();
-		if (m_channelCount > 0)
-			return std::min(m_channelCount, scrolled);
-		const float width = stripWidth();
-		return width > 0.0F && m_strips.get() != nullptr
-			? std::min(scrolled, static_cast<int>(m_strips->GetClientWidth() / width))
-			: 0;
-	}
-
 	int Mixer::firstVisibleChannel() const
 	{
-		const float width = stripWidth();
-		if (width <= 0.0F || m_strips.get() == nullptr)
+		return m_chainStart;
+	}
+
+	int Mixer::visibleChannels() const
+	{
+		const std::vector<int> scrolled = scrolledIndices();
+		const auto begin = std::lower_bound(scrolled.begin(), scrolled.end(), m_chainStart);
+		if (begin == scrolled.end())
 			return 0;
-		return std::clamp(static_cast<int>(std::lround(m_strips->GetScrollLeft() / width)), 0, scrolledChannels());
+		const float width = stripWidth();
+		int fit = m_channelCount;
+		if (fit <= 0)
+			fit = width > 0.0F && m_strips.get() != nullptr ? static_cast<int>(m_strips->GetClientWidth() / width) : 0;
+		const auto end = begin + std::min(fit, static_cast<int>(scrolled.end() - begin));
+		const int endChannel = end == scrolled.end() ? static_cast<int>(m_shown.size()) : *end;
+		return std::max(0, endChannel - m_chainStart);
 	}
 
 	void Mixer::scrollToChannel(int index)
@@ -2779,7 +2789,23 @@ namespace gnubase::ui
 		const float width = stripWidth();
 		if (width <= 0.0F || m_strips.get() == nullptr)
 			return;
-		m_strips->SetScrollLeft(static_cast<float>(std::clamp(index, 0, scrolledChannels())) * width);
+		const std::vector<int> scrolled = scrolledIndices();
+		const auto first = std::lower_bound(scrolled.begin(), scrolled.end(), index);
+		m_chainStart = std::clamp(index, 0, static_cast<int>(m_shown.size()));
+		m_strips->SetScrollLeft(static_cast<float>(first - scrolled.begin()) * width);
+	}
+
+	void Mixer::syncChainStart()
+	{
+		const float width = stripWidth();
+		if (width <= 0.0F || m_strips.get() == nullptr)
+			return;
+		const std::vector<int> scrolled = scrolledIndices();
+		if (scrolled.empty())
+			return;
+		const int pos = std::clamp(
+			static_cast<int>(std::lround(m_strips->GetScrollLeft() / width)), 0, static_cast<int>(scrolled.size()));
+		m_chainStart = pos < static_cast<int>(scrolled.size()) ? scrolled[pos] : static_cast<int>(m_shown.size());
 	}
 
 	void Mixer::showLinkMenu(uint64_t channel, bool vca)
@@ -3770,9 +3796,10 @@ namespace gnubase::ui
 		if (m_aligning)
 			return;
 		// The first linked window keeps its place; the others continue from it.
-		for (const Mixer* mixer : m_mixers)
+		for (Mixer* mixer : m_mixers)
 			if (mixer->m_linked && mixer->m_kind == MixerKind::Window)
 			{
+				mixer->syncChainStart();
 				align(mixer->firstVisibleChannel());
 				return;
 			}
@@ -3782,6 +3809,7 @@ namespace gnubase::ui
 	{
 		if (m_aligning || !from.m_linked)
 			return;
+		from.syncChainStart();
 		int before = 0;
 		for (const Mixer* mixer : m_mixers)
 		{
@@ -3804,7 +3832,7 @@ namespace gnubase::ui
 			if (!mixer->m_linked || mixer->m_kind != MixerKind::Window)
 				continue;
 			mixer->scrollToChannel(next);
-			next += mixer->visibleChannels();
+			next = mixer->firstVisibleChannel() + mixer->visibleChannels();
 		}
 		m_aligning = false;
 	}
