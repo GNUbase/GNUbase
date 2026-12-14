@@ -986,7 +986,7 @@ TEST_CASE("a project preview comes from a middle section of the project", "[inte
 	};
 	CHECK_THAT(capture(0, 1)[0], Catch::Matchers::WithinAbs(ramp(72000), 1e-6));
 	CHECK_THAT(capture(previewFrames - 1, 1)[0],
-		Catch::Matchers::WithinAbs(ramp((projectFrames + previewFrames) / 2 - 1), 1e-6));
+		Catch::Matchers::WithinAbs(ramp(((projectFrames + previewFrames) / 2) - 1), 1e-6));
 }
 
 TEST_CASE(
