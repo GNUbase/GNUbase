@@ -2,6 +2,7 @@
 // RmlUi in GNUbase (#49): text in fonts loaded through FreeType, files with any name, custom elements, data models,
 // live reload and the shell's periodic tasks, on the fake window system. tests/window_tests.cpp draws a sample
 // document through SDL_GPU and compares it with a golden image.
+#include "platform/log.h"
 #include "testutils/fakeui.h"
 #include "testutils/testutils.h"
 #include "ui/datamodel.h"
@@ -14,12 +15,14 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Factory.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -142,6 +145,35 @@ TEST_CASE("documents, style sheets and fonts load from paths with any characters
 	fixture.ui.shell.step(milliseconds(0));
 	CHECK(find(fixture.window, "box").GetClientWidth() == 123.0F);
 	CHECK(fixture.ui.rmlui.files().hasRead(folder / std::filesystem::u8path("Ölfarbe.rcss")));
+}
+
+TEST_CASE("every style sheet in the resources parses without a warning or an error", "[unit]")
+{
+	OneWindow fixture; // RmlUi running, so that its parser can read style sheets
+	const test::TempDir temp;
+	const std::filesystem::path log = temp.path() / "style-sheets.log";
+	{
+		const logging::Session session(log);
+		std::vector<std::filesystem::path> sheets;
+		for (const auto& entry :
+			std::filesystem::recursive_directory_iterator(std::filesystem::path(GNUBASE_RESOURCES_DIR)))
+			if (entry.is_regular_file() && entry.path().extension() == ".rcss")
+				sheets.push_back(entry.path());
+		CHECK(sheets.size() > 20);
+		for (const std::filesystem::path& sheet : sheets)
+		{
+			INFO(sheet);
+			CHECK(Rml::Factory::InstanceStyleSheetFile(sheet.generic_u8string()) != nullptr);
+		}
+	}
+	// RmlUi reports what it can't parse as a warning or an error, and ui::SystemInterface logs that.
+	std::istringstream lines(test::readText(log));
+	std::string problems;
+	for (std::string line; std::getline(lines, line);)
+		if (line.find("warning RmlUi:") != std::string::npos || line.find("error RmlUi:") != std::string::npos)
+			problems += "\n" + line;
+	INFO(problems);
+	CHECK(problems.empty());
 }
 
 TEST_CASE("the file interface reports each change of a file RmlUi read once", "[unit]")
