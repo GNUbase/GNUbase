@@ -247,13 +247,15 @@ namespace gnubase::engine
 				{
 					Json item = controller;
 					item["position"] = ticksAt(controller) - origin;
-					// CC 98 to 101 are always recorded as steps (reference manual p. 1159, #737): they are the
-					// parameter numbers of registered and assignable controllers, which only mean something in
-					// their order.
 					if (item.value("type", std::string("controller")) == "controller")
 					{
+						// Bank select (0 and 32), sustain (64), the parameter numbers of registered and assignable
+						// controllers (98 to 101) and the channel mode messages (120 to 122) are always recorded as
+						// steps (reference manual p. 1159, #737): they are switches or only mean something in their
+						// order.
 						const int number = item.value("number", 0);
-						if (number >= 98 && number <= 101)
+						if (number == 0 || number == 32 || number == 64 || (number >= 98 && number <= 101) ||
+							(number >= 120 && number <= 122))
 							item["curve"] = "step";
 					}
 					added.push_back(std::move(item));

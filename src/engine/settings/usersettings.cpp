@@ -1037,7 +1037,7 @@ namespace gnubase::engine::settings
 				{"midi.newControllerEvents",
 					"Type of New Controller Events (reference manual p. 1159): how new MIDI controller events change "
 					"from the previous event of their lane, step or ramp (reference manual pp. 1181-1182). Recorded "
-					"control changes 98 to 101 stay steps.",
+					"control changes 0, 32, 64, 98 to 101 and 120 to 122 stay steps.",
 					Json{{"type", "string"}, {"enum", {"step", "ramp"}}}, "step"},
 				{"midi.portSettings",
 					"The MIDI ports' settings (midi.setPort), by backend/in or out/port id, also for ports that aren't "

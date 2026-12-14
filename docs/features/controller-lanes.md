@@ -39,12 +39,12 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   it on its lane: `step` holds that value until the event, `ramp` goes gradually there. Only control changes, pitch
   bend and channel pressure have one. `controller.add` and `controller.set` take it; a new event without one takes
   the user setting `midi.newControllerEvents` (Type of New Controller Events, `step` or `ramp`, default `step`),
-  recorded control changes 98 to 101 stay steps, and MIDI file import gives steps. Playback adds the values between
-  the two events every 64 frames (`g_automationInterval`) where the event's MIDI 1.0 value changes, in the render
-  snapshot, so the audio thread allocates nothing. MIDI file export writes a point every sixteenth note where the
-  value changes, and Merge MIDI in Loop writes them too, without MIDI inserts. A muted event plays nothing and doesn't
-  break the ramp: it goes from the last event that plays. `controller.line` still draws steps, so a curve drawn with
-  the line tool stays as it was drawn.
+  recorded control changes 0, 32, 64, 98 to 101 and 120 to 122 stay steps, and MIDI file import gives steps.
+  Playback adds the values between the two events every 64 frames (`g_automationInterval`) where the event's MIDI 1.0
+  value changes, in the render snapshot, so the audio thread allocates nothing. MIDI file export writes a point every
+  sixteenth note where the value changes, and Merge MIDI in Loop writes them too, without MIDI inserts. A muted event
+  plays nothing and doesn't break the ramp: it goes from the last event that plays. `controller.line` still draws
+  steps, so a curve drawn with the line tool stays as it was drawn.
 
 - **`controller.line`** (p. 1186) draws on a lane: `lane` is `{type, number, channel}`, `from` and `to` are positions
   in the part and values, `mode` is `line`, `parabola` (with `reverse` fast first), or `sine`, `triangle` and `square`,
@@ -246,12 +246,13 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 ## Not yet
 
-SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered
-and assignable controller events, and the rule editor and MIDI effects seeing them; a channel per lane; a velocity
-variance and play probability chosen anew on each cycle pass; Freeze MIDI Modifiers applying them.
-The drum editor
-([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
-editor's lanes.
+SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); changing an existing event's curve type in
+the editor (p. 1181), on the info line's Curve Type field also for several selected events and by double-clicking the
+handle between two events; bending a ramp into a curve (p. 1182); ramps for poly pressure and for registered and
+assignable controllers; recording RPN and NRPN input as registered and assignable controller events, and the rule editor
+and MIDI effects seeing them; a channel per lane; a velocity variance and play probability chosen anew on each cycle
+pass; Freeze MIDI Modifiers applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
+([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
 
@@ -327,8 +328,10 @@ editor's lanes.
   and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI
   Controller Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
   `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
-  Merge MIDI in Loop chasing each registered and assignable controller by its number, and writing a ramp's values.
+  Merge MIDI in Loop chasing each registered and assignable controller by its number, and writing a ramp's values from
+  the last event that plays, not a muted one.
   `tests/midifileimport_tests.cpp`: parameter number and data entry read as registered and assignable controllers, an
   LSB alone, and those that stay control changes. `tests/midifile_tests.cpp`: MIDI file export writing the values of a
-  controller ramp. `tests/midirecording_tests.cpp`: recorded controllers taking Type of New Controller Events, with CC
-  98 to 101 kept as steps. `tests/settings_tests.cpp`: the range of `midi.newControllerEvents`.
+  controller ramp. `tests/midirecording_tests.cpp`: recorded controllers taking Type of New Controller Events, with
+  CC 0, 32, 64, 98 to 101 and 120 to 122 kept as steps. `tests/settings_tests.cpp`: the range of
+  `midi.newControllerEvents`.

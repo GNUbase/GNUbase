@@ -6750,7 +6750,7 @@ namespace gnubase::engine
 				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
 				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
 				"Events on (reference manual pp. 1173-1176). curve (default the user setting midi.newControllerEvents) "
-				"says how a controller, pitch bend, channel pressure or poly pressure event changes from the previous "
+				"says how a control change, pitch bend or channel pressure event changes from the previous "
 				"event of its lane: step keeps that value until it, ramp goes gradually there (reference manual pp. "
 				"1159, 1181-1182). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "

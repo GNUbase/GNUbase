@@ -213,13 +213,15 @@ namespace gnubase::engine::midi
 		}
 
 		// The event on its lane before each controller event of a part, in its position order, for the events that
-		// ramp from one (reference manual pp. 1181-1182).
+		// ramp from one (reference manual pp. 1181-1182). A muted event plays nothing, so it is neither a source nor
+		// written, as playback leaves it out.
 		std::map<const Controller*, const Controller*> rampSources(const MidiPart& part)
 		{
 			std::vector<const Controller*> ordered;
 			ordered.reserve(part.controllers.size());
 			for (const auto& [id, controller] : part.controllers)
-				ordered.push_back(&controller);
+				if (!controller.muted)
+					ordered.push_back(&controller);
 			std::stable_sort(ordered.begin(), ordered.end(),
 				[](const Controller* a, const Controller* b) { return a->position < b->position; });
 			std::map<LaneKey, const Controller*> previous;
