@@ -679,7 +679,7 @@ namespace gnubase::engine::midi
 	uint32_t rampValue(uint32_t from, uint32_t to, double share)
 	{
 		const double value = static_cast<double>(from) +
-			(static_cast<double>(to) - static_cast<double>(from)) * std::clamp(share, 0.0, 1.0);
+			((static_cast<double>(to) - static_cast<double>(from)) * std::clamp(share, 0.0, 1.0));
 		return static_cast<uint32_t>(std::llround(std::clamp(value, 0.0, g_maxControllerValue)));
 	}
 

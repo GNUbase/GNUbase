@@ -791,7 +791,9 @@ namespace gnubase::ui
 					while (previous > 0 && events[previous - 1].muted)
 						--previous;
 					if (previous == 0)
+					{
 						events[i].ramp = false;
+					}
 					else
 					{
 						events[i].rampFrom = events[previous - 1].start;
