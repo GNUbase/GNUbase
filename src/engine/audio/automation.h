@@ -422,8 +422,8 @@ namespace gnubase::engine
 		};
 		std::array<std::array<SendGain, 2>, g_maxSends> sends;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
-		// The gains of the side-chain sources (#74), by slot index times g_maxSideChainSources plus the source's
-		// index in the slot.
+		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
+		// g_maxSideChainSources plus the source's index in the slot.
 		std::array<SendGain, g_maxSlots * g_maxSideChainSources> sideChainSends;
 	};
 
@@ -678,8 +678,8 @@ namespace gnubase::engine
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
 	// gets the channel's output, one before it the channel's PreFaderTap. It scales the audio by the source's gain,
-	// gliding over a block from the gain of the last block, which the channel's state keeps across graphs by slot
-	// and source index, or from silence when fromSilence.
+	// gliding over a block from the gain of the last block, which the slot's channel state keeps across graphs by
+	// slot and source index, or from silence when fromSilence.
 	class SideChainStrip : public graph::Processor
 	{
 	public:
@@ -690,7 +690,7 @@ namespace gnubase::engine
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
-		size_t m_source = 0; // slot index times g_maxSideChainSources plus the source's index
+		size_t m_source = 0; // the slot's index in its channel times g_maxSideChainSources plus the source's index
 		float m_gain = 0.0f;
 		std::shared_ptr<PreFaderTap> m_tap;
 		bool m_fromSilence = false; // audio thread: until the first block

@@ -218,22 +218,26 @@ namespace gnubase::engine::graph
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
 					addSend(send.destination, send.preFader, send.bus);
-			// A side-chain source is a send of its channel into a slot's side-chain input (#74). It comes after the
-			// channel's other sends and follows them by an event connection when it is pre-fader, as those do.
-			for (const RenderSlot& slot : channel.slots)
-			{
-				const auto target = slotNodes.find(slot.id);
-				if (target == slotNodes.end())
-					continue;
-				for (const RenderSideChainSource& source : slot.sideChain)
+			// A side-chain source is a send from its channel into a slot's side-chain input (#74), whichever channel
+			// the slot is on. It comes after the channel's other sends and follows them by an event connection when
+			// it is pre-fader, as those do.
+			for (const RenderChannel& destination : snapshot.channels)
+				for (const RenderSlot& slot : destination.slots)
 				{
-					const int node = static_cast<int>(graph.nodes.size());
-					graph.nodes.push_back({NodeKind::Send, channel.id,
-						source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr});
-					(source.preFader ? graph.events : graph.audio).push_back({from, node});
-					graph.audio.push_back({node, target->second, static_cast<int>(source.input)});
+					const auto target = slotNodes.find(slot.id);
+					if (target == slotNodes.end())
+						continue;
+					for (const RenderSideChainSource& source : slot.sideChain)
+					{
+						if (source.channel != static_cast<int>(i))
+							continue;
+						const int node = static_cast<int>(graph.nodes.size());
+						graph.nodes.push_back({NodeKind::Send, channel.id,
+							source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr});
+						(source.preFader ? graph.events : graph.audio).push_back({from, node});
+						graph.audio.push_back({node, target->second, static_cast<int>(source.input)});
+					}
 				}
-			}
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)

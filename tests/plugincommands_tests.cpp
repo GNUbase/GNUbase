@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Plugin slots in the document (#282): plugin.insert, plugin.remove, plugin.move, plugin.set, plugin.list and
 // plugin.get, the parameters of the plugins in them, and how they are saved.
+#include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/processors/gainpan.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -91,6 +101,15 @@ namespace
 		for (const auto& item : object.items())
 			result.push_back(item.key());
 		return result;
+	}
+
+	// The index of the first graph.get node of a kind with an object, or nodes.size() if there is none.
+	size_t nodeOf(const Json& nodes, const char* kind, ObjectId object)
+	{
+		for (size_t i = 0; i < nodes.size(); ++i)
+			if (nodes[i].at("kind") == kind && nodes[i].at("object") == object)
+				return i;
+		return nodes.size();
 	}
 }
 
@@ -707,10 +726,32 @@ TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
 	const Json sources =
 		Json::array({{{"input", 0}, {"channel", source.channel}, {"level", -3.0}, {"preFader", true}}});
 
+	events(client);
 	Json slot = run(client, "plugin.set", {{"slot", gain}, {"sideChain", sources}}).at("slot");
 	REQUIRE(slot.contains("sideChain"));
 	CHECK(slot.at("sideChain") == sources);
 	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("sideChain") == sources);
+
+	// It is announced.
+	const std::map<std::string, std::vector<Json>> announced = events(client);
+	REQUIRE(announced.at("plugin.changed").size() == 1);
+	CHECK(announced.at("plugin.changed")[0].at("slot").at("id") == gain);
+
+	// The graph has no cycle: the send comes from the source channel's node, not the slot's own channel's, and the
+	// slot's side-chain input is listed apart from its main audio inputs.
+	const Json graph = run(client, "graph.get");
+	const Json& nodes = graph.at("nodes");
+	const size_t slotNode = nodeOf(nodes, "pluginSlot", gain);
+	REQUIRE(slotNode < nodes.size());
+	REQUIRE(nodes[slotNode].at("sideChainInputs").size() == 1);
+	CHECK(nodes[slotNode].at("sideChainInputs")[0].at("input") == 0);
+	const size_t sendNode = nodes[slotNode].at("sideChainInputs")[0].at("from").get<size_t>();
+	REQUIRE(sendNode < nodes.size());
+	CHECK(nodes[sendNode].at("kind") == "send");
+	CHECK(nodes[sendNode].at("object") == source.channel);
+	const size_t fromNode = nodeOf(nodes, "channel", source.channel);
+	REQUIRE(fromNode < nodes.size());
+	CHECK(nodes[sendNode].at("eventInputs") == Json::array({fromNode}));
 
 	// It is one undo step, as the slot's other settings are.
 	run(client, "history.undo");
@@ -767,4 +808,97 @@ TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
 	for (const auto& [id, each] : looped.slots)
 		if (each.id == gain)
 			CHECK(!toJson(each).contains("sideChain"));
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a side-chain source reaches a plugin's side-chain input in a mixdown", "[integration]")
+{
+	Engine engine;
+	// The test side-chain plugin adds its side-chain input to its main input, so its output is what reached it. The
+	// project names it: plugin.insert takes built-ins only.
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+
+	const TestTrack source = addTrack(client, "audio");
+	run(client, "track.set", {{"track", source.track}, {"timeBase", "linear"}});
+	gnubase::test::Audio audio;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path file = dir.path() / "source.wav";
+	gnubase::test::writeWav(file, audio);
+	const ObjectId media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", source.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+
+	const TestTrack destination = addTrack(client, "audio");
+	// Neither the source's direct output nor the destination's own input plays into the mix: what plays is the
+	// side-chain.
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gainPan");
+
+	// Save the project and make its slot the test side-chain plugin, then load it back.
+	const std::string saved = (dir.path() / "sidechain.dawproject").u8string();
+	run(client, "project.save", {{"path", saved}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = gnubase::test::readZip(saved);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:sidechain";
+	entries["gnubase.json"] = extension.dump();
+	const std::string loaded = (dir.path() / "loaded.dawproject").u8string();
+	gnubase::test::writeZip(loaded, entries);
+	run(client, "project.load", {{"path", loaded}});
+
+	const auto exportedPeak = [&client, &dir](const char* name)
+	{
+		const Json started = run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 4000},
+				{"sampleFormat", "float32"}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+		REQUIRE(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) ==
+			static_cast<size_t>(reader->info().frames));
+		float peak = 0.0f;
+		for (const float sample : samples)
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+
+	run(client, "plugin.set",
+		{{"slot", slot},
+			{"sideChain",
+				Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false}}})}});
+	CHECK(exportedPeak("sidechain") > 0.1);
+	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
+	CHECK(exportedPeak("silent") == 0.0f);
+}
+#endif
+
+TEST_CASE("the audio engine renders a project with a side-chain from another channel", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const TestTrack source = addTrack(client, "audio");
+	const TestTrack destination = addTrack(client, "audio");
+	run(client, "channel.set", {{"channel", source.channel}, {"monitor", true}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gainPan");
+	run(client, "plugin.set",
+		{{"slot", slot}, {"sideChain", Json::array({{{"channel", source.channel}, {"level", 0.0}}})}});
+	// The engine's graph puts the send from the source channel, so it renders without a cycle.
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json peak = run(client, "audio.analyze", {{"channels", Json::array({0})}, {"start", 0}, {"frames", 4800}})
+						  .at("channels")
+						  .at(0)
+						  .at("peak");
+	CHECK(peak.get<double>() > 0.1);
 }

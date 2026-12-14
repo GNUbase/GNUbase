@@ -296,7 +296,7 @@ namespace gnubase::engine
 			"A slot has its id, channel, index (0 is the top), plugin, name, bypass, active, the parameters set on its "
 			"plugin (see parameter.list), its split (the mono channels its stereo output is routed to, left and right, "
 			"absent when off), its sideChain (the sources of its side-chain inputs: each input, channel, level and "
-			"preFader, empty when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
+			"preFader, absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
 			"open). A command reports the status as of the command; plugin.changed announces it when it changes.";
