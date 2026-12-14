@@ -677,7 +677,7 @@ namespace gnubase::engine::graph
 		const DelayRing& in = *state.origin;
 		if (out.channels <= 0 || out.channels != in.channels)
 			return;
-		const size_t channels = static_cast<size_t>(out.channels);
+		const auto channels = static_cast<size_t>(out.channels);
 		if (out.frames <= in.frames)
 		{
 			// The delay shrank: every sample the new line needs is there, so keep the newest ones.

@@ -543,6 +543,7 @@ TEST_CASE("a rebuilt graph carries over the delay lines of paths whose compensat
 	constexpr uint32_t frames = 16;
 	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
 	std::vector<float> expected;
+	expected.reserve(8 * frames);
 	for (uint32_t frame = 0; frame < 8 * frames; ++frame)
 		expected.push_back(frame >= 5 ? 2.0f * input(frame - 5) : 0.0f);
 
@@ -608,7 +609,7 @@ TEST_CASE("a rebuilt graph shifts or crossfades a delay line whose compensation 
 				const uint32_t frame = (block * frames) + i;
 				// The line doesn't start from silence: every sample is the old or the new delay, or a blend.
 				CHECK(after.audio(2)[0][i] > 0.0f);
-				if (frame >= 4 * frames + fade)
+				if (frame >= (4 * frames) + fade)
 					CHECK(after.audio(2)[0][i] == input(frame - 5));
 			}
 		}
@@ -628,7 +629,7 @@ TEST_CASE("a rebuilt graph shifts or crossfades a delay line whose compensation 
 			{
 				const uint32_t frame = (block * frames) + i;
 				CHECK(after.audio(2)[0][i] > 0.0f);
-				if (frame >= 4 * frames + carry)
+				if (frame >= (4 * frames) + carry)
 					CHECK(after.audio(2)[0][i] == input(frame - 12));
 			}
 		}
