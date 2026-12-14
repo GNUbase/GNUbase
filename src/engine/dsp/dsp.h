@@ -120,7 +120,7 @@ namespace gnubase::engine::dsp
 	inline double clampParameterStep(double value, double minimum, double maximum, uint32_t stepCount, bool stepped)
 	{
 		value = clampParameter(value, minimum, maximum);
-		if (stepCount > 0 && maximum > minimum)
+		if (stepped && stepCount > 0 && maximum > minimum)
 			value = minimum +
 				(std::round((value - minimum) * static_cast<double>(stepCount) / (maximum - minimum)) *
 					((maximum - minimum) / static_cast<double>(stepCount)));

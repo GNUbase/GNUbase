@@ -506,32 +506,44 @@ namespace gnubase::engine
 	{
 		// One command per parameter, with its changes in the order they happened; a map keeps that order within a
 		// parameter, which is what a write needs, and the order of the parameters doesn't matter.
-		std::map<std::pair<uint64_t, uint32_t>, std::vector<plugins::ParameterChange>> groups;
-		uint64_t session = 0;
+		struct Entry
+		{
+			plugins::ParameterChange change;
+			uint64_t session = 0; // the gesture session it belongs to, 0 for a change no gesture is open during
+		};
+		std::map<std::pair<uint64_t, uint32_t>, std::vector<Entry>> groups;
 		plugins::ParameterChange change;
 		while (m_parameterChanges.tryPop(change))
 		{
-			if (change.kind == plugins::ParameterChange::Kind::GestureBegin && m_openPluginGestures++ == 0)
-				++m_pluginGestureSession;
-			// Concurrent gestures share a session, so that their commands join one undo step, also a change without
-			// a gesture of its own while one is open.
-			if (change.gesture != 0 || m_openPluginGestures > 0)
+			uint64_t session = 0;
+			if (change.kind == plugins::ParameterChange::Kind::GestureBegin)
+			{
+				if (m_openPluginGestures++ == 0)
+					++m_pluginGestureSession;
 				session = m_pluginGestureSession;
-			if (change.kind == plugins::ParameterChange::Kind::GestureEnd && m_openPluginGestures > 0)
-				--m_openPluginGestures;
-			groups[{change.slot, change.parameter}].push_back(change);
+			}
+			else
+			{
+				// Concurrent gestures share a session, so that their commands join one undo step, also a change
+				// without a gesture of its own while one is open.
+				if (m_openPluginGestures > 0)
+					session = m_pluginGestureSession;
+				if (change.kind == plugins::ParameterChange::Kind::GestureEnd && m_openPluginGestures > 0)
+					--m_openPluginGestures;
+			}
+			groups[{change.slot, change.parameter}].push_back({change, session});
 		}
-		std::string merge;
-		if (session != 0)
-			merge = "plugin gestures " + std::to_string(session);
 		std::vector<Json> commands;
 		commands.reserve(groups.size());
 		for (const auto& [key, list] : groups)
 		{
 			const auto& [slot, parameter] = key;
+			uint64_t session = 0;
 			Json changes = Json::array();
-			for (const plugins::ParameterChange& each : list)
+			for (const Entry& entry : list)
 			{
+				session = entry.session != 0 ? entry.session : session;
+				const plugins::ParameterChange& each = entry.change;
 				const char* kind = "value";
 				if (each.kind == plugins::ParameterChange::Kind::GestureBegin)
 					kind = "begin";
@@ -540,8 +552,9 @@ namespace gnubase::engine
 				changes.push_back({{"kind", kind}, {"value", each.value}, {"position", each.stamp.position},
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
 					{"arrangerJumps", each.stamp.arrangerJumps}, {"lapFrom", each.stamp.lapFrom},
-					{"arrangerJumpFrom", each.stamp.arrangerJumpFrom}});
+					{"arrangerJumpFrom", each.stamp.arrangerJumpFrom}, {"gesture", each.gesture}});
 			}
+			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(
 				{{"slot", slot}, {"parameter", parameter}, {"changes", std::move(changes)}, {"merge", merge}});
 		}

@@ -7252,7 +7252,8 @@ namespace gnubase::engine
 				"and "
 				"their texts reach plugins that aren't built in. The engine posts it when a plugin gets ready; it is "
 				"not part of the project file or of undo. Each slot's list updates the metadata; a parameter the "
-				"document already has keeps its value, which the plugin's own reports update.",
+				"document already has keeps its value, which the plugin's own reports update, and a slot that is gone "
+				"is skipped.",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7322,7 +7323,8 @@ namespace gnubase::engine
 			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
 							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
 							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
-							 {"lapFrom", {{"type", "integer"}}}, {"arrangerJumpFrom", {{"type", "integer"}}}},
+							 {"lapFrom", {{"type", "integer"}}}, {"arrangerJumpFrom", {{"type", "integer"}}},
+							 {"gesture", {{"type", "integer"}}}},
 				{"kind", "value", "position"});
 		addEdit(
 			engine,
@@ -7395,6 +7397,9 @@ namespace gnubase::engine
 					stamp.arrangerJumps = change.value("arrangerJumps", uint64_t{0});
 					stamp.lapFrom = change.value("lapFrom", int64_t{-1});
 					stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
+					// A value inside a gesture is a touch that stays held until the gesture's end; one without a
+					// gesture is no held control.
+					write.held = change.value("gesture", uint64_t{0}) != 0;
 					const std::string kind = change.at("kind").get<std::string>();
 					if (kind == "begin")
 						touchParameter(project, channel->second.id, toJson(target), context);
