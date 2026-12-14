@@ -4216,7 +4216,7 @@ namespace gnubase::engine
 		preview.channels = 2;
 		const auto total = static_cast<uint64_t>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
-		const time::Samples length = static_cast<time::Samples>(total);
+		const auto length = static_cast<time::Samples>(total);
 		const time::Samples end = projectEnd();
 		const time::Samples start = end > length ? (end - length) / 2 : 0;
 

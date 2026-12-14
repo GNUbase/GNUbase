@@ -850,6 +850,8 @@ TEST_CASE(
 	Client client(engine);
 	run(client, "audio.setDevice",
 		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	constexpr size_t previewFrames = size_t{5} * 48000;
+	constexpr size_t toneFrames = size_t{3} * 48000;
 	const auto capture = [&client](int channel, size_t start, size_t frames)
 	{
 		return run(client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
@@ -868,14 +870,15 @@ TEST_CASE(
 	test::Audio audio;
 	audio.channels = 2;
 	audio.sampleRate = 48000;
-	audio.samples.assign(3 * 48000 * 2, 0.5f);
+	audio.samples.assign(toneFrames * 2, 0.5f);
 	test::writeWav(dir.path() / "tone.wav", audio);
 	const ObjectId media =
 		run(client, "media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
 	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
 	const ObjectId track = run(client, "project.get").at("tracks").at(0).at("id").get<ObjectId>();
 	run(client, "audioEvent.add",
-		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 3 * 48000}});
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", static_cast<int64_t>(toneFrames)}});
 
 	// The preview is five seconds of the main mix, from a middle section: the project is shorter, so from its start.
 	CHECK(run(client, "project.preview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
@@ -887,11 +890,11 @@ TEST_CASE(
 	CHECK(modified(client)); // the file holds the preview now, so it is saved
 
 	// The render that made the preview is its mixdown: the media plays from the start, then silence.
-	const std::vector<float> mainLeft = capture(0, 0, 5 * 48000);
-	const std::vector<float> mainRight = capture(1, 0, 5 * 48000);
+	const std::vector<float> mainLeft = capture(0, 0, previewFrames);
+	const std::vector<float> mainRight = capture(1, 0, previewFrames);
 	CHECK_THAT(mainLeft[0], Catch::Matchers::WithinAbs(0.5, 1e-6));
 	CHECK(mainRight[0] == mainLeft[0]);
-	CHECK(std::vector<float>(mainLeft.begin() + (4 * 48000), mainLeft.end()) ==
+	CHECK(std::vector<float>(mainLeft.begin() + static_cast<std::ptrdiff_t>(size_t{4} * 48000), mainLeft.end()) ==
 		std::vector<float>(48000, 0.0f)); // the media ends after 3 s
 
 	// The preview is saved in the project file, and the recent projects say so.
@@ -913,9 +916,9 @@ TEST_CASE(
 		[&file](const Json& data) { return data.at("playing") == true && data.at("file") == utf8(file); }));
 	CHECK(run(client, "project.preview").at("playing") == true);
 	CHECK(run(client, "project.preview").at("file") == utf8(file));
-	run(client, "audio.render", {{"frames", 5 * 48000}});
-	CHECK(capture(0, 5 * 48000, 5 * 48000) == mainLeft);
-	CHECK(capture(1, 5 * 48000, 5 * 48000) == mainRight); // It stops at its end.
+	run(client, "audio.render", {{"frames", previewFrames}});
+	CHECK(capture(0, previewFrames, previewFrames) == mainLeft);
+	CHECK(capture(1, previewFrames, previewFrames) == mainRight); // It stops at its end.
 	CHECK(waitForEvent(client, "project.previewChanged", [](const Json& data) { return data.at("playing") == false; }));
 	CHECK(run(client, "project.preview").at("playing") == false);
 
@@ -925,7 +928,7 @@ TEST_CASE(
 	run(client, "project.stopPreview");
 	CHECK(waitForEvent(client, "project.previewChanged", [](const Json& data) { return data.at("playing") == false; }));
 	run(client, "audio.render", {{"frames", 4800}});
-	CHECK(capture(0, (10 * 48000) + 4800, 4800) == std::vector<float>(4800, 0.0f));
+	CHECK(capture(0, (2 * previewFrames) + 4800, 4800) == std::vector<float>(4800, 0.0f));
 
 	// A file without a preview can't play, and Remove takes the open project's away from the file on the next save.
 	run(client, "project.new");
@@ -3282,11 +3285,13 @@ TEST_CASE("the start screen's Play Project Preview plays a project's preview wit
 	app.appUi().showProject();
 	app.call(
 		"audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	constexpr size_t previewFrames = size_t{5} * 48000;
+	constexpr size_t toneFrames = size_t{3} * 48000;
 	const test::TempDir dir;
 	test::Audio audio;
 	audio.channels = 2;
 	audio.sampleRate = 48000;
-	audio.samples.assign(3 * 48000 * 2, 0.5f);
+	audio.samples.assign(toneFrames * 2, 0.5f);
 	test::writeWav(dir.path() / "tone.wav", audio);
 	const ObjectId media =
 		app.call("media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
@@ -3295,8 +3300,9 @@ TEST_CASE("the start screen's Play Project Preview plays a project's preview wit
 							   .at("track")
 							   .at("id")
 							   .get<ObjectId>();
-	app.call(
-		"audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 3 * 48000}});
+	app.call("audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", static_cast<int64_t>(toneFrames)}});
 	app.call("project.createPreview");
 	const auto capture = [&app](int channel, size_t start, size_t frames)
 	{
@@ -3304,7 +3310,7 @@ TEST_CASE("the start screen's Play Project Preview plays a project's preview wit
 			.at("samples")
 			.get<std::vector<float>>();
 	};
-	const std::vector<float> preview = capture(0, 0, 5 * 48000);
+	const std::vector<float> preview = capture(0, 0, previewFrames);
 	const fs::path with = dir.path() / "With.dawproject";
 	app.call("project.save", {{"path", utf8(with)}});
 	// A project without a preview, the newest of the two.
@@ -3333,8 +3339,8 @@ TEST_CASE("the start screen's Play Project Preview plays a project's preview wit
 	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("playing").get<bool>(); }));
 	CHECK(shown(app, "#start-screen"));
 	CHECK(app.call("project.revision").at("modified").get<bool>() == false); // Without stays as it is
-	app.call("audio.render", {{"frames", 5 * 48000}});
-	CHECK(capture(0, 5 * 48000, 5 * 48000) == preview);
+	app.call("audio.render", {{"frames", previewFrames}});
+	CHECK(capture(0, previewFrames, previewFrames) == preview);
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("playing").get<bool>(); }));
 
 	// Closing the start screen stops the preview it plays.

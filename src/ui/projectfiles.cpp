@@ -1813,11 +1813,17 @@ namespace gnubase::ui
 		{
 			const Rml::Element* target = event.GetTargetElement();
 			if (inside(target, "hub-browse"))
+			{
 				browseDefaultLocation(*dialog);
+			}
 			else if (inside(target, "hub-add-location"))
+			{
 				addUserLocation(*dialog);
+			}
 			else if (inside(target, "hub-test-signal"))
+			{
 				toggleTestSignal(*dialog);
+			}
 			else if (inside(target, "play-preview"))
 			{
 				// Play Project Preview plays the project's preview without opening it; the start screen stays open, as
@@ -1835,12 +1841,14 @@ namespace gnubase::ui
 				}
 			}
 			else if (inside(target, "hub-control-panel"))
+			{
 				m_binding.send("audio.controlPanel", Json::object(),
 					[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
 					{
 						if (!result.ok())
 							showError(id, result.error);
 					});
+			}
 			for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
 				if (inside(target, button))
 					editHubLists(*dialog, button);

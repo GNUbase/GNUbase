@@ -562,7 +562,7 @@ namespace gnubase::engine
 				PreviewAudio audio = m_renderPreview(5.0);
 				require(
 					audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0, "the preview is empty");
-				const double seconds = static_cast<double>(audio.samples.size() / 2) / audio.sampleRate;
+				const double seconds = (static_cast<double>(audio.samples.size()) / 2.0) / audio.sampleRate;
 				m_preview = DawProjectPreview{audio.sampleRate, audio.channels, std::move(audio.samples)};
 				++m_revision; // the project file changes
 				context.emit("transport.changed", context.call("transport.get"));
@@ -620,7 +620,7 @@ namespace gnubase::engine
 					"the project file has no preview: create one first");
 				require(m_previewPlayback.play != nullptr, "the preview can't play");
 				const double seconds =
-					static_cast<double>(preview->samples.size() / static_cast<size_t>(preview->channels)) /
+					(static_cast<double>(preview->samples.size()) / static_cast<double>(preview->channels)) /
 					preview->sampleRate;
 				const double sampleRate = preview->sampleRate;
 				m_previewPlayback.play(std::move(preview->samples), preview->channels, preview->sampleRate, file);

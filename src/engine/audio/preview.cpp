@@ -75,11 +75,11 @@ namespace gnubase::engine
 			}
 			const auto index = static_cast<size_t>(m_position);
 			const double after = m_position - static_cast<double>(index);
-			const size_t next = std::min(index + 1, static_cast<size_t>(source) - 1);
-			const size_t channels = static_cast<size_t>(state.channels);
+			const auto next = std::min(index + 1, static_cast<size_t>(source) - 1);
+			const auto channels = static_cast<size_t>(state.channels);
 			for (int c = 0; c < 2; ++c)
 			{
-				const size_t channel = std::min(static_cast<size_t>(c), channels - 1);
+				const auto channel = std::min(static_cast<size_t>(c), channels - 1);
 				const float from = state.samples[(index * channels) + channel];
 				const float to = state.samples[(next * channels) + channel];
 				outputs[c][i] += static_cast<float>(from + ((static_cast<double>(to) - from) * after));
