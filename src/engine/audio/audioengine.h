@@ -138,9 +138,13 @@ namespace gnubase::engine
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
+		// Substitute the plugin factory for tests: for private renders and for the slots made from now on, including
+		// instrument slots (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 		{
-			m_renderPluginFactory = std::move(factory);
+			m_renderPluginFactory = factory;
+			if (m_slots)
+				m_slots->setFactory(std::move(factory));
 		}
 		// Any thread: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again (30 s), 20 rounds at most before it fails.
@@ -488,8 +492,12 @@ namespace gnubase::engine
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
-		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
+		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
+		// slots (#73) are made here too, before attachMidi takes their processors.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
+		// Makes the plugins of instrument slots that only a host process can run (#73): an id the plugin manager knows
+		// gets its file and vendor, another is passed to the host by id.
+		plugins::SlotInstances::RemoteFactory remoteFactory();
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
@@ -629,6 +637,9 @@ namespace gnubase::engine
 			// The drum sounds of other tracks that play to it, by channel and their resolved output index.
 			std::map<std::pair<ObjectId, uint32_t>, std::shared_ptr<SoundTap>> soundTaps;
 			std::shared_ptr<InstrumentChannel> channel;
+			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
+			// When it changes, e.g. a plugin becomes ready, the channel is made again.
+			std::shared_ptr<graph::Processor> playing;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)

@@ -1412,8 +1412,10 @@ namespace gnubase::engine
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
-					require(info != nullptr, "no built-in processor " + changed.instrument);
-					require(info->instrument, changed.instrument + " is not an instrument");
+					if (info != nullptr)
+						require(info->instrument, changed.instrument + " is not an instrument");
+					else
+						require(isPluginId(changed.instrument), "no built-in processor " + changed.instrument);
 				}
 				// Another loaded instrument starts active, with its parameters at their defaults.
 				if (changed.instrument != channel.instrument)

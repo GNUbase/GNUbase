@@ -35,6 +35,14 @@ namespace gnubase::engine
 	// Identifies an object in a project. Ids are never reused within a project; 0 means none.
 	using ObjectId = uint64_t;
 
+	// A plugin id names a plugin as slot and instrument fields store it: "<format>:<id>", e.g.
+	// "clap:com.example.Synth". GNUbase's built-in instruments are named by their bare id instead.
+	inline bool isPluginId(const std::string& id)
+	{
+		const auto colon = id.find(':');
+		return colon != std::string::npos && colon != 0 && colon + 1 < id.size();
+	}
+
 	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
 	inline constexpr int g_maxAudioChannels = 16;
 
@@ -302,7 +310,7 @@ namespace gnubase::engine
 		ChannelFormat format = ChannelFormat::Stereo; // the speaker arrangement; None for MIDI
 		ObjectId input = 0;     // audio tracks: an input bus, an output bus, a group or an effect channel, or 0
 		ObjectId output = 0;    // an output bus or a group channel; MIDI: an instrument channel; or 0
-		std::string instrument; // instrument tracks and rack returns: the built-in instrument, or empty (plugins: M05)
+		std::string instrument; // instrument tracks and rack returns: the built-in instrument or a plugin id, or empty
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
 		double pan = 0.0;       // mono channels' position, stereo channels' balance: -1 left, 0 center, 1 right
 		StereoPanner panner = StereoPanner::Balance; // stereo channels

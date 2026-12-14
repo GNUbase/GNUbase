@@ -53,11 +53,17 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
-		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active.
-		Made make(const SlotInstances::Factory& factory, plugin::Host& host, const RenderSlot& wanted,
-			uint32_t channels, double sampleRate, uint32_t maxFrames, plugin::ProcessMode mode)
+		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot for
+		// which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host process
+		// (#73).
+		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, bool instrument,
+			plugin::Host& host, const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
+			plugin::ProcessMode mode)
 		{
-			std::unique_ptr<plugin::Plugin> plugin = factory(wanted.plugin, channels, host);
+			std::unique_ptr<plugin::Plugin> plugin =
+				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
+			if (!plugin && !factory && instrument && remote)
+				plugin = remote(wanted.plugin, host);
 			if (!plugin)
 				return {nullptr, "unavailable"};
 			if (!plugin->init())
@@ -83,7 +89,9 @@ namespace gnubase::engine::plugins
 		HostManager& jobs;
 		std::function<void()> changed;
 		std::function<bool(uint64_t)> retired;
+		mutable std::mutex factoryMutex; // guards factory: set on the command thread, read by job threads
 		Factory factory;
+		RemoteFactory remote;
 		std::atomic<bool> closing{false};
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
 
@@ -97,11 +105,18 @@ namespace gnubase::engine::plugins
 		std::vector<Retirement> retirements;
 		rt::Semaphore wakes; // released by wake and by retire, so the retirer thread checks the retirements again
 
-		Shared(
-			HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired, Factory make)
-			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)),
-			  factory(make ? std::move(make) : Factory(makeBuiltin))
+		Shared(HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired,
+			Factory make, RemoteFactory remotePlugin)
+			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)), factory(std::move(make)),
+			  remote(std::move(remotePlugin))
 		{
+		}
+
+		// The factory and the remote factory, as the command thread left them.
+		std::pair<Factory, RemoteFactory> factories() const
+		{
+			const std::scoped_lock lock(factoryMutex);
+			return {factory, remote};
 		}
 	};
 
@@ -136,6 +151,7 @@ namespace gnubase::engine::plugins
 	{
 		std::string plugin;
 		uint32_t channels = 2;
+		bool instrument = false; // an instrument track's instrument (#73), not an insert effect
 		std::shared_ptr<const std::vector<uint8_t>> state; // what it was made with
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
@@ -208,10 +224,17 @@ namespace gnubase::engine::plugins
 	};
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
-		std::function<bool(uint64_t generation)> retired, Factory factory)
-		: m_shared(std::make_shared<Shared>(jobs, std::move(changed), std::move(retired), std::move(factory))),
+		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote)
+		: m_shared(std::make_shared<Shared>(
+			  jobs, std::move(changed), std::move(retired), std::move(factory), std::move(remote))),
 		  m_retirer([shared = m_shared] { retireWhenDue(*shared); })
 	{
+	}
+
+	void SlotInstances::setFactory(Factory factory)
+	{
+		const std::scoped_lock lock(m_shared->factoryMutex);
+		m_shared->factory = std::move(factory);
 	}
 
 	SlotInstances::~SlotInstances()
@@ -254,14 +277,15 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				sampleRate, maxFrames]
+				instrument = wanted.instrument, sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
 				try
 				{
-					instance->set(make(
-						shared->factory, *instance->host, *slot, channels, sampleRate, maxFrames, shared->mode.load()));
+					const auto [factory, remote] = shared->factories();
+					instance->set(make(factory, remote, instrument, *instance->host, *slot, channels, sampleRate,
+						maxFrames, shared->mode.load()));
 				}
 				catch (const std::exception& error)
 				{
@@ -287,7 +311,7 @@ namespace gnubase::engine::plugins
 				continue; // retire comes first
 			if (instance &&
 				(instance->plugin != slot.plugin || instance->channels != want.channels ||
-					instance->state != slot.state))
+					instance->instrument != want.instrument || instance->state != slot.state))
 			{
 				// Another plugin, the channel's format changed or another state, e.g. from another file: a new
 				// instance.
@@ -300,6 +324,7 @@ namespace gnubase::engine::plugins
 				instance = std::make_shared<Instance>();
 				instance->plugin = slot.plugin;
 				instance->channels = want.channels;
+				instance->instrument = want.instrument;
 				instance->state = slot.state;
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart);
 				instance->triedRate = sampleRate;

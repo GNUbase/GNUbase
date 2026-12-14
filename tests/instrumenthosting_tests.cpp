@@ -14,8 +14,6 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -67,9 +65,8 @@ namespace
 		if (hosted)
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 		else
-			engine.setRenderPluginFactory(
-				[](const std::string& plugin, uint32_t /*channels*/,
-					gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+			engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+											  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
 				{ return gnubase::testformat::createTestPlugin(plugin, host); });
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 5}});
@@ -96,10 +93,9 @@ namespace
 		run(client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
 		run(client, "transport.play");
 		run(client, "audio.render", {{"frames", g_frames}});
-		std::vector<float> samples =
-			run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_frames}})
-				.at("samples")
-				.get<std::vector<float>>();
+		std::vector<float> samples = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_frames}})
+										 .at("samples")
+										 .get<std::vector<float>>();
 		REQUIRE(samples.size() == static_cast<size_t>(g_frames));
 		return samples;
 	}
@@ -112,19 +108,21 @@ namespace
 
 TEST_CASE("an instrument track plays the test synth in process and through a host process", "[integration]")
 {
-	const bool hosted = GENERATE(false, true);
-	CAPTURE(hosted);
-	const std::vector<float> one = renderSynth(hosted, 1);
-	const std::vector<float> eight = renderSynth(hosted, 8);
-	CHECK(audible(one));
+	const std::vector<float> inProcess = renderSynth(false, 1);
+	const std::vector<float> inProcessThreads = renderSynth(false, 8);
+	const std::vector<float> hosted = renderSynth(true, 1);
+	const std::vector<float> hostedThreads = renderSynth(true, 8);
+	REQUIRE(audible(inProcess));
 	// The graph and the plugin render the same output for any number of threads, and whether the plugin runs in the
 	// engine's process or in a host process.
-	CHECK(one == eight);
+	CHECK(inProcess == inProcessThreads);
+	CHECK(hosted == hostedThreads);
+	CHECK(inProcess == hosted);
 
 	gnubase::test::Audio audio;
 	audio.channels = 1;
 	audio.sampleRate = 48000;
-	audio.samples = one;
+	audio.samples = inProcess;
 	const gnubase::test::AudioDiff diff = gnubase::test::compareWithGolden("instrument-hosted-synth", audio, 1e-5f);
 	INFO(diff.report);
 	CHECK(diff.equal);

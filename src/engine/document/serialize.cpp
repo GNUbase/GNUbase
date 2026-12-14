@@ -2879,9 +2879,10 @@ namespace gnubase::engine
 			if (track != project.trackById.end() && track->second.type == TrackType::Midi)
 				channel.midiPort = item.value("midiPort", std::string());
 			// An instrument this build doesn't have, e.g. in a file from a newer one, or one on a track that doesn't
-			// play instruments: the channel plays none.
-			if (!processors::isInstrument(channel.instrument) || track == project.trackById.end() ||
-				!hostsInstrument(track->second.type))
+			// play instruments: the channel plays none. A plugin instrument is kept though: its slot reports it as
+			// unavailable until the plugin is there (#73).
+			if ((!processors::isInstrument(channel.instrument) && !isPluginId(channel.instrument)) ||
+				track == project.trackById.end() || !hostsInstrument(track->second.type))
 				channel.instrument.clear();
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(

@@ -135,6 +135,10 @@ namespace gnubase::engine::plugins
 		// if the plugin can't be created.
 		std::future<std::unique_ptr<plugin::remote::RemotePlugin>> load(
 			const PluginRef& plugin, plugin::Host* engineHost = nullptr);
+		// [job thread] Creates and initializes a remote plugin as load does, for callers that already run on the job
+		// thread, such as the plugins of slots (SlotInstances). Throws like load's future.
+		std::unique_ptr<plugin::remote::RemotePlugin> loadHere(
+			const PluginRef& plugin, plugin::Host* engineHost = nullptr);
 
 		// [not the job thread] A remote plugin as load() makes it, but not initialized, and waits for it. For tests.
 		std::unique_ptr<plugin::remote::RemotePlugin> create(

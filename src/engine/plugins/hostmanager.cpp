@@ -415,20 +415,7 @@ namespace gnubase::engine::plugins
 			{
 				try
 				{
-					if (m_deactivated)
-						throw std::runtime_error("third-party plugins are deactivated: GNUbase started in safe mode");
-					std::unique_ptr<RemotePlugin> remote = make(*ref, engineHost);
-					if (!remote->init())
-						throw std::runtime_error("cannot create the plugin " + ref->id);
-					const plugin::Descriptor descriptor = remote->descriptor();
-					promise->set_value(std::move(remote));
-					std::function<void(const PluginRef&, const plugin::Descriptor&)> notify;
-					{
-						const std::scoped_lock lock(m_monitorMutex);
-						notify = m_onPluginLoaded;
-					}
-					if (notify)
-						notify(*ref, descriptor);
+					promise->set_value(loadHere(*ref, engineHost));
 				}
 				catch (...)
 				{
@@ -436,6 +423,26 @@ namespace gnubase::engine::plugins
 				}
 			});
 		return result;
+	}
+
+	std::unique_ptr<RemotePlugin> HostManager::loadHere(const PluginRef& plugin, plugin::Host* engineHost)
+	{
+		if (std::this_thread::get_id() != m_jobThreadId)
+			throw std::logic_error("HostManager::loadHere runs on the job thread only");
+		if (m_deactivated)
+			throw std::runtime_error("third-party plugins are deactivated: GNUbase started in safe mode");
+		std::unique_ptr<RemotePlugin> remote = make(plugin, engineHost);
+		if (!remote->init())
+			throw std::runtime_error("cannot create the plugin " + plugin.id);
+		const plugin::Descriptor descriptor = remote->descriptor();
+		std::function<void(const PluginRef&, const plugin::Descriptor&)> notify;
+		{
+			const std::scoped_lock lock(m_monitorMutex);
+			notify = m_onPluginLoaded;
+		}
+		if (notify)
+			notify(plugin, descriptor);
+		return remote;
 	}
 
 	std::unique_ptr<RemotePlugin> HostManager::create(const PluginRef& plugin, plugin::Host* engineHost)

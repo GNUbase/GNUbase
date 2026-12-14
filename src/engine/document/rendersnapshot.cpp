@@ -15,6 +15,7 @@
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
+#include "engine/processors/builtin.h"
 #include "engine/processors/drummachine.h"
 
 #include <algorithm>
@@ -533,6 +534,7 @@ namespace gnubase::engine
 		{
 			channel.type = TrackType::Audio;
 			channel.instrument.clear();
+			channel.instrumentSlot.reset();
 			channel.instrumentParameters.clear();
 			channel.samples.clear();
 			channel.midiThru = false;
@@ -1045,6 +1047,16 @@ namespace gnubase::engine
 			render.format = channel.format;
 			render.instrument = channel.instrumentActive ? channel.instrument : std::string();
 			render.instrumentParameters = channel.instrumentParameters;
+			// A plugin instrument, which the engine hosts in a slot of its own (#73). The channel's id is the slot's,
+			// so the engine finds its processor by the channel.
+			if (!render.instrument.empty() && processors::findBuiltin(render.instrument) == nullptr &&
+				isPluginId(render.instrument))
+			{
+				RenderSlot slot;
+				slot.id = channel.id;
+				slot.plugin = render.instrument;
+				render.instrumentSlot = std::move(slot);
+			}
 			const auto path = [&project](ObjectId id)
 			{
 				const auto clip = project.clips.find(id);

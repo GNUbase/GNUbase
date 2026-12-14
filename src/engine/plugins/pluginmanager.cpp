@@ -276,6 +276,14 @@ namespace gnubase::engine::plugins
 		return entryJson(id, *known, settingsValue);
 	}
 
+	std::optional<PluginRef> PluginManager::ref(const std::string& id) const
+	{
+		const auto known = lookup(id);
+		if (!known)
+			return std::nullopt;
+		return PluginRef{id, known->path, known->descriptor.vendor};
+	}
+
 	bool PluginManager::hidden(const std::string& id) const
 	{
 		return contains(m_store.value(g_hiddenKey), id);

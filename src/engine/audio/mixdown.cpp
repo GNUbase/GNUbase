@@ -956,19 +956,26 @@ namespace gnubase::engine
 					paths.insert(path);
 		// The render needs the plugins that play live, and those still loading, which will (#725).
 		for (const auto& channel : prepared->snapshot.channels)
+		{
+			if (channel.instrumentSlot && m_slots &&
+				(m_slots->status(channel.instrumentSlot->id) == "active" ||
+					m_slots->status(channel.instrumentSlot->id) == "loading"))
+				prepared->activeSlots.insert(channel.instrumentSlot->id);
 			for (const auto& slot : channel.slots)
 				if (m_slots && slot.active &&
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
 					prepared->activeSlots.insert(slot.id);
+		}
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
 		const auto sampleWait = m_offlineSampleWait.load();
 		const auto factory = m_renderPluginFactory;
+		const auto remote = remoteFactory();
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		return [prepared, blockSize, hosts, samples, lease, sampleWait, chase, factory, batch = std::move(batch)](
-				   JobContext& job)
+		return [prepared, blockSize, hosts, samples, lease, sampleWait, chase, factory, remote,
+				   batch = std::move(batch)](JobContext& job)
 		{
 			(void)lease; // keeps this snapshot's sample reads alive through completion
 			job.checkCancelled();
@@ -985,7 +992,7 @@ namespace gnubase::engine
 			renderer.m_multiProcessing = false;
 			renderer.m_threads = 1;
 			renderer.m_slots =
-				std::make_unique<plugins::SlotInstances>(*hosts, [] {}, [](uint64_t) { return true; }, factory);
+				std::make_unique<plugins::SlotInstances>(*hosts, [] {}, [](uint64_t) { return true; }, factory, remote);
 			renderer.m_slots->setProcessMode(plugin::ProcessMode::Offline); // before they are made and activated
 			renderer.setDevice({{"blockSize", blockSize}, {"sampleRate", prepared->snapshot.sampleRate},
 				{"captureSeconds", 0}, {"inputChannels", 0}});
