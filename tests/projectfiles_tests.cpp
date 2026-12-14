@@ -947,6 +947,48 @@ TEST_CASE(
 	CHECK(run(client, "project.recent").at("projects").at(0).at("preview") == false);
 }
 
+TEST_CASE("a project preview comes from a middle section of the project", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	constexpr size_t projectFrames = size_t{8} * 48000;
+	constexpr size_t previewFrames = size_t{5} * 48000;
+	const auto ramp = [](size_t frame) { return static_cast<float>(frame + 1) / 65536.0f; };
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	for (size_t frame = 0; frame < projectFrames; ++frame)
+	{
+		audio.samples.push_back(ramp(frame));
+		audio.samples.push_back(ramp(frame));
+	}
+	test::writeWav(dir.path() / "ramp.wav", audio);
+	const ObjectId media =
+		run(client, "media.add", {{"path", utf8(dir.path() / "ramp.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", static_cast<int64_t>(projectFrames)}});
+	run(client, "project.createPreview");
+	// 5 of the project's 8 seconds, from the middle: from 1.5 to 6.5 seconds.
+	const auto capture = [&client](size_t start, size_t frames)
+	{
+		return run(client, "audio.capture", {{"channel", 0}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	CHECK_THAT(capture(0, 1)[0], Catch::Matchers::WithinAbs(ramp(72000), 1e-6));
+	CHECK_THAT(capture(previewFrames - 1, 1)[0],
+		Catch::Matchers::WithinAbs(ramp((projectFrames + previewFrames) / 2 - 1), 1e-6));
+}
+
 TEST_CASE(
 	"project.inLocations lists the projects in the hub's user locations and their project folders", "[integration]")
 {
