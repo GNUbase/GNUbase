@@ -26,8 +26,9 @@ namespace gnubase::pluginhost
 	class PluginHost
 	{
 	public:
-		// `control` is the engine's control connection, opened.
-		PluginHost(ipc::Connection control, Formats formats);
+		// `control` is the engine's control connection, opened. With `scanPath`, the host is a scan host: it reports
+		// that file's plugins on the engine's Scan request and then exits.
+		PluginHost(ipc::Connection control, Formats formats, std::string scanPath = {});
 		~PluginHost();
 		PluginHost(const PluginHost&) = delete;
 		PluginHost& operator=(const PluginHost&) = delete;
@@ -43,6 +44,7 @@ namespace gnubase::pluginhost
 		bool create(
 			uint32_t instance, plugin::remote::Reader& request, plugin::remote::Writer& reply, std::string& error);
 		bool destroy(uint32_t instance, std::string& error);
+		bool scan(plugin::remote::Reader& request, plugin::remote::Writer& reply, std::string& error);
 		void send(plugin::remote::Message type, const plugin::remote::ControlHeader& header,
 			const std::vector<uint8_t>& body);
 		void reply(const plugin::remote::ControlHeader& header, bool ok, const std::string& error,
@@ -52,7 +54,8 @@ namespace gnubase::pluginhost
 
 		ipc::Connection m_control;
 		plugin::remote::MessageWriter m_writer;
-		Formats m_formats; // before the stubs: plugin files stay loaded until their instances are gone
+		Formats m_formats;      // before the stubs: plugin files stay loaded until their instances are gone
+		std::string m_scanPath; // empty: a host for plugins, not a scan
 		std::map<uint32_t, std::unique_ptr<plugin::remote::PluginStub>> m_stubs;
 		bool m_greeted = false;
 		int m_exitCode = -1; // set when the loop should end
