@@ -43,7 +43,8 @@ namespace gnubase::engine::plugins
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
 		// the built-in plugins.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
-			std::function<bool(uint64_t generation)> retired, Factory factory = {});
+			std::function<bool(uint64_t generation)> retired, Factory factory = {},
+			rt::MpmcQueue<ParameterChange>* changes = nullptr);
 		// Destroys the plugins on the job thread and waits for it; no graph may process them any more.
 		~SlotInstances();
 		SlotInstances(const SlotInstances&) = delete;
@@ -58,6 +59,9 @@ namespace gnubase::engine::plugins
 		void update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames);
 		// [command thread] The processor for a slot's node, or none while its plugin isn't ready.
 		std::shared_ptr<PluginSlot> processor(uint64_t slot) const;
+		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
+		// no slot or while its plugin isn't made.
+		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
 		// [command thread] "loading", "active", "inactive", "failed" (it couldn't be made or activated) or
 		// "unavailable" (this build has no such plugin); "" for no slot.
 		std::string status(uint64_t slot) const;

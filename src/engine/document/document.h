@@ -424,6 +424,26 @@ namespace gnubase::engine
 		ObjectId splitRight = 0;
 	};
 
+	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
+	// "Parameters and automation"). The document learns them with the engine's plugin.parameters command, so that
+	// parameter.list, automation lanes and their texts reach plugins that aren't built in; not part of the project file
+	// or the undo history.
+	struct PluginParameter
+	{
+		uint32_t id = 0;
+		std::string name;
+		std::string module; // the group it belongs to, as a path: "Oscillators/Osc 1"
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double defaultValue = 0.0;
+		uint32_t stepCount = 0;
+		bool stepped = false;
+		bool automatable = true;
+		bool hidden = false;
+		bool readOnly = false;
+		double value = 0.0; // the plugin's value, as it reported it, at the last change or when it was made
+	};
+
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
 	inline constexpr double g_maxChannelVolume = 12.0;
@@ -1957,6 +1977,9 @@ namespace gnubase::engine
 		std::map<ObjectId, Marker> markers;
 		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
+		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
+		// they change values (plugin.parameters, automation.pluginChanges); not part of the file or of undo.
+		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not

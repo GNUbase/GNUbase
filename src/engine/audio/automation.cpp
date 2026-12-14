@@ -526,15 +526,31 @@ namespace gnubase::engine
 			}
 		for (const RenderSlot& slot : channel.slots)
 		{
-			// Other plugins report their parameters once they run (#283).
-			const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot.plugin);
-			if (info == nullptr)
-				continue;
-			// The values set apply on top of the plugin's state (Slot::parameters).
-			for (const processors::ParameterInfo& parameter : info->parameters)
+			std::set<uint32_t> listed;
+			if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot.plugin))
+			{
+				// The values set apply on top of the plugin's state (Slot::parameters).
+				for (const processors::ParameterInfo& parameter : info->parameters)
+				{
+					listed.insert(parameter.id);
+					lanes.push_back({AutomationTarget{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id},
+						Kind::Plugin, parameter.id,
+						processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get()),
+						parameter.minimum, parameter.maximum, {}});
+				}
+			}
+			// What the plugin reported when the engine made it (#70), for a plugin that isn't built in or has
+			// parameters of its own; the value it had then is the static one, unless a value was set on top of its
+			// state.
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+			{
+				if (listed.count(parameter.id) != 0)
+					continue;
+				const auto set = slot.parameters.find(parameter.id);
 				lanes.push_back({{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id}, Kind::Plugin,
-					parameter.id, processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get()),
-					parameter.minimum, parameter.maximum, {}});
+					parameter.id, set != slot.parameters.end() ? set->second : parameter.value, parameter.minimum,
+					parameter.maximum, {}});
+			}
 		}
 		const bool midi = channel.type == TrackType::Midi || channel.type == TrackType::Instrument;
 		// Only reading send curves need sample gains; ordinary sends keep their block-long static fades.

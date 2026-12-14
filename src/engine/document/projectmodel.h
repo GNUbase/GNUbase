@@ -226,8 +226,10 @@ namespace gnubase::engine
 		void registerCommands(Engine& engine, Jobs& jobs);
 
 		// Registers a command defined in another file, such as quantize.* (#132). A command that changes the project
-		// is one undo step named action, like the commands here, and transactions can run it.
-		void addEdit(Engine& engine, CommandInfo info, std::string action, Handler handler);
+		// is one undo step named action, like the commands here, and transactions can run it. merge, given, says which
+		// step the change joins when a command like a plugin's gesture writes over several calls (#70).
+		void addEdit(Engine& engine, CommandInfo info, std::string action, Handler handler,
+			std::function<std::string(const Json& parameters)> merge = {});
 		// Registers a command that manages the project or its history and records no undo step, such as the clipboards'
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
@@ -524,9 +526,11 @@ namespace gnubase::engine
 		// since its last write punches out where playback was first (reference manual p. 885), and then, as a lane a
 		// locate punched out, the lane writes nothing until the control is released or playback stops, unless
 		// Continue Writing on Transport Jump is on or the control was released before the jump (p. 894). transport is
-		// the transport.get result to use.
+		// the transport.get result to use. at, given, is the project position in samples of the change (a plugin's own
+		// gesture, #70) instead of the project cursor.
 		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
-			const AutomationTarget& target, double value, const Json& transport);
+			const AutomationTarget& target, double value, const Json& transport,
+			std::optional<int64_t> at = std::nullopt);
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
 		// chain turned. transport is the transport.get result to take the cursor, the locators and the arranger's

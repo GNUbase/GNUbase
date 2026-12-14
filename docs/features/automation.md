@@ -27,8 +27,10 @@ other applications or changed by hand) load as steps with whole values. A built-
 for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
 values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
 it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
-manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. Plugins other
-than the built-in ones are automated once they report their parameters (#283). Like the track's events, points are in
+manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. A plugin that
+isn't built in is automated once the engine has made it and it reported its parameters (plugin.parameters, #70), which
+`parameter.list` and the lanes then know; `plugin.insert` still offers built-in plugins only until the scan (#66) and
+hosted-plugin slots land. Like the track's events, points are in
 ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it keeps its time when
 the tempo changes; switching the time base or the sample rate keeps their time. Points at one position play in the order
 they were added: the last one is the value from there on, which makes jumps. Before the first point a lane has the first
@@ -61,7 +63,11 @@ instrument.
   a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) or `parameter.set`
   (any parameter of `parameter.list`: also those of the instrument, the plugins, the channel strip and the MIDI
   effects) while the transport plays is written as a point of the lane's write pass at the project cursor, in the
-  track's time base; the points join that command's undo step. `channel.set`'s pre, eq and strip keys write the
+  track's time base; the points join that command's undo step. A plugin that changes a parameter itself in its editor
+  sends it with `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each
+  change at the sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the
+  pass out (#70). The begin, changes and end of one gesture are one undo step. `channel.set`'s pre, eq and strip keys
+  write the
   section parameters whose values they change, and with `released` let go of the lanes of their sections' parameters.
   A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every parameter of its
   channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its first write while
@@ -254,7 +260,12 @@ the transport stands, releases the pedals without keeping them; new points of a 
 before go out after what the mute kept; another project's full block that presses and releases a pedal doesn't press it
 later; `DroppedMidi`'s list keeps its order through forgetting, dropping again, a send that stops halfway and clearing;
 files' ramps on mute and stepped lanes load as steps; a built-in plugin's state values stay across play, locate and
-cycle jumps. `tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones
+cycle jumps. `tests/pluginparameters_tests.cpp`: a plugin's own gesture over its parameter writes a point at the sample
+it processed the change, in a lane that has a curve before it, and playback sends the written value at that sample; a
+plugin's reported parameters appear in `parameter.list` and a lane's points reach the plugin at their samples; the
+parameter stress plugin's gestures through a plugin host process arrive as `ParameterChange` records with their sample
+offsets and one gesture id per begin, change and end. `tests/plugin_api_tests.cpp`: a built-in plugin's state values and
+the values set are clamped, stepped ones
 rounded, and NaN, infinite ones and unknown ids skipped.
 - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends
 its sounding notes at the point's sample and silences new ones, with and without the button; its mute releases the

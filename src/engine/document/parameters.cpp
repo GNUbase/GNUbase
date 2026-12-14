@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -127,12 +128,34 @@ namespace gnubase::engine
 					for (const processors::ParameterInfo& parameter : effect->parameters)
 						parameters.push_back(
 							{{AutomationTargetType::MidiEffect, parameter.id, number, 0, 0}, parameter});
-			// The plugins in its slots, top to bottom: built-in ones; others report theirs once they run (#283).
+			// The plugins in its slots, top to bottom: built-in ones, and what the plugins reported when the engine
+			// made them (plugin.parameters, #70), for a plugin that isn't built in or has parameters of its own.
 			for (const ObjectId id : channel.slots)
 			{
+				std::set<uint32_t> listed;
 				if (const processors::BuiltinInfo* plugin = processors::findBuiltinPlugin(project.slots.at(id).plugin))
 					for (const processors::ParameterInfo& parameter : plugin->parameters)
+					{
+						listed.insert(parameter.id);
 						parameters.push_back({{AutomationTargetType::Plugin, parameter.id, 0, 0, id}, parameter});
+					}
+				const auto reported = project.pluginParameters.find(id);
+				if (reported == project.pluginParameters.end())
+					continue;
+				for (const PluginParameter& parameter : reported->second)
+				{
+					if (listed.count(parameter.id) != 0 || !parameter.automatable || parameter.hidden ||
+						parameter.readOnly)
+						continue;
+					processors::ParameterInfo info;
+					info.id = parameter.id;
+					info.name = parameter.name;
+					info.minimum = parameter.minimum;
+					info.maximum = parameter.maximum;
+					info.defaultValue = parameter.defaultValue;
+					info.stepped = parameter.stepped;
+					parameters.push_back({{AutomationTargetType::Plugin, parameter.id, 0, 0, id}, std::move(info)});
+				}
 			}
 			return parameters;
 		}
@@ -235,7 +258,16 @@ namespace gnubase::engine
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
 				const Slot& slot = project.slots.at(parameter.target.slot);
-				return processors::BuiltinPlugin::staticValue(parameter.info, slot.parameters, slot.state.get());
+				if (processors::findBuiltinPlugin(slot.plugin) != nullptr)
+					return processors::BuiltinPlugin::staticValue(parameter.info, slot.parameters, slot.state.get());
+				if (const auto set = slot.parameters.find(parameter.target.parameter); set != slot.parameters.end())
+					return set->second;
+				if (const auto reported = project.pluginParameters.find(slot.id);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& each : reported->second)
+						if (each.id == parameter.target.parameter)
+							return each.value;
+				return parameter.info.defaultValue;
 			}
 			switch (parameter.target.type)
 			{

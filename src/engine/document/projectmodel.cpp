@@ -870,14 +870,28 @@ namespace gnubase::engine
 				require(std::find(channel.slots.begin(), channel.slots.end(), target.slot) != channel.slots.end(),
 					"track " + idText(track.id) + " has no plugin slot " + idText(target.slot));
 				const Slot& slot = project.slots.at(target.slot);
-				const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot.plugin);
-				// ponytail: other plugins' parameters are known once they report them (#283).
-				require(info != nullptr, "only built-in plugins' parameters can be automated yet, not " + slot.plugin);
 				require(json.contains("parameter"), "target.parameter is required");
-				require(isParameterId(json.at("parameter")) &&
-						processors::findParameter(*info, json.at("parameter").get<uint32_t>()) != nullptr,
-					slot.plugin + " has no parameter " + json.at("parameter").dump());
-				target.parameter = json.at("parameter").get<uint32_t>();
+				const auto parameter = json.at("parameter").get<int64_t>();
+				require(isParameterId(json.at("parameter")), "target.parameter must be a parameter id");
+				const processors::BuiltinInfo* builtin = processors::findBuiltinPlugin(slot.plugin);
+				bool known = builtin != nullptr &&
+					processors::findParameter(*builtin, static_cast<uint32_t>(parameter)) != nullptr;
+				if (!known)
+				{
+					// A plugin that isn't built in reported its parameters when the engine made it (#70).
+					const auto reported = project.pluginParameters.find(slot.id);
+					known = reported != project.pluginParameters.end() &&
+						std::any_of(reported->second.begin(), reported->second.end(),
+							[&parameter](const PluginParameter& each)
+							{
+								return each.id == static_cast<uint32_t>(parameter) && each.automatable &&
+									!each.hidden && !each.readOnly;
+							});
+				}
+				require(known,
+					slot.plugin + " has no parameter " + json.at("parameter").dump() +
+						" to automate (a plugin reports its parameters once it runs)");
+				target.parameter = static_cast<uint32_t>(parameter);
 				break;
 			}
 			case AutomationTargetType::Strip:
@@ -932,32 +946,54 @@ namespace gnubase::engine
 
 		// The parameter of an instrument, a plugin or the channel strip that a lane automates, or none for the other
 		// targets and for parameters that are gone.
-		const processors::ParameterInfo* automatedParameter(const Project& project, const AutomationLane& lane)
+		std::optional<processors::ParameterInfo> automatedParameter(const Project& project, const AutomationLane& lane)
 		{
+			if (lane.target.type == AutomationTargetType::Strip)
+			{
+				const processors::ParameterInfo* strip = findStripParameter(lane.target.parameter);
+				if (strip == nullptr)
+					return std::nullopt;
+				return *strip;
+			}
+			if (lane.target.type == AutomationTargetType::Plugin)
+			{
+				const auto slot = project.slots.find(lane.target.slot);
+				if (slot == project.slots.end())
+					return std::nullopt;
+				if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
+					if (const processors::ParameterInfo* parameter =
+							processors::findParameter(*info, lane.target.parameter))
+						return *parameter;
+				// A plugin that isn't built in reported its parameters when the engine made it (#70).
+				if (const auto reported = project.pluginParameters.find(slot->first);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& each : reported->second)
+						if (each.id == lane.target.parameter && each.automatable && !each.hidden && !each.readOnly)
+							return processors::ParameterInfo{each.id, each.name, each.minimum, each.maximum,
+								each.defaultValue, {}, each.stepped, {}};
+				return std::nullopt;
+			}
 			const processors::BuiltinInfo* info = nullptr;
 			if (lane.target.type == AutomationTargetType::Instrument)
 				if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
 					info = processors::findBuiltin(played->instrument);
-			if (lane.target.type == AutomationTargetType::Plugin)
-			{
-				const auto slot = project.slots.find(lane.target.slot);
-				if (slot != project.slots.end())
-					info = processors::findBuiltinPlugin(slot->second.plugin);
-			}
-			if (lane.target.type == AutomationTargetType::Strip)
-				return findStripParameter(lane.target.parameter);
 			if (lane.target.type == AutomationTargetType::MidiEffect)
 				info = processors::findMidiEffect(
 					midiEffectSlot(project.channels.at(project.trackById.at(lane.track).channel), lane.target.number)
 						.effect);
-			return info != nullptr ? processors::findParameter(*info, lane.target.parameter) : nullptr;
+			if (info == nullptr)
+				return std::nullopt;
+			const processors::ParameterInfo* parameter = processors::findParameter(*info, lane.target.parameter);
+			if (parameter == nullptr)
+				return std::nullopt;
+			return *parameter;
 		}
 
 		// Whether a lane has a step curve: mute and stepped parameters.
 		bool stepCurve(const Project& project, const AutomationLane& lane)
 		{
-			const processors::ParameterInfo* parameter = automatedParameter(project, lane);
-			return lane.target.type == AutomationTargetType::Mute || (parameter != nullptr && parameter->stepped);
+			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
+			return lane.target.type == AutomationTargetType::Mute || (parameter.has_value() && parameter->stepped);
 		}
 
 		// The values a lane's points can have, in its target's unit.
@@ -979,7 +1015,7 @@ namespace gnubase::engine
 			case AutomationTargetType::Strip:
 			case AutomationTargetType::MidiEffect:
 			{
-				if (const processors::ParameterInfo* parameter = automatedParameter(project, lane))
+				if (const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane))
 					return {parameter->minimum, parameter->maximum};
 				if (lane.target.type == AutomationTargetType::Strip) // from a newer build's file
 					throw CommandError("the channel strip has no parameter " + std::to_string(lane.target.parameter));
@@ -4548,7 +4584,7 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
-		const AutomationTarget& target, double value, const Json& transport)
+		const AutomationTarget& target, double value, const Json& transport, std::optional<int64_t> atSamples)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
 		const Track& track = project.trackById.at(trackId);
@@ -4567,7 +4603,10 @@ namespace gnubase::engine
 		}
 		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
 			return;
-		const int64_t at = cursorInBase(project, track, transport);
+		const int64_t at = atSamples.has_value()
+			? time::rebase({time::TimeBase::Linear, *atSamples}, track.timeBase, project.tempo, project.sampleRate)
+				  .value
+			: cursorInBase(project, track, transport);
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
 		// control is still held writes nothing more until the control is released (p. 894); with it, or with the
@@ -5050,7 +5089,8 @@ namespace gnubase::engine
 		addEdit(engine, std::move(info), std::move(action), std::move(handler));
 	}
 
-	void ProjectModel::addEdit(Engine& engine, CommandInfo info, std::string action, Handler handler)
+	void ProjectModel::addEdit(Engine& engine, CommandInfo info, std::string action, Handler handler,
+		std::function<std::string(const Json& parameters)> merge)
 	{
 		if (info.query)
 		{
@@ -5101,7 +5141,8 @@ namespace gnubase::engine
 			m_edits[info.name] = {info, handler};
 		const bool finishesRender = info.name == "track.finishRender";
 		engine.registerCommand(std::move(info),
-			[this, action = std::move(action), handler = std::move(handler), finishesRender](CommandContext& context)
+			[this, action = std::move(action), handler = std::move(handler), finishesRender, merge = std::move(merge)](
+				CommandContext& context)
 			{
 				std::vector<ObjectId> previousMoves = std::move(m_movingTracks);
 				m_movingTracks.clear();
@@ -5161,8 +5202,8 @@ namespace gnubase::engine
 					record(context.parameters().at("description").get<std::string>(), before, std::move(change),
 						context, context.parameters().value("merge", std::string()));
 				else
-					record(
-						finishesRender ? renderAction(m_applyingRender) : action, before, std::move(change), context);
+					record(finishesRender ? renderAction(m_applyingRender) : action, before, std::move(change), context,
+						merge ? merge(context.parameters()) : std::string());
 				publish();
 				announceWriting(context);
 				if (m_changeFollower)
@@ -7163,6 +7204,118 @@ namespace gnubase::engine
 					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
 				return Json{{"lanes", std::move(frozen)}};
 			});
+		const Json pluginParameter = objectSchema(
+			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
+				{"minimum", numberSchema}, {"maximum", numberSchema}, {"default", numberSchema},
+				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
+				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
+			{"id", "value"});
+		const Json slotParameters =
+			objectSchema({{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}}, {"slot", "parameters"});
+		addEdit(engine,
+			{"plugin.parameters", 1,
+				"What the plugins of the slots reported of their parameters and their values when the engine made "
+				"them (docs/plugin-api.md, \"Parameters and automation\"), so that parameter.list, automation lanes "
+				"and "
+				"their texts reach plugins that aren't built in. The engine posts it when a plugin gets ready; it is "
+				"not part of the project file or of undo. Each slot's list replaces the one the document had.",
+				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
+			"Plugin parameters",
+			[](Project& project, CommandContext& context)
+			{
+				context.markUnrecorded();
+				const auto same = [](const PluginParameter& a, const PluginParameter& b)
+				{
+					return a.id == b.id && a.name == b.name && a.module == b.module && a.minimum == b.minimum &&
+						a.maximum == b.maximum && a.defaultValue == b.defaultValue && a.stepCount == b.stepCount &&
+						a.stepped == b.stepped && a.automatable == b.automatable && a.hidden == b.hidden &&
+						a.readOnly == b.readOnly && a.value == b.value;
+				};
+				bool changed = false;
+				for (const Json& slot : context.parameters().at("slots"))
+				{
+					const ObjectId id = slot.at("slot").get<ObjectId>();
+					require(project.slots.count(id) != 0, "no slot " + idText(id));
+					std::vector<PluginParameter> parameters;
+					for (const Json& each : slot.at("parameters"))
+					{
+						PluginParameter parameter;
+						parameter.id = each.at("id").get<uint32_t>();
+						parameter.name = each.at("name").get<std::string>();
+						parameter.module = each.at("module").get<std::string>();
+						parameter.minimum = each.at("minimum").get<double>();
+						parameter.maximum = each.at("maximum").get<double>();
+						parameter.defaultValue = each.at("default").get<double>();
+						parameter.stepCount = each.at("stepCount").get<uint32_t>();
+						parameter.stepped = each.at("stepped").get<bool>();
+						parameter.automatable = each.at("automatable").get<bool>();
+						parameter.hidden = each.at("hidden").get<bool>();
+						parameter.readOnly = each.at("readOnly").get<bool>();
+						parameter.value = each.at("value").get<double>();
+						parameters.push_back(std::move(parameter));
+					}
+					const auto old = project.pluginParameters.find(id);
+					std::vector<PluginParameter>& stored = project.pluginParameters[id];
+					changed = changed || old == project.pluginParameters.end() ||
+						old->second.size() != parameters.size() ||
+						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);
+					stored = std::move(parameters);
+				}
+				if (!changed)
+					context.markUnchanged();
+				return Json::object();
+			});
+		const Json pluginChange = objectSchema({{"kind", enumSchema({"value", "begin", "end"})},
+												   {"value", numberSchema}, {"position", {{"type", "integer"}}}},
+			{"kind", "value", "position"});
+		addEdit(
+			engine,
+			{"automation.pluginChanges", 1,
+				"The changes a plugin in a slot made itself in its editor, between ParamGestureBegin and "
+				"ParamGestureEnd, with the project position in samples of each. The engine posts it; while playback "
+				"runs, a change on a write-enabled lane is written as its write pass's point there, sample-accurately, "
+				"and a gesture's end releases the lane (touch automation, reference manual pp. 870-872). The "
+				"document's values of the slot's parameters follow the plugin's.",
+				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
+								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
+					{"slot", "parameter", "changes"}),
+				{{"type", "object"}}, false},
+			"Write automation",
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId slotId = parameters.at("slot").get<ObjectId>();
+				const auto slot = project.slots.find(slotId);
+				require(slot != project.slots.end(), "no slot " + idText(slotId));
+				const AutomationTarget target{
+					AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
+				const auto channel = project.channels.find(slot->second.channel);
+				require(channel != project.channels.end(), "the slot has no channel");
+				// The values text and the static values follow the plugin, as its own changes reach it.
+				if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
+					for (const Json& change : parameters.at("changes"))
+						if (change.at("kind") == "value")
+						{
+							const double value = change.at("value").get<double>();
+							for (PluginParameter& each : reported->second)
+								if (each.id == target.parameter)
+									each.value = value;
+						}
+				const Json transport = context.call("transport.get");
+				for (const Json& change : parameters.at("changes"))
+				{
+					const std::string kind = change.at("kind").get<std::string>();
+					if (kind == "begin")
+						touchParameter(project, channel->second.id, toJson(target), context);
+					else if (kind == "end")
+						releaseAutomationLane(project, context, channel->second.track, target);
+					else if (const int64_t position = change.at("position").get<int64_t>(); position >= 0)
+						writeAutomationPoint(project, context, channel->second.track, target,
+							change.at("value").get<double>(), transport, position);
+				}
+				return Json::object();
+			},
+			[](const Json& parameters) { return parameters.value("merge", std::string()); });
 	}
 
 	std::string ProjectModel::backupName() const

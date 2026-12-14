@@ -22,6 +22,7 @@
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/audio/dummydevice.h"
+#include "platform/rt/mpmcqueue.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "platform/rt/triplebuffer.h"
 #include "platform/rt/workerpool.h"
@@ -455,6 +456,12 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
+		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
+		// (automation.pluginChanges), one command per gesture or run of changes without one.
+		void postPluginChanges();
+		// Empties what the slots' plugins changed themselves, one automation.pluginChanges parameter object per
+		// gesture or run of changes without one, in the order they happened.
+		std::vector<Json> takePluginChanges();
 		void startDevice();
 		void stopDevice();
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
@@ -707,6 +714,8 @@ namespace gnubase::engine
 		// The plugins of the project's slots. After m_started and m_programs: it waits for jobs that read the former,
 		// and destroys the plugins before the programs that hold their slots go.
 		std::unique_ptr<plugins::SlotInstances> m_slots;
+		// What the slots' plugins change themselves and their gestures, from the audio thread to the cue thread (#70).
+		rt::MpmcQueue<plugins::ParameterChange> m_parameterChanges{4096};
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last

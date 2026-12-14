@@ -1063,9 +1063,22 @@ namespace gnubase::engine
 			for (const ObjectId id : channel.slots)
 			{
 				const Slot& slot = project.slots.at(id);
-				if (!track.frozen || !track.frozen->inserts)
-					render.slots.push_back(
-						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state});
+				if (track.frozen && track.frozen->inserts)
+					continue;
+				RenderSlot renderSlot;
+				renderSlot.id = slot.id;
+				renderSlot.plugin = slot.plugin;
+				renderSlot.bypass = slot.bypass;
+				renderSlot.active = slot.active;
+				renderSlot.parameters = slot.parameters;
+				renderSlot.state = slot.state;
+				if (const auto reported = project.pluginParameters.find(slot.id);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& parameter : reported->second)
+						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
+							renderSlot.parameterInfos.push_back({parameter.id, parameter.minimum, parameter.maximum,
+								parameter.defaultValue, parameter.value, parameter.stepped});
+				render.slots.push_back(std::move(renderSlot));
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;

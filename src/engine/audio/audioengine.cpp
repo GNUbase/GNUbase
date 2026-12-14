@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/builtin.h"
+#include "engine/processors/builtinplugin.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/sampler.h"
 #include "engine/settings/usersettings.h"
@@ -343,6 +344,8 @@ namespace gnubase::engine
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
+					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
+					postPluginChanges();
 					// MIDI input arrived: the command thread announces it (midi.activity), at most every
 					// g_activityInterval.
 					if (const auto now = std::chrono::steady_clock::now(); m_midi.activity() != activity &&
@@ -497,6 +500,45 @@ namespace gnubase::engine
 			stopCueing(); // a later start would start a second cue thread
 			throw;
 		}
+	}
+
+	std::vector<Json> AudioEngine::takePluginChanges()
+	{
+		std::map<std::tuple<uint64_t, uint32_t, uint64_t>, std::vector<plugins::ParameterChange>> groups;
+		plugins::ParameterChange change;
+		while (m_parameterChanges.tryPop(change))
+			groups[{change.slot, change.parameter, change.gesture}].push_back(change);
+		std::vector<Json> commands;
+		commands.reserve(groups.size());
+		for (const auto& [key, list] : groups)
+		{
+			const auto& [slot, parameter, gesture] = key;
+			Json changes = Json::array();
+			for (const plugins::ParameterChange& each : list)
+			{
+				const char* kind = "value";
+				if (each.kind == plugins::ParameterChange::Kind::GestureBegin)
+					kind = "begin";
+				else if (each.kind == plugins::ParameterChange::Kind::GestureEnd)
+					kind = "end";
+				changes.push_back({{"kind", kind}, {"value", each.value}, {"position", each.position}});
+			}
+			std::string merge;
+			if (gesture != 0)
+				merge = "plugin gesture " + std::to_string(slot) + " " + std::to_string(parameter) + " " +
+					std::to_string(gesture);
+			commands.push_back({{"slot", slot}, {"parameter", parameter}, {"changes", std::move(changes)},
+				{"merge", std::move(merge)}});
+		}
+		return commands;
+	}
+
+	void AudioEngine::postPluginChanges()
+	{
+		if (m_engine == nullptr)
+			return;
+		for (const Json& change : takePluginChanges())
+			m_engine->post("automation.pluginChanges", change);
 	}
 
 	Json AudioEngine::padEvents()
@@ -3272,7 +3314,17 @@ namespace gnubase::engine
 						"audio.updatePlugins", Json::object(), [this](const Result&) { m_updatingPlugins = false; });
 			},
 			[this](uint64_t generation)
-			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; });
+			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; },
+			[this](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+			{
+				// The render factory makes the plugins of a mixdown and of tests; without one, the built-in plugins.
+				if (m_renderPluginFactory)
+					return m_renderPluginFactory(plugin, channels, host);
+				if (processors::findBuiltinPlugin(plugin) == nullptr)
+					return nullptr;
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			},
+			&m_parameterChanges);
 		// A failed command's events go nowhere: if it closed the device or opened it again before it failed, clients
 		// still learn the status it left.
 		const auto announcingFailure = [this](const std::function<void()>& change)
@@ -3602,6 +3654,30 @@ namespace gnubase::engine
 					rebuild();
 					announceSlots(&context);
 				}
+				// What the plugins that are now made report of their parameters, for parameter.list and automation
+				// (#70). Posted after this command, so a client that reacts to plugin.changed reads them.
+				Json slots = Json::array();
+				const RenderSnapshot& snapshot = m_engine->renderSnapshots().latest();
+				for (const RenderChannel& channel : snapshot.channels)
+					for (const RenderSlot& slot : channel.slots)
+					{
+						const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot.id);
+						if (parameters.empty())
+							continue;
+						Json list = Json::array();
+						for (const plugins::PluginParameter& parameter : parameters)
+							list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+								{"module", parameter.info.module}, {"minimum", parameter.info.minimum},
+								{"maximum", parameter.info.maximum}, {"default", parameter.info.defaultValue},
+								{"stepCount", parameter.info.stepCount},
+								{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+								{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+								{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+								{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+								{"value", parameter.value}});
+						slots.push_back({{"slot", slot.id}, {"parameters", std::move(list)}});
+					}
+				m_engine->post("plugin.parameters", {{"slots", std::move(slots)}});
 				context.leaveOutOfLog();
 				return Json::object();
 			});
@@ -3722,6 +3798,9 @@ namespace gnubase::engine
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
+				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
+				for (const Json& change : takePluginChanges())
+					context.call("automation.pluginChanges", change);
 				Json result = status();
 				context.emit("audio.changed", result);
 				return result;

@@ -172,6 +172,18 @@ namespace gnubase::engine
 		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
+	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the
+	// channel's automation plays into the plugin (#70).
+	struct RenderPluginParameter
+	{
+		uint32_t id = 0;
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double defaultValue = 0.0;
+		double value = 0.0; // what the plugin had when it was made
+		bool stepped = false;
+	};
+
 	// A plugin slot of a channel, as the engine makes and runs its plugin.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderSlot
@@ -182,6 +194,9 @@ namespace gnubase::engine
 		bool active = true;
 		std::map<uint32_t, double> parameters;             // the values set on top of its state
 		std::shared_ptr<const std::vector<uint8_t>> state; // its state from a file, or none
+		// The parameters the plugin reported when it was made, for plugins that aren't built in; a built-in plugin's
+		// are in processors::builtin.h, which the automation reads.
+		std::vector<RenderPluginParameter> parameterInfos;
 		// A stereo output treated as two mono ones (#638): the indices in RenderSnapshot::channels of the two mono
 		// channels the slot's left and right side are routed to, or -1 for none (the split off).
 		int splitLeft = -1;
