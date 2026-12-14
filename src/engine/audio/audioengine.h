@@ -513,6 +513,7 @@ namespace gnubase::engine
 		AutoMonitoring autoMonitoring() const; // the user setting
 		ListenGains listenGains() const;       // the user settings
 		MeterPosition meterPosition() const;   // the user setting
+		bool eqQuick() const;                  // the user setting audio.eqTransition
 		// Audio thread: adds the outputs to the device, the main mix turned down while channels listen, and the
 		// listen bus to the main mix's ports; both glide over the block to new gains.
 		void output(const audio::DeviceBlock& block, const Program& program) noexcept;
@@ -547,6 +548,7 @@ namespace gnubase::engine
 		ListenGains m_listenGains;                                     // the graph's
 		bool m_mutePreSends = false;                                   // the graph's audio.mutePreSends
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
+		bool m_eqQuick = false;                                        // the graph's audio.eqTransition
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live

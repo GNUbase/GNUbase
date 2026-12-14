@@ -364,6 +364,25 @@ TEST_CASE("an equalizer band or cut filter turned on from all-off glides in", "[
 	glidesIn(bell, 0.0);
 }
 
+TEST_CASE("the EQ/Filter Transition setting makes a strip's EQ change at once in Quick", "[integration]")
+{
+	Strip strip(1000.0, -12.0);
+	strip.set({{"eq", {{"bands", {{{"band", 3}, {"on", true}, {"frequency", 1000.0}, {"gain", -12.0}}}}}}});
+	run(strip.client, "audio.render", {{"frames", g_block}});
+	CHECK_THAT(strip.peakDb(), WithinAbs(-24.0, 0.5));
+	// Soft, the default: the gain glides there, so 1 ms into the change the level has barely moved.
+	strip.set({{"eq", {{"bands", {{{"band", 3}, {"gain", 12.0}}}}}}});
+	CHECK_THAT(strip.renderPeakDb(g_block, 0, 48), WithinAbs(-24.0, 1.0));
+	CHECK_THAT(strip.peakDb(), WithinAbs(0.0, 0.5));
+	// Quick: the change is there in the first millisecond.
+	run(strip.client, "settings.set", {{"key", "audio.eqTransition"}, {"value", "quick"}});
+	strip.set({{"eq", {{"bands", {{{"band", 3}, {"gain", -12.0}}}}}}});
+	run(strip.client, "audio.render", {{"frames", g_block}});
+	CHECK_THAT(strip.peakDb(), WithinAbs(-24.0, 0.5));
+	strip.set({{"eq", {{"bands", {{{"band", 3}, {"gain", 12.0}}}}}}});
+	CHECK_THAT(strip.renderPeakDb(g_block, 0, 48), WithinAbs(0.0, 3.0));
+}
+
 TEST_CASE("an equalizer band or cut filter that comes on comes in at its settings", "[integration]")
 {
 	Strip strip(1000.0, -12.0);

@@ -176,6 +176,35 @@ TEST_CASE("the Functions menu's Scroll to Selected Channel follows the setting a
 	REQUIRE(app.waitUntil([&] { return !has(element(app, mixer.window, item), "checked"); }));
 }
 
+TEST_CASE("the Functions menu's EQ/Filter Transition switches the mode and follows the setting", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	const Mixer mixer = openMixer(app);
+	const std::string items = "#mixer-functions-menu menuitem[submenu=eqTransition] ";
+	const auto checked = [&](const std::string& selector)
+	{ return element(app, mixer.window, selector).at("attributes").contains("checked"); };
+
+	// Soft by default: its item is checked.
+	CHECK(app.call("settings.get", {{"key", "audio.eqTransition"}}).at("value") == "soft");
+	CHECK(checked(items + "menuitem[eq-transition=soft]"));
+	CHECK(!checked(items + "menuitem[eq-transition=quick]"));
+
+	// Picking Quick saves the setting and moves the check.
+	openFunctions(app, mixer.window);
+	app.ui().move(mixer.window, {"#mixer-functions-menu menuitem[submenu=eqTransition]", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, mixer.window, items + "menuitem[eq-transition=quick]");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("settings.get", {{"key", "audio.eqTransition"}}).at("value") == "quick"; }));
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[eq-transition=quick]"); }));
+	CHECK(!checked(items + "menuitem[eq-transition=soft]"));
+
+	// A change from the engine checks the item too.
+	app.call("settings.set", {{"key", "audio.eqTransition"}, {"value", "soft"}});
+	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[eq-transition=soft]"); }));
+	CHECK(!checked(items + "menuitem[eq-transition=quick]"));
+}
+
 TEST_CASE("the Functions menu's Reset Mixer Channels resets the selected channels, or all without a selection", "[ui]")
 {
 	test::UiApp app({1200, 700});

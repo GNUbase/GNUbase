@@ -5,6 +5,7 @@
 #include "engine/dsp/dsp.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 
 namespace gnubase::engine::dsp
@@ -31,6 +32,7 @@ namespace gnubase::engine::dsp
 	// A parametric equalizer with six bands, each of which can be any filter type. Bells and shelves are the cookbook
 	// biquads; cuts are Butterworth filters of order 1, 2, 4, 6 or 8 made of cascaded sections. By default the first
 	// band is a low cut and the last a high cut, both off, with a low shelf, two bells and a high shelf in between.
+	// Changes glide to their settings unless the quick transition applies them at once.
 	class Equalizer
 	{
 	public:
@@ -71,6 +73,14 @@ namespace gnubase::engine::dsp
 		// The settings each band starts with.
 		static BandSettings defaultBand(int band);
 
+		// How changes reach their new settings (reference manual pp. 461-462, the user setting audio.eqTransition):
+		// soft, they glide as described at Band; quick, each change applies at once.
+		enum class Transition : uint8_t
+		{
+			Soft,
+			Quick,
+		};
+
 		Equalizer();
 
 		void prepare(double sampleRate, uint32_t maxFrames);
@@ -78,6 +88,11 @@ namespace gnubase::engine::dsp
 		// From now on, parameter changes glide, as they do once it has processed: for a host that doesn't run it while
 		// every band is off.
 		void glideChanges() noexcept { m_fresh = false; }
+		// The command thread's: the audio thread reads it as it takes a change.
+		void setTransition(Transition transition) noexcept
+		{
+			m_transition.store(transition, std::memory_order_relaxed);
+		}
 		void setParameter(uint32_t id, double value) noexcept;
 		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
 
@@ -87,12 +102,13 @@ namespace gnubase::engine::dsp
 		static constexpr int g_maxSections = 4; // order 8
 		using Sections = std::array<Biquad, g_maxSections>;
 
-		// A band's sections. Changes don't jump. Frequency, gain and Q glide (in octaves, dB and octaves) with a
-		// one-pole over g_smoothingSeconds, and the sections are designed anew from where they are every
-		// g_designInterval frames, so every step on the way is a proper bell, shelf or cut. Turning a band on or off,
-		// or changing its type or slope, morphs the coefficients in a straight line from where the band was to the
-		// new design over the same time; sections beyond those in use are pass-throughs, so they can come and go. A
-		// band that is off and has no sections in use takes every change at once, so that it comes in at its settings.
+		// A band's sections. Changes don't jump, unless the transition is quick. Frequency, gain and Q glide (in
+		// octaves, dB and octaves) with a one-pole over g_smoothingSeconds, and the sections are designed anew from
+		// where they are every g_designInterval frames, so every step on the way is a proper bell, shelf or cut.
+		// Turning a band on or off, or changing its type or slope, morphs the coefficients in a straight line from
+		// where the band was to the new design over the same time; sections beyond those in use are pass-throughs, so
+		// they can come and go. A band that is off and has no sections in use takes every change at once, so that it
+		// comes in at its settings.
 		struct Band
 		{
 			Smoothed octaves{0.0, 1e-9}; // log2 of the frequency
@@ -132,10 +148,12 @@ namespace gnubase::engine::dsp
 		void update(int band, bool discrete) noexcept;
 		void processGliding(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
 		void flush(int channel) noexcept;
+		bool quick() const noexcept { return m_transition.load(std::memory_order_relaxed) == Transition::Quick; }
 
 		double m_sampleRate = 48000.0;
 		Smoothed m_output{1.0}; // linear
 		double m_outputDb = 0.0;
+		std::atomic<Transition> m_transition{Transition::Soft};
 		uint32_t m_glideFrames = 0; // from prepare on
 		uint64_t m_frame = 0;       // frames processed since the last reset
 		bool m_fresh = true;        // nothing processed since the last reset: parameters apply at once
