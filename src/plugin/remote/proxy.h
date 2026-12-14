@@ -309,7 +309,7 @@ namespace gnubase::plugin::remote
 		std::vector<AudioPortRequest> m_portRequests;
 		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.
 		// Written on the main thread and, while the plugin processes, on the audio thread.
-		std::array<std::atomic<uint8_t>, 2 * g_maxPorts> m_portActive{};
+		std::array<std::atomic<uint8_t>, size_t{2} * g_maxPorts> m_portActive{};
 		// A track info change that waits for a slow call of the plugin: refresh() sends it.
 		std::atomic<bool> m_trackInfoPending{false};
 
