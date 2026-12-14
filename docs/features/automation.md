@@ -21,9 +21,10 @@ segment that starts at it: `step` holds the value, `linear` ramps to the next po
 (-1 to 1). As the reference manual describes (p. 870: ramp curves for continuous parameters, step curves for on/off
 ones), mute and the stepped parameters of instruments, plugins, MIDI effects and the channel strip (its switches, cut
 slopes and EQ band types; `parameter.list`, where mute is a parameter too) have step curves: their points are always
-steps with whole values. A mute lane that plays overrides the mute button, which mutes again when the lane stops reading
-or has no points; solo works as before. A file's points of mute and stepped-parameter lanes (from builds before #621,
-other applications or changed by hand) load as steps with whole values. A built-in plugin's lanes have the values set
+steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
+which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
+stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
+values. A built-in plugin's lanes have the values set
 for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
 values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
 it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
@@ -66,9 +67,9 @@ instrument.
   track's time base; the points join that command's undo step. A plugin that changes a parameter itself in its editor
   sends it with `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each
   change at the sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the
-  pass out (#70). The begin, changes and end of one gesture are one undo step. `channel.set`'s pre, eq and strip keys
-  write the
-  section parameters whose values they change, and with `released` let go of the lanes of their sections' parameters.
+  pass out at the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of
+  gestures open at the same time. `channel.set`'s pre, eq and strip keys write the section parameters whose values they
+  change, and with `released` let go of the lanes of their sections' parameters.
   A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every parameter of its
   channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its first write while
   playback runs (no volume lane in trim mode, which changes only existing curves); turning it off punches out the
@@ -261,11 +262,16 @@ before go out after what the mute kept; another project's full block that presse
 later; `DroppedMidi`'s list keeps its order through forgetting, dropping again, a send that stops halfway and clearing;
 files' ramps on mute and stepped lanes load as steps; a built-in plugin's state values stay across play, locate and
 cycle jumps. `tests/pluginparameters_tests.cpp`: a plugin's own gesture over its parameter writes a point at the sample
-it processed the change, in a lane that has a curve before it, and playback sends the written value at that sample; a
-plugin's reported parameters appear in `parameter.list` and a lane's points reach the plugin at their samples; the
-parameter stress plugin's gestures through a plugin host process arrive as `ParameterChange` records with their sample
-offsets and one gesture id per begin, change and end. `tests/plugin_api_tests.cpp`: a built-in plugin's state values and
-the values set are clamped, stepped ones
+it processed the change, in a lane that has a curve before it, and playback sends the written value at that sample; in
+touch mode its end punches out at the end's sample, not at the render's end, and at the right locator when a cycle lap
+came between; a change queued before a stop is judged by its own stamp and still written; the engine doesn't send a
+plugin back the value it reported, and a re-posted list keeps that value; a change to a read-only or unlisted
+parameter is skipped, and a removed slot doesn't drop the rest of a `plugin.parameters` batch; a drain applies a
+plugin's changes in the order they happened, concurrent gestures join one undo step, and a stepped parameter with
+fractional steps keeps them in `parameter.set` and in a gesture's write; a plugin's reported parameters appear in
+`parameter.list` and a lane's points reach the plugin at their samples; the parameter stress plugin's gestures through a
+plugin host process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change
+and end. `tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones
 rounded, and NaN, infinite ones and unknown ids skipped.
 - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends
 its sounding notes at the point's sample and silences new ones, with and without the button; its mute releases the
