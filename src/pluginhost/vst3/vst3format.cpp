@@ -101,10 +101,24 @@ namespace gnubase::pluginhost
 			std::vector<VST3::UID> m_classIds;
 		};
 
+		// Whether the name ends with the suffix, ASCII letters in any case.
+		bool endsWith(const std::string_view name, const std::string_view suffix)
+		{
+			return name.size() >= suffix.size() &&
+				std::equal(suffix.rbegin(), suffix.rend(), name.rbegin(),
+					[](char a, char b)
+					{
+						return std::tolower(static_cast<unsigned char>(a)) ==
+							std::tolower(static_cast<unsigned char>(b));
+					});
+		}
+
 		class Vst3Format final : public Format
 		{
 		public:
 			std::string_view name() const override { return "vst3"; }
+
+			bool handles(std::string_view path) const override { return endsWith(path, ".vst3"); }
 
 			std::unique_ptr<plugin::Factory> load(const std::string& path) override
 			{

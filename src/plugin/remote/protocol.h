@@ -49,6 +49,7 @@ namespace gnubase::plugin::remote
 		ContextMenu = 17,         // parameter id; Reply: 1 if the plugin has entries, then each MenuItem
 		ContextMenuAction = 18,   // parameter id and action; Reply: 1 if the plugin performed it, 0 if not
 		TrackInfo = 19,           // TrackInfo; Reply: nothing. The plugin hears it through TrackInfoListener
+		Scan = 20,                // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -218,6 +219,18 @@ namespace gnubase::plugin::remote
 		size_t m_position = 0;
 		bool m_ok = true;
 	};
+
+	// What scanning one plugin file found: its format and the descriptors of its plugins, after each loaded and
+	// initialized in the host process. A file whose plugins crash or hang leaves the scan without one, and it goes on
+	// the blocklist (docs/features/plugin-manager.md).
+	struct ScanResult
+	{
+		std::string format;
+		std::vector<plugin::Descriptor> plugins;
+	};
+
+	void writeScanResult(Writer& writer, const ScanResult& result);
+	bool readScanResult(Reader& reader, ScanResult& result);
 
 	// What the engine caches of a plugin instance: its descriptor, the extensions it has, and what they report. The
 	// latency is only valid while the instance is active. Note names are not part of it: they follow the loaded preset

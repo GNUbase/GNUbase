@@ -8,6 +8,19 @@
 
 namespace gnubase::pluginhost
 {
+	namespace
+	{
+		// What a plugin gets as its host while the scan creates and initializes it: nothing it asks for can be done.
+		class ScanHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
+		};
+	}
+
 	void Formats::add(std::unique_ptr<Format> format)
 	{
 		m_formats.push_back(std::move(format));
@@ -32,6 +45,35 @@ namespace gnubase::pluginhost
 		if (!plugin)
 			throw std::runtime_error("no plugin " + id + (path.empty() ? std::string() : " in " + path));
 		return plugin;
+	}
+
+	plugin::remote::ScanResult Formats::scan(const std::string& path)
+	{
+		Format* format = nullptr;
+		for (const std::unique_ptr<Format>& candidate : m_formats)
+			if (candidate->handles(path))
+			{
+				format = candidate.get();
+				break;
+			}
+		if (format == nullptr)
+			throw std::runtime_error("no plugin format handles " + path);
+
+		std::unique_ptr<plugin::Factory> factory = format->load(path);
+		if (!factory)
+			throw std::runtime_error("no plugin factory in " + path);
+		plugin::remote::ScanResult result;
+		result.format = std::string(format->name());
+		ScanHost host;
+		for (size_t i = 0; i < factory->count(); ++i)
+		{
+			const plugin::Descriptor& descriptor = factory->descriptor(i);
+			std::unique_ptr<plugin::Plugin> plugin = factory->create(descriptor.id, host);
+			if (!plugin || !plugin->init())
+				throw std::runtime_error("the plugin " + descriptor.id + " in " + path + " failed to initialize");
+			result.plugins.push_back(descriptor);
+		}
+		return result;
 	}
 
 	Formats builtinFormats()
