@@ -1551,6 +1551,9 @@ namespace gnubase::ui
 							{"pasteClickPattern", "Paste Click Pattern to Selected Signatures"},
 							{"applyClickPattern", "Apply Click Pattern to Equal Signatures"},
 							{"resetClickPattern", "Reset Click Pattern to Default"},
+							{"showClickPatterns",
+								track.value("showClickPatterns", false) ? "Hide Click Patterns"
+																		: "Show Click Patterns"},
 							{"processBars", "Process Bars Dialog"}},
 						"");
 					continue;

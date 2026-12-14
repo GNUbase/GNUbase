@@ -728,6 +728,22 @@
 		color: #000000;
 		background-color: #00ffff;
 	}
+	.signature-row .click
+	{
+		background-color: #00ffff;
+	}
+	.signature-row .click.accent-0
+	{
+		background-color: #c8c8c8;
+	}
+	.signature-row .click-pattern-open
+	{
+		color: #00ffff;
+	}
+	.signature-row .click-pattern-open:hover
+	{
+		color: #ffffff;
+	}
 	.signature-row .signature-bar
 	{
 		border-left-width: 1dp;
@@ -1025,6 +1041,11 @@
 	.event-display .static-value
 	{
 		stroke-color: #ffffff;
+		stroke-width: 1dp;
+	}
+	.event-display .combined-curve
+	{
+		stroke-color: #ffff00;
 		stroke-width: 1dp;
 	}
 	.event-display .automation-editor

@@ -31,6 +31,7 @@ the project or its undo history.
       curve.static-value               the static value line, dashed
       curve.automation-curve           the curve with its points, selected ones larger
       curve.trimmed-curve              the curve it plays with its trim curve; .trimmed on the lane while it has one
+      curve.combined-curve             a volume lane's: what its channel plays through its VCA faders (link-groups.md)
   .automation-editor                   around the selected points, .shown
 #track-list listitem
   button.automation-toggle             Show/Hide Automation, .checked while shown

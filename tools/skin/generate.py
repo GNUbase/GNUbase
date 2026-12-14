@@ -925,6 +925,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-left-width": f"{widths['hairline']}dp",
                                              "border-left-color": c["accent2"]}),
         (".signature-row .signature-event.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        # Show Click Patterns (reference manual p. 163): an event's clicks, a muted one dim, and its plus sign
+        (".signature-row .click", {"background-color": c["accent2"]}),
+        (".signature-row .click.accent-0", {"background-color": c["textMuted"]}),
+        (".signature-row .click-pattern-open", {"color": c["accent2"]}),
+        (".signature-row .click-pattern-open:hover", {"color": c["text"]}),
         # The bars in the signature track's background (reference manual p. 163)
         (".signature-row .signature-bar", {"border-left-width": f"{widths['hairline']}dp",
                                            "border-left-color": c["border"]}),
@@ -1046,6 +1051,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-lane.off .trimmed-curve", {"stroke-color": c["textMuted"]}),
         (".event-display .automation-lane.off.trimmed .automation-curve", {"stroke-color": c["textMuted"] + "66"}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
+        # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
+        (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),

@@ -1116,6 +1116,8 @@ namespace gnubase::engine
 		bool groupEditing = false;
 		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
 		bool lock = false;
+		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
+		bool showClickPatterns = false;
 		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
 		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
 		// project. Initialized like picture, so that Track{...} can leave it out.
@@ -2071,6 +2073,12 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
+	// Gives a track the default quick controls of the built-in instrument it plays (reference manual pp. 1007-1010,
+	// processors::defaultQuickControls) in place of its assignments: an instrument track's or rack return's own
+	// instrument's parameters, a MIDI track's those of the instrument track it plays, with that track. False, and
+	// nothing changed, for a track that plays no instrument. Defined with the quickControl.* commands.
+	bool assignDefaultQuickControls(const Project& project, Track& track);
+
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's
 	// group, and so on (nested VCA faders, reference manual p. 518). Stops before a VCA fader it has met, so a loop
 	// ends it.
@@ -2081,6 +2089,10 @@ namespace gnubase::engine
 	// key is one of its buttons, and from each of them on in the same way. key is one channel.set changes: volume,
 	// pan, eq, strip, sends, or one of its buttons (mute, solo, soloDefeat, listen, monitor, recordEnable).
 	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked);
+	// As above, and then the channels of quick (Q-Link, reference manual p. 461) with the channels linked to them, as
+	// if one group linked them all: each once, and not the channel itself.
+	std::vector<ObjectId> linkedTo(const Project& project, ObjectId channel, const std::string& key, bool linked,
+		const std::vector<ObjectId>& quick);
 
 	// Moves the fader (key volume) or the pan (key pan) of a channel linked to one whose own moved by moved, as
 	// channel.set and parameter.set both pass it on (docs/features/link-groups.md): by as much, stopping at its ends,
@@ -2501,12 +2513,12 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
-				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock, a.quickControls,
-				   a.quickControlTracks, a.patternEvents) ==
+				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
+				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
-				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock, b.quickControls,
-				b.quickControlTracks, b.patternEvents);
+				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
+				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

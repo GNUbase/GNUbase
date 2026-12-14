@@ -131,7 +131,8 @@ namespace gnubase::ui
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
 		// Signature Track Options' click pattern items (reference manual p. 163) call the listener with
-		// copyClickPattern, pasteClickPattern, applyClickPattern or resetClickPattern (ui::SignatureLane).
+		// copyClickPattern, pasteClickPattern, applyClickPattern, resetClickPattern or showClickPatterns, which reads
+		// Hide Click Patterns while they are shown (ui::SignatureLane).
 		void onClickPatternOption(std::function<void(const std::string&)> listener)
 		{
 			m_onClickPatternOption = std::move(listener);

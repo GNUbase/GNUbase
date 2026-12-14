@@ -1,0 +1,85 @@
+# Plugin recovery
+
+A plugin never runs in GNUbase's own process (CLAUDE.md, rule 3), so a crash or a hang in one can't take the engine
+down. A third-party plugin that stops working fails: it is bypassed, outputs silence and doesn't wait for its host
+any more. The engine keeps running, reports the failure, offers to reload the plugin with the state it last saved of
+it, and puts a plugin that keeps failing on the blocklist. `docs/architecture.md`, "Plugin hosting and IPC", describes
+the deadlines and the watchdog that detect a crash, a hang or a broken protocol; this file describes what the engine
+and the UI do about it.
+
+## When a plugin fails
+
+A plugin fails when its host process exits, when the host breaks the protocol, or when no block is answered for
+`Deadlines::hang` (250 ms) after the first late block. A plugin that hangs marks its host hung: no new plugins go to
+it, and its other plugins fail at their next block instead of each waiting for a deadline. The monitor tells a
+crashed host (the process is gone) from a hung one (it still runs) and reports each failure once.
+
+`plugin.failed` carries the `instance` the host manager created, the plugin `id`, its `name` and `path`, the host
+`process`, the `reason` (`crashed`, `hung` or `protocol`), how often the plugin itself has failed and been counted since
+GNUbase started (`repeat`, from 1, or 0 when only its host failed) and whether that put it on the blocklist
+(`blocklisted`). A slot's plugin is silent for every block while it is failed; the audio of its channel passes the slot
+unchanged.
+
+## Reloading with the last saved state
+
+`pluginhost.reload` takes the `instance` from `plugin.failed` and returns at once. The host manager creates the plugin
+again on its job thread, in a new host process, and the proxy takes the instance over between two blocks, so the slot
+keeps playing. `plugin.recovered` follows with the `instance` and plugin id when the plugin runs again, or
+`plugin.reloadFailed` with the `error` when it can't be reloaded; the plugin stays failed then.
+
+`RemotePlugin` keeps the bytes of the last state the engine knew of every remote plugin: the state a plugin was loaded
+with, the state a move between host processes saved, and every state that `State::saveState` returned. Reloading loads
+those bytes, so the plugin comes back where it was when the state was saved, not at its defaults. Parameter changes
+made after that state was saved are dropped, because the state has their values. If the engine never saved a state, the
+reloaded plugin gets the parameter values the engine's mirror last knew, with its first block. A reloaded plugin gets a
+reset with its first block, so no note hangs.
+
+The state is the same one the plugin manager and the project's slots keep for a plugin; storing it in the project
+file is #72. A plugin host process that is stuck in a plugin can't save a state itself, which is why the engine keeps
+the last one it saved.
+
+## Repeated failures and the blocklist
+
+The host manager counts failures per plugin id, and only against the plugin that caused them. A hang counts for the
+instance whose own block missed the deadline, and a protocol break for the instance that saw it; the other plugins of a
+hung host fail too, so they can be reloaded, but they are not counted. A crash counts for a plugin only if its process
+ran no other plugin's instances: a process that runs several plugins can't say which one crashed it, so its crash is
+counted against none of them. One host process crash counts once however many instances of the plugin it had.
+
+A plugin that is counted twice is added to the blocklist through `PluginManager::blocklist`: the id, the file and the
+reason go into the `plugins.blocklist` user setting, and `plugins.changed` announces the entry. A blocklisted plugin
+stays out of the Default collections and the plugin selectors, as if it were hidden, and the notice below offers no
+reload for it. `plugins.reactivate` takes it off the list again (reference manual pp. 1005–1006), and the plugin scan
+(#66) rescans it. The scan writes its entries through the same function, so there is only one way entries reach the
+blocklist.
+
+The count is per plugin id for as long as GNUbase runs. Reloading a plugin does not reset it: a plugin that fails
+again after a reload reaches the limit, which is what keeps a plugin that crashes on every load from being reloaded
+forever. It starts again when GNUbase restarts.
+
+## The notice in the project window
+
+`ui::AppUi` listens to `plugin.failed` and opens `resources/ui/plugin-failed.rml` in the project window, naming the
+plugins and why they stopped. Failures that arrive while the notice is open collect in it, so one crashed process that
+ran several plugins gets one notice: Reload sends `pluginhost.reload` for every instance that isn't blocklisted.
+Reload has no `result` attribute, so the notice stays open while the reloads run and a `plugin.reloadFailed` shows its
+error in it; it reopens with the error if it was closed meanwhile. `plugin.recovered` drops that instance from the
+list, and closes the notice once none is left. A blocklisted plugin's line says so and isn't reloaded. The notice is the
+UI's only part in the recovery: it does everything through engine commands and events, like MCP and Lua scripts do.
+
+## Tests
+
+- `tests/pluginhost_tests.cpp`: "a reloaded crash or hang plugin comes back with its last saved state" runs the crash
+  and the hang test plugins in a host process, saves a state while their trigger is off, lets them crash or hang, and
+  shows that the engine keeps running, that `pluginhost.reload` brings the plugin back with the saved state and that
+  it processes again. "a plugin that fails twice is put on the blocklist" kills a host, reloads the plugin, kills the
+  new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a crash of a host that
+  runs several plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the
+  others of its host" put two plugins in one processor and check that only the culprit, if any, is counted.
+- `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
+  `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
+  "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the
+  open notice. "the plugin notice reloads every failed plugin of a crashed process at once" fails two co-hosted plugins
+  and checks that one Reload brings both back.
+- `tests/pluginmanager_tests.cpp` and `tests/coverage_tests.cpp` cover the blocklist's setting and the new command's
+  MCP tool and Lua binding.

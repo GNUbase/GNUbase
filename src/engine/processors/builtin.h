@@ -60,6 +60,11 @@ namespace gnubase::engine::processors
 	// The built-in processor a plugin id ("builtin:<id>") names, or nullptr. Instruments too.
 	const BuiltinInfo* findBuiltinPlugin(const std::string& plugin);
 
+	// The parameters of a built-in instrument that a track playing it gets as its quick controls when it is created and
+	// with Get Default QCs from Plug-in (reference manual pp. 1007-1010): its main sound parameters, at most 8, in
+	// slot order. None for the other processors.
+	std::vector<uint32_t> defaultQuickControls(const std::string& id);
+
 	// The parameter of a built-in processor with this id, or nullptr.
 	const ParameterInfo* findParameter(const BuiltinInfo& info, uint32_t id);
 
