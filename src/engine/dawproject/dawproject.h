@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,6 +18,15 @@ namespace gnubase::engine
 		using std::runtime_error::runtime_error;
 	};
 
+	// A project's preview (reference manual pp. 132-133): a short stereo mixdown of the main mix, interleaved, which
+	// the hub plays without opening the project. It goes into the file's gnubase-preview entry.
+	struct DawProjectPreview
+	{
+		double sampleRate = 0.0;
+		int channels = 0;
+		std::vector<float> samples;
+	};
+
 	struct DawProjectSaveOptions
 	{
 		// Copy the media files into the file; otherwise refer to them where they are: relative to the file if they are
@@ -26,6 +36,8 @@ namespace gnubase::engine
 		// metadata.xml as its Comment, which other applications read too, the category into gnubase.json.
 		std::string comment;
 		std::string templateCategory;
+		// The project's preview, if it has one.
+		std::optional<DawProjectPreview> preview;
 	};
 
 	// What readDawProjectInfo reads of a file without loading the project: metadata.xml's Comment and gnubase.json's
@@ -38,6 +50,13 @@ namespace gnubase::engine
 
 	// Throws DawProjectError.
 	DawProjectInfo readDawProjectInfo(const std::string& path);
+
+	// The project's preview (reference manual pp. 132-133), as project.createPreview saved it; none if the file has
+	// none or the entry is unreadable. Throws DawProjectError for a file that isn't a project.
+	std::optional<DawProjectPreview> readDawProjectPreview(const std::string& path);
+
+	// Whether the file has a preview, without reading it. Throws DawProjectError for a file that isn't a project.
+	bool dawProjectHasPreview(const std::string& path);
 
 	// project.xml gets everything DAWproject can describe. gnubase.json gets the whole project and a checksum of
 	// project.xml, so GNUbase gets back exactly what it saved: ids, input busses, time bases, MIDI tracks, exact

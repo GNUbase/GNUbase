@@ -150,6 +150,15 @@ namespace gnubase::engine::plugins
 				foundMain = true;
 			}
 		}
+		if (input)
+		{
+			// The node's side-chain buses go to the other input ports, in their order.
+			m_inputSideChain.assign(count, -1);
+			uint32_t sideChain = 0;
+			for (uint32_t i = 0; i < count; ++i)
+				if (i != main)
+					m_inputSideChain[i] = static_cast<int>(sideChain++);
+		}
 	}
 
 	void PluginSlot::prepare(double sampleRate, uint32_t maxFrames)
@@ -498,19 +507,37 @@ namespace gnubase::engine::plugins
 			m_dryWrite = (written + context.frames) % m_dryLength;
 		}
 
-		// The node's audio goes to the main input; a mono node feeds every channel of it.
+		// The node's audio goes to the main input; a mono node feeds every channel of it. Its side-chain buses go to
+		// the plugin's side-chain inputs, in their order.
 		for (uint32_t port = 0; port < m_inputs.size(); ++port)
 		{
 			plugin::AudioBuffer& buffer = m_inputs[port];
 			buffer.constantMask = 0;
+			const int sideChain = port < m_inputSideChain.size() ? m_inputSideChain[port] : -1;
+			const graph::AudioBus* bus =
+				sideChain >= 0 && sideChain < context.sideChainCount ? &context.sideChain[sideChain] : nullptr;
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];
-				const int source = context.channels == 1 ? 0 : static_cast<int>(c);
-				if (port == m_mainInput && source < context.channels)
-					std::memcpy(samples, context.audio[source], context.frames * sizeof(float));
-				else
-					std::fill(samples, samples + context.frames, 0.0f);
+				if (port == m_mainInput)
+				{
+					const int source = context.channels == 1 ? 0 : static_cast<int>(c);
+					if (source < context.channels)
+					{
+						std::memcpy(samples, context.audio[source], context.frames * sizeof(float));
+						continue;
+					}
+				}
+				else if (bus != nullptr && bus->audio != nullptr && bus->channels > 0)
+				{
+					const int source = bus->channels == 1 ? 0 : static_cast<int>(c);
+					if (source < bus->channels)
+					{
+						std::memcpy(samples, bus->audio[source], context.frames * sizeof(float));
+						continue;
+					}
+				}
+				std::fill(samples, samples + context.frames, 0.0f);
 			}
 		}
 		convertEvents(context);

@@ -957,6 +957,61 @@ TEST_CASE("controller lane presets save the lanes shown and bring them back", "[
 	CHECK(presets().at(1).at("name") == "Plain");
 }
 
+TEST_CASE("the setup menu sets Type of New Controller Events", "[ui]")
+{
+	// #737, reference manual p. 1159: the Controller Lane Setup menu's setting.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	f.click(of("#controller-lane-setup"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#controller-setup-menu menuitem[lane-action=addPreset]"); }));
+	f.app.ui().move(f.window, {"#controller-setup-menu menuitem[lane-curve-menu=\"1\"]", 0, std::nullopt});
+	const std::string ramp = "#controller-setup-menu menuitem[lane-curve=\"ramp\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.visible(ramp); }));
+	f.click(of(ramp));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("settings.get", {{"key", "midi.newControllerEvents"}}).at("value") == "ramp"; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json items = f.elements(ramp);
+			return !items.empty() && items.at(0).at("attributes").contains("checked");
+		}));
+	const std::string step = "#controller-setup-menu menuitem[lane-curve=\"step\"]";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json items = f.elements(step);
+			return !items.empty() && !items.at(0).at("attributes").contains("checked");
+		}));
+}
+
+TEST_CASE("a ramp between controller events draws its line on the lane", "[ui]")
+{
+	// #737, reference manual pp. 1181-1182: a ramp event gets a line from the event before it, rotated to its slope.
+	Fixture f;
+	const Json events = Json::array({{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.0}},
+		{{"position", g_quarter}, {"type", "controller"}, {"number", 7}, {"value", 1.0}, {"curve", "ramp"}},
+		{{"position", 2 * g_quarter}, {"type", "controller"}, {"number", 7}, {"value", 0.5}}});
+	f.app.call("controller.add", {{"part", f.part}, {"controllers", events}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-step").size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
+	const uint64_t id = f.controllers().at(1).at("id").get<uint64_t>();
+	const auto line = [&]
+	{
+		const Json found = f.elements(".controller-lane-area .controller-ramp");
+		return found.empty() ? Json() : found.at(0);
+	};
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json shown = line();
+			return !shown.is_null() && shown.at("attributes").at("controller") == std::to_string(id);
+		}));
+	// The last event is a step: it has no line.
+	CHECK(f.elements(".controller-lane-area .controller-ramp").size() == 1);
+}
+
 TEST_CASE("controller lanes that are gone before the presets' answer comes leave the answer alone", "[ui]")
 {
 	Fixture f;

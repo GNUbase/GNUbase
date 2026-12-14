@@ -377,12 +377,45 @@ namespace gnubase::engine::midifile
 							midi::velocityToMidi1(note->releaseVelocity)});
 				}
 
+				std::vector<const Controller*> ordered;
+				ordered.reserve(part.controllers.size());
 				for (const auto& [id, controller] : part.controllers)
+					ordered.push_back(&controller);
+				std::stable_sort(ordered.begin(), ordered.end(),
+					[](const Controller* a, const Controller* b) { return a->position < b->position; });
+				std::map<std::tuple<ControllerType, uint16_t, uint8_t>, std::pair<const Controller*, Ticks>> previous;
+				for (const Controller* controller : ordered)
 				{
-					const Ticks at = partStart + controller.position;
+					const Ticks at = partStart + controller->position;
+					if (canCurve(controller->type))
+					{
+						const auto key = std::make_tuple(controller->type, controller->number, controller->channel);
+						const auto found = previous.find(key);
+						if (found != previous.end() && controller->curve == ControllerCurve::Ramp &&
+							at > found->second.second && at < partEnd)
+						{
+							const Ticks fromAt = found->second.second;
+							const Controller& from = *found->second.first;
+							const int64_t span = at - fromAt;
+							uint32_t last = midi::curveMidi1Value(controller->type, from.value);
+							for (Ticks rampAt = fromAt + g_rampStep; rampAt < at; rampAt += g_rampStep)
+							{
+								if (rampAt >= partEnd || !inRange(rampAt))
+									continue;
+								Controller point = *controller;
+								point.value = midi::rampValue(from.value, controller->value,
+									static_cast<double>(rampAt - fromAt) / static_cast<double>(span));
+								if (midi::curveMidi1Value(point.type, point.value) == last)
+									continue;
+								last = midi::curveMidi1Value(point.type, point.value);
+								addController(point, toFile(rampAt), content.events);
+							}
+						}
+						previous[key] = {controller, at};
+					}
 					if (at >= partEnd || !inRange(at))
 						continue;
-					addController(controller, toFile(at), content.events);
+					addController(*controller, toFile(at), content.events);
 				}
 			}
 

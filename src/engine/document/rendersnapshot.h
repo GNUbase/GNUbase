@@ -139,6 +139,9 @@ namespace gnubase::engine
 		std::vector<uint8_t> data; // SysEx
 		int32_t part = -1;         // the index of its MIDI part in the channel's midiParts, or g_soundSlotPart
 		uint32_t output = 0;       // poly pressure: the note's output, as RenderNote::output
+		// The event ramps from the one before it on its lane (reference manual pp. 1181-1182): the snapshot adds
+		// the values playback interpolates between them.
+		bool ramp = false;
 	};
 
 	struct RenderPart
@@ -172,6 +175,15 @@ namespace gnubase::engine
 		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
+	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.
+	struct RenderSideChainSource
+	{
+		uint32_t input = 0; // the plugin's side-chain input, 0 for its first
+		int channel = -1;   // an index into RenderSnapshot::channels
+		float gain = 0.0f;  // linear; 0 while the source is silent
+		bool preFader = false;
+	};
+
 	// A plugin slot of a channel, as the engine makes and runs its plugin.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderSlot
@@ -186,6 +198,7 @@ namespace gnubase::engine
 		// channels the slot's left and right side are routed to, or -1 for none (the split off).
 		int splitLeft = -1;
 		int splitRight = -1;
+		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, in the order their sends add up
 	};
 
 	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).

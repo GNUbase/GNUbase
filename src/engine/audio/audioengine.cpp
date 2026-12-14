@@ -608,6 +608,8 @@ namespace gnubase::engine
 
 	void AudioEngine::sync()
 	{
+		if (m_preview.takeEnded() && m_engine != nullptr)
+			m_engine->broadcast("project.previewChanged", {{"playing", false}, {"file", m_preview.file()}});
 		if (m_clickAudition && m_snapshots.latest().opened != m_opened)
 			auditionClick(std::nullopt);
 		// A new record bit depth is only announced, for the status line's record format.
@@ -1661,13 +1663,19 @@ namespace gnubase::engine
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = n;
+		// A side-chain source's gain state belongs to the channel the slot is on, which any source channel's loop
+		// reaches, so every channel's state is there before the strips are attached.
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			const auto kept = m_channelStates.find(channel.id);
+			states[channel.id] = kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
+		}
 		size_t sendNode = 0;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
 			const auto kept = m_channelStates.find(channel.id);
-			const std::shared_ptr<ChannelState> state =
-				kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
+			const std::shared_ptr<ChannelState>& state = states.at(channel.id);
 			std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
 			if (kept != m_channelStates.end())
 			{
@@ -1680,7 +1688,6 @@ namespace gnubase::engine
 			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
 				state->automation.setAutomation(std::move(automation));
-			states[channel.id] = state;
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
@@ -1826,6 +1833,37 @@ namespace gnubase::engine
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
+			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
+			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
+			// the source's index in it.
+			for (const RenderChannel& destination : snapshot.channels)
+				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
+				{
+					const RenderSlot& slot = destination.slots[slotIndex];
+					for (size_t sourceIndex = 0;
+						sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
+					{
+						const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+						if (sideChain.channel != static_cast<int>(i))
+							continue;
+						if (sideChain.preFader && !tap)
+						{
+							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+							fader->tapPreFader(tap, m_mutePreSends);
+						}
+						while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
+							++sendNode;
+						const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+						const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
@@ -2269,6 +2307,7 @@ namespace gnubase::engine
 		output(block, program);
 		m_audition.process(block.outputs, format.outputChannels, program.mainPorts, block.frames);
 		playTestSignal(block, program.mainPorts, program.stereoMain);
+		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program.mainPorts, transport.playing);
 
 		const std::chrono::duration<double> busy = std::chrono::steady_clock::now() - start;
@@ -4198,6 +4237,103 @@ namespace gnubase::engine
 		m_chase = chase;
 		for (const auto& [id, sequencer] : m_sequencers)
 			sequencer->setChase(chase);
+	}
+
+	PreviewAudio AudioEngine::renderPreview(double seconds)
+	{
+		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
+		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
+			[](const RenderBus& candidate) { return candidate.mainMix && playsTestSignal(candidate); });
+		require(
+			bus != snapshot.busses.end(), "the preview is a stereo mixdown: set a stereo output bus as the main mix");
+		require(projectEnd() > 0, "the project has no audio to preview");
+		require(m_device->format().sampleRate == snapshot.sampleRate,
+			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
+				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
+				" Hz; set the device to the project's sample rate");
+		const audio::DeviceFormat& format = m_device->format();
+		PreviewAudio preview;
+		preview.sampleRate = snapshot.sampleRate;
+		preview.channels = 2;
+		const auto total = static_cast<uint64_t>(std::llround(std::max(0.0, seconds) * snapshot.sampleRate));
+		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
+		const auto length = static_cast<time::Samples>(total);
+		const time::Samples end = projectEnd();
+		const time::Samples start = end > length ? (end - length) / 2 : 0;
+
+		const bool running = m_device->running();
+		if (running)
+			stopDevice();
+		const TransportSettings settings = m_transport.settings();
+		const time::Samples cursor = m_transport.position();
+		const bool playing = m_transport.playing();
+		TransportSettings plain = settings;
+		plain.cycle = plain.preRoll = plain.postRoll = plain.punchIn = plain.punchOut = false;
+		plain.returnToStart = plain.metronome = false;
+		plain.startMode = StartMode::Cursor;
+		const auto offline = [this](bool on)
+		{
+			if (m_slots)
+				m_slots->setProcessMode(on ? plugin::ProcessMode::Offline : plugin::ProcessMode::Realtime);
+		};
+		const auto restore = [&]
+		{
+			offline(false);
+			sent(m_transport.stop());
+			sent(m_transport.set(settings));
+			cue(cursor, false, format.blockSize, true);
+			sent(m_transport.locate(cursor));
+			if (playing)
+				play();
+			if (running)
+				startDevice();
+		};
+		uint64_t renderedFrames = 0;
+		try
+		{
+			offline(true);
+			sent(m_transport.set(plain));
+			if (playing)
+				sent(m_transport.stop());
+			cue(start, false, format.blockSize, true);
+			sent(m_transport.locate(start));
+			play();
+			const graph::CompiledGraph& graph = m_programs->latest().graph;
+			const int node = graph.find(bus->id);
+			require(node >= 0 && graph.outputChannels(node) >= 2, "the main mix has no stereo output");
+			render(total,
+				[&](uint32_t frames)
+				{
+					const float* left = graph.audio(node)[0];
+					const float* right = graph.audio(node)[1];
+					for (uint32_t i = 0; i < frames; ++i)
+					{
+						preview.samples[((renderedFrames + i) * 2) + 0] = left[i];
+						preview.samples[((renderedFrames + i) * 2) + 1] = right[i];
+					}
+					renderedFrames += frames;
+				});
+		}
+		catch (...)
+		{
+			restore();
+			throw;
+		}
+		restore();
+		return preview;
+	}
+
+	void AudioEngine::playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file)
+	{
+		require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
+		m_preview.play(std::move(samples), channels, sampleRate, std::move(file));
+	}
+
+	void AudioEngine::stopPreview()
+	{
+		m_preview.stop();
 	}
 
 	time::Samples AudioEngine::projectEnd() const
