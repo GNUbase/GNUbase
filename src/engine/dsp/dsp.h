@@ -122,8 +122,8 @@ namespace gnubase::engine::dsp
 		value = clampParameter(value, minimum, maximum);
 		if (stepCount > 0 && maximum > minimum)
 			value = minimum +
-				std::round((value - minimum) * static_cast<double>(stepCount) / (maximum - minimum)) *
-					((maximum - minimum) / static_cast<double>(stepCount));
+				(std::round((value - minimum) * static_cast<double>(stepCount) / (maximum - minimum)) *
+					((maximum - minimum) / static_cast<double>(stepCount)));
 		else if (stepped)
 			value = std::round(value);
 		return std::clamp(value, minimum, maximum);

@@ -4761,9 +4761,13 @@ namespace gnubase::engine
 				linear = stamp->arrangerJumpFrom;
 		}
 		else if (transport.at("laps").get<uint64_t>() != pass.lap)
+		{
 			linear = transport.at("right").get<int64_t>();
+		}
 		else if (transport.at("arrangerJumps").get<uint64_t>() != pass.arrangerJumps)
+		{
 			linear = transport.at("arrangerJumpFrom").get<int64_t>();
+		}
 		const int64_t at = inBase(linear);
 		{
 			// The points the pass wrote lose their spikes and what the curve doesn't need (p. 894). The tolerance
