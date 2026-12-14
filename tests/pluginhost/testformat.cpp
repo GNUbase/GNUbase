@@ -304,6 +304,7 @@ namespace gnubase::testformat
 				m_hostAudioPorts = plugin::extension<HostAudioPorts>(m_host);
 				m_hostVoices = plugin::extension<HostVoices>(m_host);
 				m_hostTrackInfo = plugin::extension<HostTrackInfo>(m_host);
+				trackInfoChanged(); // as a plugin may, it reads its channel's info while it initializes
 				return true;
 			}
 

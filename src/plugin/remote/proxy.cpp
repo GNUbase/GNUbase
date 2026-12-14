@@ -180,6 +180,12 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
+		// The track info goes with it, so the plugin can read it from HostTrackInfo in its init().
+		TrackInfo track;
+		const bool hasTrack = trackInfo(track);
+		writer.u8(hasTrack ? 1 : 0);
+		if (hasTrack)
+			write(writer, track);
 		const HostConnection::Reply reply = call(binding, Message::Create, writer.data(), m_deadlines.job);
 		if (!reply.ok)
 		{
@@ -233,7 +239,6 @@ namespace gnubase::plugin::remote
 			m_activatable = info.audioPortsActivatable;
 			setParams(info);
 		}
-		sendTrackInfo();
 		return true;
 	}
 
@@ -446,6 +451,8 @@ namespace gnubase::plugin::remote
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
 		const std::scoped_lock calls(m_callMutex);
+		if (m_trackInfoPending.load() && failure() == Failure::None)
+			sendTrackInfo(*binding());
 		const uint32_t bits = m_notifications.exchange(0, std::memory_order_acq_rel);
 		const uint32_t paramRescan = m_paramRescan.exchange(0, std::memory_order_acq_rel);
 		const uint32_t notePortRescan = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
@@ -603,6 +610,9 @@ namespace gnubase::plugin::remote
 
 	void* RemotePlugin::extension(std::string_view id)
 	{
+		// Track info changes always go to the stub, which answers the plugin's HostTrackInfo with them.
+		if (id == TrackInfoListener::extensionId())
+			return static_cast<TrackInfoListener*>(this);
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -1129,13 +1139,37 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock calls(m_callMutex);
 		Writer writer;
 		write(writer, requests);
+		const std::shared_ptr<Binding> current = binding();
 		const HostConnection::Reply reply =
-			call(*binding(), Message::ConfigureAudioPorts, writer.data(), m_deadlines.job);
+			call(*current, Message::ConfigureAudioPorts, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
 		const bool applied = reader.u8() != 0;
-		return applied && reader.ok();
+		if (!applied || !reader.ok())
+			return false;
+		// Kept, the last request per port, so a new instance gets the same layout after a move or a reload.
+		for (const AudioPortRequest& request : requests)
+		{
+			const auto same =
+				std::find_if(m_portRequests.begin(), m_portRequests.end(), [&](const AudioPortRequest& kept)
+					{ return kept.input == request.input && kept.index == request.index; });
+			if (same != m_portRequests.end())
+				*same = request;
+			else
+				m_portRequests.push_back(request);
+		}
+		// The ports are read at once, not only when the plugin asks for a rescan: neither CLAP nor the plugin API
+		// requires it to, and an activation that follows must see the new layout.
+		PluginInfo info;
+		std::string error;
+		if (!describeIn(*current, info, error))
+		{
+			logging::warning("Cannot read the ports of the plugin {}: {}", m_id, error);
+			return false;
+		}
+		applyInfo(std::move(info), true);
+		return true;
 	}
 
 	bool RemotePlugin::audioPortsActivatableWhileProcessing() const
@@ -1157,7 +1191,16 @@ namespace gnubase::plugin::remote
 		if (!reply.ok)
 			return false;
 		const bool switched = reader.u8() != 0;
-		return switched && reader.ok();
+		if (!switched || !reader.ok())
+			return false;
+		keepPortActive(input, index, active);
+		return true;
+	}
+
+	void RemotePlugin::keepPortActive(bool input, uint32_t index, bool active) noexcept
+	{
+		if (index < g_maxPorts)
+			m_portActive[(input ? 0 : g_maxPorts) + index].store(active ? 2 : 1, std::memory_order_relaxed);
 	}
 
 	bool RemotePlugin::setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept
@@ -1166,6 +1209,7 @@ namespace gnubase::plugin::remote
 			!m_activatable.load(std::memory_order_relaxed) || m_activationCount >= m_activations.size())
 			return false;
 		m_activations[m_activationCount++] = PendingActivation{input, index, active};
+		keepPortActive(input, index, active);
 		return true;
 	}
 
@@ -1188,10 +1232,10 @@ namespace gnubase::plugin::remote
 		if (!reply.ok)
 			return false;
 		Reader reader(reply.body);
-		const bool found = reader.u8() != 0;
-		if (found && !read(reader, items))
-			return false;
-		return found && reader.ok();
+		if (reader.u8() != 0 && read(reader, items) && reader.ok())
+			return true;
+		items.clear(); // nothing half read
+		return false;
 	}
 
 	bool RemotePlugin::performContextMenuAction(uint32_t param, uint32_t action)
@@ -1212,20 +1256,80 @@ namespace gnubase::plugin::remote
 	void RemotePlugin::trackInfoChanged()
 	{
 		rt::assertNotRealtime("RemotePlugin::trackInfoChanged");
-		const std::scoped_lock calls(m_callMutex);
-		sendTrackInfo();
+		// A quick query, as setProcessMode() is: behind a slow call of this plugin, e.g. a state transfer, it goes
+		// as a job instead, through refresh(). A failed plugin gets it when it is reloaded.
+		m_trackInfoPending.store(true);
+		if (failure() != Failure::None)
+			return;
+		const std::unique_lock calls(m_callMutex, m_deadlines.query);
+		if (calls.owns_lock())
+		{
+			sendTrackInfo(*binding());
+			return;
+		}
+		std::function<void()> callback;
+		{
+			const std::scoped_lock lock(m_mutex);
+			callback = m_onNotification;
+		}
+		if (callback)
+			callback();
 	}
 
-	void RemotePlugin::sendTrackInfo()
+	bool RemotePlugin::trackInfo(TrackInfo& info) const
 	{
-		if (m_hostTrackInfo == nullptr)
-			return;
+		return m_hostTrackInfo != nullptr && m_hostTrackInfo->trackInfo(info);
+	}
+
+	void RemotePlugin::sendTrackInfo(Binding& binding)
+	{
+		m_trackInfoPending.store(false);
 		TrackInfo info;
-		if (!m_hostTrackInfo->trackInfo(info))
+		if (!binding.created || !trackInfo(info))
 			return;
 		Writer writer;
 		write(writer, info);
-		call(*binding(), Message::TrackInfo, writer.data(), m_deadlines.query);
+		call(binding, Message::TrackInfo, writer.data(), m_deadlines.query);
+	}
+
+	bool RemotePlugin::replayPorts(Binding& binding, PluginInfo& info, std::string& error)
+	{
+		bool replayed = false;
+		if (!m_portRequests.empty())
+		{
+			Writer writer;
+			write(writer, m_portRequests);
+			const HostConnection::Reply reply =
+				call(binding, Message::ConfigureAudioPorts, writer.data(), m_deadlines.job);
+			Reader reader(reply.body);
+			if (!reply.ok || reader.u8() == 0 || !reader.ok())
+			{
+				error =
+					"cannot configure the plugin's audio ports: " + (reply.ok ? std::string("refused") : reply.error);
+				return false;
+			}
+			replayed = true;
+		}
+		for (uint32_t i = 0; i < m_portActive.size(); ++i)
+		{
+			const uint8_t state = m_portActive[i].load(std::memory_order_relaxed);
+			if (state == 0)
+				continue;
+			Writer writer;
+			writer.u8(i < g_maxPorts ? 1 : 0);
+			writer.u32(i % g_maxPorts);
+			writer.u8(state == 2 ? 1 : 0);
+			const HostConnection::Reply reply =
+				call(binding, Message::SetAudioPortActive, writer.data(), m_deadlines.job);
+			Reader reader(reply.body);
+			if (!reply.ok || reader.u8() == 0 || !reader.ok())
+			{
+				error = "cannot switch the plugin's audio port: " + (reply.ok ? std::string("refused") : reply.error);
+				return false;
+			}
+			replayed = true;
+		}
+		return !replayed || describeIn(binding, info, error);
 	}
 
 	bool RemotePlugin::sendActivations(ipc::Connection& audio, uint32_t& count) noexcept
@@ -1465,6 +1569,8 @@ namespace gnubase::plugin::remote
 		if (ok && hasState)
 			ok = loadIn(*fresh, state, info, error);
 		if (ok)
+			ok = replayPorts(*fresh, info, error);
+		if (ok)
 		{
 			const std::scoped_lock lock(m_mutex);
 			if (!sameParams(info.params, m_info.params) || channelsOf(info.inputs) != channelsOf(m_info.inputs) ||
@@ -1511,6 +1617,8 @@ namespace gnubase::plugin::remote
 		if (!m_processing.load(std::memory_order_acquire))
 			flushResync(*fresh);
 		release(*old);
+		// After the state: a change the old instance hadn't heard of yet reaches the plugin's listener.
+		sendTrackInfo(*fresh);
 		return true;
 	}
 
@@ -1533,6 +1641,8 @@ namespace gnubase::plugin::remote
 		const bool restoring = m_hasState;
 		if (ok && restoring)
 			ok = loadIn(*fresh, m_lastState, info, error);
+		if (ok)
+			ok = replayPorts(*fresh, info, error);
 		if (ok && m_mode != ProcessMode::Realtime)
 		{
 			Writer writer;
@@ -1572,6 +1682,7 @@ namespace gnubase::plugin::remote
 			publish(fresh.get());
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
 		release(*old);
+		sendTrackInfo(*fresh);
 		return true;
 	}
 }

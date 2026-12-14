@@ -427,6 +427,12 @@ namespace gnubase::plugin::remote
 	{
 		const uint32_t count =
 			reader.count(sizeof(uint8_t) + (2 * sizeof(uint32_t)) + sizeof(uint8_t) + sizeof(uint64_t));
+		// At most one request per port, inputs and outputs.
+		if (count > 2 * g_maxPorts)
+		{
+			requests.clear();
+			return false;
+		}
 		requests.resize(count);
 		for (AudioPortRequest& request : requests)
 		{

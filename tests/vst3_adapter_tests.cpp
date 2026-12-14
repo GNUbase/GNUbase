@@ -1260,56 +1260,38 @@ TEST_CASE("a VST3 plugin's configurable ports and activation are the same in a p
 		}
 	};
 
-	const auto check = [&]
-	{
-		// Mono on the main buses: both take it, and the engine reads the hosted plugin's ports again.
-		std::vector<plugin::AudioPortRequest> requests = {
-			{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
-		CHECK(hostedConfigurable->applyAudioPortRequests(requests));
-		CHECK(localConfigurable->applyAudioPortRequests(requests));
-		CHECK(eventually(
-			[&]
-			{
-				plugin::AudioPortInfo info;
-				return plugin::extension<plugin::AudioPorts>(*remote)->audioPortInfo(false, 0, info) &&
-					info.channelCount == 1 && info.layout == plugin::ChannelLayout::Mono;
-			}));
-		samePorts();
+	// Mono on the main buses: both take it, and the hosted plugin's ports are read again at once.
+	std::vector<plugin::AudioPortRequest> requests = {
+		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	REQUIRE(hostedConfigurable->applyAudioPortRequests(requests));
+	REQUIRE(localConfigurable->applyAudioPortRequests(requests));
+	plugin::AudioPortInfo info;
+	REQUIRE(plugin::extension<plugin::AudioPorts>(*remote)->audioPortInfo(false, 0, info));
+	CHECK(info.channelCount == 1);
+	CHECK(info.layout == plugin::ChannelLayout::Mono);
+	samePorts();
 
-		// 5.1 is refused by both, and nothing changes.
-		requests = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
-		CHECK(!hostedConfigurable->applyAudioPortRequests(requests));
-		CHECK(!localConfigurable->applyAudioPortRequests(requests));
-		samePorts();
+	// 5.1 is refused by both, and nothing changes.
+	requests = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
+	CHECK(!hostedConfigurable->applyAudioPortRequests(requests));
+	CHECK(!localConfigurable->applyAudioPortRequests(requests));
+	samePorts();
 
-		// Back to stereo for the next hosting mode.
-		requests = {{true, 0, 2, plugin::ChannelLayout::Stereo, 0}, {false, 0, 2, plugin::ChannelLayout::Stereo, 0}};
-		CHECK(hostedConfigurable->applyAudioPortRequests(requests));
-		CHECK(localConfigurable->applyAudioPortRequests(requests));
-		CHECK(eventually(
-			[&]
-			{
-				plugin::AudioPortInfo info;
-				return plugin::extension<plugin::AudioPorts>(*remote)->audioPortInfo(false, 0, info) &&
-					info.channelCount == 2 && info.layout == plugin::ChannelLayout::Stereo;
-			}));
-		samePorts();
+	// VST3 switches buses in the setup state only, in process and through the host process.
+	CHECK(!hostedActivation->audioPortsActivatableWhileProcessing());
+	CHECK(hostedActivation->audioPortsActivatableWhileProcessing() ==
+		localActivation->audioPortsActivatableWhileProcessing());
+	CHECK(hostedActivation->setAudioPortActive(true, 1, false));
+	CHECK(hostedActivation->setAudioPortActive(true, 1, true));
 
-		// VST3 switches buses in the setup state only, in process and through the host process.
-		CHECK(!hostedActivation->audioPortsActivatableWhileProcessing());
-		CHECK(hostedActivation->audioPortsActivatableWhileProcessing() ==
-			localActivation->audioPortsActivatableWhileProcessing());
-		CHECK(hostedActivation->setAudioPortActive(true, 1, true));
-		CHECK(hostedActivation->setAudioPortActive(true, 1, false));
-	};
-	check(); // per vendor, the default
+	// The layout and the switched bus go with the plugin to every host process.
 	for (const engine::plugins::HostingMode mode :
 		{engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
 			engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
 	{
 		INFO(engine::plugins::toString(mode));
 		CHECK(manager.setMode(mode).get().empty());
-		check();
+		samePorts();
 	}
 }
 

@@ -271,7 +271,7 @@ What the proxy does with each call, and what crosses the process boundary:
 | `saveState`, `loadState`, presets | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
 | `gui*` | control connection | the windows live in the host process |
 | `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
-| `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine pushes the channel's info; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
+| `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine sends the channel's info with the plugin's creation and pushes changes; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
 | `requestCallback`, timers, file descriptors, LV2 workers | none | served in the host process |
 | output events (values, gestures, MIDI, note ends) | audio connection | with the block's stream frame |
 

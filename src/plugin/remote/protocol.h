@@ -31,7 +31,7 @@ namespace gnubase::plugin::remote
 	{
 		// Engine to host, each answered with a Reply.
 		Hello = 1,                // protocol and API version; Reply: the host's versions and process id
-		Create = 2,               // plugin id, file path; Reply: PluginInfo after init()
+		Create = 2,               // id, file path, u8 has track info, [TrackInfo]; Reply: PluginInfo after init()
 		Activate = 3,             // sample rate, min and max frames, the audio connection's name; Reply: PluginInfo
 		Deactivate = 4,           // Reply: nothing
 		Destroy = 5,              // Reply: nothing; an unknown instance is fine, e.g. one whose Create failed

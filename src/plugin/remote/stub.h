@@ -94,7 +94,12 @@ namespace gnubase::plugin::remote
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
 		void voiceInfoChanged() override { notify(Notification::VoicesChanged); }
-		// The engine pushed the channel's info with Message::TrackInfo.
+		// The engine pushed the channel's info with Message::Create or Message::TrackInfo.
+		void setTrackInfo(TrackInfo info)
+		{
+			m_trackInfo = std::move(info);
+			m_hasTrackInfo = true;
+		}
 		bool trackInfo(TrackInfo& info) const override
 		{
 			if (!m_hasTrackInfo)

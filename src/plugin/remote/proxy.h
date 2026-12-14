@@ -266,7 +266,10 @@ namespace gnubase::plugin::remote
 		bool sendActivations(ipc::Connection& audio, uint32_t& count) noexcept;
 		bool readReply(Binding& binding, const ipc::AudioBlock& reply, const Process* process, EventList* out,
 			ProcessStatus& status) noexcept;
-		void sendTrackInfo(); // [main] under m_callMutex
+		void sendTrackInfo(Binding& binding); // [main] under m_callMutex
+		bool trackInfo(TrackInfo& info) const;
+		bool replayPorts(Binding& binding, PluginInfo& info, std::string& error); // under m_callMutex
+		void keepPortActive(bool input, uint32_t index, bool active) noexcept;
 
 		const std::string m_id;
 		const std::string m_path;
@@ -301,6 +304,14 @@ namespace gnubase::plugin::remote
 		std::atomic<ProcessMode> m_wantedMode{ProcessMode::Realtime};
 		std::atomic<uint32_t> m_tail{0};
 		std::function<void()> m_onNotification;
+		// The port layouts the engine configured, the last request per port, replayed on a new instance after a move
+		// or a reload. Under m_callMutex.
+		std::vector<AudioPortRequest> m_portRequests;
+		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.
+		// Written on the main thread and, while the plugin processes, on the audio thread.
+		std::array<std::atomic<uint8_t>, 2 * g_maxPorts> m_portActive{};
+		// A track info change that waits for a slow call of the plugin: refresh() sends it.
+		std::atomic<bool> m_trackInfoPending{false};
 
 		// The parameter mirror: ids sorted, with their index in m_info.params; values written by the audio thread and
 		// read anywhere. While a move runs, every parameter that changes is marked dirty.

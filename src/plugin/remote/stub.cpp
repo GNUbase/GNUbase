@@ -409,8 +409,7 @@ namespace gnubase::plugin::remote
 				error = "invalid track info";
 				return false;
 			}
-			m_trackInfo = std::move(info);
-			m_hasTrackInfo = true;
+			setTrackInfo(std::move(info));
 			if (auto* listener = gnubase::plugin::extension<TrackInfoListener>(plugin))
 				listener->trackInfoChanged();
 			return true;

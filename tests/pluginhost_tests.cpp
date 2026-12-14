@@ -925,6 +925,8 @@ TEST_CASE(
 	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
 		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
 	REQUIRE(remote);
+	// The track info came with the plugin's creation: it read it in init().
+	CHECK(savedValue(*remote, "test:stall", g_trackChannels) == 5.0);
 	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
 
 	plugin::VoiceInfo info;
@@ -941,6 +943,13 @@ TEST_CASE(
 	engineHost.track.channelCount = 6;
 	plugin::extension<plugin::TrackInfoListener>(*remote)->trackInfoChanged();
 	CHECK(eventually([&] { return savedValue(*remote, "test:stall", g_trackChannels) == 6.0; }));
+
+	// A change the plugin hasn't heard of yet, e.g. one made while it moves, reaches its new instance after the move.
+	engineHost.track.channelCount = 7;
+	const uint32_t process = remote->host()->processId();
+	REQUIRE(manager.setMode(plugins::HostingMode::PerInstance).get().empty());
+	CHECK(remote->host()->processId() != process);
+	CHECK(eventually([&] { return savedValue(*remote, "test:stall", g_trackChannels) == 7.0; }));
 }
 
 TEST_CASE("audio port requests and activation pass through a host process", "[integration]")
@@ -954,17 +963,17 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	std::vector<plugin::AudioPortRequest> requests = {
 		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
 	REQUIRE(configurable->applyAudioPortRequests(requests));
-	CHECK(eventually(
-		[&]
-		{
-			plugin::AudioPortInfo info;
-			return plugin.audioPortInfo(false, 0, info) && info.channelCount == 1;
-		}));
+	// The proxy reads the ports again at once, so an activation that follows has the new layout.
 	plugin::AudioPortInfo info;
 	REQUIRE(plugin.audioPortInfo(false, 0, info));
+	CHECK(info.channelCount == 1);
 	CHECK(info.layout == plugin::ChannelLayout::Mono);
 	REQUIRE(plugin.audioPortInfo(true, 0, info));
 	CHECK(info.channelCount == 1);
+	REQUIRE(plugin.activate(g_sampleRate, 1, g_maxFrames));
+	REQUIRE(plugin.audioPortInfo(false, 0, info));
+	CHECK(info.channelCount == 1);
+	plugin.deactivate();
 
 	// A layout it can't take is refused, and nothing changes.
 	const std::vector<plugin::AudioPortRequest> refused = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
@@ -975,12 +984,8 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	// Back to stereo, so the graph's stereo input fits.
 	requests = {{true, 0, 2, plugin::ChannelLayout::Stereo, 0}, {false, 0, 2, plugin::ChannelLayout::Stereo, 0}};
 	REQUIRE(configurable->applyAudioPortRequests(requests));
-	CHECK(eventually(
-		[&]
-		{
-			plugin::AudioPortInfo current;
-			return plugin.audioPortInfo(false, 0, current) && current.channelCount == 2;
-		}));
+	REQUIRE(plugin.audioPortInfo(false, 0, info));
+	CHECK(info.channelCount == 2);
 
 	auto* activation = plugin::extension<plugin::AudioPortsActivation>(plugin);
 	REQUIRE(activation != nullptr);
@@ -1013,6 +1018,58 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	CHECK(localActivation->audioPortsActivatableWhileProcessing());
 	REQUIRE(localActivation->setAudioPortActive(true, 0, true));
 	CHECK(valueOf(*local, g_sidechain) == 1.0);
+}
+
+TEST_CASE("a remote plugin keeps its port layout, switched ports and track info when it moves or is reloaded",
+	"[integration]")
+{
+	Engine engine;
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	EngineHost engineHost;
+	engineHost.track = {"Bass", 0x654321, 1, false};
+	engineHost.hasTrackInfo = true;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({"test:stall", "", "GNUbase"}, &engineHost);
+	REQUIRE(remote->init());
+	const uint64_t instance = manager.instanceOf(*remote);
+	const std::vector<plugin::AudioPortRequest> mono = {
+		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	REQUIRE(plugin::extension<plugin::ConfigurableAudioPorts>(*remote)->applyAudioPortRequests(mono));
+	REQUIRE(plugin::extension<plugin::AudioPortsActivation>(*remote)->setAudioPortActive(true, 0, true));
+
+	// The instance in the new process has the mono layout and the side-chain on, and activates with them.
+	const auto check = [&]
+	{
+		for (const bool input : {true, false})
+		{
+			plugin::AudioPortInfo info;
+			REQUIRE(remote->audioPortInfo(input, 0, info));
+			CHECK(info.channelCount == 1);
+			CHECK(info.layout == plugin::ChannelLayout::Mono);
+		}
+		CHECK(savedValue(*remote, "test:stall", g_sidechain) == 1.0);
+		REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+		remote->deactivate();
+	};
+	check();
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+
+	// A reload after a crash brings the same back, and the plugin hears the track info as it is now, after the
+	// state it was saved with.
+	engineHost.track.channelCount = 2;
+	REQUIRE(manager.kill(remote->host()->processId()));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }, 10s));
+	REQUIRE(manager.reloadInstance(instance).empty());
+	REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }, 10s));
+	check();
+	CHECK(savedValue(*remote, "test:stall", g_trackChannels) == 2.0);
 }
 
 namespace
@@ -1169,6 +1226,7 @@ TEST_CASE("the host process checks blocks and activation against what the plugin
 	plugin::remote::Writer create;
 	create.string("test:gain");
 	create.string("");
+	create.u8(0); // no track info
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
@@ -1238,6 +1296,7 @@ TEST_CASE("the host process hands a block's slot back only once the block's answ
 	plugin::remote::Writer create;
 	create.string("test:stall");
 	create.string("");
+	create.u8(0); // no track info
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
 	plugin::remote::Writer activate;
@@ -2462,6 +2521,24 @@ TEST_CASE("the plugin protocol's reader never reads past its data", "[unit]")
 	plugin::remote::PluginInfo info;
 	plugin::remote::Reader truncated(data.data(), 3);
 	CHECK(!plugin::remote::read(truncated, info));
+}
+
+TEST_CASE("the plugin protocol reads at most one audio port request per port", "[unit]")
+{
+	const auto roundTrip = [](uint32_t count)
+	{
+		const std::vector<plugin::AudioPortRequest> requests(count, {true, 0, 1, plugin::ChannelLayout::Mono, 0});
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, requests);
+		const std::vector<uint8_t> data = writer.data();
+		plugin::remote::Reader reader(data);
+		std::vector<plugin::AudioPortRequest> got;
+		const bool ok = plugin::remote::read(reader, got);
+		CHECK(got.size() == (ok ? count : 0));
+		return ok;
+	};
+	CHECK(roundTrip(2 * plugin::remote::g_maxPorts));
+	CHECK(!roundTrip((2 * plugin::remote::g_maxPorts) + 1));
 }
 
 TEST_CASE("plugin infos with empty names round-trip, however many parameters they have", "[unit]")
