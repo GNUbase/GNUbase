@@ -701,7 +701,10 @@ TEST_CASE("a send keeps its delay line when another send of its channel gains a 
 		RenderChannel delayed;
 		delayed.id = 11;
 		delayed.output = {RenderTarget::Kind::Channel, 2};
-		delayed.slots = {{20, "builtin:eq", false, true}}; // the test gives it latency below
+		RenderSlot slot;
+		slot.id = 20;
+		slot.plugin = "builtin:eq"; // the test gives it latency below
+		delayed.slots.push_back(std::move(slot));
 		RenderChannel r;
 		r.id = 12;
 		r.output = {RenderTarget::Kind::Bus, 1};

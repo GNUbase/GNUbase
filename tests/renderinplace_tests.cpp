@@ -1882,7 +1882,7 @@ TEST_CASE("a render from a point starts its compensated paths from silence, not 
 	REQUIRE(rendered.size() >= 2 * latency);
 	for (uint32_t frame = 0; frame < latency; ++frame)
 		for (size_t channel = 0; channel < 2; ++channel)
-			CHECK(rendered[(frame * 2) + channel] == 0.0f);
+			CHECK(rendered[(static_cast<size_t>(frame) * 2) + channel] == 0.0f);
 	CHECK(peakOf(rendered) > 0.0f);
 }
 
