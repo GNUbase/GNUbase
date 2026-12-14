@@ -430,7 +430,7 @@ namespace gnubase::engine::processors
 		void retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept;
 		// The stretch ratio the warp settings ask for (p. 718): the sample's tempo over the project's with Sync, else
 		// the inverse of Speed; 1 without Warp. Real-time safe.
-		double warpRatio(const std::map<uint32_t, double>& values, double tempo) const noexcept;
+		static double warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept;
 		// Command thread: publishes the sample the voices play, stretched by the warp ratio when it isn't 1. Renders
 		// only when the source or the ratio changed since the last publish.
 		void publishPlayed();

@@ -334,7 +334,7 @@ namespace gnubase::engine::processors
 		publishPlayed();
 	}
 
-	double Sampler::warpRatio(const std::map<uint32_t, double>& values, double tempo) const noexcept
+	double Sampler::warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept
 	{
 		if (valueOr(values, Warp) < 0.5)
 			return 1.0;
@@ -360,6 +360,7 @@ namespace gnubase::engine::processors
 			}
 			catch (const std::exception&)
 			{
+				played = m_source;
 			}
 		}
 		m_sample.publish(std::make_unique<const std::shared_ptr<const Sample>>(std::move(played)));
