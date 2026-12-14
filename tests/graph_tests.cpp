@@ -141,6 +141,24 @@ namespace
 		std::vector<float> m_lines[2];
 	};
 
+	// Reports a latency without sounding, so it only shifts the graph's compensation.
+	class Latent : public Processor
+	{
+	public:
+		explicit Latent(uint32_t latency) : m_latency(latency) {}
+
+		void process(const ProcessContext& context) noexcept override
+		{
+			for (int c = 0; c < context.channels; ++c)
+				std::memset(context.audio[c], 0, context.frames * sizeof(float));
+		}
+
+		uint32_t latency() const override { return m_latency; }
+
+	private:
+		uint32_t m_latency;
+	};
+
 	ProcessEvent noteOn(uint32_t offset, uint8_t pitch = 60)
 	{
 		ProcessEvent event;
@@ -556,6 +574,269 @@ TEST_CASE("a node delays its shorter input paths so all of them arrive at the sa
 		for (int c = 0; c < 2; ++c)
 			for (uint32_t i = 0; i < frames; ++i)
 				CHECK(compiled.audio(2)[c][i] == expected[c][(block * frames) + i]);
+	}
+}
+
+TEST_CASE("a rebuilt graph carries over the delay lines of paths whose compensation stays the same", "[unit]")
+{
+	// The input reaches the output directly and through a processor that delays it by 5 samples. The direct path's
+	// delay line is filled while the first graph plays; the graph that replaces it keeps the same compensation, so it
+	// takes the line over instead of starting it from silence.
+	GraphDesc graph;
+	auto delayed = std::make_shared<Delayed>(5);
+	graph.nodes.push_back(node(NodeKind::InputBus, 2));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 2, delayed));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+	graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	std::vector<float> expected;
+	expected.reserve(size_t{8} * frames);
+	for (uint32_t frame = 0; frame < 8 * frames; ++frame)
+		expected.push_back(frame >= 5 ? 2.0f * input(frame - 5) : 0.0f);
+
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			for (int c = 0; c < 2; ++c)
+				compiled.audio(0)[c][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	const CompiledGraph first(graph, g_sampleRate, g_maxFrames);
+	for (uint32_t block = 0; block < 4; ++block)
+	{
+		play(first, block);
+		for (uint32_t i = 0; i < frames; ++i)
+			CHECK(first.audio(2)[0][i] == expected[(block * frames) + i]);
+	}
+
+	// The graph is replaced while it plays: no block goes silent at the start of the compensated path.
+	const CompiledGraph second(graph, g_sampleRate, g_maxFrames, &first);
+	for (uint32_t block = 4; block < 8; ++block)
+	{
+		play(second, block);
+		for (uint32_t i = 0; i < frames; ++i)
+			CHECK(second.audio(2)[0][i] == expected[(block * frames) + i]);
+	}
+}
+
+TEST_CASE("a rebuilt graph shifts or crossfades a delay line whose compensation changed", "[unit]")
+{
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	const auto desc = [](uint32_t latency)
+	{
+		GraphDesc graph;
+		graph.nodes.push_back(node(NodeKind::InputBus, 2));
+		graph.nodes.push_back(node(NodeKind::PluginSlot, 2, std::make_shared<Latent>(latency)));
+		graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+		graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+		return graph;
+	};
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			for (int c = 0; c < 2; ++c)
+				compiled.audio(0)[c][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	// The delay shrinks from 8 to 5: the newest 5 samples are there, so the old line crossfades into them.
+	{
+		const CompiledGraph before(desc(8), g_sampleRate, g_maxFrames);
+		for (uint32_t block = 0; block < 4; ++block)
+			play(before, block);
+		const CompiledGraph after(desc(5), g_sampleRate, g_maxFrames, &before);
+		const uint32_t fade = std::min<uint32_t>(g_maxFrames, 8);
+		for (uint32_t block = 4; block < 8; ++block)
+		{
+			play(after, block);
+			for (uint32_t i = 0; i < frames; ++i)
+			{
+				const uint32_t frame = (block * frames) + i;
+				// The line doesn't start from silence: every sample is the old or the new delay, or a blend.
+				CHECK(after.audio(2)[0][i] > 0.0f);
+				if (frame >= (4 * frames) + fade)
+					CHECK(after.audio(2)[0][i] == input(frame - 5));
+			}
+		}
+	}
+
+	// The delay grows from 8 to 12: the old line plays on until the older samples would be due, then crossfades.
+	{
+		const CompiledGraph before(desc(8), g_sampleRate, g_maxFrames);
+		for (uint32_t block = 0; block < 4; ++block)
+			play(before, block);
+		const CompiledGraph after(desc(12), g_sampleRate, g_maxFrames, &before);
+		const uint32_t carry = (12 - 8) + std::min<uint32_t>(g_maxFrames, 12);
+		for (uint32_t block = 4; block < 8; ++block)
+		{
+			play(after, block);
+			for (uint32_t i = 0; i < frames; ++i)
+			{
+				const uint32_t frame = (block * frames) + i;
+				CHECK(after.audio(2)[0][i] > 0.0f);
+				if (frame >= (4 * frames) + carry)
+					CHECK(after.audio(2)[0][i] == input(frame - 12));
+			}
+		}
+	}
+}
+
+TEST_CASE("a graph compiled before the one it replaces has played carries over the line at the swap", "[unit]")
+{
+	// Two rebuilds come close together: the graph between the playing one and the newest has not processed a block
+	// when the newest is compiled. The newest must take over the line the graph that actually played has at the swap,
+	// not what the one that never played was built from.
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	const auto desc = [](uint32_t latency)
+	{
+		GraphDesc graph;
+		graph.nodes.push_back(node(NodeKind::InputBus, 2));
+		graph.nodes.push_back(node(NodeKind::PluginSlot, 2, std::make_shared<Latent>(latency)));
+		graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+		graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+		return graph;
+	};
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			for (int c = 0; c < 2; ++c)
+				compiled.audio(0)[c][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	const CompiledGraph first(desc(8), g_sampleRate, g_maxFrames);
+	for (uint32_t block = 0; block < 4; ++block)
+		play(first, block);
+
+	// Both are compiled while second, the graph between, hasn't played a block yet.
+	const CompiledGraph second(desc(12), g_sampleRate, g_maxFrames, &first);
+	const CompiledGraph third(desc(12), g_sampleRate, g_maxFrames, &second);
+	// The same graph as second, compiled straight from first, which continues the line as it would without third.
+	const CompiledGraph reference(desc(12), g_sampleRate, g_maxFrames, &first);
+
+	// Second plays one block, then third replaces it. Third must continue exactly where second was, not replay what
+	// first held when second was built.
+	play(second, 4);
+	play(reference, 4);
+	play(third, 5);
+	play(reference, 5);
+	for (uint32_t c = 0; c < 2; ++c)
+		for (uint32_t i = 0; i < frames; ++i)
+			CHECK(third.audio(2)[c][i] == reference.audio(2)[c][i]);
+}
+
+TEST_CASE("a send keeps its delay line when another send of its channel gains a destination", "[unit]")
+{
+	// T1's send 2 and T2's send 2 go to a reverb channel R, and T2 is delayed. R compensates T1's send by delaying
+	// it; when T1's send 1 gains a destination, sends are added before send 2, which must keep its identity.
+	constexpr uint32_t latency = 5;
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	const auto snapshot = [](bool firstSend)
+	{
+		RenderSnapshot snapshot;
+		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}}};
+		RenderChannel t1;
+		t1.id = 10;
+		t1.input = 0;                                    // from the input bus
+		t1.output = {RenderTarget::Kind::Channel, 2};    // into R
+		t1.sends = {{2, 2, 1.0f, false, -1, 1.0, true}}; // send 2 to R
+		RenderChannel delayed;
+		delayed.id = 11;
+		delayed.output = {RenderTarget::Kind::Channel, 2};
+		RenderSlot slot;
+		slot.id = 20;
+		slot.plugin = "builtin:eq"; // the test gives it latency below
+		delayed.slots.push_back(std::move(slot));
+		RenderChannel r;
+		r.id = 12;
+		r.output = {RenderTarget::Kind::Bus, 1};
+		snapshot.channels = {t1, delayed, r};
+		if (firstSend)
+			snapshot.channels[0].sends.insert(
+				snapshot.channels[0].sends.begin(), {1, 2, 1.0f, false, -1, 1.0, true}); // send 1 to R, before send 2
+		return snapshot;
+	};
+	const auto compile = [latency](const RenderSnapshot& snapshot)
+	{
+		GraphDesc graph = describe(snapshot);
+		for (NodeDesc& node : graph.nodes)
+			if (node.kind == NodeKind::PluginSlot)
+				node.processor = std::make_shared<Delayed>(latency);
+		return graph;
+	};
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			compiled.audio(0)[0][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	const CompiledGraph before(compile(snapshot(false)), g_sampleRate, g_maxFrames);
+	for (uint32_t block = 0; block < 4; ++block)
+		play(before, block);
+
+	// The graph is rebuilt with send 1 given a destination. Its own line starts from silence, but send 2's line
+	// carries on, so the first frames still hold the delayed audio it played before.
+	const CompiledGraph after(compile(snapshot(true)), g_sampleRate, g_maxFrames, &before);
+	play(after, 4);
+	const int r = after.find(12);
+	REQUIRE(r >= 0);
+	for (uint32_t i = 0; i < latency; ++i)
+		CHECK(after.audio(r)[0][i] == 2.0f * input((4 * frames) + i - latency));
+	for (uint32_t i = latency; i < frames; ++i)
+		CHECK(after.audio(r)[0][i] == 3.0f * input((4 * frames) + i - latency));
+}
+
+TEST_CASE("a delay line whose compensation drops to zero fades out into the input", "[unit]")
+{
+	// The direct path is delayed by 8 to line up with the plugin's. When the plugin's latency goes away, the path
+	// needs no line anymore: the old one fades out into the input over its length instead of jumping forward.
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	const auto desc = [](uint32_t latency)
+	{
+		GraphDesc graph;
+		graph.nodes.push_back(node(NodeKind::InputBus, 1));
+		graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Latent>(latency)));
+		graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+		graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+		return graph;
+	};
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			compiled.audio(0)[0][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	const CompiledGraph before(desc(8), g_sampleRate, g_maxFrames);
+	for (uint32_t block = 0; block < 4; ++block)
+		play(before, block);
+
+	const CompiledGraph after(desc(0), g_sampleRate, g_maxFrames, &before);
+	for (uint32_t block = 4; block < 6; ++block)
+	{
+		play(after, block);
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			const uint32_t frame = (block * frames) + i;
+			const uint32_t fade = std::min<uint32_t>(g_maxFrames, 8);
+			float expected = input(frame);
+			if (block == 4 && i < fade)
+			{
+				const float old = input(frame - 8);
+				const float ramp = static_cast<float>(i + 1) / static_cast<float>(fade);
+				expected = old + ((expected - old) * ramp);
+			}
+			CHECK(after.audio(2)[0][i] == expected);
+		}
 	}
 }
 
