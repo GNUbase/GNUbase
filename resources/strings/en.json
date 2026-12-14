@@ -69,6 +69,14 @@
 	"note.halfTriplet": "1/2 Triplet",
 	"note.quarterDotted": "1/4 Dotted",
 	"note.quarterTriplet": "1/4 Triplet",
+	"plugin.failedBlocked": "The plugin {name} stopped working again because {reason}. It was added to the blocklist and won't be loaded again.",
+	"plugin.failedMessage": "The plugin {name} stopped working because {reason}. Reload it with its last saved state?",
+	"plugin.failedReload": "Reload",
+	"plugin.failedTitle": "Plugin Failed",
+	"plugin.reason.crashed": "it crashed",
+	"plugin.reason.hung": "it stopped responding",
+	"plugin.reason.protocol": "it broke the plugin protocol",
+	"plugin.reloadFailed": "The plugin {name} couldn't be reloaded: {error}",
 	"pool.archiveCopy": {
 		"one": "Copy it into its Audio folder?",
 		"other": "Copy them into its Audio folder?"
