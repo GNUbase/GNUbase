@@ -160,6 +160,30 @@ TEST_CASE("the lower zone's mixer and the synced mixer window follow the track v
 	CHECK_THAT(f.fails("trackVisibility.set", {{"sync", "lower"}}), ContainsSubstring("sync"));
 }
 
+// Link Mixer Windows (reference manual p. 462, #542): a track list change the synced window takes reaches the windows
+// linked to it too, so that they keep counting the same channels.
+TEST_CASE("a track list change reaches the windows linked to the synced mixer", "[unit]")
+{
+	Fixture f;
+	const auto [a, aChannel] = f.track("audio");
+	const auto [b, bChannel] = f.track("audio");
+	f.call("mixer.set", {{"mixer", "window1"}, {"linked", true}});
+	f.call("mixer.set", {{"mixer", "window2"}, {"linked", true}});
+	f.call("trackVisibility.set", {{"sync", "window1"}});
+	REQUIRE(f.mixerHidden("window1") == f.mixerHidden("window2"));
+
+	// Hiding a track hides its channel in both linked windows.
+	f.call("trackVisibility.set", {{"hidden", {a}}});
+	CHECK(f.mixerHidden("window1") == Json{aChannel});
+	CHECK(f.mixerHidden("window2") == Json{aChannel});
+
+	// A window that isn't linked keeps its own channels.
+	f.call("trackVisibility.set", {{"hidden", {b}}});
+	CHECK(f.mixerHidden("window1") == Json{bChannel});
+	CHECK(f.mixerHidden("window2") == Json{bChannel});
+	CHECK(f.mixerHidden("window3").empty());
+}
+
 TEST_CASE("visibility configurations keep sets of hidden tracks to switch between", "[unit]")
 {
 	Fixture f;

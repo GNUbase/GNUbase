@@ -18,6 +18,8 @@
 
 namespace gnubase::engine
 {
+	std::vector<std::string> shareLinkedView(Project& project, const std::string& source);
+
 	namespace
 	{
 		constexpr std::array<const char*, 5> g_mixers = {"lower", "window1", "window2", "window3", "window4"};
@@ -107,19 +109,14 @@ namespace gnubase::engine
 			const auto found = project.mixers.find(source);
 			if (found == project.mixers.end() || !found->second.linked)
 				return;
-			const MixerView shared = found->second;
+			shareLinkedView(project, source);
 			for (const char* name : g_mixerWindows)
 			{
 				if (source == name)
 					continue;
 				const auto target = project.mixers.find(name);
-				if (target == project.mixers.end() || !target->second.linked)
-					continue;
-				const MixerView before = target->second;
-				copyShared(target->second, shared);
-				announce(project, name, context);
-				if (!sameView(before, target->second))
-					recordMixerView(project, name, before);
+				if (target != project.mixers.end() && target->second.linked)
+					announce(project, name, context);
 			}
 		}
 
@@ -260,6 +257,31 @@ namespace gnubase::engine
 				return result;
 			};
 		}
+	}
+
+	std::vector<std::string> shareLinkedView(Project& project, const std::string& source)
+	{
+		std::vector<std::string> changed;
+		const auto found = project.mixers.find(source);
+		if (found == project.mixers.end() || !found->second.linked)
+			return changed;
+		const MixerView shared = found->second;
+		for (const char* name : g_mixerWindows)
+		{
+			if (source == name)
+				continue;
+			const auto target = project.mixers.find(name);
+			if (target == project.mixers.end() || !target->second.linked)
+				continue;
+			const MixerView before = target->second;
+			copyShared(target->second, shared);
+			if (!sameView(before, target->second))
+			{
+				recordMixerView(project, name, before);
+				changed.emplace_back(name);
+			}
+		}
+		return changed;
 	}
 
 	Json mixerViewJson(const Project& project, const std::string& mixer)
