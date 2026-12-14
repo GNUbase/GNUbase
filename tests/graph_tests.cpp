@@ -543,7 +543,7 @@ TEST_CASE("a rebuilt graph carries over the delay lines of paths whose compensat
 	constexpr uint32_t frames = 16;
 	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
 	std::vector<float> expected;
-	expected.reserve(8 * frames);
+	expected.reserve(size_t{8} * frames);
 	for (uint32_t frame = 0; frame < 8 * frames; ++frame)
 		expected.push_back(frame >= 5 ? 2.0f * input(frame - 5) : 0.0f);
 
