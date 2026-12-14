@@ -4203,7 +4203,8 @@ namespace gnubase::engine
 
 	PreviewAudio AudioEngine::renderPreview(double seconds)
 	{
-		require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
+		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
+		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
 			[](const RenderBus& candidate) { return candidate.mainMix && playsTestSignal(candidate); });

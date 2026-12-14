@@ -989,6 +989,41 @@ TEST_CASE("a project preview comes from a middle section of the project", "[inte
 		Catch::Matchers::WithinAbs(ramp(((projectFrames + previewFrames) / 2) - 1), 1e-6));
 }
 
+TEST_CASE("a project preview is refused while recording and leaves the take running", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	constexpr size_t frames = size_t{1} * 48000;
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	audio.samples.assign(frames * 2, 0.5f);
+	test::writeWav(dir.path() / "tone.wav", audio);
+	const ObjectId media =
+		run(client, "media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", static_cast<int64_t>(frames)}});
+
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("recording") == true);
+	CHECK_THAT(reject(client, "project.createPreview"), ContainsSubstring("stop recording first"));
+	// The take goes on: the transport still records and keeps moving.
+	const int64_t before = run(client, "transport.get").at("position").get<int64_t>();
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json after = run(client, "transport.get");
+	CHECK(after.at("recording") == true);
+	CHECK(after.at("position").get<int64_t>() > before);
+	run(client, "transport.stop");
+}
+
 TEST_CASE(
 	"project.inLocations lists the projects in the hub's user locations and their project folders", "[integration]")
 {
