@@ -295,6 +295,11 @@ TEST_CASE("channel.set and track.add refuse plugin instruments the selectors don
 	CHECK(hidden.error.find("hidden") != std::string::npos);
 	// track.add refuses an unknown plugin instrument too.
 	CHECK(!client.call("track.add", {{"type", "rackInstrument"}, {"instrument", "test:nonexistent"}}).ok());
+	// In the safe mode, where third-party plugins are deactivated, even a known instrument is refused.
+	engine.pluginHosts().setDeactivated(true);
+	const Result deactivated = set("test:synth");
+	CHECK(!deactivated.ok());
+	CHECK(deactivated.error.find("deactivated") != std::string::npos);
 }
 
 TEST_CASE("loading a project keeps a plugin instrument id", "[integration]")
