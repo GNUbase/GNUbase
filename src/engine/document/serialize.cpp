@@ -3079,14 +3079,15 @@ namespace gnubase::engine
 			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
 			// that would close a loop go (#74), like a send's destination.
 			std::vector<SideChainSource>& sources = slot.sideChain;
+			const ObjectId channel = slot.channel;
 			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, &slot](const SideChainSource& source)
+							  [&project, channel](const SideChainSource& source)
 							  {
-								  const auto channel = project.channels.find(source.channel);
-								  return channel == project.channels.end() ||
-									  channel->second.format == ChannelFormat::None ||
+								  const auto found = project.channels.find(source.channel);
+								  return found == project.channels.end() ||
+									  found->second.format == ChannelFormat::None ||
 									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, slot.channel);
+									  routingLoops(project, source.channel, channel);
 							  }),
 				sources.end());
 		}

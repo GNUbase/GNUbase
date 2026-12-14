@@ -383,7 +383,10 @@ namespace gnubase::testformat
 				if (index >= audioPortCount(input))
 					return false;
 				info = AudioPortInfo{};
-				info.name = input ? (index == 0 ? "Main In" : "Side-chain In") : "Main Out";
+				if (!input)
+					info.name = "Main Out";
+				else
+					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
 				info.flags = index == 0 ? AudioPortInfo::Main : AudioPortInfo::Optional;

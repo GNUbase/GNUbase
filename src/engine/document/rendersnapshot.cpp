@@ -1065,7 +1065,7 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(id);
 				if (!track.frozen || !track.frozen->inserts)
 					render.slots.push_back(
-						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state});
+						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state, -1, -1, {}});
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;

@@ -286,7 +286,7 @@ namespace
 			const std::vector<float>& main, const std::vector<float>& sidechain, rt::WorkerPool* workers = nullptr)
 		{
 			const auto frames = static_cast<uint32_t>(main.size());
-			for (int node : {0, 1})
+			for (const int node : {0, 1})
 			{
 				const std::vector<float>& input = node == 0 ? main : sidechain;
 				float* const* audio = m_graph->audio(node);
@@ -298,7 +298,7 @@ namespace
 			}
 			m_graph->process(frames, {}, workers);
 			float* const* out = m_graph->audio(4);
-			return std::vector<float>(out[0], out[0] + frames);
+			return {out[0], out[0] + frames};
 		}
 
 	private:
@@ -2823,7 +2823,7 @@ TEST_CASE("a plugin's side-chain input is delay-compensated in process and throu
 		{
 			for (uint32_t i = 0; i < block; ++i)
 			{
-				const auto at = static_cast<float>(b * block + i + 1);
+				const auto at = static_cast<float>((b * block) + i + 1);
 				main[i] = at * 0.001f;
 				sidechain[i] = -at * 0.002f;
 			}

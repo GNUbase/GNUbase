@@ -530,7 +530,11 @@ namespace gnubase::engine::graph
 				bus.channels = node.channels;
 				std::sort(froms.begin(), froms.end());
 				for (const int from : froms)
-					bus.inputs.push_back({from});
+				{
+					SideChainSource source;
+					source.from = from;
+					bus.inputs.push_back(std::move(source));
+				}
 			}
 			sideChainBuses += node.sideChains.size();
 		}
