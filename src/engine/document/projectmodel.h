@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/controllerautomation.h"
 #include "engine/document/document.h"
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
@@ -296,6 +297,12 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// Engine wires the audio engine's queue of controller input here: the command thread drains it and writes the
+		// controllers onto their automation tracks (automation.writeInput, reference manual pp. 1183-1185).
+		void setControllerAutomationInput(std::function<std::vector<ControllerAutomationInput>()> take)
+		{
+			m_controllerAutomationInput = std::move(take);
+		}
 		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
@@ -468,6 +475,8 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		// The audio engine's controller input queue, drained by automation.writeInput.
+		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -510,6 +519,9 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
+		// positions playback played them (automation.writeInput, reference manual p. 1184).
+		void writeControllerAutomation(Project& project, CommandContext& context);
 		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
 		// released): a lane that a jump punched out while its control was held writes again from the next touch,
 		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
@@ -524,9 +536,12 @@ namespace gnubase::engine
 		// since its last write punches out where playback was first (reference manual p. 885), and then, as a lane a
 		// locate punched out, the lane writes nothing until the control is released or playback stops, unless
 		// Continue Writing on Transport Jump is on or the control was released before the jump (p. 894). transport is
-		// the transport.get result to use.
+		// the transport.get result to use. position is where the write goes, in project samples: MIDI controller input
+		// arrives with the position playback played it at, behind the cursor by the time the command thread writes it;
+		// null writes at the cursor.
 		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
-			const AutomationTarget& target, double value, const Json& transport);
+			const AutomationTarget& target, double value, const Json& transport,
+			std::optional<time::Samples> position = std::nullopt);
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
 		// chain turned. transport is the transport.get result to take the cursor, the locators and the arranger's

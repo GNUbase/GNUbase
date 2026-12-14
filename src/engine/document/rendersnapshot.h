@@ -300,6 +300,9 @@ namespace gnubase::engine
 		std::vector<std::string> soundOutputs;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
+		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
+		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
+		std::bitset<128> controllersToAutomation;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or
 		// are record-enabled and their MIDI input is all MIDI inputs.
 		bool midiThru = false;

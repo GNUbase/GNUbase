@@ -4244,6 +4244,7 @@ namespace gnubase::engine
 			{"automationPoint.remove", "Remove automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
+			{"automation.writeInput", "Write controller automation"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -4473,6 +4474,28 @@ namespace gnubase::engine
 						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
 	}
 
+	void ProjectModel::writeControllerAutomation(Project& project, CommandContext& context)
+	{
+		if (!m_controllerAutomationInput)
+			return;
+		const std::vector<ControllerAutomationInput> inputs = m_controllerAutomationInput();
+		if (inputs.empty())
+			return;
+		const Json transport = context.call("transport.get");
+		for (const ControllerAutomationInput& input : inputs)
+		{
+			const auto track = project.trackById.find(input.track);
+			if (track == project.trackById.end() || !track->second.writeAutomation ||
+				project.ccAutomation.recordDestination(input.controller) != CcRecordDestination::AutomationTrack)
+				continue;
+			AutomationTarget target;
+			target.type = AutomationTargetType::Controller;
+			target.number = input.controller;
+			target.channel = input.channel;
+			writeAutomationPoint(project, context, track->first, target, input.value, transport, input.position);
+		}
+	}
+
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
@@ -4548,7 +4571,7 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
-		const AutomationTarget& target, double value, const Json& transport)
+		const AutomationTarget& target, double value, const Json& transport, std::optional<time::Samples> position)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
 		const Track& track = project.trackById.at(trackId);
@@ -4567,7 +4590,10 @@ namespace gnubase::engine
 		}
 		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
 			return;
-		const int64_t at = cursorInBase(project, track, transport);
+		int64_t at = cursorInBase(project, track, transport);
+		if (position)
+			at = time::rebase({time::TimeBase::Linear, *position}, track.timeBase, project.tempo, project.sampleRate)
+					 .value;
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
 		// control is still held writes nothing more until the control is released (p. 894); with it, or with the
@@ -7162,6 +7188,72 @@ namespace gnubase::engine
 				if (frozen.empty())
 					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
 				return Json{{"lanes", std::move(frozen)}};
+			});
+
+		// MIDI controller input written while a track records and writes automation (#2502, reference manual p. 1184):
+		// the audio thread queued it, and this writes it onto the controllers' automation tracks.
+		add(engine,
+			{"automation.writeInput", 1,
+				"Writes the MIDI controller input that record-enabled MIDI and instrument tracks that write automation "
+				"received since the last call onto the controllers' automation tracks, at the positions playback "
+				"played "
+				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
+				"thread queues it while the transport records, and the engine posts this command when it does; clients "
+				"need not call it. Controllers whose destination is the MIDI part are recorded there instead. One undo "
+				"step per call, and none when the queue was empty.",
+				objectSchema({}), noResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				writeControllerAutomation(project, context);
+				return Json::object();
+			});
+
+		// The CC Automation Setup dialog (reference manual pp. 1184-1185). Its settings are saved with the project, not
+		// part of undo. The merge modes are stored; playback doesn't combine part and track data by them yet.
+		const Json ccDestination = enumSchema({"midiPart", "automationTrack"});
+		const Json ccControllerItem = objectSchema(
+			{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+				{"recordDestination", ccDestination}, {"mergeMode", enumSchema(ccControllerMergeModeNames())}},
+			{"controller"});
+		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
+			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())}, {"controllers", arraySchema(ccControllerItem)}};
+		const Json ccResult = objectSchema( //
+			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
+				{"controllers",
+					arraySchema(objectSchema(
+						{{"controller", {{"type", "integer"}}}, {"recordDestination", {{"type", "string"}}},
+							{"mergeMode", {{"type", "string"}}}},
+						{"controller", "recordDestination", "mergeMode"}))}},
+			{"recordDestinationOnConflict", "globalMergeMode", "controllers"});
+		addControl(engine,
+			{"ccAutomation.get", 1,
+				"The CC Automation Setup dialog's settings (reference manual pp. 1183-1185), saved with the project: "
+				"recordDestinationOnConflict (midiPart, the default, or automationTrack) is where MIDI controller data "
+				"goes that a track receives while it records and writes automation; globalMergeMode is how a "
+				"controller's part and automation track data combine on playback (replace1PartRange, the default, "
+				"replace2LastValueContinues, average or modulation); controllers lists the individual controller "
+				"settings, each with its controller number (0-127), recordDestination and mergeMode (useGlobalSettings "
+				"or one of the global modes). The merge modes are stored until playback combines the data.",
+				objectSchema({}), ccResult, true},
+			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
+		CommandInfo ccSetInfo{"ccAutomation.set", 1,
+			"Changes the CC Automation Setup settings (see ccAutomation.get): what is given changes, the rest stays. A "
+			"controllers array replaces the individual controller settings; each item with its controller number, "
+			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings). The settings are saved "
+			"with the project, not part of undo; a change emits ccAutomation.changed with the settings.",
+			objectSchema(ccProperties), ccResult, false};
+		engine.registerCommand(std::move(ccSetInfo),
+			[this](CommandContext& context)
+			{
+				CcAutomationSettings next = ccAutomationSettingsFrom(context.parameters(), m_project.ccAutomation);
+				Json result = toJson(next);
+				if (result != toJson(m_project.ccAutomation))
+				{
+					m_project.ccAutomation = std::move(next);
+					publish();
+					context.emit("ccAutomation.changed", result);
+				}
+				return result;
 			});
 	}
 

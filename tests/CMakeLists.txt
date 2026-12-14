@@ -60,6 +60,7 @@ add_executable(gnubase-tests
 	backup_tests.cpp
 	bus_tests.cpp
 	canvas_tests.cpp
+	ccautomation_tests.cpp
 	channelformat_tests.cpp
 	channellatency_tests.cpp
 	channelsettings_tests.cpp

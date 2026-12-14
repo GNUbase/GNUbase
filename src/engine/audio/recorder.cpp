@@ -1002,12 +1002,18 @@ namespace gnubase::engine
 			// A track that only monitors records only chord events, no part: its input stays retrospective too.
 			const bool chordsOnly = std::any_of(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
 				[&input](const MidiRecordTrack& track) { return track.channel == input.channel && track.chordsOnly; });
+			// A controller whose record destination on conflict is an automation track goes there, not into the part.
+			const auto recorded = std::find_if(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
+				[&input](const MidiRecordTrack& track) { return track.channel == input.channel; });
+			const bool toAutomation = recorded != m_midiCurrent.midiTracks.end() &&
+				input.event.type == EventType::Controller &&
+				recorded->controllersToAutomation.test(input.event.key % 128U);
 			if (builder == m_midiBuilders.end() || chordsOnly)
 				keepRetrospective(input, chunk);
 			if (chordsOnly)
 				if (const auto kept = m_retrospective.find(input.channel); kept != m_retrospective.end())
 					kept->second.recorded = kept->second.events.size();
-			if (builder != m_midiBuilders.end() && m_midiCurrent.midiFilter.records(input.event))
+			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.records(input.event))
 				builder->second.add(chunk.position + input.offset, input.event);
 		}
 	}
@@ -1036,7 +1042,9 @@ namespace gnubase::engine
 					kept != buffer.events.end(); ++kept)
 					if (kept->deviceFrame < start &&
 						kept->deviceFrame + static_cast<uint64_t>(m_midiCurrent.catchFrames) >= start &&
-						m_midiCurrent.midiFilter.records(kept->event))
+						m_midiCurrent.midiFilter.records(kept->event) &&
+						!(kept->event.type == EventType::Controller &&
+							track.controllersToAutomation.test(kept->event.key % 128U)))
 						m_midiBuilders[track.channel].add(chunk.position, kept->event);
 			buffer.recorded = buffer.events.size();
 		}

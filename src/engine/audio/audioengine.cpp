@@ -3,6 +3,7 @@
 
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/plugins/slotinstances.h"
@@ -352,6 +353,9 @@ namespace gnubase::engine
 						activityTaken = now;
 						m_engine->post("midi.activity");
 					}
+					// Controller input waits for the command thread to write it onto automation tracks.
+					if (m_controllerInputPending.load(std::memory_order_acquire) && m_engine != nullptr)
+						m_engine->post("automation.writeInput");
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{
@@ -1001,6 +1005,13 @@ namespace gnubase::engine
 			program->inputTransformers.push_back(
 				{transformer != m_inputTransformers.end() ? transformer->second : nullptr,
 					found != snapshot.channels.end() ? found->inputTransformer : std::vector<midi::LogicalRules>()});
+			Program::ControllerInput controllerInput;
+			if (found != snapshot.channels.end())
+			{
+				controllerInput.track = found->track;
+				controllerInput.controllers = found->controllersToAutomation;
+			}
+			program->controllerInput.push_back(std::move(controllerInput));
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
@@ -2243,6 +2254,7 @@ namespace gnubase::engine
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		program.graph.process(block.frames, transport, m_workers.get());
+		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
@@ -2393,6 +2405,54 @@ namespace gnubase::engine
 			for (size_t c = 0; c < channels; ++c)
 				m_capturedInput[c][static_cast<size_t>(position)] = block.inputs[c][i];
 		}
+	}
+
+	void AudioEngine::captureControllerAutomation(
+		const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept
+	{
+		if (!transport.recording)
+			return;
+		bool pushed = false;
+		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
+		{
+			const Program::ControllerInput& target = program.controllerInput[i];
+			if (target.track == 0 || target.controllers.none())
+				continue;
+			for (const graph::ProcessEvent& event : program.sequencers[i].second->input())
+			{
+				if (event.type != graph::ProcessEvent::Type::Controller)
+					continue;
+				const auto controller = static_cast<uint8_t>(event.key % 128U);
+				if (!target.controllers.test(controller))
+					continue;
+				const time::Samples position = m_played.at(static_cast<int64_t>(block.position + event.offset));
+				if (position < 0)
+					continue;
+				ControllerAutomationInput message;
+				message.track = target.track;
+				message.position = position;
+				message.controller = controller;
+				message.channel = event.channel;
+				message.value = event.value / g_maxControllerValue;
+				// Full: the newest messages are dropped, as midi.capture drops what doesn't fit.
+				if (!m_controllerInput.tryPush(message))
+					break;
+				pushed = true;
+			}
+		}
+		if (pushed)
+			m_controllerInputPending.store(true, std::memory_order_release);
+	}
+
+	std::vector<ControllerAutomationInput> AudioEngine::takeControllerAutomationInput()
+	{
+		// Before popping: a message that arrives meanwhile sets it again, so the cue thread posts another write.
+		m_controllerInputPending.store(false, std::memory_order_release);
+		std::vector<ControllerAutomationInput> result;
+		ControllerAutomationInput input;
+		while (m_controllerInput.tryPop(input))
+			result.push_back(input);
+		return result;
 	}
 
 	audio::DummyDevice& AudioEngine::requireDummy()

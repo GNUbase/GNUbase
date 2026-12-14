@@ -127,6 +127,7 @@ add_library(gnubase-engine STATIC
 	audiofile/resampler.cpp audiofile/resampler.h
 	audiofile/writer.cpp
 	clock.cpp clock.h
+	controllerautomation.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
 	document/arranger.cpp
 	document/audiofilecommands.cpp

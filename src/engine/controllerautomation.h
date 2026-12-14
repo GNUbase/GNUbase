@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// MIDI controller data that a record-enabled track receives while it writes automation (#2502, reference manual
+// pp. 1183-1185). The audio thread queues it for the command thread, which writes it onto the controller's
+// automation track.
+#pragma once
+
+#include "engine/document/document.h"
+
+#include <cstdint>
+
+namespace gnubase::engine
+{
+	// One controller event from a track's MIDI input, as the audio thread played it.
+	struct ControllerAutomationInput
+	{
+		ObjectId track = 0;
+		int64_t position = 0;   // project samples where playback played it
+		uint8_t controller = 0; // 0-127
+		uint8_t channel = 0;    // the MIDI channel, 0-15
+		double value = 0.0;     // 0 to 1
+	};
+}
