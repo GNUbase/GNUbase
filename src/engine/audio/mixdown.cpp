@@ -447,7 +447,8 @@ namespace gnubase::engine
 			return std::nullopt;
 		}
 
-		// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar".
+		// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
+		// instrument slot's id is its channel's (#73), so it isn't among the slots: name the instrument and its track.
 		std::string slotName(const Json& project, ObjectId slot)
 		{
 			for (const Json& found : project.at("slots"))
@@ -456,6 +457,13 @@ namespace gnubase::engine
 					const std::string name = found.value("name", std::string());
 					return (name.empty() ? found.at("plugin").get<std::string>() : name) + " on " +
 						nameOf(project, found.at("channel").get<ObjectId>()).value_or("its channel");
+				}
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == slot)
+				{
+					const std::string instrument = channel.value("instrument", std::string());
+					if (!instrument.empty())
+						return instrument + " on " + nameOf(project, slot).value_or("its track");
 				}
 			return "plugin slot " + std::to_string(slot);
 		}
