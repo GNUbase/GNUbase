@@ -294,6 +294,7 @@ namespace gnubase::ui
 			{"deleteInRange", "automation.deleteInRange"},
 			{"fillGapsSelectedTracks", "automation.fillGapsSelectedTracks"},
 			{"fillGapsCurrentValue", "automation.fillGapsCurrentValue"},
+			{"freezeTrimSelectedTracks", "automation.freezeTrimSelectedTracks"},
 			{"copyAll", "track.copyAutomationAll"},
 			{"copySelected", "track.copyAutomationSelected"},
 			{"copySelectedParameters", "track.copyAutomationSelectedParameters"},

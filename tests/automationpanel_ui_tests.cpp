@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -243,7 +244,7 @@ TEST_CASE("the automation panel's Automation Functions menu deletes automation i
 	// The menu opens from the Operations page and Delete All Automation in Project (reference manual p. 889) runs.
 	click(f.app, ".automation-panel .automation-functions");
 	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
-	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 12);
+	CHECK(elements(f.app, "#automation-functions-menu menuitem").size() == 13);
 	click(f.app, "#automation-functions-menu menuitem[function=\"deleteAll\"]");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automationLane.list").at("lanes").empty(); }));
 	// One undo step, and undo brings the lane back with its points.
@@ -345,6 +346,56 @@ TEST_CASE("the Automation Functions menu freezes the trim automation of every tr
 	// One undo step brings both trim curves back.
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return lanes() == Lanes{{1, -6.0}, {1, -6.0}}; }));
+}
+
+TEST_CASE("the Automation Functions menu freezes the trim automation of the selected tracks only", "[ui]")
+{
+	Panel f;
+	const auto other = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	// A volume lane on each track with a trim curve kept apart from its points (manually, the default Freeze Trim).
+	for (const uint64_t track : {f.track, other})
+	{
+		const auto lane = f.app.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<uint64_t>();
+		f.app.call(
+			"automationPoint.add", {{"lane", lane}, {"points", Json::array({{{"position", 0}, {"value", -6.0}}})}});
+		f.app.call("automationLane.set",
+			{{"lane", lane}, {"trim", Json::array({{{"position", 0}, {"value", -3.0}, {"shape", "step"}}})}});
+	}
+	// Each lane's trim curve and its value from 0 on: its last point there, as freezing makes a jump at 0.
+	const auto lanes = [&]()
+	{
+		std::map<uint64_t, std::pair<size_t, double>> found;
+		const Json list = f.app.call("automationLane.list");
+		for (const Json& lane : list.at("lanes"))
+			found[lane.at("track").get<uint64_t>()] = {
+				lane.at("trim").size(), lane.at("points").back().at("value").get<double>()};
+		return found;
+	};
+	using Lanes = std::map<uint64_t, std::pair<size_t, double>>;
+	REQUIRE(lanes() == Lanes{{f.track, {1, -6.0}}, {other, {1, -6.0}}});
+	const auto run = [&](const std::string& function)
+	{
+		click(f.app, ".automation-panel .automation-functions");
+		REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-functions-menu").at(0), "open"); }));
+		click(f.app, "#automation-functions-menu menuitem[function=\"" + function + "\"]");
+	};
+
+	// Without a selected track there is nothing to freeze.
+	f.app.appUi().trackList()->select({});
+	run("freezeTrimSelectedTracks");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(lanes() == Lanes{{f.track, {1, -6.0}}, {other, {1, -6.0}}});
+
+	// Freeze Trim Automation of Selected Tracks (reference manual p. 889): the selected track's trim goes into its
+	// curve, the other track's stays, in one undo step that brings it back.
+	f.app.appUi().trackList()->select({f.track});
+	run("freezeTrimSelectedTracks");
+	REQUIRE(f.app.waitUntil([&] { return lanes() == Lanes{{f.track, {0, -9.0}}, {other, {1, -6.0}}}; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return lanes() == Lanes{{f.track, {1, -6.0}}, {other, {1, -6.0}}}; }));
 }
 
 TEST_CASE(

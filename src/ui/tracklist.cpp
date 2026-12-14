@@ -787,6 +787,12 @@ namespace gnubase::ui
 						{{"start", transport.value.at("left")}, {"end", transport.value.at("right")}});
 				});
 		};
+		// Freeze Trim Automation of Selected Tracks (p. 889).
+		m_actions["automation.freezeTrimSelectedTracks"] = [this]
+		{
+			if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				m_binding.send("automation.freezeTrim", {{"tracks", tracks}});
+		};
 		m_parameterMenu = m_document->GetElementById("automation-parameter-menu");
 		if (m_parameterMenu != nullptr)
 			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
