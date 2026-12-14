@@ -67,6 +67,46 @@ namespace
 		float m_gain = 1.0f;
 	};
 
+	// Delays its input by the latency it reports, so the graph delays the other paths into its receivers by as much
+	// (#71) and the random graphs below exercise those delay lines under the worker pool.
+	class Delayed : public Processor
+	{
+	public:
+		explicit Delayed(uint32_t latency) : m_latency(latency) {}
+
+		void process(const ProcessContext& context) noexcept override
+		{
+			if (m_latency == 0)
+				return;
+			for (uint32_t i = 0; i < context.frames; ++i)
+			{
+				for (int c = 0; c < context.channels && c < 4; ++c)
+				{
+					std::vector<float>& line = m_lines[static_cast<size_t>(c)];
+					const float in = context.audio[c][i];
+					context.audio[c][i] = line[m_position];
+					line[m_position] = in;
+				}
+				m_position = m_position + 1 == m_latency ? 0 : m_position + 1;
+			}
+		}
+
+		uint32_t latency() const override { return m_latency; }
+
+	protected:
+		void prepare(double /*sampleRate*/, uint32_t /*maxFrames*/) override
+		{
+			for (std::vector<float>& line : m_lines)
+				line.assign(m_latency, 0.0f);
+			m_position = 0;
+		}
+
+	private:
+		uint32_t m_latency;
+		uint32_t m_position = 0;
+		std::vector<float> m_lines[4];
+	};
+
 	// A random graph: nodes connect to later nodes only, so it has no cycle. Built anew for every run, since the
 	// processors keep state.
 	GraphDesc randomGraph(uint32_t seed)
@@ -81,7 +121,10 @@ namespace
 			NodeDesc node;
 			node.kind = i == size - 1 ? NodeKind::OutputBus : NodeKind::Channel;
 			node.format = pick(0, 4) == 0 ? ChannelFormat::Mono : ChannelFormat::Stereo;
-			if (pick(0, 5) != 0)
+			const int kind = pick(0, 9);
+			if (kind == 0)
+				node.processor = std::make_shared<Delayed>(static_cast<uint32_t>(pick(1, 80)));
+			else if (kind < 6)
 				node.processor = std::make_shared<Busy>(values[pick(0, 5)], pick(0, 3) == 0 ? 20000 : 0);
 			graph.nodes.push_back(node);
 			for (int k = pick(0, 4); i > 0 && k > 0; --k)

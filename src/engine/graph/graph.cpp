@@ -537,10 +537,33 @@ namespace gnubase::engine::graph
 		{
 			Node& node = m_nodes[static_cast<size_t>(index)];
 			uint32_t latency = 0;
+			// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows that
+			// channel by an event connection, so both kinds of input count.
 			for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
 				for (const int input : *inputs)
 					latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
 			node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
+		}
+
+		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up. The
+		// rings are allocated here, once, so the audio thread never allocates.
+		size_t delaySamples = 0;
+		for (Node& node : m_nodes)
+		{
+			uint32_t longest = 0;
+			for (const int input : node.audioInputs)
+				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
+			node.delays.resize(node.audioInputs.size());
+			for (size_t input = 0; input < node.audioInputs.size(); ++input)
+			{
+				const Node& from = m_nodes[static_cast<size_t>(node.audioInputs[input])];
+				InputDelay& delay = node.delays[input];
+				if (from.pathLatency >= longest)
+					continue;
+				delay.frames = longest - from.pathLatency;
+				delay.firstSample = delaySamples;
+				delaySamples += size_t{delay.frames} * static_cast<size_t>(std::max(0, from.outputChannels));
+			}
 		}
 
 		// The most nodes at one depth: they are independent, so that many threads can work at once.
@@ -558,6 +581,7 @@ namespace gnubase::engine::graph
 		m_channels.resize(channels);
 		for (size_t c = 0; c < channels; ++c)
 			m_channels[c] = m_samples.data() + (c * maxFrames);
+		m_delaySamples.assign(delaySamples, 0.0f);
 		m_eventsIn.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
 		m_eventsOut.assign(m_nodes.size(), EventBuffer(g_maxEventsPerBlock));
 		m_scheduler = std::make_unique<Scheduler>(*this);
@@ -622,7 +646,8 @@ namespace gnubase::engine::graph
 			for (int c = 0; c < std::max(node.channels, node.outputChannels); ++c)
 				std::memset(audio[c], 0, frames * sizeof(float));
 		for (size_t input = 0; input < node.audioInputs.size(); ++input)
-			mix(m_nodes[static_cast<size_t>(node.audioInputs[input])], node.taps[input], node, frames);
+			mix(m_nodes[static_cast<size_t>(node.audioInputs[input])], node.taps[input], node.delays[input], node,
+				frames);
 
 		EventBuffer& eventsIn = m_eventsIn[i];
 		for (const int input : node.eventInputs)
@@ -638,11 +663,34 @@ namespace gnubase::engine::graph
 		eventsIn.clear();
 	}
 
-	void CompiledGraph::mix(
-		const Node& from, const std::vector<Tap>& taps, const Node& to, uint32_t frames) const noexcept
+	void CompiledGraph::mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
+		uint32_t frames) const noexcept
 	{
 		float* const* source = m_channels.data() + from.firstChannel;
 		float* const* target = m_channels.data() + to.firstChannel;
+		if (delay.frames != 0)
+		{
+			// Read the delay first, channel by channel for each frame, then write this block's samples into the
+			// ring: a delay shorter than the block overwrites slots the same block reads.
+			float* const ring = m_delaySamples.data() + delay.firstSample;
+			const size_t length = delay.frames;
+			uint32_t position = delay.position;
+			for (uint32_t i = 0; i < frames; ++i)
+			{
+				for (const Tap& tap : taps)
+				{
+					float sample = ring[(static_cast<size_t>(tap.from) * length) + position];
+					if (tap.gain != 1.0f)
+						sample *= tap.gain;
+					target[tap.to][i] += sample;
+				}
+				for (int c = 0; c < from.outputChannels; ++c)
+					ring[(static_cast<size_t>(c) * length) + position] = source[c][i];
+				position = position + 1 == length ? 0 : position + 1;
+			}
+			delay.position = position;
+			return;
+		}
 		for (const Tap& tap : taps)
 		{
 			const float* in = source[tap.from];
