@@ -75,9 +75,10 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 
 The mixer's strips (`ui::Mixer`) have three more sections of the docking set `channel`, hidden by default and shown with
 Set up Window Layout: Pre (`.mixer-pre`), Equalizer (`.mixer-eq`) and Strip (`.mixer-strip`), on audio channels and
-input/output busses; the fader section has the panner (p. 465): the pan bypass button (`panBypass`) to the left of a
-knob (`.mixer-pan`) for `pan`, or while the channel has the combined panner (the strip is `.combined`) two knobs for
-`panLeft` and `panRight`. A channel whose routing gives it no panner (`pannerFor`: mono into mono, destinations wider
+input/output busses; a track's strip also has the Quick Controls section (reference manual p. 495,
+[quick-controls.md](quick-controls.md)). The fader section has the panner (p. 465): the pan bypass button (`panBypass`)
+to the left of a knob (`.mixer-pan`) for `pan`, or while the channel has the combined panner (the strip is `.combined`)
+two knobs for `panLeft` and `panRight`. A channel whose routing gives it no panner (`pannerFor`: mono into mono, destinations wider
 than stereo, no output) is `.no-panner`, which hides the panner and keeps its place, so the faders line up. A MIDI
 channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by default, none until set; the knob sends whole
 numbers), without pan bypass. Every control has a `param` attribute, the path of its value in the channel's JSON

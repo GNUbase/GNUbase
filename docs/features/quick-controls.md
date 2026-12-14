@@ -1,8 +1,8 @@
 # Quick controls
 
 Track quick controls (#195, reference manual pp. 1007–1013, 1088–1090): eight slots on a track, each assigned an
-automatable parameter of the track's channel, for quick access in the inspector and, later, the mixer, and for remote
-control. Assignments are saved with the project.
+automatable parameter of the track's channel, for quick access in the inspector and the mixer, and for remote control.
+Assignments are saved with the project.
 
 - **Slots.** A track with a channel — audio, MIDI, instrument, group, effect and VCA tracks — has 8 quick control
   slots (`g_maxQuickControls`), each holding the automation target of the assigned parameter or nothing
@@ -79,6 +79,16 @@ control. Assignments are saved with the project.
   another track's with that track in its target. Such a slot's list shows the track's name before the parameter's. The
   section is unavailable on tracks without a channel. The slots and the parameter list are read with `quickControl.list`
   and `parameter.list` whenever the track shown or the project read changes, so another client's changes show.
+- **Mixer** (p. 495). Each strip of a track's channel has the Quick Controls section (`[section=quickControls]`, label
+  Quick Controls), hidden by default and shown with Set up Window Layout above the fader section; busses have none,
+  and the channel settings window doesn't show it, as the reference has the section in its mixer window. It shows the
+  track's 8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first),
+  and below it the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value
+  field for the others; a slot with another track's parameter shows that track's name before the parameter's. A
+  choice in a list sends `quickControl.assign` and a gesture on the value `quickControl.set`, one undo step per
+  gesture, and the strips read `quickControl.list` and their channel's `parameter.list` while the section is shown —
+  after a project read, when a step changes the slots, and when the value of an assigned parameter changes — so
+  another client's assignments and values show. Remove All QC Assignments stays in the inspector (p. 1010).
 - **Read and Write** (p. 1007). R and W above the slots (`[control=quickControls-read]`,
   `[control=quickControls-write]`) switch the automation of the assigned parameters, another track's on that track's
   lane: R makes their lanes read or stop reading, W write or stop writing, each click one undo step
@@ -112,10 +122,9 @@ control. Assignments are saved with the project.
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
 than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the
-default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); the Quick
-Controls section in the mixer (p. 495); global (VST) quick controls (pp. 1089–1090); and remote
-control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the
-MIDI remote setup.
+default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); global
+(VST) quick controls (pp. 1089–1090); and remote control: connecting a MIDI controller to the slots (pp. 1088–1090,
+saved globally, with pick-up mode), which needs the MIDI remote setup.
 
 ## Checks
 
@@ -160,3 +169,7 @@ MIDI remote setup.
   Get Default QCs from Plug-in disabled on an audio track and giving an instrument track its defaults back in one undo
   step; and an arpeggiator's Gate added from a MIDI insert's and a MIDI send's control panel, with Select Effect and
   Remove Insert disabled there.
+- `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows
+  it, and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them
+  from the value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another
+  client's assignment and value show, and `quickControl.clear` empties every slot.
