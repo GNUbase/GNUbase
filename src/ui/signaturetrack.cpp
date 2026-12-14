@@ -35,14 +35,6 @@ namespace gnubase::ui
 			return std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator);
 		}
 
-		// The project's click patterns from metronome settings as metronome.get has them; nothing else counts.
-		engine::metronome::MetronomeSettings clickPatterns(const Json& metronome)
-		{
-			engine::metronome::MetronomeSettings settings;
-			engine::metronome::apply(settings, metronome, false);
-			return settings;
-		}
-
 		// Whether an element is or is in a .click-pattern-open, an event's plus sign.
 		bool onPlusSign(const Rml::Element* element)
 		{
@@ -445,7 +437,7 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("metronome.changed",
 			[this](const engine::Event& event)
 			{
-				m_metronome = clickPatterns(event.data);
+				m_metronome = readClickPatterns(event.data);
 				showClickPatterns();
 			}));
 		// Not after a step that changed only channels or a bus's volume, which it doesn't show (#1881).
@@ -484,7 +476,7 @@ namespace gnubase::ui
 							m_track = track.at("id").get<uint64_t>();
 							m_showClickPatterns = track.value("showClickPatterns", false);
 						}
-					m_metronome = clickPatterns(result.value.value("metronome", Json::object()));
+					m_metronome = readClickPatterns(result.value.value("metronome", Json::object()));
 					m_row.setTime(projectTime(result.value));
 					showClickPatterns();
 					place();
