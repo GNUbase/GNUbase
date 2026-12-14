@@ -143,7 +143,7 @@ namespace gnubase::engine
 				if (connection.port < 0)
 					inputs[to].push_back(connection.from);
 				else
-					sideChains[to].push_back({connection.port, connection.from});
+					sideChains[to].emplace_back(connection.port, connection.from);
 			}
 			for (size_t i = 0; i < inputs.size(); ++i)
 			{
