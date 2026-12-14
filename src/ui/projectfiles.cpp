@@ -292,7 +292,8 @@ namespace gnubase::ui
 				const std::string category = items[i].value("category", std::string());
 				const std::string below = items[i].value("description", file);
 				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
-					Rml::StringUtilities::EncodeRml(file) + "\">";
+					Rml::StringUtilities::EncodeRml(file) + "\"" +
+					(items[i].value("preview", false) ? " preview=\"1\"" : "") + ">";
 				for (const TemplateCategory& known : g_templateCategories)
 					if (category == known.value)
 						rml += std::string(R"(<svg class="icon template-category" category=")") + known.value +
@@ -500,7 +501,19 @@ namespace gnubase::ui
 				}
 			};
 			menu("start-templates", {"rename-template", "delete-template", "reveal-template"});
-			menu("start-recent", {"forget-recent", "reveal-recent", "rename-recent", "delete-recent"});
+			menu("start-recent", {"play-preview", "forget-recent", "reveal-recent", "rename-recent", "delete-recent"});
+			// Play Project Preview is only available for a project that has a preview (reference manual p. 122).
+			if (Rml::Element* play = dialog.GetElementById("play-preview"); play != nullptr && !value.empty())
+			{
+				bool preview = false;
+				Rml::ElementList entries;
+				dialog.QuerySelectorAll(entries, "#start-recent listitem");
+				for (const Rml::Element* entry : entries)
+					if (entry->GetAttribute<Rml::String>("value", "") == value)
+						preview = entry->HasAttribute("preview");
+				if (!preview)
+					play->SetAttribute("disabled", "");
+			}
 			Rml::ElementList views;
 			locationLists(dialog, views);
 			for (const Rml::Element* view : views)
@@ -588,7 +601,9 @@ namespace gnubase::ui
 			  binding.on("job.finished", [this](const engine::Event& event) { backupEnded(event.data.at("job")); })),
 		  m_autoSaveFailed(
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
-		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); }))
+		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
+		  m_previewChanged(binding.on("project.previewChanged",
+			  [this](const engine::Event& event) { m_previewPlaying = event.data.value("playing", false); }))
 	{
 		readLocation();
 		// The project GNUbase started with, which stands for no project open while it has no file or changes.
@@ -764,6 +779,10 @@ namespace gnubase::ui
 			[this, &window](Rml::ElementDocument& closed, const std::string& result)
 			{
 				stopTestSignal();
+				// A preview that the start screen played stops with it, as the test signal does.
+				if (m_previewPlaying || m_previewRequested)
+					m_binding.send("project.stopPreview", Json::object());
+				m_previewPlaying = m_previewRequested = false;
 				// The Project Location fields, while they show, are the settings from now on.
 				if (const Rml::Element* location = closed.GetElementById("start-location");
 					location != nullptr && !location->IsClassSet("hidden"))
@@ -1794,18 +1813,42 @@ namespace gnubase::ui
 		{
 			const Rml::Element* target = event.GetTargetElement();
 			if (inside(target, "hub-browse"))
+			{
 				browseDefaultLocation(*dialog);
+			}
 			else if (inside(target, "hub-add-location"))
+			{
 				addUserLocation(*dialog);
+			}
 			else if (inside(target, "hub-test-signal"))
+			{
 				toggleTestSignal(*dialog);
+			}
+			else if (inside(target, "play-preview"))
+			{
+				// Play Project Preview plays the project's preview without opening it; the start screen stays open, as
+				// Show in File Explorer leaves it open (reference manual p. 122).
+				const std::string file = selectedFile(*dialog, "start-recent");
+				if (!file.empty())
+				{
+					m_previewRequested = true;
+					m_binding.send("project.playPreview", {{"file", file}},
+						[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
+						{
+							if (!result.ok())
+								showError(id, result.error);
+						});
+				}
+			}
 			else if (inside(target, "hub-control-panel"))
+			{
 				m_binding.send("audio.controlPanel", Json::object(),
 					[this, id = windowOf(m_shell, *dialog)](const engine::Result& result)
 					{
 						if (!result.ok())
 							showError(id, result.error);
 					});
+			}
 			for (const char* button : {"hub-remove-location", "hub-move-up", "hub-move-down"})
 				if (inside(target, button))
 					editHubLists(*dialog, button);

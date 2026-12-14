@@ -273,6 +273,9 @@ namespace gnubase::ui
 		Subscription m_jobFinished;
 		Subscription m_autoSaveFailed;
 		Subscription m_autoSaved;
+		Subscription m_previewChanged;
+		bool m_previewPlaying = false;           // a project preview plays (project.previewChanged)
+		bool m_previewRequested = false;         // the start screen asked for one, whose answer may still be out
 		bool m_autoSaveFailureShown = false;     // since the last auto save that failed for a new reason
 		bool m_autoSaveErrorOpen = false;        // the open dialog is a failed auto save's error
 		std::map<uint64_t, Backup> m_backups;    // the running backups it started, by job

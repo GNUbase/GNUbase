@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iomanip>
 #include <limits>
@@ -45,6 +46,12 @@ namespace gnubase::engine
 	{
 		constexpr const char* g_extensionEntry = "gnubase.json";
 		constexpr int g_extensionFormat = 1;
+		// A project's preview (reference manual pp. 132-133): our entry, with a fixed header and then the interleaved
+		// 32-bit float samples. Little-endian, as every platform GNUbase runs on is.
+		constexpr const char* g_previewEntry = "gnubase-preview";
+		constexpr char g_previewMagic[4] = {'G', 'B', 'P', 'V'};
+		constexpr std::uint32_t g_previewVersion = 1;
+		constexpr size_t g_previewHeaderSize = 24; // magic, version, channels, sample rate, frames
 
 		// The DAWproject expression of a controller type, or null for types it has none for.
 		const char* expressionOf(ControllerType type)
@@ -412,6 +419,17 @@ namespace gnubase::engine
 				return crc == stat.m_crc32;
 			}
 
+			std::vector<char> bytes(const std::string& name)
+			{
+				size_t size = 0;
+				void* data = mz_zip_reader_extract_to_heap(&m_zip, locate(name), &size, 0);
+				if (data == nullptr)
+					throw DawProjectError("can't read " + name + " in " + m_path);
+				std::vector<char> content(static_cast<const char*>(data), static_cast<const char*>(data) + size);
+				mz_free(data);
+				return content;
+			}
+
 			void extract(const std::string& name, const std::string& target)
 			{
 				const mz_uint index = locate(name);
@@ -451,6 +469,62 @@ namespace gnubase::engine
 			mz_zip_archive m_zip{};
 			bool m_open = false;
 		};
+
+		// The entry's content: the header, then the interleaved samples as they are.
+		std::vector<char> previewBytes(const DawProjectPreview& preview)
+		{
+			const auto frames =
+				static_cast<std::uint64_t>(preview.samples.size() / static_cast<size_t>(preview.channels));
+			std::vector<char> bytes(g_previewHeaderSize + (preview.samples.size() * sizeof(float)));
+			std::memcpy(bytes.data(), g_previewMagic, sizeof g_previewMagic);
+			size_t offset = sizeof g_previewMagic;
+			const auto put = [&bytes, &offset](const void* data, size_t size)
+			{
+				std::memcpy(bytes.data() + offset, data, size);
+				offset += size;
+			};
+			put(&g_previewVersion, sizeof g_previewVersion);
+			const auto channels = static_cast<std::uint32_t>(preview.channels);
+			put(&channels, sizeof channels);
+			const auto rate = static_cast<std::uint32_t>(std::lround(preview.sampleRate));
+			put(&rate, sizeof rate);
+			put(&frames, sizeof frames);
+			std::memcpy(bytes.data() + offset, preview.samples.data(), preview.samples.size() * sizeof(float));
+			return bytes;
+		}
+
+		// None if the entry's header is missing, another version or inconsistent with its size.
+		std::optional<DawProjectPreview> previewFromBytes(const std::vector<char>& bytes)
+		{
+			if (bytes.size() < g_previewHeaderSize || std::memcmp(bytes.data(), g_previewMagic, 4) != 0)
+				return std::nullopt;
+			size_t offset = 4;
+			const auto get = [&bytes, &offset](void* data, size_t size) -> bool
+			{
+				if (offset + size > bytes.size())
+					return false;
+				std::memcpy(data, bytes.data() + offset, size);
+				offset += size;
+				return true;
+			};
+			std::uint32_t version = 0;
+			std::uint32_t channels = 0;
+			std::uint32_t rate = 0;
+			std::uint64_t frames = 0;
+			if (!get(&version, sizeof version) || version != g_previewVersion || !get(&channels, sizeof channels) ||
+				!get(&rate, sizeof rate) || !get(&frames, sizeof frames) || channels == 0 || channels > 8 ||
+				rate == 0 || frames > (SIZE_MAX / sizeof(float)) / channels)
+				return std::nullopt;
+			const std::uint64_t expected = frames * channels;
+			if (bytes.size() - offset != expected * sizeof(float))
+				return std::nullopt;
+			DawProjectPreview preview;
+			preview.channels = static_cast<int>(channels);
+			preview.sampleRate = static_cast<double>(rate);
+			preview.samples.resize(static_cast<size_t>(expected));
+			std::memcpy(preview.samples.data(), bytes.data() + offset, preview.samples.size() * sizeof(float));
+			return preview;
+		}
 
 		double toBeats(time::Ticks ticks)
 		{
@@ -2543,6 +2617,12 @@ namespace gnubase::engine
 			zip.add("project.xml", xml);
 			zip.add("metadata.xml", metadataXml.str());
 			zip.add(g_extensionEntry, extension.dump(1, '\t'));
+			if (options.preview && options.preview->channels > 0 && !options.preview->samples.empty() &&
+				options.preview->samples.size() % static_cast<size_t>(options.preview->channels) == 0)
+			{
+				const std::vector<char> preview = previewBytes(*options.preview);
+				zip.add(g_previewEntry, preview.data(), preview.size(), true);
+			}
 			for (const auto& [entry, state] : exporter.stateFiles())
 				zip.add(entry, state->data(), state->size(), false);
 			if (options.embedMedia)
@@ -2599,6 +2679,20 @@ namespace gnubase::engine
 				info.templateCategory = extension.at("templateCategory").get<std::string>();
 		}
 		return info;
+	}
+
+	std::optional<DawProjectPreview> readDawProjectPreview(const std::string& path)
+	{
+		ZipReader zip(path);
+		if (!zip.contains(g_previewEntry))
+			return std::nullopt;
+		return previewFromBytes(zip.bytes(g_previewEntry));
+	}
+
+	bool dawProjectHasPreview(const std::string& path)
+	{
+		ZipReader zip(path);
+		return zip.contains(g_previewEntry);
 	}
 
 	Project loadDawProject(
