@@ -1254,6 +1254,9 @@ namespace gnubase::ui
 
 	void ProjectFiles::showTestSignal(Rml::ElementDocument& dialog, const Json& current)
 	{
+		// While a click's answer is out, an audio.get answer may be from before the click: the click's answer shows.
+		if (m_testSignalAsked)
+			return;
 		const Json testSignal = current.value("testSignal", Json::object());
 		m_testSignal = testSignal.value("playing", false);
 		if (Rml::Element* button = dialog.GetElementById("hub-test-signal"))
@@ -1303,11 +1306,14 @@ namespace gnubase::ui
 		// start screen's close go from what this click asked for, and an answer that a later click or the close
 		// overtook would set the button back.
 		m_testSignal = !m_testSignal;
+		m_testSignalAsked = true;
 		m_binding.send("audio.testSignal", {{"enabled", m_testSignal}},
 			[this, shown = dialog.GetObserverPtr(), id = windowOf(m_shell, dialog), request = ++m_testSignalRequests](
 				const engine::Result& result)
 			{
 				auto* document = dynamic_cast<Rml::ElementDocument*>(shown.get());
+				if (request == m_testSignalRequests)
+					m_testSignalAsked = false; // the engine answers in order: the earlier clicks' answers came
 				if (!result.ok())
 					showError(id, result.error);
 				else if (request == m_testSignalRequests && document != nullptr)
@@ -1324,6 +1330,7 @@ namespace gnubase::ui
 		if (m_testSignal)
 			m_binding.send("audio.testSignal", {{"enabled", false}});
 		m_testSignal = false;
+		m_testSignalAsked = false;
 		++m_testSignalRequests; // a toggle's late answer doesn't show on the closing start screen
 	}
 
