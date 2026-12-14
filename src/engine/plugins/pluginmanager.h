@@ -60,6 +60,10 @@ namespace gnubase::engine::plugins
 		// know the plugin. Any thread.
 		std::optional<PluginRef> ref(const std::string& id) const;
 
+		// Whether a known plugin is an instrument, by its descriptor's kind; false for an unknown id, an effect or a
+		// note effect. Command thread.
+		bool isInstrument(const std::string& id) const;
+
 		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
 		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.
 		bool hidden(const std::string& id) const;

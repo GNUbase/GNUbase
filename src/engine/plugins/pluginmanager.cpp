@@ -617,6 +617,12 @@ namespace gnubase::engine::plugins
 		return PluginRef{id, known->path, known->descriptor.vendor};
 	}
 
+	bool PluginManager::isInstrument(const std::string& id) const
+	{
+		const auto known = lookup(id);
+		return known.has_value() && kindOf(known->descriptor) == "instrument";
+	}
+
 	bool PluginManager::hidden(const std::string& id) const
 	{
 		return contains(m_store.value(g_hiddenKey), id);

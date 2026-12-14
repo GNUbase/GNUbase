@@ -46,6 +46,8 @@
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
 #include "engine/midifile/smf.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
@@ -1372,6 +1374,20 @@ namespace gnubase::engine
 			const int64_t length = rescale(event.length, project.sampleRate / media.sampleRate);
 			return time::rebase(
 				{time::TimeBase::Linear, start + length}, event.position.base, project.tempo, project.sampleRate);
+		}
+
+		// A plugin id that names an instrument the selectors offer: known from a scan, an instrument, not hidden and
+		// in its kind's active collection. In the safe mode, where third-party plugins are deactivated, none plays
+		// (#73). Built-in instruments are checked against the processors instead (route). Throws if the id can't play.
+		void requireInstrumentPlugin(
+			const plugins::PluginManager& manager, const plugins::HostManager& hosts, const std::string& id)
+		{
+			require(isPluginId(id), "no built-in processor " + id);
+			require(!hosts.deactivated(), "third-party plugins are deactivated: GNUbase started in safe mode");
+			require(manager.ref(id).has_value(), "no plugin " + id);
+			require(manager.isInstrument(id), id + " is not an instrument");
+			require(!manager.hidden(id), id + " is hidden");
+			require(manager.inActiveCollection(id), id + " is not in the active collection");
 		}
 
 		// The input, output and instrument in the parameters, if any, for channel.set and track.add.
@@ -5655,6 +5671,10 @@ namespace gnubase::engine
 		const Json color = {{"type", {"string", "null"}}};
 		const Json laneSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}};
 
+		// channel.set and track.add check a plugin instrument id against these (#73).
+		const plugins::PluginManager& manager = engine.pluginManager();
+		const plugins::HostManager& hosts = engine.pluginHosts();
+
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -6076,7 +6096,8 @@ namespace gnubase::engine
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
-				"(default: last). rackInstrument creates a standalone built-in instrument return: its channel and "
+				"(default: last). rackInstrument creates a standalone instrument return, playing a built-in instrument "
+				"or a plugin: its channel and "
 				"automation belong to this track, but it has no MIDI parts, monitoring or recording. Separate MIDI "
 				"tracks play to its channel with output; none is created automatically. Audio channels default to "
 				"stereo; format or channels set another format, as in "
@@ -6131,7 +6152,15 @@ namespace gnubase::engine
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			addTrack);
+			[&manager, &hosts](Project& project, CommandContext& context)
+			{
+				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
+				if (context.parameters().contains("instrument"))
+					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
+						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
+						requireInstrumentPlugin(manager, hosts, instrument);
+				return addTrack(project, context);
+			});
 		add(engine,
 			{"track.set", 1,
 				"Changes a track's name, color (#rrggbb, or null for the default), time base or, for ruler tracks, "
@@ -6272,8 +6301,9 @@ namespace gnubase::engine
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
-				"or to L and R at the pan law's center). instrument is the built-in "
-				"instrument an instrument track or rack return plays (see processor.list), or empty for none. "
+				"or to L and R at the pan law's center). instrument is the instrument an instrument track or rack "
+				"return plays: a built-in instrument (see processor.list) or a plugin id (\"<format>:<id>\", as "
+				"plugins.get lists), or empty for none. "
 				"Loading a different nonempty instrument activates it and resets its parameters and A/B banks; "
 				"reselecting the same instrument or unloading preserves its activation. volume "
 				"is the fader in "
@@ -6427,8 +6457,13 @@ namespace gnubase::engine
 									{"send"}))}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
-			[this](Project& project, CommandContext& context)
+			[this, &manager, &hosts](Project& project, CommandContext& context)
 			{
+				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
+				if (context.parameters().contains("instrument"))
+					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
+						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
+						requireInstrumentPlugin(manager, hosts, instrument);
 				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
 				const ChannelSections sections =
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
