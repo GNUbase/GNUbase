@@ -501,7 +501,7 @@ namespace gnubase::engine
 			if (position < start)
 				return 1.0;
 		}
-		const double length = static_cast<double>(end - start);
+		const auto length = static_cast<double>(end - start);
 		// Where the curve is at position, from its start (0) to its end (1): straight through the span, or with its
 		// halves stretched to the ends from the splice point.
 		double x = 0.0;

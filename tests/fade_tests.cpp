@@ -69,7 +69,7 @@ namespace
 			return 0.0;
 		if (at >= end)
 			return 1.0;
-		const double span = static_cast<double>(end - start);
+		const auto span = static_cast<double>(end - start);
 		const double middle = static_cast<double>(start) + (splice * span);
 		if (static_cast<double>(at) < middle)
 			return 0.5 * static_cast<double>(at - start) / (middle - static_cast<double>(start));
