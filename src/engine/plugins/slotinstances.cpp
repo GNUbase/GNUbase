@@ -63,11 +63,15 @@ namespace gnubase::engine::plugins
 		{
 			std::unique_ptr<plugin::Plugin> plugin =
 				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
-			if (!plugin && !factory && instrument && remote)
+			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
+			// again would make a second instance in the host process and orphan the first, whose listener then
+			// points at a proxy that is freed once the slot goes (#73).
+			const bool fromRemote = !plugin && !factory && instrument && remote;
+			if (fromRemote)
 				plugin = remote(wanted.plugin, host);
 			if (!plugin)
 				return {nullptr, "unavailable"};
-			if (!plugin->init())
+			if (!fromRemote && !plugin->init())
 			{
 				logging::warning("Plugin slot {}: {} doesn't initialize", wanted.id, wanted.plugin);
 				return {nullptr, "failed"};
