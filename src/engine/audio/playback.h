@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -29,6 +30,13 @@ namespace gnubase::engine
 	// volume from end on, a fade out at full volume before start and silent from end on.
 	struct GainRamp
 	{
+		GainRamp() = default;
+		GainRamp(time::Samples start, time::Samples end, Fade curve, bool out,
+			std::optional<time::Samples> splice = std::nullopt)
+			: start(start), end(end), curve(std::move(curve)), out(out), splice(splice)
+		{
+		}
+
 		time::Samples start = 0;
 		time::Samples end = 0;
 		Fade curve; // its shape or points; the length isn't used
