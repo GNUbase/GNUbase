@@ -85,7 +85,7 @@ Assignments are saved with the project.
   track's 8 slots as the inspector does: a drop-down list of the track's channel's parameters (No Parameter first),
   and below it the assigned parameter's value, a drop-down list of the options for a stepped parameter or a value
   field for the others; a slot with another track's parameter shows that track's name before the parameter's. A
-  choice in a list sends `quickControl.assign` and a gesture on the value `quickControl.set`, one undo step per
+  choice in a list sends `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per
   gesture, and the strips read `quickControl.list` and their channel's `parameter.list` while the section is shown —
   after a project read, when a step changes the slots, and when the value of an assigned parameter changes — so
   another client's assignments and values show. Remove All QC Assignments stays in the inspector (p. 1010).
