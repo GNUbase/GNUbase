@@ -405,5 +405,12 @@ TEST_CASE("freezing a hosted instrument track replaces the plugin with its rende
 			path = track.at("frozen").at("path").get<std::string>();
 	REQUIRE(!path.empty());
 	CHECK(audible(HostedSong::read(path)));
+	// The frozen track no longer hosts the instrument: its render channel has no instrument slot, so the engine
+	// unloads the plugin from its host process (#73).
+	bool hosted = false;
+	for (const RenderChannel& channel : song.engine.renderSnapshots().acquire().channels)
+		if (channel.track == song.track && channel.instrumentSlot)
+			hosted = true;
+	CHECK(!hosted);
 }
 #endif

@@ -151,10 +151,10 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
   `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
-  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency,
-  that a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden
-  plugin instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and
-  freezing a hosted instrument track render its audio through the remote factory.
+  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
+  a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
+  instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
