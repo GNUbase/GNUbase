@@ -60,6 +60,14 @@ namespace gnubase::engine::graph
 		bool cycle = false; // playback cycles between the locators: cycle mode is on, outside arranger mode
 	};
 
+	// An extra audio bus a node receives besides its main audio, a plugin's side-chain input: its channels, each
+	// frames long, and how many there are.
+	struct AudioBus
+	{
+		float* const* audio = nullptr;
+		int channels = 0;
+	};
+
 	// What a processor gets for one block.
 	struct ProcessContext
 	{
@@ -71,6 +79,10 @@ namespace gnubase::engine::graph
 		const EventBuffer& eventsIn;
 		EventBuffer& eventsOut; // empty on entry; events for the nodes this one has event connections to
 		const TransportBlock& transport;
+		// Extra audio buses by side-chain input index, for a plugin's side-chain inputs. They are not part of the
+		// node's audio. None for a node without side-chain connections.
+		const AudioBus* sideChain = nullptr;
+		int sideChainCount = 0;
 	};
 
 	// Processes a node's audio and events on the audio thread: GNUbase's built-in processors (#20) and, until plugin

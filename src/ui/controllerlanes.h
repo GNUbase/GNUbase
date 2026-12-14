@@ -125,6 +125,11 @@ namespace gnubase::ui
 			bool selected = false;
 			std::string color;  // a sound slot's color, empty for the theme's
 			bool muted = false; // a controller event's mute, which playback skips
+			// A controller event that ramps from the one before it on its lane (reference manual pp. 1181-1182): that
+			// event's start and value, for the line between them.
+			bool ramp = false;
+			int64_t rampFrom = 0;   // project ticks
+			double rampValue = 0.0; // the value at rampFrom
 		};
 
 		struct Lane
@@ -307,6 +312,8 @@ namespace gnubase::ui
 		bool m_hiddenKnown = false;
 		engine::Json m_parameterControllers = engine::Json::object(); // ui.parameterControllers
 		bool m_parametersKnown = false;
+		std::string m_newControllerEvents = "step"; // midi.newControllerEvents (p. 1159)
+		bool m_newControllerEventsKnown = false;
 		std::vector<Subscription> m_subscriptions;
 		TimeContext m_time;   // the project's, for the project cursor
 		int64_t m_cursor = 0; // the project cursor, samples (transport.changed), or while playing the playback position

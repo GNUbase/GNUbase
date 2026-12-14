@@ -131,20 +131,32 @@ namespace gnubase::engine
 				nodes.push_back({{"kind", graph::toString(node.kind)}, {"object", node.object},
 					{"format", formatName(node.format)}, {"channels", channelCount(node.format)},
 					{"output", formatName(node.output == ChannelFormat::None ? node.format : node.output)},
-					{"audioInputs", Json::array()}, {"eventInputs", Json::array()}});
-			// Inputs in ascending order, the order a node sums them in.
-			for (const auto& [connections, key] :
-				{std::pair{&graph.audio, "audioInputs"}, std::pair{&graph.events, "eventInputs"}})
+					{"audioInputs", Json::array()}, {"sideChainInputs", Json::array()},
+					{"eventInputs", Json::array()}});
+			// Main inputs in ascending order, the order a node sums them in. A side-chain connection has its input's
+			// index in port, so it is listed apart from the audio as such, by input and source.
+			std::vector<std::vector<int>> inputs(graph.nodes.size());
+			std::vector<std::vector<std::pair<int, int>>> sideChains(graph.nodes.size());
+			for (const graph::Connection& connection : graph.audio)
 			{
-				std::vector<std::vector<int>> inputs(graph.nodes.size());
-				for (const graph::Connection& connection : *connections)
-					inputs[static_cast<size_t>(connection.to)].push_back(connection.from);
-				for (size_t i = 0; i < inputs.size(); ++i)
-				{
-					std::sort(inputs[i].begin(), inputs[i].end());
-					nodes[i][key] = inputs[i];
-				}
+				const auto to = static_cast<size_t>(connection.to);
+				if (connection.port < 0)
+					inputs[to].push_back(connection.from);
+				else
+					sideChains[to].emplace_back(connection.port, connection.from);
 			}
+			for (size_t i = 0; i < inputs.size(); ++i)
+			{
+				std::sort(inputs[i].begin(), inputs[i].end());
+				nodes[i]["audioInputs"] = inputs[i];
+				std::sort(sideChains[i].begin(), sideChains[i].end());
+				for (const auto& [input, from] : sideChains[i])
+					nodes[i]["sideChainInputs"].push_back({{"input", input}, {"from", from}});
+			}
+			for (const graph::Connection& connection : graph.events)
+				nodes[static_cast<size_t>(connection.to)]["eventInputs"].push_back(connection.from);
+			for (Json& node : nodes)
+				std::sort(node["eventInputs"].begin(), node["eventInputs"].end());
 			return {{"nodes", std::move(nodes)}, {"order", graph::processingOrder(graph)}};
 		}
 
@@ -1778,15 +1790,26 @@ namespace gnubase::engine
 				if (input || output || send)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
-			// A slot's split output to a channel that goes is turned off, like a send's destination (#638).
+			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
+			// side-chain sources from channels that go are removed (#74).
 			for (auto& [id, slot] : project.slots)
-				if ((slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
-					(slot.splitRight != 0 && isGone(slot.splitRight)))
+			{
+				const size_t sources = slot.sideChain.size();
+				std::vector<SideChainSource>& sideChain = slot.sideChain;
+				sideChain.erase(std::remove_if(sideChain.begin(), sideChain.end(),
+									[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+					sideChain.end());
+				const bool splitGone = (slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
+					(slot.splitRight != 0 && isGone(slot.splitRight));
+				if (!splitGone && sideChain.size() == sources)
+					continue;
+				if (splitGone)
 				{
 					slot.splitLeft = 0;
 					slot.splitRight = 0;
-					context.emit("plugin.changed", {{"slot", toJson(slot)}});
 				}
+				context.emit("plugin.changed", {{"slot", toJson(slot)}});
+			}
 			removeFromLinkGroups(project, gone, context);
 		}
 
@@ -1999,6 +2022,8 @@ namespace gnubase::engine
 					// The copy's split output stays off: it was routed to the source track's destinations (#638).
 					slot.splitLeft = 0;
 					slot.splitRight = 0;
+					// Its side-chain connections are lost, as when an effect is copied to another channel (#74).
+					slot.sideChain.clear();
 					slots[slotId] = slot.id;
 					slotId = slot.id;
 					project.slots[slot.id] = std::move(slot);
@@ -3910,6 +3935,12 @@ namespace gnubase::engine
 				std::all_of(data.begin() + 1, data.end() - 1, [](int64_t byte) { return byte >= 0 && byte < 0x80; }),
 				name + ".data bytes between 0xF0 and 0xF7 must be 0 to 127");
 		}
+		if (item.contains("curve"))
+		{
+			require(canCurve(type), name + ".curve doesn't apply to " + controllerTypeName(type) + " events");
+			const std::string curve = item.at("curve").get<std::string>();
+			require(curve == "step" || curve == "ramp", name + ".curve must be step or ramp");
+		}
 		requireRange(item.value("channel", int64_t{0}), 0, 15, name + ".channel");
 		Controller controller = controllerFromJson(item);
 		controller.position = item.at("position").get<time::Ticks>();
@@ -3926,9 +3957,15 @@ namespace gnubase::engine
 			std::vector<Controller> controllers;
 			const Json& items = parameters.at("controllers");
 			controllers.reserve(items.size());
+			const ControllerCurve defaultCurve = controllerCurveFromName(
+				context.call("settings.get", {{"key", "midi.newControllerEvents"}}).at("value").get<std::string>())
+													 .value_or(ControllerCurve::Step);
 			for (size_t i = 0; i < items.size(); ++i)
 			{
-				controllers.push_back(controllerFrom(items[i], "controllers[" + std::to_string(i) + "]"));
+				Controller controller = controllerFrom(items[i], "controllers[" + std::to_string(i) + "]");
+				if (!items[i].contains("curve") && canCurve(controller.type))
+					controller.curve = defaultCurve;
+				controllers.push_back(std::move(controller));
 			}
 			Json added = Json::array();
 			for (Controller& controller : controllers)
@@ -5728,8 +5765,9 @@ namespace gnubase::engine
 				"channel with plugin slots a channelSource node with what plays on the channel and a pluginSlot node "
 				"per slot, which pass the audio on to the channel's node, and while channels listen a listen node per "
 				"listening channel, which receives the channel's node and glides it in and out, and a listenBus node "
-				"that receives the listen nodes) with the nodes they receive audio and events from, and the order "
-				"they are processed in. object is the bus, channel or slot id.",
+				"that receives the listen nodes) with the nodes they receive audio and events from, the nodes a "
+				"side-chain input receives from, listed apart by input, and the order they are processed in. object is "
+				"the bus, channel or slot id.",
 				objectSchema({}), {{"type", "object"}}, true},
 			[this](Project&, CommandContext&) { return graphToJson(graph::describe(m_snapshots.latest())); });
 		Json saveJob = Jobs::schema();
@@ -6762,7 +6800,7 @@ namespace gnubase::engine
 						"articulation", "registered", "assignable", "text", "lyrics", "smf"})},
 				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
 				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
-				{"text", stringSchema}, {"muted", booleanSchema}},
+				{"text", stringSchema}, {"muted", booleanSchema}, {"curve", enumSchema({"step", "ramp"})}},
 			{"position"});
 		add(engine,
 			{"controller.add", 1,
@@ -6780,7 +6818,10 @@ namespace gnubase::engine
 				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; "
 				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
 				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
-				"Events on (reference manual pp. 1173-1176). muted "
+				"Events on (reference manual pp. 1173-1176). curve (default the user setting midi.newControllerEvents) "
+				"says how a control change, pitch bend or channel pressure event changes from the previous "
+				"event of its lane: step keeps that value until it, ramp goes gradually there (reference manual pp. "
+				"1159, 1181-1182). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),

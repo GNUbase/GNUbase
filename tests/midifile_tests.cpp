@@ -659,6 +659,42 @@ TEST_CASE("MIDI file export turns tempo ramps into steps that take as long", "[u
 		CHECK_THAT(imported.tempo.toSeconds(at), WithinAbs(project.tempo.toSeconds(at), 1e-5));
 }
 
+TEST_CASE("MIDI file export interpolates ramps between controller events", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: the file has the values playback interpolates, every sixteenth note.
+	Project project = midiProject();
+	MidiPart& part = addPart(project, 5, 0, 4 * g_quarter);
+	Controller from;
+	from.id = 1;
+	from.position = 0;
+	from.type = ControllerType::Control;
+	from.number = 7;
+	from.value = midi::controllerFromMidi1(0);
+	Controller to = from;
+	to.id = 2;
+	to.position = g_quarter;
+	to.value = midi::controllerFromMidi1(127);
+	to.curve = ControllerCurve::Ramp;
+	part.controllers = {{from.id, from}, {to.id, to}};
+
+	const midifile::Import imported =
+		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
+	std::vector<std::pair<Ticks, int>> ramp;
+	for (const midifile::ImportedTrack& track : imported.tracks)
+		for (const Controller& controller : track.controllers)
+			if (controller.type == ControllerType::Control && controller.number == 7)
+				ramp.emplace_back(controller.position, midi::controllerToMidi1(controller.value));
+	std::sort(ramp.begin(), ramp.end());
+	REQUIRE(ramp.size() == 5);
+	CHECK(ramp.front() == std::pair<Ticks, int>{0, 0});
+	CHECK(ramp.back() == std::pair<Ticks, int>{g_quarter, 127});
+	for (size_t i = 1; i < ramp.size(); ++i)
+	{
+		CHECK(ramp[i].first == static_cast<Ticks>(i) * (g_quarter / 4));
+		CHECK(ramp[i].second > ramp[i - 1].second);
+	}
+}
+
 TEST_CASE("MIDI file import places signatures at bars and keeps tempo in range", "[unit]")
 {
 	const Bytes track = join({{0x00, 0xFF, 0x58, 0x04, 0x06, 0x03, 0x24, 0x08}, // 6/8

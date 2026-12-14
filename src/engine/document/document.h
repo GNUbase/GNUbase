@@ -398,6 +398,28 @@ namespace gnubase::engine
 	// A channel has at most this many plugin slots (reference manual p. 544).
 	inline constexpr size_t g_maxSlots = 16;
 
+	// A plugin slot has at most this many side-chain sources (#74).
+	inline constexpr size_t g_maxSideChainSources = 8;
+
+	// The most side-chain input buses a plugin can have (#74).
+	inline constexpr uint32_t g_maxSideChainInputs = 64;
+
+	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
+	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
+	struct SideChainSource
+	{
+		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
+		ObjectId channel = 0;  // the channel its audio comes from
+		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		bool preFader = false; // from before the channel's fader
+
+		bool operator==(const SideChainSource& other) const
+		{
+			return input == other.input && channel == other.channel && level == other.level &&
+				preFader == other.preFader;
+		}
+	};
+
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -422,6 +444,9 @@ namespace gnubase::engine
 		// on its own channel as before.
 		ObjectId splitLeft = 0;
 		ObjectId splitRight = 0;
+		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::vector<SideChainSource> sideChain = {};
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
@@ -940,17 +965,34 @@ namespace gnubase::engine
 		return hasNumber(type) && type != ControllerType::Program;
 	}
 
+	// How a controller event changes from the event before it on its lane (reference manual pp. 1159, 1181-1182):
+	// Step keeps the previous value until the event, Ramp interpolates from the previous value to its own.
+	enum class ControllerCurve : uint8_t
+	{
+		Step,
+		Ramp,
+	};
+
+	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
+	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	constexpr bool canCurve(ControllerType type)
+	{
+		return type == ControllerType::Control || type == ControllerType::PitchBend ||
+			type == ControllerType::ChannelPressure;
+	}
+
 	struct Controller
 	{
 		ObjectId id = 0;
 		time::Ticks position = 0; // from the start of the part
 		ControllerType type = ControllerType::Control;
-		uint16_t number = 0;       // 0-127; Registered and Assignable: 0-g_maxParameterNumber
-		uint32_t value = 0;        // 0-4294967295
-		uint8_t channel = 0;       // 0-15
-		std::vector<uint8_t> data; // SysEx, and meta events
-		std::string articulation;  // Articulation
-		bool muted = false;        // Articulation: muted (#1684, p. 1289), it selects no sound slot
+		uint16_t number = 0;                           // 0-127; Registered and Assignable: 0-g_maxParameterNumber
+		uint32_t value = 0;                            // 0-4294967295
+		uint8_t channel = 0;                           // 0-15
+		std::vector<uint8_t> data;                     // SysEx, and meta events
+		std::string articulation;                      // Articulation
+		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
+		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -2273,8 +2315,10 @@ namespace gnubase::engine
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
 		return sameState &&
-			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight) ==
-			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight);
+			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
+				a.sideChain) ==
+			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
+				b.sideChain);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)

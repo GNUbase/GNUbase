@@ -1671,13 +1671,19 @@ namespace gnubase::engine
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = n;
+		// A side-chain source's gain state belongs to the channel the slot is on, which any source channel's loop
+		// reaches, so every channel's state is there before the strips are attached.
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			const auto kept = m_channelStates.find(channel.id);
+			states[channel.id] = kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
+		}
 		size_t sendNode = 0;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
 			const auto kept = m_channelStates.find(channel.id);
-			const std::shared_ptr<ChannelState> state =
-				kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
+			const std::shared_ptr<ChannelState>& state = states.at(channel.id);
 			std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
 			if (kept != m_channelStates.end())
 			{
@@ -1690,7 +1696,6 @@ namespace gnubase::engine
 			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
 				state->automation.setAutomation(std::move(automation));
-			states[channel.id] = state;
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
@@ -1836,6 +1841,37 @@ namespace gnubase::engine
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
+			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
+			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
+			// the source's index in it.
+			for (const RenderChannel& destination : snapshot.channels)
+				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
+				{
+					const RenderSlot& slot = destination.slots[slotIndex];
+					for (size_t sourceIndex = 0;
+						sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
+					{
+						const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+						if (sideChain.channel != static_cast<int>(i))
+							continue;
+						if (sideChain.preFader && !tap)
+						{
+							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+							fader->tapPreFader(tap, m_mutePreSends);
+						}
+						while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
+							++sendNode;
+						const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+						const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =

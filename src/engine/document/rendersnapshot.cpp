@@ -250,6 +250,53 @@ namespace gnubase::engine
 				: static_cast<uint32_t>(found - channel.soundOutputs.begin() + 1);
 		}
 
+		// Adds the values of the ramps between a part's controller events (reference manual pp. 1181-1182): an event
+		// whose curve is a ramp gets a value every g_automationInterval frames from the event before it on its lane
+		// until its own, where the event's MIDI 1.0 value changes, as automation lanes' MIDI ramps do. Playback thus
+		// sends the ramp without allocating on the audio thread.
+		void expandRamps(std::vector<RenderController>& events, size_t begin)
+		{
+			std::map<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>, std::vector<size_t>> lanes;
+			for (size_t i = begin; i < events.size(); ++i)
+			{
+				const RenderController& event = events[i];
+				if (canCurve(event.type))
+					lanes[{event.type, event.number, event.channel, event.output}].push_back(i);
+			}
+			std::vector<RenderController> generated;
+			for (auto& entry : lanes)
+			{
+				std::vector<size_t>& indices = entry.second;
+				std::stable_sort(indices.begin(), indices.end(),
+					[&events](size_t a, size_t b) { return events[a].position < events[b].position; });
+				for (size_t k = 1; k < indices.size(); ++k)
+				{
+					const RenderController& from = events[indices[k - 1]];
+					const RenderController& to = events[indices[k]];
+					if (!to.ramp || to.position <= from.position)
+						continue;
+					const int64_t span = to.position - from.position;
+					uint32_t last = midi::curveMidi1Value(to.type, from.value);
+					for (int64_t at = from.position + g_automationInterval; at < to.position;
+						at += g_automationInterval)
+					{
+						const uint32_t value = midi::rampValue(
+							from.value, to.value, static_cast<double>(at - from.position) / static_cast<double>(span));
+						const uint32_t midi1 = midi::curveMidi1Value(to.type, value);
+						if (midi1 == last)
+							continue;
+						last = midi1;
+						RenderController point = to;
+						point.position = at;
+						point.value = value;
+						point.ramp = false;
+						generated.push_back(std::move(point));
+					}
+				}
+			}
+			events.insert(events.end(), generated.begin(), generated.end());
+		}
+
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
@@ -345,6 +392,7 @@ namespace gnubase::engine
 						channel.notes.back().startsWith |= initialBit(point.type);
 				}
 			}
+			const size_t firstController = channel.controllers.size();
 			for (const auto& [id, controller] : part.controllers)
 			{
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
@@ -384,8 +432,10 @@ namespace gnubase::engine
 					}
 				}
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
-					controller.value, midiChannel, controller.data, index, output});
+					controller.value, midiChannel, controller.data, index, output,
+					controller.curve == ControllerCurve::Ramp && canCurve(controller.type)});
 			}
+			expandRamps(channel.controllers, firstController);
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -1065,7 +1115,7 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(id);
 				if (!track.frozen || !track.frozen->inserts)
 					render.slots.push_back(
-						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state});
+						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state, -1, -1, {}});
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;
@@ -1247,6 +1297,18 @@ namespace gnubase::engine
 				{
 					slot.splitLeft = left->second;
 					slot.splitRight = right->second;
+				}
+				// Its side-chain sources, by their channels' indices and levels, now that every channel is indexed.
+				for (const SideChainSource& sideChain : source.sideChain)
+				{
+					const auto found = channelIndex.find(sideChain.channel);
+					if (found == channelIndex.end())
+						continue;
+					slot.sideChain.push_back({sideChain.input, found->second,
+						static_cast<float>(volumeGain(sideChain.level)), sideChain.preFader});
+					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
+					feeds[static_cast<size_t>(found->second)].push_back(
+						static_cast<size_t>(channelIndex.at(render.id)));
 				}
 			}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard

@@ -127,6 +127,16 @@ menuitem.has-events > svg.lane-events
 	box-sizing: border-box;
 }
 
+/* The line of a ramp between two controller events (#737, reference manual pp. 1181-1182): code places it from
+   the event before to the event and rotates it to the slope; it takes no pointer events. */
+.controller-ramp
+{
+	position: absolute;
+	height: 1px;
+	transform-origin: left bottom;
+	pointer-events: none;
+}
+
 .controller-bar
 {
 	width: 3dp;
