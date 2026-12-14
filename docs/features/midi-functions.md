@@ -109,7 +109,9 @@ Functions that edit MIDI parts as a whole (#133, #838).
   playback applies before the part's velocity. Parts with the same settings make one new part; a new part that overlaps
   another one, or a part of the track that stays, on its lane moves to the next lane free of them. So everything plays
   as before. The track's MIDI modifiers stay on the track, and the copied notes get new ids, so play probability and
-  velocity variance, drawn from part and note ids, draw anew. Merge MIDI in Loop and Bounce MIDI write poly pressure,
+  velocity variance, drawn from part and note ids, draw anew. A controller event that ramps gets the values between it
+  and the event before it written too, as playback interpolates them, unless the track's MIDI inserts play its
+  controllers. Merge MIDI in Loop and Bounce MIDI write poly pressure,
   which presses the key of its note as playback does (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)),
   on the merged or bounced note it presses, in that note's part, leave it out with a note that is left out, and move
   pressure without such a note by the transposition (#2158). On a track whose MIDI inserts play its notes, merge plays

@@ -247,6 +247,15 @@ namespace gnubase::engine
 				{
 					Json item = controller;
 					item["position"] = ticksAt(controller) - origin;
+					// CC 98 to 101 are always recorded as steps (reference manual p. 1159, #737): they are the
+					// parameter numbers of registered and assignable controllers, which only mean something in
+					// their order.
+					if (item.value("type", std::string("controller")) == "controller")
+					{
+						const int number = item.value("number", 0);
+						if (number >= 98 && number <= 101)
+							item["curve"] = "step";
+					}
 					added.push_back(std::move(item));
 				}
 				run("controller.add", {{"part", part}, {"controllers", added}});

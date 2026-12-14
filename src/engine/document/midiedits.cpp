@@ -592,6 +592,8 @@ namespace gnubase::engine
 		// Whether controller events of the type have the field, besides id, position and type.
 		bool uses(ControllerType type, const std::string& key)
 		{
+			if (key == "curve")
+				return canCurve(type);
 			switch (type)
 			{
 			case ControllerType::Control:
@@ -636,10 +638,14 @@ namespace gnubase::engine
 					merged.erase("bank");
 				const std::optional<ControllerType> type = controllerTypeFromName(merged.at("type").get<std::string>());
 				if (type.has_value())
+				{
+					if (!canCurve(*type))
+						merged.erase("curve");
 					for (auto field = item.begin(); field != item.end(); ++field)
 						require(field.key() == "id" || field.key() == "position" || field.key() == "type" ||
 								field.key() == "muted" || uses(*type, field.key()),
 							name + "." + field.key() + " doesn't apply to " + controllerTypeName(*type) + " events");
+				}
 				Controller controller = controllerFrom(merged, name);
 				controller.id = current.id;
 				// Snap Pitchbend Events (pp. 1173-1176): a pitchbend event's new value snaps to the track's grid, as
@@ -855,9 +861,11 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, text), and muted, which every type has. A field the "
+				"value, channel, bank, data, articulation, reset, text, curve), and muted, which every type has. A "
+				"field the "
 				"type "
-				"doesn't have is an error, such as value on a program change; a null bank removes it. A new type keeps "
+				"doesn't have is an error, such as value on a program change; a null bank removes it. curve is step or "
+				"ramp, for a controller, pitch bend, channel pressure or poly pressure event. A new type keeps "
 				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
 				"value of an event made a pitchBend one, snaps to its "
 				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
@@ -873,7 +881,8 @@ namespace gnubase::engine
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
-						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}}}),
+						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}},
+						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}}),
 				resultSchema("controllers"), false},
 			setControllers);
 

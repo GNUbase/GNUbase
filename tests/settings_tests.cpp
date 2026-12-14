@@ -985,6 +985,18 @@ TEST_CASE("ui.hiddenControllers takes the controllers 0 to 127 that the MIDI Con
 	CHECK(hidden().at("value") == Json({0, 3, 127}));
 }
 
+TEST_CASE("midi.newControllerEvents is the Type of New Controller Events", "[unit]")
+{
+	// #737, reference manual p. 1159: new events are steps at first, and ramps on request.
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto value = [&client] { return client.call("settings.get", {{"key", "midi.newControllerEvents"}}).value; };
+	CHECK(value().at("value") == "step");
+	CHECK(client.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "ramp"}}).ok());
+	CHECK(value().at("value") == "ramp");
+	CHECK_FALSE(client.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "curve"}}).ok());
+}
+
 TEST_CASE("MCP clients read and change settings with the settings tools", "[integration]")
 {
 	const TempDir dir;

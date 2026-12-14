@@ -43,6 +43,12 @@ namespace gnubase::engine::midi
 	double pitchbendValueAtSemitone(const PitchbendGrid& grid, double semitones);
 	double pitchbendSnap(const PitchbendGrid& grid, double value);
 
+	// Ramps between controller events (reference manual pp. 1181-1182): an event's value at MIDI 1.0's resolution,
+	// 0-127, or a pitch bend's 0-16383; and the value of a ramp from one event to the next at a share of the way,
+	// 0 at the first and 1 at the second.
+	uint32_t curveMidi1Value(ControllerType type, uint32_t value);
+	uint32_t rampValue(uint32_t from, uint32_t to, double share);
+
 	// Snaps a controller event's value to its part's track's semitones grid, when the track has Snap Pitchbend Events
 	// on and the event is a pitchbend one (pp. 1173-1176): Snap Pitchbend Events restricts their vertical movement and
 	// positioning to the grid, except in the controller event editor, which controller.transform serves.

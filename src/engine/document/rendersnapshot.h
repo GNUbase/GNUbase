@@ -139,6 +139,9 @@ namespace gnubase::engine
 		std::vector<uint8_t> data; // SysEx
 		int32_t part = -1;         // the index of its MIDI part in the channel's midiParts, or g_soundSlotPart
 		uint32_t output = 0;       // poly pressure: the note's output, as RenderNote::output
+		// The event ramps from the one before it on its lane (reference manual pp. 1181-1182): the snapshot adds
+		// the values playback interpolates between them.
+		bool ramp = false;
 	};
 
 	struct RenderPart

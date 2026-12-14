@@ -3910,6 +3910,12 @@ namespace gnubase::engine
 				std::all_of(data.begin() + 1, data.end() - 1, [](int64_t byte) { return byte >= 0 && byte < 0x80; }),
 				name + ".data bytes between 0xF0 and 0xF7 must be 0 to 127");
 		}
+		if (item.contains("curve"))
+		{
+			require(canCurve(type), name + ".curve doesn't apply to " + controllerTypeName(type) + " events");
+			const std::string curve = item.at("curve").get<std::string>();
+			require(curve == "step" || curve == "ramp", name + ".curve must be step or ramp");
+		}
 		requireRange(item.value("channel", int64_t{0}), 0, 15, name + ".channel");
 		Controller controller = controllerFromJson(item);
 		controller.position = item.at("position").get<time::Ticks>();
@@ -3926,9 +3932,15 @@ namespace gnubase::engine
 			std::vector<Controller> controllers;
 			const Json& items = parameters.at("controllers");
 			controllers.reserve(items.size());
+			const ControllerCurve defaultCurve = controllerCurveFromName(
+				context.call("settings.get", {{"key", "midi.newControllerEvents"}}).at("value").get<std::string>())
+													 .value_or(ControllerCurve::Step);
 			for (size_t i = 0; i < items.size(); ++i)
 			{
-				controllers.push_back(controllerFrom(items[i], "controllers[" + std::to_string(i) + "]"));
+				Controller controller = controllerFrom(items[i], "controllers[" + std::to_string(i) + "]");
+				if (!items[i].contains("curve") && canCurve(controller.type))
+					controller.curve = defaultCurve;
+				controllers.push_back(std::move(controller));
 			}
 			Json added = Json::array();
 			for (Controller& controller : controllers)
@@ -6719,7 +6731,7 @@ namespace gnubase::engine
 						"articulation", "registered", "assignable", "text", "lyrics", "smf"})},
 				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
 				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
-				{"text", stringSchema}, {"muted", booleanSchema}},
+				{"text", stringSchema}, {"muted", booleanSchema}, {"curve", enumSchema({"step", "ramp"})}},
 			{"position"});
 		add(engine,
 			{"controller.add", 1,
@@ -6737,7 +6749,10 @@ namespace gnubase::engine
 				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; "
 				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
 				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
-				"Events on (reference manual pp. 1173-1176). muted "
+				"Events on (reference manual pp. 1173-1176). curve (default the user setting midi.newControllerEvents) "
+				"says how a controller, pitch bend, channel pressure or poly pressure event changes from the previous "
+				"event of its lane: step keeps that value until it, ramp goes gradually there (reference manual pp. "
+				"1159, 1181-1182). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),

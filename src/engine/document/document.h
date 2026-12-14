@@ -940,17 +940,34 @@ namespace gnubase::engine
 		return hasNumber(type) && type != ControllerType::Program;
 	}
 
+	// How a controller event changes from the event before it on its lane (reference manual pp. 1159, 1181-1182):
+	// Step keeps the previous value until the event, Ramp interpolates from the previous value to its own.
+	enum class ControllerCurve : uint8_t
+	{
+		Step,
+		Ramp,
+	};
+
+	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
+	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	constexpr bool canCurve(ControllerType type)
+	{
+		return type == ControllerType::Control || type == ControllerType::PitchBend ||
+			type == ControllerType::ChannelPressure;
+	}
+
 	struct Controller
 	{
 		ObjectId id = 0;
 		time::Ticks position = 0; // from the start of the part
 		ControllerType type = ControllerType::Control;
-		uint16_t number = 0;       // 0-127; Registered and Assignable: 0-g_maxParameterNumber
-		uint32_t value = 0;        // 0-4294967295
-		uint8_t channel = 0;       // 0-15
-		std::vector<uint8_t> data; // SysEx, and meta events
-		std::string articulation;  // Articulation
-		bool muted = false;        // Articulation: muted (#1684, p. 1289), it selects no sound slot
+		uint16_t number = 0;                           // 0-127; Registered and Assignable: 0-g_maxParameterNumber
+		uint32_t value = 0;                            // 0-4294967295
+		uint8_t channel = 0;                           // 0-15
+		std::vector<uint8_t> data;                     // SysEx, and meta events
+		std::string articulation;                      // Articulation
+		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
+		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.

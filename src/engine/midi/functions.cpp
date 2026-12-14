@@ -36,6 +36,8 @@ namespace gnubase::engine::midi
 		constexpr int g_sustainPedal = 64;
 		constexpr int g_lastSwitch = 69;
 		constexpr int g_pedalDown = 64; // MIDI 1.0 values from 64 on press a switch
+		// A ramp between controller events gets a point every this many ticks, as MIDI file export writes it.
+		constexpr Ticks g_controllerRampStep = time::g_ticksPerQuarter / 4;
 
 		int floorDiv(int value, int divisor)
 		{
@@ -208,6 +210,29 @@ namespace gnubase::engine::midi
 		{
 			return {
 				controller.type, controller.channel, lanePerNumber(controller.type) ? controller.number : uint16_t{0}};
+		}
+
+		// The event on its lane before each controller event of a part, in its position order, for the events that
+		// ramp from one (reference manual pp. 1181-1182).
+		std::map<const Controller*, const Controller*> rampSources(const MidiPart& part)
+		{
+			std::vector<const Controller*> ordered;
+			ordered.reserve(part.controllers.size());
+			for (const auto& [id, controller] : part.controllers)
+				ordered.push_back(&controller);
+			std::stable_sort(ordered.begin(), ordered.end(),
+				[](const Controller* a, const Controller* b) { return a->position < b->position; });
+			std::map<LaneKey, const Controller*> previous;
+			std::map<const Controller*, const Controller*> sources;
+			for (const Controller* controller : ordered)
+			{
+				const LaneKey key = laneOf(*controller);
+				const auto found = previous.find(key);
+				if (found != previous.end())
+					sources[controller] = found->second;
+				previous[key] = controller;
+			}
+			return sources;
 		}
 
 		bool isSustain(const Controller& controller)
@@ -1565,6 +1590,7 @@ namespace gnubase::engine::midi
 			}
 			const bool insertsPlay = playing != effects.end() && !playing->second.inserts.empty();
 			const PressedNotes pressed(played, sourcePitches.trackChannel().has_value());
+			const std::map<const Controller*, const Controller*> rampFrom = rampSources(part);
 			for (const auto& [controllerId, controller] : part.controllers)
 			{
 				const Ticks at = partFrom + controller.position;
@@ -1601,6 +1627,32 @@ namespace gnubase::engine::midi
 				else if (inRange(at))
 				{
 					controllers.push_back(written);
+					// A ramp gets the values playback interpolates between its events, as MIDI file export writes
+					// them (reference manual pp. 1181-1182). The merged part keeps the ramp's end event, which now
+					// ramps from the last point.
+					if (written.curve == ControllerCurve::Ramp && canCurve(written.type))
+						if (const auto source = rampFrom.find(&controller); source != rampFrom.end())
+						{
+							const Controller& from = *source->second;
+							const Ticks fromAt = partFrom + from.position;
+							uint32_t last = curveMidi1Value(written.type, from.value);
+							for (Ticks rampAt = fromAt + g_controllerRampStep; rampAt < at;
+								rampAt += g_controllerRampStep)
+							{
+								if (!inRange(rampAt))
+									continue;
+								Controller point = written;
+								point.position = rampAt;
+								point.curve = ControllerCurve::Step;
+								point.value = rampValue(from.value, written.value,
+									static_cast<double>(rampAt - fromAt) / static_cast<double>(at - fromAt));
+								const uint32_t midi1 = curveMidi1Value(point.type, point.value);
+								if (midi1 == last)
+									continue;
+								last = midi1;
+								controllers.push_back(point);
+							}
+						}
 					if (group >= 0)
 						groupEvents.push_back({at, true, static_cast<size_t>(group), written});
 				}

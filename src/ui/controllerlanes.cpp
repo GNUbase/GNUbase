@@ -142,6 +142,13 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::DP};
 		}
 
+		Rml::Property pixels(double value)
+		{
+			return {static_cast<float>(value), Rml::Unit::PX};
+		}
+
+		constexpr double g_pi = 3.14159265358979323846;
+
 		void setClass(Rml::Element* element, const char* name, bool set)
 		{
 			if (element != nullptr && element->IsClassSet(name) != set)
@@ -352,6 +359,12 @@ namespace gnubase::ui
 				}
 				m_hiddenKnown = m_hiddenKnown || values.contains("ui.hiddenControllers");
 				m_parametersKnown = m_parametersKnown || values.contains("ui.parameterControllers");
+				if (const auto curve = values.find("midi.newControllerEvents"); curve != values.end())
+				{
+					m_newControllerEvents = curve->get<std::string>();
+					m_newControllerEventsKnown = true;
+					render();
+				}
 				setControllers(values);
 			}));
 		// The lanes' values at the project cursor (p. 1166) follow it, and while playing the playback position, which
@@ -390,6 +403,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_parametersKnown)
 					setControllers({{"ui.parameterControllers", result.value.at("value")}});
+			});
+		m_binding.send("settings.get", {{"key", "midi.newControllerEvents"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_newControllerEventsKnown) // gone, or newer changes win
+					return;
+				m_newControllerEvents = result.value.at("value").get<std::string>();
+				render();
 			});
 	}
 
@@ -745,9 +766,11 @@ namespace gnubase::ui
 					(lanePerNumber(lane.type) && event.value("number", 0) != lane.number))
 					continue;
 				const uint64_t id = event.at("id").get<uint64_t>();
-				events.push_back({part.id, id, part.start + event.at("position").get<int64_t>(), part.end,
-					eventValue(event), event.value("channel", 0), part.editable,
-					m_controllerSelection.count({part.id, id}) != 0, std::string(), event.value("muted", false)});
+				Item item{part.id, id, part.start + event.at("position").get<int64_t>(), part.end, eventValue(event),
+					event.value("channel", 0), part.editable, m_controllerSelection.count({part.id, id}) != 0,
+					std::string(), event.value("muted", false)};
+				item.ramp = !item.muted && event.value("curve", std::string("step")) == "ramp";
+				events.push_back(std::move(item));
 			}
 			std::stable_sort(
 				events.begin(), events.end(), [](const Item& a, const Item& b) { return a.start < b.start; });
@@ -761,6 +784,20 @@ namespace gnubase::ui
 						++next;
 				if (next < events.size())
 					events[i].end = events[next].start;
+				// A ramp goes from the last event that plays before it (pp. 1181-1182).
+				if (events[i].ramp)
+				{
+					size_t previous = i;
+					while (previous > 0 && events[previous - 1].muted)
+						--previous;
+					if (previous == 0)
+						events[i].ramp = false;
+					else
+					{
+						events[i].rampFrom = events[previous - 1].start;
+						events[i].rampValue = events[previous - 1].value;
+					}
+				}
 			}
 			found.insert(found.end(), events.begin(), events.end());
 		}
@@ -892,6 +929,11 @@ namespace gnubase::ui
 					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
 					(item.muted ? " muted" : "") + R"(" part=")" + std::to_string(item.part) +
 					(notes ? R"(" note=")" : R"(" controller=")") + std::to_string(item.id) + R"("/>)";
+			// The line of a ramp between two controller events (pp. 1181-1182), over the steps.
+			for (const Item& item : m_items.back())
+				if (item.ramp)
+					rml += std::string(R"(<div class="controller-ramp)") + (item.selected ? " selected" : "") +
+						(item.editable ? "" : " inactive") + R"(" controller=")" + std::to_string(item.id) + R"("/>)";
 			// The selection rectangle a drag on the lane draws, and the controller event editor that opens over it
 			// (p. 1187), with its smart controls' handles: the upper left corner tilts or, with Alt (Opt), compresses
 			// the left part, the upper right corner the right part, the middle of the upper border scales vertically,
@@ -965,11 +1007,22 @@ namespace gnubase::ui
 					.append(name)
 					.append("</menuitem>");
 			}
+			std::string curveItems;
+			for (const auto& [value, label] : {std::pair{"step", "Step"}, std::pair{"ramp", "Ramp"}})
+			{
+				curveItems.append(R"(<menuitem type="toggle" lane-curve=")")
+					.append(value)
+					.append(m_newControllerEvents == value ? R"(" checked>)" : R"(">)")
+					.append(label)
+					.append("</menuitem>");
+			}
 			const std::string items = presets + (presets.empty() ? "" : "<menuseparator/>") +
 				actionItem("addPreset", "Add Preset...") +
+				(removes.empty() ? "" : actionItem("organizePresets", "Organize Presets...")) +
+				R"(<menuitem id="controller-new-events" lane-curve-menu="1">Type of New Controller Events<menu>)" +
+				curveItems + "</menu></menuitem>" +
 				R"(<menuitem id="controller-available" onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">)"
 				"Set up Available Controllers...</menuitem>" +
-				(removes.empty() ? "" : actionItem("organizePresets", "Organize Presets...")) +
 				(removes.empty() ? ""
 								 : R"(<menuitem id="controller-remove-preset">Remove Preset<menu>)" + removes +
 							"</menu></menuitem>");
@@ -1092,7 +1145,7 @@ namespace gnubase::ui
 		{ return axisFraction(static_cast<double>(ticks), m_from, m_to, m_tempo); };
 		for (size_t i = 0; list != nullptr && i < m_items.size(); ++i)
 		{
-			const Rml::Element* area = list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]");
+			Rml::Element* area = list->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(i) + "\"]");
 			if (area != nullptr && i < m_lanes.size() && m_lanes[i].type == "articulations")
 			{
 				// The items row by row, from the start to the end; a reset has the width its style gives it (p. 1290).
@@ -1134,6 +1187,30 @@ namespace gnubase::ui
 				else
 					element->RemoveProperty(Rml::PropertyId::Width);
 				element->SetProperty(Rml::PropertyId::Height, percent(std::clamp(item.value, 0.0, 1.0) * 100.0));
+			}
+			// The lines of the lane's ramps (pp. 1181-1182), after its steps: a line from the event before to the
+			// event, rotated to its slope.
+			if (area != nullptr && area->GetClientWidth() > 0.0f && area->GetClientHeight() > 0.0f)
+			{
+				int child = gridSkip + static_cast<int>(m_items[i].size());
+				const double width = area->GetClientWidth();
+				const double height = area->GetClientHeight();
+				for (const Item& item : m_items[i])
+				{
+					if (!item.ramp)
+						continue;
+					Rml::Element* line = area->GetChild(child++);
+					if (line == nullptr)
+						break;
+					const double left = at(item.rampFrom) * 100.0;
+					const double dx = (at(item.start) - at(item.rampFrom)) * width;
+					const double dy = (item.value - item.rampValue) * height;
+					line->SetProperty(Rml::PropertyId::Left, percent(left));
+					line->SetProperty(Rml::PropertyId::Bottom, percent(item.rampValue * 100.0));
+					line->SetProperty(Rml::PropertyId::Width, pixels(std::hypot(dx, dy)));
+					const double angle = -std::atan2(dy, dx) * 180.0 / g_pi;
+					line->SetProperty("transform", "rotate(" + std::to_string(angle) + "deg)");
+				}
 			}
 			// The selection rectangle being dragged and the controller event editor, where they are on this lane.
 			const auto place = [&at](Rml::Element* element, const Rectangle& rect, const char* shownClass)
@@ -1456,6 +1533,13 @@ namespace gnubase::ui
 				if (preset.value("name", std::string()) != attribute(item, "remove-preset"))
 					presets.push_back(preset);
 			m_binding.send("settings.set", {{"key", "ui.controllerLanePresets"}, {"value", presets}});
+			return;
+		}
+		if (item.HasAttribute("lane-curve"))
+		{
+			// Type of New Controller Events (p. 1159): new controller events take it, in the engine's controller.add.
+			m_newControllerEvents = attribute(item, "lane-curve");
+			m_binding.send("settings.set", {{"key", "midi.newControllerEvents"}, {"value", m_newControllerEvents}});
 			return;
 		}
 		const std::string action = attribute(item, "lane-action");

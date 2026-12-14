@@ -671,6 +671,18 @@ namespace gnubase::engine::midi
 		return pitchbendValueAtSemitone(grid, std::round(pitchbendSemitones(grid, value)));
 	}
 
+	uint32_t curveMidi1Value(ControllerType type, uint32_t value)
+	{
+		return type == ControllerType::PitchBend ? pitchBendToMidi1(value) : controllerToMidi1(value);
+	}
+
+	uint32_t rampValue(uint32_t from, uint32_t to, double share)
+	{
+		const double value = static_cast<double>(from) +
+			(static_cast<double>(to) - static_cast<double>(from)) * std::clamp(share, 0.0, 1.0);
+		return static_cast<uint32_t>(std::llround(std::clamp(value, 0.0, g_maxControllerValue)));
+	}
+
 	void snapPitchbendValue(const Project& project, const MidiPart& part, Controller& event)
 	{
 		if (event.type != ControllerType::PitchBend)

@@ -1082,6 +1082,36 @@ TEST_CASE("merge copies the events in a range into a new part", "[unit]")
 	}
 }
 
+TEST_CASE("merge writes the values of controller ramps", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: the merged part has the values playback interpolates, every sixteenth
+	// note.
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	MidiPart content = PartBuilder().cc(1, 0, 7, 0).cc(2, g_quarter, 7, 127).part;
+	content.controllers.at(2).curve = ControllerCurve::Ramp;
+	addPart(project, piano, 0, 8 * g_quarter, content);
+	MergeSettings settings;
+	settings.start = 0;
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<std::pair<Ticks, int>> ramp;
+	for (const auto& [id, controller] : project.midiParts.at(changes.addedParts[0]).controllers)
+		if (controller.type == ControllerType::Control && controller.number == 7)
+			ramp.emplace_back(controller.position, controllerToMidi1(controller.value));
+	std::sort(ramp.begin(), ramp.end());
+	REQUIRE(ramp.size() == 5);
+	CHECK(ramp.front() == std::pair<Ticks, int>{0, 0});
+	CHECK(ramp.back() == std::pair<Ticks, int>{g_quarter, 127});
+	for (size_t i = 1; i < ramp.size(); ++i)
+	{
+		CHECK(ramp[i].first == static_cast<Ticks>(i) * (g_quarter / 4));
+		CHECK(ramp[i].second > ramp[i - 1].second);
+	}
+}
+
 TEST_CASE("merge chases each registered and assignable controller by its number", "[unit]")
 {
 	// #177: RPN 0/0, 0/1 and 2/0 (numbers 0, 1 and 256) before the range all arrive at the new part's start, apart
