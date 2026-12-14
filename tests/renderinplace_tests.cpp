@@ -1854,6 +1854,38 @@ namespace
 	}
 }
 
+TEST_CASE("a render from a point starts its compensated paths from silence, not from what played last", "[integration]")
+{
+	// A track plays into the main mix directly and into an effect channel that delays, so the main mix's direct path
+	// is delayed by the effect's latency. A render after playback must begin from an empty line, not the tail that
+	// playback left in the live one.
+	constexpr uint32_t latency = 48; // the limiter's 1 ms look-ahead at 48 kHz
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	const ObjectId effect =
+		run(project.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "channel.set",
+		{{"channel", audio.channel},
+			{"sends", Json::array({{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}})}});
+	const ObjectId slot = run(project.client, "plugin.insert", {{"channel", effect}, {"plugin", "builtin:limiter"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(project.client, slot);
+	// Play into the middle of the ramp, so the live line holds its samples.
+	run(project.client, "audio.render", {{"frames", 4096}});
+
+	const Json result = run(project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "afterPlayback"}, {"start", 1000}, {"end", 3000},
+			{"sampleFormat", "float32"}});
+	const std::vector<float> rendered = samplesOf(result.at("files").at(0).at("path").get<std::string>());
+	REQUIRE(rendered.size() >= 2 * latency);
+	for (uint32_t frame = 0; frame < latency; ++frame)
+		for (size_t channel = 0; channel < 2; ++channel)
+			CHECK(rendered[(frame * 2) + channel] == 0.0f);
+	CHECK(peakOf(rendered) > 0.0f);
+}
+
 TEST_CASE("render in place refuses what it can't render", "[integration]")
 {
 	Session project;

@@ -203,19 +203,21 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int from = firstChannel + static_cast<int>(i);
 			const ChannelFormat output = pannerOutput(channel.panner);
-			const auto addSend = [&](int destination, bool preFader, int bus)
+			const auto addSend = [&](int destination, bool preFader, int bus, uint32_t identity)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
-				graph.nodes.push_back({NodeKind::Send, channel.id,
-					preFader || output == ChannelFormat::None ? channel.format : output, nullptr});
+				graph.nodes.push_back(
+					{NodeKind::Send, channel.id, preFader || output == ChannelFormat::None ? channel.format : output,
+						nullptr, ChannelFormat::None, identity});
 				(preFader ? graph.events : graph.audio).push_back({from, node});
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.preFader, send.bus);
+				addSend(send.destination, send.preFader, send.bus, static_cast<uint32_t>(send.number));
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
-					addSend(send.destination, send.preFader, send.bus);
+					addSend(send.destination, send.preFader, send.bus,
+						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot);
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
@@ -471,6 +473,7 @@ namespace gnubase::engine::graph
 			Node node;
 			node.kind = desc.kind;
 			node.object = desc.object;
+			node.identity = desc.identity;
 			node.channels = channelCount(desc.format);
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
 			node.processor = desc.processor.get();
@@ -548,9 +551,11 @@ namespace gnubase::engine::graph
 		}
 
 		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up. The
-		// rings are allocated here, once, so the audio thread never allocates. A ring that a previous graph has for
-		// the same node and input, with the same length, is taken over as it is; otherwise its contents are moved into
-		// a new ring at the first block after the swap (#2510).
+		// rings are allocated here, once, so the audio thread never allocates. What a previous graph holds for the
+		// same node and input is only matched here: which line it is, and whether it is the one that played, is read
+		// at the swap on the audio thread (#2510). An input that needs no delay anymore still gets a state if a
+		// previous graph had a line for it, to fade that line out into the input.
+		size_t delayCount = 0;
 		for (size_t index = 0; index < m_nodes.size(); ++index)
 		{
 			Node& node = m_nodes[index];
@@ -558,52 +563,46 @@ namespace gnubase::engine::graph
 			for (const int input : node.audioInputs)
 				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
 			node.delays.resize(node.audioInputs.size());
+			delayCount += node.delays.size();
 			for (size_t input = 0; input < node.audioInputs.size(); ++input)
 			{
 				const int fromIndex = node.audioInputs[input];
 				const Node& from = m_nodes[static_cast<size_t>(fromIndex)];
 				InputDelay& delay = node.delays[input];
-				if (from.pathLatency >= longest)
-					continue;
-				delay.frames = longest - from.pathLatency;
-				const int delayChannels = std::max(0, from.outputChannels);
-				std::shared_ptr<const DelayRing> origin;
+				std::shared_ptr<const DelayState> source;
 				if (previous != nullptr)
+					source = previous->findDelay({m_identities[index], m_identities[static_cast<size_t>(fromIndex)]});
+				if (from.pathLatency >= longest)
 				{
-					if (const DelayState* source =
-							previous->findDelay({m_identities[index], m_identities[static_cast<size_t>(fromIndex)]}))
+					// The input arrives with the longest path: no line. One it had is faded out at the swap.
+					if (source != nullptr)
 					{
-						const bool pending = source->pending.load(std::memory_order_acquire);
-						if (pending)
-							origin = source->origin; // the last line that was in use, not the empty new one
-						else
-							origin = source->ring;
-					}
-				}
-				auto state = std::make_shared<DelayState>();
-				if (origin != nullptr && origin->frames == delay.frames && origin->channels == delayChannels)
-				{
-					// The compensation stays the same: the line carries on where it was.
-					state->ring = std::const_pointer_cast<DelayRing>(origin);
-					state->origin = std::move(origin);
-				}
-				else
-				{
-					state->ring = std::make_shared<DelayRing>();
-					state->ring->frames = delay.frames;
-					state->ring->channels = delayChannels;
-					state->ring->samples.assign(size_t{delay.frames} * static_cast<size_t>(delayChannels), 0.0f);
-					if (origin != nullptr && origin->channels == delayChannels)
-					{
-						// The compensation changed: move what the old line holds into the new length at the swap.
-						state->origin = std::move(origin);
+						auto state = std::make_shared<DelayState>();
+						state->previous = std::move(source);
 						state->pending.store(true, std::memory_order_relaxed);
+						delay.state = std::move(state);
 						m_carryPending = true;
 					}
+					continue;
+				}
+				delay.frames = longest - from.pathLatency;
+				const int delayChannels = std::max(0, from.outputChannels);
+				auto state = std::make_shared<DelayState>();
+				state->ring = std::make_shared<DelayRing>();
+				state->ring->frames = delay.frames;
+				state->ring->channels = delayChannels;
+				state->ring->samples.assign(size_t{delay.frames} * static_cast<size_t>(delayChannels), 0.0f);
+				if (source != nullptr)
+				{
+					// The line it held, or held before it changed length, is taken over at the swap.
+					state->previous = std::move(source);
+					state->pending.store(true, std::memory_order_relaxed);
+					m_carryPending = true;
 				}
 				delay.state = std::move(state);
 			}
 		}
+		m_resolvedPrevious.assign(delayCount, {});
 
 		// The most nodes at one depth: they are independent, so that many threads can work at once.
 		std::vector<size_t> depth(m_nodes.size(), 0);
@@ -634,12 +633,14 @@ namespace gnubase::engine::graph
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
 			const Node& node = m_nodes[i];
-			const auto ordinal = ordinals.try_emplace({node.kind, node.object}, 0).first;
-			m_identities[i] = {node.kind, node.object, ordinal->second++};
+			uint32_t ordinal = node.identity;
+			if (ordinal == g_autoIdentity)
+				ordinal = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
+			m_identities[i] = {node.kind, node.object, ordinal};
 		}
 	}
 
-	const CompiledGraph::DelayState* CompiledGraph::findDelay(const DelayKey& key) const
+	std::shared_ptr<const CompiledGraph::DelayState> CompiledGraph::findDelay(const DelayKey& key) const
 	{
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
@@ -649,7 +650,7 @@ namespace gnubase::engine::graph
 			for (size_t input = 0; input < node.audioInputs.size(); ++input)
 				if (node.delays[input].state != nullptr &&
 					m_identities[static_cast<size_t>(node.audioInputs[input])] == key.input)
-					return node.delays[input].state.get();
+					return node.delays[input].state;
 		}
 		return nullptr;
 	}
@@ -659,35 +660,106 @@ namespace gnubase::engine::graph
 		if (!m_carryPending)
 			return;
 		m_carryPending = false;
+		size_t index = 0;
 		for (const Node& node : m_nodes)
 			for (const InputDelay& delay : node.delays)
-				if (DelayState* state = delay.state.get();
-					state != nullptr && state->pending.load(std::memory_order_relaxed))
-				{
-					state->pending.store(false, std::memory_order_release);
-					primeDelay(*state);
-				}
+			{
+				const size_t slot = index++;
+				DelayState* state = delay.state.get();
+				if (state == nullptr || !state->pending.load(std::memory_order_relaxed))
+					continue;
+				state->pending.store(false, std::memory_order_release);
+				primeDelay(*state);
+				// The graph's own storage owns the resolved reference from here on, so the audio thread never frees
+				// it and a chain of graphs that never played doesn't stay alive with the newest one.
+				m_resolvedPrevious[slot] = std::move(state->previous);
+			}
 	}
 
 	void CompiledGraph::primeDelay(DelayState& state) const noexcept
 	{
-		if (state.ring == nullptr || state.origin == nullptr)
+		const DelayState* previous = state.previous.get();
+		if (previous == nullptr)
 			return;
+		// A graph compiled between two others may never have played, so its state is still pending and has no line
+		// of its own: the line is the one of the graph before it that did play. Follow that chain to it.
+		while (previous->pending.load(std::memory_order_acquire) && previous->origin == nullptr &&
+			previous->previous != nullptr)
+			previous = previous->previous.get();
+		const bool played = !previous->pending.load(std::memory_order_acquire);
+		const std::shared_ptr<const DelayRing> line =
+			played && previous->ring != nullptr ? previous->ring : previous->origin;
+		if (line == nullptr)
+			return;
+		const DelayRing& in = *line;
+
+		if (state.ring == nullptr)
+		{
+			// The compensation dropped to zero: fade the old line out into the undelayed input, over at most a block.
+			std::shared_ptr<const DelayRing> old = line;
+			uint32_t read = previous->ring == nullptr ? previous->carryRead : in.position;
+			if (played && previous->ring != nullptr && previous->shift > 0 && previous->origin != nullptr)
+			{
+				// The graph that played was growing the line and still held the old signal: fade that out.
+				old = previous->origin;
+				read = old->position;
+			}
+			if (old == nullptr || old->channels <= 0 || old->frames == 0)
+				return;
+			state.origin = std::move(old);
+			state.shift = 0;
+			state.hold = 0;
+			if (previous->ring == nullptr)
+			{
+				// The graph that played was fading a line out too: continue where that fade was.
+				state.carryRead = previous->carryRead;
+				state.fadeLeft = previous->fadeLeft;
+				state.fadeTotal = previous->fadeTotal;
+			}
+			else
+			{
+				state.carryRead = read;
+				state.fadeTotal = std::min(m_maxFrames, state.origin->frames);
+				state.fadeLeft = state.fadeTotal;
+			}
+			return;
+		}
+
 		DelayRing& out = *state.ring;
-		const DelayRing& in = *state.origin;
-		if (out.channels <= 0 || out.channels != in.channels)
+		if (out.channels <= 0 || out.channels != in.channels || in.frames == 0)
 			return;
 		const auto channels = static_cast<size_t>(out.channels);
-		if (out.frames <= in.frames)
+		const uint32_t readPosition = previous->ring == nullptr ? previous->carryRead : in.position;
+		if (out.frames == in.frames)
 		{
-			// The delay shrank: every sample the new line needs is there, so keep the newest ones.
+			// The compensation stayed the same: the line carries on where it was, including a crossfade or hold the
+			// graph that played was still in.
+			std::copy(in.samples.begin(), in.samples.end(), out.samples.begin());
+			out.position = in.position;
+			if (played && previous->ring != nullptr && (previous->hold > 0 || previous->fadeLeft > 0) &&
+				previous->origin != nullptr)
+			{
+				state.origin = previous->origin;
+				state.carryRead = previous->carryRead;
+				state.shift = previous->shift;
+				state.hold = previous->hold;
+				state.fadeLeft = previous->fadeLeft;
+				state.fadeTotal = previous->fadeTotal;
+			}
+			return;
+		}
+		if (in.frames > out.frames)
+		{
+			// The delay shrank: every sample the new line needs is there, so keep the newest ones, and crossfade the
+			// old line out into them over at most a block.
 			const uint32_t excess = in.frames - out.frames;
 			for (size_t c = 0; c < channels; ++c)
 				for (uint32_t frame = 0; frame < out.frames; ++frame)
 					out.samples[(c * out.frames) + frame] =
-						in.samples[(c * in.frames) + ((in.position + excess + frame) % in.frames)];
+						in.samples[(c * in.frames) + ((readPosition + excess + frame) % in.frames)];
 			out.position = 0;
-			state.carryRead = in.position;
+			state.origin = line;
+			state.carryRead = readPosition;
 			state.shift = 0;
 			state.hold = 0;
 			state.fadeTotal = std::min(m_maxFrames, in.frames);
@@ -695,13 +767,14 @@ namespace gnubase::engine::graph
 			return;
 		}
 		// The delay grew: the newest samples go where the longer delay will read them, and the older ones it would
-		// need are not there. The old delay plays on until they would be due, then it crossfades into the new one.
+		// need are not there. The old delay plays on for the whole growth, then it crossfades into the new one.
 		const uint32_t growth = out.frames - in.frames;
 		for (size_t c = 0; c < channels; ++c)
 			for (uint32_t frame = 0; frame < in.frames; ++frame)
 				out.samples[(c * out.frames) + growth + frame] =
-					in.samples[(c * in.frames) + ((in.position + frame) % in.frames)];
+					in.samples[(c * in.frames) + ((readPosition + frame) % in.frames)];
 		out.position = 0;
+		state.origin = line;
 		state.carryRead = 0;
 		state.shift = growth;
 		state.hold = growth;
@@ -790,6 +863,40 @@ namespace gnubase::engine::graph
 	{
 		float* const* source = m_channels.data() + from.firstChannel;
 		float* const* target = m_channels.data() + to.firstChannel;
+		if (delay.frames == 0 && delay.state != nullptr && delay.state->origin != nullptr &&
+			delay.state->origin->frames > 0 && delay.state->fadeLeft > 0 && delay.state->fadeTotal > 0)
+		{
+			// The compensation dropped to zero: the old line fades out into the input as it is, over at most a
+			// block, so the path doesn't jump forward with a click.
+			DelayState& state = *delay.state;
+			const DelayRing& old = *state.origin;
+			const size_t length = old.frames;
+			uint32_t read = state.carryRead;
+			for (uint32_t i = 0; i < frames; ++i)
+			{
+				for (const Tap& tap : taps)
+				{
+					float sample = source[tap.from][i];
+					if (state.fadeLeft > 0)
+					{
+						const float ramp = static_cast<float>(state.fadeTotal - state.fadeLeft + 1) /
+							static_cast<float>(state.fadeTotal);
+						const float delayed = old.samples[(static_cast<size_t>(tap.from) * length) + read];
+						sample = delayed + ((sample - delayed) * ramp);
+					}
+					if (tap.gain != 1.0f)
+						sample *= tap.gain;
+					target[tap.to][i] += sample;
+				}
+				if (state.fadeLeft > 0)
+				{
+					read = read + 1 == length ? 0 : read + 1;
+					--state.fadeLeft;
+				}
+			}
+			state.carryRead = read;
+			return;
+		}
 		if (delay.frames != 0 && delay.state != nullptr && delay.state->ring != nullptr)
 		{
 			// Read the delay first, channel by channel for each frame, then write this block's samples into the

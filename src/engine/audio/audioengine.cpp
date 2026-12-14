@@ -851,7 +851,7 @@ namespace gnubase::engine
 		return outputs;
 	}
 
-	void AudioEngine::rebuild()
+	void AudioEngine::rebuild(bool takeOverDelayLines)
 	{
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
@@ -933,7 +933,8 @@ namespace gnubase::engine
 		attachMetronome(snapshot, desc, generation);
 
 		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
-		const graph::CompiledGraph* previous = m_programs ? &m_programs->latest().graph : nullptr;
+		// A render from a point starts from silence instead: its lines must not begin with what played last.
+		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
 		program->tempo = snapshot.tempo;
 		program->arranger = snapshot.arranger;
@@ -1637,8 +1638,9 @@ namespace gnubase::engine
 					if (to != indices.end() && gains[slot].destination != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
 						sends.push_back(
-							{{static_cast<int>(i), to->second.first, gains[slot].preFader, to->second.second}, number,
-								slot});
+							{{static_cast<int>(i), to->second.first, gains[slot].preFader, to->second.second,
+								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot)},
+								number, slot});
 				}
 				if (sends.size() == gains.size() && destination != 0)
 				{
