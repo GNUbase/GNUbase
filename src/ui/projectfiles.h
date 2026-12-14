@@ -291,7 +291,9 @@ namespace gnubase::ui
 		// device (audio.get), which setAudioDriver doesn't send again.
 		std::vector<std::pair<std::string, std::string>> m_audioDevices;
 		std::pair<std::string, std::string> m_audioDevice;
-		bool m_testSignal = false; // the test signal plays, as the start screen last heard
+		bool m_testSignal = false;         // the test signal plays, as the start screen last asked for or heard
+		bool m_testSignalAsked = false;    // the last click's answer is still out, so audio.get's don't show
+		uint64_t m_testSignalRequests = 0; // the toggles sent and the closes, so that only the last answer shows
 		// Select Stereo Output's options, the output port pairs by name; the main mix (bus id) and its ports.
 		engine::Json m_stereoOutputs = engine::Json::array();
 		engine::Json m_mainMix;

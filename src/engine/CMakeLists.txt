@@ -234,6 +234,7 @@ add_library(gnubase-engine STATIC
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/hostmanager.cpp plugins/hostmanager.h
 	plugins/pluginmanager.cpp plugins/pluginmanager.h
+	plugins/pluginscanner.cpp plugins/pluginscanner.h
 	plugins/pluginslot.cpp plugins/pluginslot.h
 	plugins/slotinstances.cpp plugins/slotinstances.h
 	processors/builtin.cpp processors/builtin.h

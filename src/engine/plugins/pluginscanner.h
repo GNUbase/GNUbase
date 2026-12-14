@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "plugin/remote/protocol.h"
+
+#include <chrono>
+#include <filesystem>
+#include <optional>
+#include <string>
+
+namespace gnubase::engine::plugins
+{
+	// Scans one plugin file in a plugin host process, with a timeout: the host loads and initializes each plugin of the
+	// file and reports its descriptors, so a plugin that crashes or hangs while it loads takes only that process down
+	// (#66, docs/architecture.md).
+	class PluginScanner
+	{
+	public:
+		struct Result
+		{
+			std::optional<plugin::remote::ScanResult> found; // what the file has, when the scan finished
+			std::string error;                               // why it failed: "crashed", "hung", or what the host said
+
+			bool ok() const { return found.has_value(); }
+		};
+
+		// 'executable' is gnubase-pluginhost.
+		explicit PluginScanner(std::filesystem::path executable);
+
+		// [not real-time] Scans one file, waiting 'timeout' for the host. A host that ended is "crashed"; one that
+		// doesn't answer in time is "hung".
+		Result scan(const std::string& path, std::chrono::milliseconds timeout) const;
+
+	private:
+		std::filesystem::path m_executable;
+	};
+}

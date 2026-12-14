@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/plugins/hostmanager.h"
 #include "engine/schema.h"
 #include "plugin/plugin.h"
 
-#include "engine/plugins/hostmanager.h"
-
+#include <chrono>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -75,6 +76,18 @@ namespace gnubase::engine::plugins
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
+		// [command thread] Scans the files on the host manager's job thread, so neither the scan nor the bundle hashes
+		// hold up the command thread, and returns at once. The results wait until the engine runs plugins.check.
+		void startScan(const std::vector<std::string>& paths, std::chrono::milliseconds timeout, bool useCache);
+		// [command thread] Applies the scans that finished since the last call, on the command thread where the
+		// settings, the cache and the known plugins belong, emits plugins.scanned for each and returns them.
+		Json applyScans(CommandContext& context);
+		// What the scan jobs found, shared with them because a job may outlive this manager while the engine shuts
+		// down.
+		struct PendingScans;
+		// [command thread] Takes the blocklist's entries for a file that just loaded off the list, as the scan for new
+		// and blocked plug-ins does, and emits plugins.changed for them. Returns whether there were any.
+		bool unblocklist(CommandContext& context, const std::string& path);
 		Json kindState(const Json& kindSetting, const std::string& kind) const;
 		std::vector<std::pair<std::string, Json>> collectionList(
 			const Json& kindSetting, const std::string& kind) const;
@@ -89,5 +102,6 @@ namespace gnubase::engine::plugins
 		HostManager& m_hosts;
 		mutable std::mutex m_mutex;           // guards m_known, which the job thread adds to
 		std::map<std::string, Known> m_known; // by plugin id
+		std::shared_ptr<PendingScans> m_pendingScans;
 	};
 }
