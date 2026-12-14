@@ -73,6 +73,11 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
 
 ## Checks
 
+- `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
+  `project.xml` alone, with their states as `State` files that come back byte for byte after a save and load, also
+  from a file without GNUbase's entry; the state of the state blob test plugin saved in this process and through a
+  host process in every hosting mode, and a plugin this build doesn't have keeping its slot and state; an external
+  state file is read only from inside the project's folder, not by an absolute path or through `..`.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -88,9 +93,31 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
   the split off in the row too.
+- `tests/mcptools_tests.cpp`: an MCP client lists the built-in effects with `plugins.get`, inserts one with
+  `plugin.insert`, waits until it is active, finds its Gain through `parameter.list`, sets it with `parameter.set` and
+  renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
+  the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
+  removes the slot with `plugin.remove` and undoes and redoes the removal.
+
+## Not yet
+
+- Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
+  them then.
+- Third-party plugins in slots, and the scan that finds them (#66), come with their tickets; the MCP tools follow from
+  the commands, which this change does not add.
+- Presets of hosted plugins come with plugin state and presets (#72); `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` already cover the built-in instruments' programs and sounds.
 
 ## Files
 
-In a DAWproject file, a built-in plugin is a `BuiltinDevice` in its channel's `Devices`, with a `RealParameter` for
-each parameter set on it. The parameter's unit becomes the DAWproject unit the format requires: dB `decibel`, Hz
-`hertz`, s `seconds`, % `percent`, and `linear` for the others, such as milliseconds and plain numbers.
+In a DAWproject file, each slot is a device in its channel's `Devices`: a `BuiltinDevice` for a built-in processor,
+and a `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for a plugin of another format, its `deviceID` the
+plugin's id without the format prefix and its `deviceName` the slot's name. A built-in device has a `RealParameter`
+for each parameter set on it, with the unit DAWproject requires: dB `decibel`, Hz `hertz`, s `seconds`, %
+`percent`, and `linear` for the others, such as milliseconds and plain numbers. The device's `State` element refers
+to the plugin's state file in the container, under `plugins/`: the format's own preset file (`.vstpreset` for VST3,
+`.clap-preset` for CLAP, `.aupreset` for AU, `.fxp` for FST), and `.state` for a built-in processor's blob. The
+state is always embedded, as DAWproject requires, and a plugin this build doesn't have keeps its slot and state, so
+saving the project again doesn't lose it (#72). An external state that another application wrote is read only
+from the project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere
+into its next save.

@@ -256,9 +256,11 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Latency::extensionId(), Tail::extensionId(),
-				 Render::extensionId(), KeySwitches::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Latency::extensionId(), Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(),
+				Voices::extensionId(), ContextMenu::extensionId(), TrackInfoListener::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -311,6 +313,10 @@ namespace gnubase::plugin::remote
 			info.tail = tail->tail();
 		if (const auto* render = extension<Render>(plugin))
 			info.hardRealtime = render->hasHardRealtimeRequirement();
+		if (const auto* activation = extension<AudioPortsActivation>(plugin))
+			info.audioPortsActivatable = activation->audioPortsActivatableWhileProcessing();
+		if (const auto* voices = extension<Voices>(plugin); voices != nullptr && active)
+			info.hasVoices = voices->voiceInfo(info.voices);
 		return info;
 	}
 
@@ -346,6 +352,11 @@ namespace gnubase::plugin::remote
 		writer.u32(info.latency);
 		writer.u32(info.tail);
 		writer.u8(info.hardRealtime ? 1 : 0);
+		writer.u8(info.audioPortsActivatable ? 1 : 0);
+		writer.u8(info.hasVoices ? 1 : 0);
+		writer.u32(info.voices.voiceCount);
+		writer.u32(info.voices.voiceCapacity);
+		writer.u32(info.voices.flags);
 	}
 
 	bool read(Reader& reader, PluginInfo& info)
@@ -391,7 +402,95 @@ namespace gnubase::plugin::remote
 		info.latency = reader.u32();
 		info.tail = reader.u32();
 		info.hardRealtime = reader.u8() != 0;
+		info.audioPortsActivatable = reader.u8() != 0;
+		info.hasVoices = reader.u8() != 0;
+		info.voices.voiceCount = reader.u32();
+		info.voices.voiceCapacity = reader.u32();
+		info.voices.flags = reader.u32();
 		return reader.ok() && channelsOf(info.inputs) <= 256 && channelsOf(info.outputs) <= 256;
+	}
+
+	void write(Writer& writer, const std::vector<AudioPortRequest>& requests)
+	{
+		writer.u32(static_cast<uint32_t>(requests.size()));
+		for (const AudioPortRequest& request : requests)
+		{
+			writer.u8(request.input ? 1 : 0);
+			writer.u32(request.index);
+			writer.u32(request.channelCount);
+			writer.u8(static_cast<uint8_t>(request.layout));
+			writer.u64(request.speakers);
+		}
+	}
+
+	bool read(Reader& reader, std::vector<AudioPortRequest>& requests)
+	{
+		const uint32_t count =
+			reader.count(sizeof(uint8_t) + (2 * sizeof(uint32_t)) + sizeof(uint8_t) + sizeof(uint64_t));
+		// At most one request per port, inputs and outputs.
+		if (count > 2 * g_maxPorts)
+		{
+			requests.clear();
+			return false;
+		}
+		requests.resize(count);
+		for (AudioPortRequest& request : requests)
+		{
+			request.input = reader.u8() != 0;
+			request.index = reader.u32();
+			request.channelCount = reader.u32();
+			request.layout = static_cast<ChannelLayout>(std::min<uint8_t>(reader.u8(), 4));
+			request.speakers = reader.u64();
+		}
+		return reader.ok();
+	}
+
+	void write(Writer& writer, const std::vector<MenuItem>& items)
+	{
+		writer.u32(static_cast<uint32_t>(items.size()));
+		for (const MenuItem& item : items)
+		{
+			writer.u8(static_cast<uint8_t>(item.kind));
+			writer.u32(item.action);
+			writer.string(item.label);
+			writer.u8(item.enabled ? 1 : 0);
+			writer.u8(item.checked ? 1 : 0);
+		}
+	}
+
+	bool read(Reader& reader, std::vector<MenuItem>& items)
+	{
+		const uint32_t count =
+			reader.count(sizeof(uint8_t) + sizeof(uint32_t) + sizeof(uint32_t) + (2 * sizeof(uint8_t)));
+		if (count > g_maxMenuItems)
+			return false;
+		items.resize(count);
+		for (MenuItem& item : items)
+		{
+			item.kind = static_cast<MenuItem::Kind>(std::min<uint8_t>(reader.u8(), 3));
+			item.action = reader.u32();
+			item.label = reader.string();
+			item.enabled = reader.u8() != 0;
+			item.checked = reader.u8() != 0;
+		}
+		return reader.ok();
+	}
+
+	void write(Writer& writer, const TrackInfo& info)
+	{
+		writer.string(info.name);
+		writer.u32(info.color);
+		writer.u32(info.channelCount);
+		writer.u8(info.bus ? 1 : 0);
+	}
+
+	bool read(Reader& reader, TrackInfo& info)
+	{
+		info.name = reader.string();
+		info.color = reader.u32();
+		info.channelCount = reader.u32();
+		info.bus = reader.u8() != 0;
+		return reader.ok();
 	}
 
 	void write(Writer& writer, const EventList& events)

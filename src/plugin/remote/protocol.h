@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 3;
+	inline constexpr uint32_t g_protocolVersion = 4;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -30,21 +30,26 @@ namespace gnubase::plugin::remote
 	enum class Message : uint16_t
 	{
 		// Engine to host, each answered with a Reply.
-		Hello = 1,           // protocol and API version; Reply: the host's versions and process id
-		Create = 2,          // plugin id, file path; Reply: PluginInfo after init()
-		Activate = 3,        // sample rate, min and max frames, the audio connection's name; Reply: PluginInfo
-		Deactivate = 4,      // Reply: nothing
-		Destroy = 5,         // Reply: nothing; an unknown instance is fine, e.g. one whose Create failed
-		SaveState = 6,       // StateContext; Reply: the bytes
-		LoadState = 7,       // StateContext, the bytes; Reply: PluginInfo, which the state may have changed
-		ParamToText = 8,     // parameter id, value; Reply: the text
-		TextToParam = 9,     // parameter id, text; Reply: the value
-		FlushParams = 10,    // events; Reply: the output events. Refused while the instance processes
-		Describe = 11,       // Reply: PluginInfo as it is now, e.g. after the plugin asked for a rescan
-		SetProcessMode = 12, // ProcessMode; Reply: nothing. Only while inactive
-		KeySwitches = 13,    // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
-		NoteNames = 14,      // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
-		Scan = 15,           // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
+		Hello = 1,                // protocol and API version; Reply: the host's versions and process id
+		Create = 2,               // id, file path, u8 has track info, [TrackInfo]; Reply: PluginInfo after init()
+		Activate = 3,             // sample rate, min and max frames, the audio connection's name; Reply: PluginInfo
+		Deactivate = 4,           // Reply: nothing
+		Destroy = 5,              // Reply: nothing; an unknown instance is fine, e.g. one whose Create failed
+		SaveState = 6,            // StateContext; Reply: the bytes
+		LoadState = 7,            // StateContext, the bytes; Reply: PluginInfo, which the state may have changed
+		ParamToText = 8,          // parameter id, value; Reply: the text
+		TextToParam = 9,          // parameter id, text; Reply: the value
+		FlushParams = 10,         // events; Reply: the output events. Refused while the instance processes
+		Describe = 11,            // Reply: PluginInfo as it is now, e.g. after the plugin asked for a rescan
+		SetProcessMode = 12,      // ProcessMode; Reply: nothing. Only while inactive
+		KeySwitches = 13,         // Reply: a count, then each key switch's name and key (KeySwitches::keySwitches)
+		NoteNames = 14,           // Reply: a count, then each name's name, port, channel and key (NoteNames::noteNames)
+		ConfigureAudioPorts = 15, // AudioPortRequest list; Reply: 1 if the plugin took them, 0 if it refused
+		SetAudioPortActive = 16,  // input, index, active; Reply: 1 if the plugin switched the port, 0 if not
+		ContextMenu = 17,         // parameter id; Reply: 1 if the plugin has entries, then each MenuItem
+		ContextMenuAction = 18,   // parameter id and action; Reply: 1 if the plugin performed it, 0 if not
+		TrackInfo = 19,           // TrackInfo; Reply: nothing. The plugin hears it through TrackInfoListener
+		Scan = 20,                // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -68,9 +73,10 @@ namespace gnubase::plugin::remote
 		TailChanged = 5,      // HostTail::tailChanged
 		RescanAudioPorts = 6, // HostAudioPorts::rescanAudioPorts
 		RescanNotePorts = 7,  // HostNotePorts::rescanNotePorts; detail: HostNotePorts::Rescan flags
+		VoicesChanged = 8,    // HostVoices::voiceInfoChanged
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::RescanNotePorts);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::VoicesChanged);
 
 	struct ControlHeader
 	{
@@ -96,11 +102,12 @@ namespace gnubase::plugin::remote
 	// NOLINTNEXTLINE(performance-enum-size): the type field of IPC messages has 16 bits
 	enum class AudioMessage : uint16_t
 	{
-		ProcessInfo = 1, // engine to host, first: a ProcessInfo, then a constant mask per input port
-		Transport = 2,   // engine to host: a TransportSegment
-		Event = 3,       // both ways: a plugin::Event
-		SysexBytes = 4,  // both ways: the bytes of the Sysex event right before it
-		Result = 5,      // host to engine, first: a ProcessResult, then a constant mask per output port
+		ProcessInfo = 1,        // engine to host, first: a ProcessInfo, then a constant mask per input port
+		Transport = 2,          // engine to host: a TransportSegment
+		Event = 3,              // both ways: a plugin::Event
+		SysexBytes = 4,         // both ways: the bytes of the Sysex event right before it
+		Result = 5,             // host to engine, first: a ProcessResult, then a constant mask per output port
+		SetAudioPortActive = 6, // engine to host: switch a port on or off while processing
 	};
 
 	// Flags of ProcessInfo. The proxy sends Start and Stop in blocks of 0 frames of their own, right when the engine
@@ -240,7 +247,10 @@ namespace gnubase::plugin::remote
 		std::vector<double> values; // per parameter, in the order of params
 		uint32_t latency = 0;
 		uint32_t tail = 0;
-		bool hardRealtime = false; // Render::hasHardRealtimeRequirement
+		bool hardRealtime = false;          // Render::hasHardRealtimeRequirement
+		bool audioPortsActivatable = false; // AudioPortsActivation::audioPortsActivatableWhileProcessing
+		bool hasVoices = false;             // Voices::voiceInfo, only while active
+		VoiceInfo voices;
 	};
 
 	// [main] Collects a plugin's info through its extensions. `active` reads the latency, which is only valid then.
@@ -248,6 +258,17 @@ namespace gnubase::plugin::remote
 
 	void write(Writer& writer, const PluginInfo& info);
 	bool read(Reader& reader, PluginInfo& info);
+
+	// Audio ports the host asks for, menu entries and track info, as the control messages carry them.
+	void write(Writer& writer, const std::vector<AudioPortRequest>& requests);
+	bool read(Reader& reader, std::vector<AudioPortRequest>& requests);
+	void write(Writer& writer, const std::vector<MenuItem>& items);
+	bool read(Reader& reader, std::vector<MenuItem>& items);
+	void write(Writer& writer, const TrackInfo& info);
+	bool read(Reader& reader, TrackInfo& info);
+
+	// The most entries a plugin's context menu may have. The menu is built for display, not for large data.
+	inline constexpr uint32_t g_maxMenuItems = 1024;
 
 	void write(Writer& writer, const EventList& events);
 	// Appends the events to the list; false if they don't fit or are invalid.

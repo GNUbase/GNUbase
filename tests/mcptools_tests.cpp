@@ -9,11 +9,13 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -311,6 +313,98 @@ TEST_CASE("MCP clients list, get and set parameters; a lower volume renders lowe
 	CHECK(std::abs((peak(4800 + 480, 4800 - 480) / peak(0, 4800)) - std::pow(10.0, -6.0 / 20.0)) < 1e-3);
 	CHECK_THAT(mcp.fails("parameter_set", {{"channel", channel}, {"target", volume}, {"text", "loud"}}),
 		ContainsSubstring("text"));
+}
+
+TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin parameter", "[integration]")
+{
+	Engine engine;
+	McpClient mcp(engine);
+	mcp.call(
+		"audio_setDevice", {{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+
+	// The plugin manager lists the built-in test effect, so an agent finds what plugin.insert takes.
+	const Json plugins = mcp.call("plugins_get").at("plugins");
+	const auto effect = std::find_if(
+		plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "builtin:gainPan"; });
+	REQUIRE(effect != plugins.end());
+	CHECK(effect->at("kind") == "effect");
+
+	// A reference render of the device input through the channel, without a plugin. The track counts in samples, so
+	// the automation points below sit at sample positions.
+	const Json track = mcp.call("track_add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"monitor", true}});
+	const auto peak = [&mcp](int64_t start, int64_t frames)
+	{
+		return mcp.call("audio_analyze", {{"channels", {0}}, {"start", start}, {"frames", frames}})
+			.at("channels")
+			.at(0)
+			.at("peak")
+			.get<double>();
+	};
+	mcp.call("audio_render", {{"frames", 4800}});
+	const double dry = peak(0, 4800);
+	REQUIRE(dry > 0.1);
+
+	// Insert the effect and wait until the audio engine runs it.
+	const Json slot = mcp.call("plugin_insert", {{"channel", channel}, {"plugin", effect->at("id")}}).at("slot");
+	const int64_t slotId = idOf(slot);
+	CHECK(slot.at("plugin") == "builtin:gainPan");
+	CHECK(slot.at("channel") == channel);
+	CHECK(slot.at("index") == 0);
+	for (int i = 0; i < 30000; ++i)
+	{
+		if (mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active")
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active");
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").size() == 1);
+	mcp.call("audio_updatePlugins");
+
+	// The slot's Gain is a parameter of the channel, named by its target; set it through MCP.
+	const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+	const auto gain = std::find_if(parameters.begin(), parameters.end(),
+		[slotId](const Json& parameter)
+		{
+			const Json& target = parameter.at("target");
+			return target.at("type") == "plugin" && target.at("slot") == slotId && parameter.at("name") == "Gain";
+		});
+	REQUIRE(gain != parameters.end());
+	const Json target = gain->at("target");
+	const Json changed = mcp.call("parameter_set", {{"channel", channel}, {"target", target}, {"text", "-6 dB"}});
+	CHECK(changed.at("parameter").at("value") == -6.0);
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter") ==
+		changed.at("parameter"));
+
+	// The rendered output is 6 dB lower.
+	const auto gainOf = [](double decibels) { return std::pow(10.0, decibels / 20.0); };
+	mcp.call("audio_render", {{"frames", 4800}});
+	CHECK(std::abs((peak(4800, 4800) / dry) - gainOf(-6.0)) < 1e-3);
+
+	// Automate the Gain through a lane: 0 dB from the start, a step to -12 dB at sample 2400. On playback the plugin
+	// follows the lane instead of its static -6 dB.
+	const Json lane =
+		mcp.call("automationLane_add", {{"track", idOf(track.at("track"))}, {"target", target}}).at("lane");
+	CHECK(lane.at("target") == target);
+	mcp.call("automationPoint_add",
+		{{"lane", idOf(lane)},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 2400}, {"value", -12.0}, {"shape", "step"}}}}});
+	CHECK(mcp.call("transport_play").at("playing") == true);
+	mcp.call("audio_render", {{"frames", 4800}});
+	mcp.call("transport_stop");
+	CHECK(std::abs((peak(9600, 2400) / dry) - gainOf(0.0)) < 1e-3);
+	CHECK(std::abs((peak(12000, 2400) / dry) - gainOf(-12.0)) < 1e-3);
+
+	// Remove the slot again, and undo and redo the removal.
+	mcp.call("plugin_remove", {{"slot", slotId}});
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
+	mcp.call("history_undo");
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").size() == 1);
+	mcp.call("history_redo");
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
 }
 
 TEST_CASE("MCP clients play, stop, locate and cycle the transport", "[integration]")

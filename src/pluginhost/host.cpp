@@ -250,12 +250,17 @@ namespace gnubase::pluginhost
 	{
 		const std::string id = request.string();
 		const std::string path = request.string();
-		if (!request.ok() || instance == 0 || m_stubs.count(instance) != 0)
+		plugin::TrackInfo track;
+		const bool hasTrack = request.u8() != 0;
+		const bool trackRead = !hasTrack || read(request, track);
+		if (!trackRead || !request.ok() || instance == 0 || m_stubs.count(instance) != 0)
 		{
 			error = "invalid request";
 			return false;
 		}
 		auto stub = std::make_unique<PluginStub>();
+		if (hasTrack)
+			stub->setTrackInfo(std::move(track)); // before init(), so the plugin can read it there
 		std::unique_ptr<plugin::Plugin> plugin = m_formats.create(id, path, *stub);
 		if (!plugin->init())
 		{

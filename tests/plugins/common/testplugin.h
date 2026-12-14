@@ -77,6 +77,8 @@ namespace gnubase::testplugins
 		virtual void requestValuesRescan() = 0;
 		// The note ports or just their names changed; the flags are plugin::HostNotePorts::Rescan's.
 		virtual void requestNotePortRescan(uint32_t /*what*/) {}
+		// The voice info changed; the host reads Voices again.
+		virtual void requestVoiceInfoChanged() {}
 	};
 
 	struct ProcessBlock

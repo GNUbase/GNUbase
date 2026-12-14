@@ -1198,15 +1198,18 @@ TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integ
 		std::vector<std::tuple<int64_t, uint8_t, Bytes>>{
 			{0, 0x01, text("Verse")}, {96, 0x05, {'B', 'r', 0xC3, 0xBC}}, {192, 0x7F, {0x00, 0x21}}});
 
-	// The import reads text and lyrics, not other meta events.
+	// The import reads every meta event below 128 back, as text, lyrics or SMF events.
 	run(client, "project.new");
 	run(client, "midiFile.import", {{"path", utf8(file)}});
 	const Json controllers = run(client, "project.get").at("midiParts").at(0).at("controllers");
-	REQUIRE(controllers.size() == 2);
+	REQUIRE(controllers.size() == 3);
 	CHECK(
 		controllers[0] == Json{{"id", controllers[0].at("id")}, {"position", 0}, {"type", "text"}, {"text", "Verse"}});
 	CHECK(controllers[1] ==
 		Json{{"id", controllers[1].at("id")}, {"position", g_quarter}, {"type", "lyrics"}, {"text", "Br\xC3\xBC"}});
+	CHECK(controllers[2] ==
+		Json{{"id", controllers[2].at("id")}, {"position", 2 * g_quarter}, {"type", "smf"}, {"number", 0x7F},
+			{"data", {0x00, 0x21}}});
 
 	// Text alone, as in a conductor track, makes no track; text that isn't UTF-8 is read as Windows-1252.
 	const midifile::Import imported = midifile::importFile(midifile::read(
@@ -1238,4 +1241,51 @@ TEST_CASE("MIDI files keep text and lyrics events, and take SMF events", "[integ
 	CHECK(single.tracks[0].notes.size() == 1);
 	REQUIRE(single.tracks[0].controllers.size() == 1);
 	CHECK(single.tracks[0].controllers[0].type == ControllerType::Lyrics);
+
+	// Other meta events become SMF controllers: a key signature, a sequencer-specific event and a cue point.
+	const Bytes key = {0xFF, 0x59, 0x02, 0x00, 0x00};
+	const Bytes specific = {0xFF, 0x7F, 0x02, 0x00, 0x21};
+	const Bytes cue = {0xFF, 0x07, 0x03, 'a', 'b', 'c'};
+	const Bytes metaTrack = join({{0x00, 0xFF, 0x03, 0x04}, text("Band"), {0x00}, key, {0x60}, specific, {0x60}, cue,
+		{0x00, 0xFF, 0x03, 0x05}, text("Later"), {0x00, 0x91, 60, 0x64}, {0x60, 0x81, 60, 0x40}, {0x00}, endOfTrack()});
+	const midifile::Import meta =
+		midifile::importFile(midifile::read(join({header(0, 1, 96), chunk("MTrk", metaTrack)})));
+	REQUIRE(meta.tracks.size() == 1);
+	CHECK(meta.tracks[0].notes.size() == 1);
+	REQUIRE(meta.tracks[0].controllers.size() == 4);
+	CHECK(meta.tracks[0].controllers[0].type == ControllerType::Smf);
+	CHECK(meta.tracks[0].controllers[0].number == 0x59);
+	CHECK(meta.tracks[0].controllers[0].data == Bytes{0x00, 0x00});
+	CHECK(meta.tracks[0].controllers[0].position == 0);
+	CHECK(meta.tracks[0].controllers[1].type == ControllerType::Smf);
+	CHECK(meta.tracks[0].controllers[1].number == 0x7F);
+	CHECK(meta.tracks[0].controllers[1].data == Bytes{0x00, 0x21});
+	CHECK(meta.tracks[0].controllers[1].position == g_quarter);
+	CHECK(meta.tracks[0].controllers[2].type == ControllerType::Smf);
+	CHECK(meta.tracks[0].controllers[2].number == 0x07);
+	CHECK(meta.tracks[0].controllers[2].data == Bytes{'a', 'b', 'c'});
+	CHECK(meta.tracks[0].controllers[2].position == 2 * g_quarter);
+	// A track name after the first is an SMF event of number 3, as the export writes it.
+	CHECK(meta.tracks[0].controllers[3].type == ControllerType::Smf);
+	CHECK(meta.tracks[0].controllers[3].number == 0x03);
+	CHECK(meta.tracks[0].controllers[3].data == text("Later"));
+	CHECK(meta.tracks[0].name == "Band (Channel 2)"); // the second name didn't rename the track
+
+	// A conductor track of nothing but SMF events makes no track: its SMF events go with it.
+	const midifile::Import conductorSmf = midifile::importFile(
+		midifile::read(join({header(1, 2, 96), chunk("MTrk", join({{0x00}, key, {0x00}, endOfTrack()})),
+			chunk("MTrk", join({notes, {0x00}, endOfTrack()}))})));
+	REQUIRE(conductorSmf.tracks.size() == 1);
+	CHECK(conductorSmf.tracks[0].notes.size() == 1);
+	CHECK(conductorSmf.tracks[0].controllers.empty());
+
+	// A track that isn't a conductor's and holds only SMF events is a track of them.
+	const midifile::Import secondSmf = midifile::importFile(midifile::read(
+		join({header(1, 2, 96), chunk("MTrk", join({{0x00, 0xFF, 0x03, 0x04}, text("Song"), {0x00}, endOfTrack()})),
+			chunk("MTrk", join({{0x00}, specific, {0x00}, endOfTrack()}))})));
+	REQUIRE(secondSmf.tracks.size() == 1);
+	REQUIRE(secondSmf.tracks[0].controllers.size() == 1);
+	CHECK(secondSmf.tracks[0].controllers[0].type == ControllerType::Smf);
+	CHECK(secondSmf.tracks[0].controllers[0].number == 0x7F);
+	CHECK(secondSmf.tracks[0].controllers[0].data == Bytes{0x00, 0x21});
 }

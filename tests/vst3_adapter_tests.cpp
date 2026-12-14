@@ -1216,6 +1216,85 @@ TEST_CASE("a VST3 plugin's note ports and note names are the same in a plugin ho
 	}
 }
 
+TEST_CASE("a VST3 plugin's configurable ports and activation are the same in a plugin host process", "[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> local = fixture.create();
+	auto* hostedConfigurable = plugin::extension<plugin::ConfigurableAudioPorts>(*remote);
+	auto* localConfigurable = plugin::extension<plugin::ConfigurableAudioPorts>(*local);
+	REQUIRE(hostedConfigurable != nullptr);
+	REQUIRE(localConfigurable != nullptr);
+	auto* hostedActivation = plugin::extension<plugin::AudioPortsActivation>(*remote);
+	auto* localActivation = plugin::extension<plugin::AudioPortsActivation>(*local);
+	REQUIRE(hostedActivation != nullptr);
+	REQUIRE(localActivation != nullptr);
+
+	const auto samePorts = [&]
+	{
+		auto* hostedPorts = plugin::extension<plugin::AudioPorts>(*remote);
+		auto* localPorts = plugin::extension<plugin::AudioPorts>(*local);
+		REQUIRE(hostedPorts != nullptr);
+		REQUIRE(localPorts != nullptr);
+		for (const bool input : {true, false})
+		{
+			CHECK(hostedPorts->audioPortCount(input) == localPorts->audioPortCount(input));
+			for (uint32_t i = 0; i < localPorts->audioPortCount(input); ++i)
+			{
+				INFO("input " << input << " index " << i);
+				plugin::AudioPortInfo hosted;
+				plugin::AudioPortInfo inProcess;
+				REQUIRE(hostedPorts->audioPortInfo(input, i, hosted));
+				REQUIRE(localPorts->audioPortInfo(input, i, inProcess));
+				CHECK(hosted.id == inProcess.id);
+				CHECK(hosted.name == inProcess.name);
+				CHECK(hosted.channelCount == inProcess.channelCount);
+				CHECK(hosted.layout == inProcess.layout);
+				CHECK(hosted.speakers == inProcess.speakers);
+				CHECK(hosted.flags == inProcess.flags);
+			}
+		}
+	};
+
+	// Mono on the main buses: both take it, and the hosted plugin's ports are read again at once.
+	std::vector<plugin::AudioPortRequest> requests = {
+		{true, 0, 1, plugin::ChannelLayout::Mono, 0}, {false, 0, 1, plugin::ChannelLayout::Mono, 0}};
+	REQUIRE(hostedConfigurable->applyAudioPortRequests(requests));
+	REQUIRE(localConfigurable->applyAudioPortRequests(requests));
+	plugin::AudioPortInfo info;
+	REQUIRE(plugin::extension<plugin::AudioPorts>(*remote)->audioPortInfo(false, 0, info));
+	CHECK(info.channelCount == 1);
+	CHECK(info.layout == plugin::ChannelLayout::Mono);
+	samePorts();
+
+	// 5.1 is refused by both, and nothing changes.
+	requests = {{false, 0, 6, plugin::ChannelLayout::Surround, 0x3f}};
+	CHECK(!hostedConfigurable->applyAudioPortRequests(requests));
+	CHECK(!localConfigurable->applyAudioPortRequests(requests));
+	samePorts();
+
+	// VST3 switches buses in the setup state only, in process and through the host process.
+	CHECK(!hostedActivation->audioPortsActivatableWhileProcessing());
+	CHECK(hostedActivation->audioPortsActivatableWhileProcessing() ==
+		localActivation->audioPortsActivatableWhileProcessing());
+	CHECK(hostedActivation->setAudioPortActive(true, 1, false));
+	CHECK(hostedActivation->setAudioPortActive(true, 1, true));
+
+	// The layout and the switched bus go with the plugin to every host process.
+	for (const engine::plugins::HostingMode mode :
+		{engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
+			engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
+	{
+		INFO(engine::plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		samePorts();
+	}
+}
+
 TEST_CASE("a VST3 plugin processes notes, MIDI, parameters and transport changes without allocating", "[integration]")
 {
 	Vst3Fixture fixture;

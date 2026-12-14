@@ -45,16 +45,25 @@ namespace gnubase::testformat
 			const testplugins::Descriptor& (*descriptor)();
 			std::unique_ptr<testplugins::TestPlugin> (*create)(testplugins::Host& host);
 			bool hardRealtime = false; // the plugin's Render::hasHardRealtimeRequirement
+			// What the test format's extension implementations report. 0 switches an extension off for the plugin.
+			bool activatableWhileProcessing = false; // AudioPortsActivation
+			uint32_t voiceParam = 0;                 // Voices: the parameter that says how many voices it plays
+			uint32_t trackInfoParam = 0;             // TrackInfoListener: the parameter it writes the channels to
+			uint32_t contextValueParam = 0;          // ContextMenu: the parameter its actions change
+			uint32_t sidechainParam = 0;             // AudioPortsActivation: 1 while the side-chain is active
 		};
 
 		// test:stall's parameters.
-		constexpr uint32_t g_stallId = 1;        // Stall, in ms
-		constexpr uint32_t g_valueId = 2;        // Value, which does nothing
-		constexpr uint32_t g_resetsId = 3;       // Resets, which counts the plugin's resets
-		constexpr uint32_t g_rescanId = 4;       // Rescan: 1 makes every stall end with a values rescan
-		constexpr uint32_t g_offlineId = 5;      // Offline: 1 while the host's process mode is offline
-		constexpr uint32_t g_notePortsId = 6;    // Note Ports: 1 asks for a names rescan, 2 for all
-		constexpr uint32_t g_notePortNameId = 7; // Note Port Name: 1 adds " B" to the note port's name
+		constexpr uint32_t g_stallId = 1;         // Stall, in ms
+		constexpr uint32_t g_valueId = 2;         // Value, which does nothing
+		constexpr uint32_t g_resetsId = 3;        // Resets, which counts the plugin's resets
+		constexpr uint32_t g_rescanId = 4;        // Rescan: 1 makes every stall end with a values rescan
+		constexpr uint32_t g_offlineId = 5;       // Offline: 1 while the host's process mode is offline
+		constexpr uint32_t g_notePortsId = 6;     // Note Ports: 1 asks for a names rescan, 2 for all
+		constexpr uint32_t g_notePortNameId = 7;  // Note Port Name: 1 adds " B" to the note port's name
+		constexpr uint32_t g_voiceCountId = 8;    // Voices: how many voices the plugin reports
+		constexpr uint32_t g_trackChannelsId = 9; // Track Channels: what its TrackInfoListener read
+		constexpr uint32_t g_sidechainId = 10;    // Side-chain: 1 while its side-chain is active
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -64,10 +73,13 @@ namespace gnubase::testformat
 		{
 		public:
 			explicit Stall(testplugins::Host& host)
-				: TestPlugin({param(g_stallId, "Stall", 10000.0, "ms"), param(g_valueId, "Value", 1.0, ""),
-					  param(g_resetsId, "Resets", 1.0e9, ""), param(g_rescanId, "Rescan", 1.0, ""),
-					  param(g_offlineId, "Offline", 1.0, ""), param(g_notePortsId, "Note Ports", 2.0, ""),
-					  param(g_notePortNameId, "Note Port Name", 1.0, "")}),
+				: TestPlugin({param(g_stallId, "Stall", 10000.0, "ms", 0.0), param(g_valueId, "Value", 1.0, "", 0.0),
+					  param(g_resetsId, "Resets", 1.0e9, "", 0.0), param(g_rescanId, "Rescan", 1.0, "", 0.0),
+					  param(g_offlineId, "Offline", 1.0, "", 0.0), param(g_notePortsId, "Note Ports", 2.0, "", 0.0),
+					  param(g_notePortNameId, "Note Port Name", 1.0, "", 0.0),
+					  param(g_voiceCountId, "Voices", 32.0, "", 16.0),
+					  param(g_trackChannelsId, "Track Channels", 32.0, "", 0.0),
+					  param(g_sidechainId, "Side-chain", 1.0, "", 0.0)}),
 				  m_host(host)
 			{
 			}
@@ -93,6 +105,8 @@ namespace gnubase::testformat
 			{
 				if (id == g_notePortsId && value >= 1.0)
 					m_host.requestNotePortRescan(static_cast<uint32_t>(value));
+				if (id == g_voiceCountId)
+					m_host.requestVoiceInfoChanged();
 				if (id != g_stallId || value <= 0.0)
 					return;
 				std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
@@ -103,12 +117,14 @@ namespace gnubase::testformat
 			}
 
 		private:
-			static testplugins::ParamInfo param(uint32_t id, const char* name, double maximum, const char* unit)
+			static testplugins::ParamInfo param(
+				uint32_t id, const char* name, double maximum, const char* unit, double defaultValue)
 			{
 				testplugins::ParamInfo info;
 				info.id = id;
 				info.name = name;
 				info.maxValue = maximum;
+				info.defaultValue = defaultValue;
 				info.unit = unit;
 				return info;
 			}
@@ -136,7 +152,8 @@ namespace gnubase::testformat
 			Entry{"crash", testplugins::crashPluginDescriptor, testplugins::crashCreatePlugin},
 			Entry{"hang", testplugins::hangPluginDescriptor, testplugins::hangCreatePlugin},
 			Entry{"stateblob", testplugins::stateblobPluginDescriptor, testplugins::stateblobCreatePlugin},
-			Entry{"stall", stallDescriptor, createStall, true},
+			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
+				g_sidechainId},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -257,6 +274,8 @@ namespace gnubase::testformat
 		// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 		class TestPlugin final : public Plugin,
 								 public AudioPorts,
+								 public ConfigurableAudioPorts,
+								 public AudioPortsActivation,
 								 public NotePorts,
 								 public NoteNames,
 								 public Params,
@@ -264,11 +283,14 @@ namespace gnubase::testformat
 								 public Latency,
 								 public Tail,
 								 public Render,
+								 public Voices,
+								 public ContextMenu,
+								 public TrackInfoListener,
 								 private testplugins::Host
 		{
 		public:
 			TestPlugin(const Entry& entry, plugin::Host& host, bool triggerOnScan)
-				: m_descriptor(describe(entry)), m_instrument(entry.descriptor().instrument),
+				: m_descriptor(describe(entry)), m_entry(entry), m_instrument(entry.descriptor().instrument),
 				  m_hardRealtime(entry.hardRealtime), m_triggerOnScan(triggerOnScan), m_host(host),
 				  m_core(entry.create(*this))
 			{
@@ -281,6 +303,10 @@ namespace gnubase::testformat
 				m_hostLatency = plugin::extension<HostLatency>(m_host);
 				m_hostParams = plugin::extension<HostParams>(m_host);
 				m_hostNotePorts = plugin::extension<HostNotePorts>(m_host);
+				m_hostAudioPorts = plugin::extension<HostAudioPorts>(m_host);
+				m_hostVoices = plugin::extension<HostVoices>(m_host);
+				m_hostTrackInfo = plugin::extension<HostTrackInfo>(m_host);
+				trackInfoChanged(); // as a plugin may, it reads its channel's info while it initializes
 				if (m_triggerOnScan)
 					m_core->setParam(1, 1.0); // the crash and hang plugins' trigger, on the scan host's main thread
 				return true;
@@ -333,10 +359,12 @@ namespace gnubase::testformat
 
 			void* extension(std::string_view id) override
 			{
-				return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render>(this, id);
+				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
+					State, Latency, Tail, Render, Voices, ContextMenu, TrackInfoListener>(this, id);
 			}
 
-			// AudioPorts: one stereo output, and one stereo input for effects.
+			// AudioPorts: one stereo output, and one stereo input for effects. ConfigurableAudioPorts changes the
+			// channel counts and layouts while inactive.
 			uint32_t audioPortCount(bool input) const override { return input && m_instrument ? 0 : 1; }
 
 			bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override
@@ -345,10 +373,112 @@ namespace gnubase::testformat
 					return false;
 				info = AudioPortInfo{};
 				info.name = input ? "Main In" : "Main Out";
-				info.channelCount = testplugins::g_channels;
-				info.layout = ChannelLayout::Stereo;
+				info.channelCount = input ? m_inputChannels : m_outputChannels;
+				info.layout = input ? m_inputLayout : m_outputLayout;
 				info.flags = AudioPortInfo::Main;
 				return true;
+			}
+
+			// ConfigurableAudioPorts: the main ports only, mono or stereo, all requests or none.
+			bool applyAudioPortRequests(const std::vector<AudioPortRequest>& requests) override
+			{
+				for (const AudioPortRequest& request : requests)
+				{
+					if (request.input && m_instrument)
+						return false;
+					if (request.index != 0 || request.channelCount == 0 || request.channelCount > 2)
+						return false;
+					if (request.layout != (request.channelCount == 1 ? ChannelLayout::Mono : ChannelLayout::Stereo))
+						return false;
+				}
+				for (const AudioPortRequest& request : requests)
+				{
+					if (request.input)
+					{
+						m_inputChannels = request.channelCount;
+						m_inputLayout = request.layout;
+					}
+					else
+					{
+						m_outputChannels = request.channelCount;
+						m_outputLayout = request.layout;
+					}
+				}
+				if (m_hostAudioPorts != nullptr)
+					m_hostAudioPorts->rescanAudioPorts();
+				return true;
+			}
+
+			// AudioPortsActivation: a test plugin that says it can switch ports while processing, as CLAP plugins
+			// can. The side-chain's state lands in a parameter, so tests can read it through the plugin's state.
+			bool audioPortsActivatableWhileProcessing() const override { return m_entry.activatableWhileProcessing; }
+
+			bool setAudioPortActive(bool /*input*/, uint32_t /*index*/, bool active) override
+			{
+				if (m_entry.sidechainParam != 0)
+					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
+				return true;
+			}
+
+			bool setAudioPortActiveWhileProcessing(bool /*input*/, uint32_t /*index*/, bool active) noexcept override
+			{
+				if (!m_entry.activatableWhileProcessing)
+					return false;
+				if (m_entry.sidechainParam != 0)
+					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
+				return true;
+			}
+
+			// Voices
+			bool voiceInfo(VoiceInfo& info) const override
+			{
+				double voices = 16.0;
+				if (m_entry.voiceParam != 0)
+					m_core->paramValue(m_entry.voiceParam, voices);
+				info = VoiceInfo{};
+				info.voiceCount = static_cast<uint32_t>(voices);
+				info.voiceCapacity = 32;
+				return true;
+			}
+
+			// ContextMenu
+			bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override
+			{
+				items.clear();
+				if (param == g_noParam)
+				{
+					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "Reset Value", true, false});
+					items.push_back(MenuItem{MenuItem::Kind::Separator, 0, "", true, false});
+					items.push_back(MenuItem{MenuItem::Kind::Entry, 2, "Set Value", true, false});
+					return true;
+				}
+				if (param != m_entry.contextValueParam)
+					return false;
+				items.push_back(MenuItem{MenuItem::Kind::Entry, 3, "Max", true, false});
+				return true;
+			}
+
+			bool performContextMenuAction(uint32_t /*param*/, uint32_t action) override
+			{
+				if (m_entry.contextValueParam == 0)
+					return false;
+				if (action == 1)
+					m_core->setParam(m_entry.contextValueParam, 0.0);
+				else if (action == 2 || action == 3)
+					m_core->setParam(m_entry.contextValueParam, 1.0);
+				else
+					return false;
+				return true;
+			}
+
+			// TrackInfoListener: the engine tells the plugin that its channel changed; it reads the new info through
+			// HostTrackInfo and writes the channel count to a parameter tests can see.
+			void trackInfoChanged() override
+			{
+				TrackInfo info;
+				if (m_entry.trackInfoParam == 0 || m_hostTrackInfo == nullptr || !m_hostTrackInfo->trackInfo(info))
+					return;
+				m_core->setParam(m_entry.trackInfoParam, info.channelCount);
 			}
 
 			// NotePorts: one input.
@@ -451,6 +581,8 @@ namespace gnubase::testformat
 					m_hostParams->rescanParams(HostParams::Values);
 				if (const uint32_t what = m_notePortRescan.exchange(0); what != 0 && m_hostNotePorts != nullptr)
 					m_hostNotePorts->rescanNotePorts(what);
+				if (m_voiceInfoChanged.exchange(false) && m_hostVoices != nullptr)
+					m_hostVoices->voiceInfoChanged();
 			}
 
 		private:
@@ -468,8 +600,15 @@ namespace gnubase::testformat
 				m_notePortRescan.fetch_or(what);
 				m_host.requestCallback();
 			}
+			void requestVoiceInfoChanged() override
+			{
+				// HostVoices is for the main thread only.
+				m_voiceInfoChanged = true;
+				m_host.requestCallback();
+			}
 
 			Descriptor m_descriptor;
+			Entry m_entry;
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
 			bool m_triggerOnScan = false;
@@ -477,10 +616,18 @@ namespace gnubase::testformat
 			HostLatency* m_hostLatency = nullptr;
 			HostParams* m_hostParams = nullptr;
 			HostNotePorts* m_hostNotePorts = nullptr;
+			HostAudioPorts* m_hostAudioPorts = nullptr;
+			HostVoices* m_hostVoices = nullptr;
+			HostTrackInfo* m_hostTrackInfo = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
+			uint32_t m_inputChannels = testplugins::g_channels;
+			uint32_t m_outputChannels = testplugins::g_channels;
+			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
+			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;
 			std::atomic<bool> m_rescanValues{false};
 			std::atomic<uint32_t> m_notePortRescan{0};
+			std::atomic<bool> m_voiceInfoChanged{false};
 		};
 
 		class TestFactory final : public Factory

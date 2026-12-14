@@ -134,7 +134,7 @@ Further rules:
 
 - `Params::flushParams` is called on the audio thread while the plugin processes and on the main thread while it doesn't, never both at once. That is GNUbase's rule; CLAP's is by activation (audio thread while active), so the CLAP adapter tells its plugin that a flush of an active plugin is an audio-thread call, wherever it runs.
 - A plugin's own threads are its business, but everything it calls on its host follows the tags. The adapters check this with `ThreadCheck` in debug builds.
-- The tags are checked, not only documented: in debug builds the engine wraps every plugin of a slot, and the stub every adapter, in a `CheckedPlugin` (`src/plugin/checkedplugin.h`). It asks the host's `ThreadCheck` which thread a call is on and keeps the lifecycle state, and it reports every call on the wrong thread or in the wrong state (`activate` before `init`, `process` while not processing, `setProcessMode` while active, destroying an active plugin) through a real-time safe handler, which the engine points at `GNUBASE_ASSERT`. A reported call isn't passed on: it fails with `false`, `ProcessStatus::Error` or `nullptr`. Wrappers for the extensions' tags follow with the proxy and stub.
+- The tags are checked, not only documented: in debug builds the engine wraps every plugin of a slot, and the stub every adapter, in a `CheckedPlugin` (`src/plugin/checkedplugin.h`). It asks the host's `ThreadCheck` which thread a call is on and keeps the lifecycle state, and it reports every call on the wrong thread or in the wrong state (`activate` before `init`, `process` while not processing, `setProcessMode` while active, destroying an active plugin) through a real-time safe handler, which the engine points at `GNUBASE_ASSERT`. A reported call isn't passed on: it fails with `false`, `ProcessStatus::Error` or `nullptr`. Its wrappers cover every extension the proxy and stub carry, so their thread and lifecycle rules are checked in tests too.
 - In the host process, the stub serializes main-thread calls on the main thread and runs `process` on a real-time thread that waits for IPC requests (#64). Timers, file descriptor watches (CLAP, VST3's run loop on Linux), LV2's worker and FST's editor idle calls are served by the host process itself and never cross to the engine.
 - On the engine side, the command thread never waits for a host process for long. Main-thread calls to remote plugins go through the host process's control connection, which one **plugin control thread** per host process serves (see "Split across the engine and the host process"). Quick queries (value texts, flushing parameters, the process mode) have a short timeout (`Deadlines::query`, 2 s); slow operations (starting a host process, creating, activating and moving an instance, loading state or a preset, fetching what a notification changed, opening an editor) run as jobs on the host manager's job thread (`HostManager::load`, `run`, `setMode`), with a long timeout (`Deadlines::job`, 30 s), and the engine reports their completion as an event. A reply that comes after its timeout is dropped; a late create is undone with a destroy, a late activate with a deactivate. A block its host doesn't answer in time is silence for that plugin and block; a plugin that answers no block in time for 250 ms hangs, and so does its host process (#65 recovers them).
 
@@ -208,7 +208,18 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 ## State and presets
 
 - `State::saveState` and `loadState` exchange the plugin's whole state as bytes, with a context: project, preset (no project-specific data such as sample paths) or duplicate (copying the plugin to another slot).
-- **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the controller state), an `.aupreset` property list for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and an `.fxp` for FST (the chunk, or the parameter values). DAWproject stores plugin states in the format's preset file, so `project.save` writes the bytes as they are, and a GNUbase user preset of a plugin is the same file (#72).
+- **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the
+  controller state), an `.aupreset` property list for AU, the plugin's state stream for CLAP, the Turtle of LV2's
+  state interface, and an `.fxp` for FST (the chunk, or the parameter values). A GNUbase user preset of a plugin is
+  the same file (#72).
+- **In a DAWproject file** each slot is a device in `project.xml`: a `BuiltinDevice` for a built-in processor, and a
+  `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for another format, whose `deviceID` is the plugin's id
+  without the format prefix. The device's `State` element refers to the state bytes in the container under
+  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxp`; `.state` for a
+  built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
+  them as they are, and `project.load` reads them back when GNUbase's entry is missing or another application
+  changed `project.xml`. A plugin this build doesn't have keeps its slot and its state, so saving the project
+  again doesn't lose them (#72).
 - `HostState::markStateDirty` reports changes that parameters don't show, such as a sample loaded in the editor.
 - Host features built on state, without a plugin extension: A/B settings and copying between them, copy and paste of settings between instances of a plugin, the default preset of a plugin (pp. 564–570), and reloading a crashed plugin with its last state (#65): `RemotePlugin` keeps the bytes of the last state the engine knew of it (the one it was loaded with, or the one saved or moved), and `pluginhost.reload` loads them into a fresh instance in a new host process ([features/plugin-recovery.md](features/plugin-recovery.md)).
 - `Presets` lists a plugin's factory programs and the preset files in its format's folders, and loads one; next and previous preset (p. 563) step through the list. GNUbase's preset browser adds its own preset files and those of other formats' folders (#72). Insert chain presets are lists of plugins with their states, handled by the engine.
@@ -258,18 +269,20 @@ What the proxy does with each call, and what crosses the process boundary:
 | `process`, `flushParams` while active, `startProcessing`, `stopProcessing`, `reset` | the instance's audio connection | per block, real-time, under the watchdog (#65); start, stop and flush are blocks without frames of their own, sent at once and answered with their status; reset is a flag of the next block |
 | `requestProcess`, `requestParamFlush` | audio connection | flags in the block's result |
 | `setAudioPortActiveWhileProcessing` | audio connection | a message before the block |
-| `init` | control connection | creates the instance; returns the descriptor, the supported extension ids, the audio ports, the note ports, the render requirement and the parameter infos with their values, which the proxy caches |
-| `setProcessMode`, `activate`, `deactivate` | control connection | `activate` first fetches the ports as they are (`Describe`), sizes the new audio connection for them, names it in the request and returns latency and tail |
+| `init` | control connection | creates the instance; returns the descriptor, the supported extension ids, the audio ports, the note ports, the render requirement, whether ports can switch while processing, the voice info while active, and the parameter infos with their values, which the proxy caches |
+| `setProcessMode`, `activate`, `deactivate` | control connection | `activate` first fetches the ports as they are (`Describe`), sizes the new audio connection for them, names it in the request and returns latency, tail and voice info |
 | `paramValue` | none | from the engine's mirror |
 | `paramValueToText`, `paramTextToValue` | control connection | cached by the proxy |
-| `keySwitches` | control connection | asked each time (`KeySwitches`), so they follow the instance's preset |
-| `noteNames` | control connection | asked each time (`NoteNames`), so they follow the instance's preset |
+| `keySwitches`, `noteNames` | control connection | asked each time (`KeySwitches`, `NoteNames`), so they follow the instance's preset |
+| `applyAudioPortRequests`, `setAudioPortActive` | control connection | while inactive; the plugin asks for a ports rescan when it changed them, and `Describe` fetches them |
+| `voiceInfo` | none | from the cache, valid while the plugin is active |
+| `populateContextMenu`, `performContextMenuAction` | control connection | quick queries on the command thread, like value texts |
 | `flushParams` while inactive | control connection | the host refuses it until its audio thread has handled the last Stop: after a late Stop the flush waits for that within the query deadline, and a change the host still refuses goes with the next block |
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
-| `saveState`, `loadState`, presets, context menus | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
+| `saveState`, `loadState`, presets | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
 | `gui*` | control connection | the windows live in the host process |
 | `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
-| `trackInfoChanged` | control connection, engine to host process | |
+| `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine sends the channel's info with the plugin's creation and pushes changes; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
 | `requestCallback`, timers, file descriptors, LV2 workers | none | served in the host process |
 | output events (values, gestures, MIDI, note ends) | audio connection | with the block's stream frame |
 
@@ -428,7 +441,7 @@ Each step comes with its tests first.
 
 1. **This spike (#61):** the note and the header draft in `src/plugin`, with a test that adapts a built-in processor through the API.
 2. **IPC transport (#62):** the audio and control connections carry `Event`, `Transport` and the plugin block record as fixed-layout records; the round-trip benchmark uses a plugin-shaped block. The plugin host's handshake checks `g_apiVersion` (#64).
-3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render` and `KeySwitches` follow; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
+3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`, `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu` and `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.
