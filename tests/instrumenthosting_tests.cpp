@@ -69,9 +69,11 @@ namespace
 				run(client, "pluginhost.setMode", {{"mode", mode}});
 		}
 		else
+		{
 			engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
 											  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
 				{ return gnubase::testformat::createTestPlugin(plugin, host); });
+		}
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 5}});
 		const Json track = run(client, "track.add", {{"type", "instrument"}});
