@@ -609,7 +609,12 @@ namespace gnubase::ui
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
 		  m_previewChanged(binding.on("project.previewChanged",
-			  [this](const engine::Event& event) { m_previewPlaying = event.data.value("playing", false); })),
+			  [this](const engine::Event& event)
+			  {
+				  m_previewPlaying = event.data.value("playing", false);
+				  if (const auto available = event.data.find("available"); available != event.data.end())
+					  m_previewAvailable = available->get<bool>();
+			  })),
 		  m_settingsChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -718,15 +723,7 @@ namespace gnubase::ui
 		keys.add({"project.preview.create",
 			"Creates a five-second preview of the project's main mix, which Save writes into the project file.",
 			[this](Window& window, Rml::Element*)
-			{
-				m_binding.send("project.createPreview", Json::object(),
-					[this, done = reportFailure(window)](const engine::Result& result)
-					{
-						done(result);
-						if (result.ok())
-							m_previewAvailable = true;
-					});
-			}});
+			{ m_binding.send("project.createPreview", Json::object(), reportFailure(window)); }});
 		// Create is for projects that don't create their preview when they close (reference manual p. 133).
 		keys.enableWhen(
 			"project.preview.create", [this](Window&, Rml::Element*) { return !m_createPreviewWhenClosing; });
@@ -735,15 +732,7 @@ namespace gnubase::ui
 			{ m_binding.send("project.setPreviewStart", Json::object(), reportFailure(window)); }});
 		keys.add({"project.preview.remove", "Removes the project's preview, which the hub plays.",
 			[this](Window& window, Rml::Element*)
-			{
-				m_binding.send("project.removePreview", Json::object(),
-					[this, done = reportFailure(window)](const engine::Result& result)
-					{
-						done(result);
-						if (result.ok())
-							m_previewAvailable = false;
-					});
-			}});
+			{ m_binding.send("project.removePreview", Json::object(), reportFailure(window)); }});
 		keys.enableWhen("project.preview.remove", [this](Window&, Rml::Element*) { return m_previewAvailable; });
 		keys.add({"project.preview.createWhenClosing",
 			"Creates a project preview each time a project closes, and saves it with the project file.",

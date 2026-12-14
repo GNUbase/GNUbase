@@ -108,14 +108,15 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   through the device's first two outputs, resampled from its rate with linear interpolation, without opening the
   project; only one plays, and a new one replaces it. It stops at its end, `project.stopPreview` stops it earlier, and
   the hub stops it when it closes. `project.preview` says whether the open project has one, whether one plays and which
-  file it came from; both commands announce `project.previewChanged` with `playing` and `file`. The manual doesn't say
-  how a preview's playback stops beyond its being five seconds long. `project.setPreviewStart` sets where the preview
-  starts, at the project cursor without a position or at `position` in samples: the Project menu's Set Preview Start to
-  Cursor. The start is saved with the project (its `previewStart`) and counts as a change, as the project file changes,
-  but it isn't an undo step; `project.createPreview` then renders from it instead of from a middle section, and
-  `project.preview` reports it as `start`, null without one. The user setting `project.createPreviewWhenClosing` is the
-  Project menu's Create when Closing Projects: it creates a preview each time a project closes and saves it with the
-  project file (pp. 132-133), but projects can't be closed yet, so it has no effect.
+  file it came from; `project.setPreviewStart`, `project.createPreview`, `project.removePreview`, `project.playPreview`
+  and `project.stopPreview` announce the change with `project.previewChanged`. The manual doesn't say how a preview's
+  playback stops beyond its being five seconds long. `project.setPreviewStart` sets where the preview starts, at the
+  project cursor without a position or at `position` in samples: the Project menu's Set Preview Start to Cursor. The
+  start is saved with the project (its `previewStart`) and counts as a change, as the project file changes, but it isn't
+  an undo step; `project.createPreview` then renders from it instead of from a middle section, and `project.preview`
+  reports it as `start`, null without one. Create when Closing Projects toggles the user setting
+  `project.createPreviewWhenClosing`: it creates a preview each time a project closes and saves it with the project file
+  (pp. 132-133), but projects can't be closed yet, so it has no effect.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -273,9 +274,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   and it is disabled while Create when Closing Projects is on, as the manual wants the one-time creation for projects
   that don't create a preview when they close; Set Preview Start to Cursor sends `project.setPreviewStart` without a
   position; Remove sends `project.removePreview` and is disabled while the open project has no preview (`available` in
-  `project.preview`), which the UI follows through `project.reset` too. Create when Closing Projects is a toggle that
-  sets the user setting `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua
-  change it the same way; it has no effect until projects can be closed.
+  `project.preview`), which the UI follows through `project.previewChanged` and `project.reset` too. Create when Closing
+  Projects is a toggle that sets the user setting `project.createPreviewWhenClosing` and shows its state from
+  `settings.changed`, so MCP and Lua change it the same way; it has no effect until projects can be closed.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
