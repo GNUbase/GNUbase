@@ -67,7 +67,7 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 		});
 	const Json none = {{"mixer", "lower"}, {"hidden", Json::array()}, {"hiddenTypes", Json::array()},
 		{"channelWidth", 2}, {"sectionHeight", 2}, {"channelCount", 0}, {"lockedLeft", Json::array()},
-		{"lockedRight", Json::array()}};
+		{"lockedRight", Json::array()}, {"linked", false}};
 	CHECK(f.view("lower") == none);
 	const uint64_t audio = f.track("audio").first;
 	const uint64_t groupChannel = f.track("group").second;
@@ -83,7 +83,7 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 	CHECK(set ==
 		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"midi", "output"}},
 			{"channelWidth", 2}, {"sectionHeight", 2}, {"channelCount", 0}, {"lockedLeft", Json::array()},
-			{"lockedRight", Json::array()}});
+			{"lockedRight", Json::array()}, {"linked", false}});
 	CHECK(f.view("window1") == set);
 	CHECK(f.view("lower") == none); // the others keep theirs
 	CHECK(f.call("mixer.set", {{"mixer", "window1"}, {"hiddenTypes", {"audio"}}}).at("hidden") ==
@@ -113,7 +113,8 @@ TEST_CASE("each mixer hides channels and channel types of its own, saved with th
 	f.call("project.load", {{"path", file}});
 	CHECK(f.view("window1") ==
 		Json{{"mixer", "window1"}, {"hidden", {input, groupChannel}}, {"hiddenTypes", {"audio"}}, {"channelWidth", 2},
-			{"sectionHeight", 2}, {"channelCount", 0}, {"lockedLeft", Json::array()}, {"lockedRight", Json::array()}});
+			{"sectionHeight", 2}, {"channelCount", 0}, {"lockedLeft", Json::array()}, {"lockedRight", Json::array()},
+			{"linked", false}});
 }
 
 // The zoom palette (reference manual p. 448): each mixer's channel width and section height, in steps.
@@ -552,4 +553,70 @@ TEST_CASE("connected channel lists follow group and effect child destinations", 
 	CHECK(std::find(hidden.begin(), hidden.end(), effect) == hidden.end());
 	const Json upstream = f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", group}}).at("hidden");
 	CHECK(std::find(upstream.begin(), upstream.end(), source) == upstream.end());
+}
+
+// Link Mixer Windows (reference manual p. 462): the linked windows share what they hide, their filter and their fader
+// section's zoom. The lower zone's mixer is excluded.
+TEST_CASE("linked mixer windows share what the fader section shows, and the lower zone is never linked", "[unit]")
+{
+	Fixture f;
+	const uint64_t first = f.track("audio").second;
+	const uint64_t second = f.track("audio").second;
+	CHECK(f.view("lower").at("linked") == false);
+	CHECK(f.view("window1").at("linked") == false);
+
+	// The lower zone's mixer cannot join.
+	CHECK_THAT(f.fails("mixer.set", {{"mixer", "lower"}, {"linked", true}}), ContainsSubstring("lower"));
+
+	// A window that links alone keeps its state, and one that links later joins the chain's.
+	CHECK(f.call("mixer.set", {{"mixer", "window1"}, {"linked", true}}).at("linked") == true);
+	CHECK(f.view("window2").at("linked") == false);
+	f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {first}}});
+	CHECK(f.call("mixer.set", {{"mixer", "window2"}, {"linked", true}}).at("hidden") == Json{first});
+	CHECK(f.view("window1").at("linked") == true);
+	CHECK(f.call("project.get").at("mixers").at("window1").at("linked") == true);
+
+	// What one hides, its filter and its zoom reach the others.
+	f.call("mixer.set", {{"mixer", "window2"}, {"hidden", {second}}});
+	CHECK(f.view("window1").at("hidden") == Json{second});
+	f.call("mixer.set",
+		{{"mixer", "window2"}, {"hiddenTypes", {"midi"}}, {"channelWidth", 4}, {"sectionHeight", 3},
+			{"channelCount", 6}});
+	const Json shared = f.view("window1");
+	CHECK(shared.at("hiddenTypes") == Json{"midi"});
+	CHECK(shared.at("channelWidth") == 4);
+	CHECK(shared.at("sectionHeight") == 3);
+	CHECK(shared.at("channelCount") == 6);
+	// The lower zone and the windows that are not linked keep theirs.
+	CHECK(f.view("lower").at("hiddenTypes").empty());
+	CHECK(f.view("window3").at("channelWidth") == 2);
+	f.call("mixer.set", {{"mixer", "window3"}, {"hidden", {first}}});
+	CHECK(f.view("window1").at("hidden") == Json{second});
+
+	// The agents that pick channels and Undo Visibility Change reach the linked windows too.
+	const Json hidden = f.call("mixer.showTracksWithData", {{"mixer", "window2"}, {"range", "all"}}).at("hidden");
+	REQUIRE(hidden.size() > 1);
+	CHECK(f.view("window1").at("hidden") == hidden);
+	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window1"}}).at("hidden") == Json{second});
+	CHECK(f.view("window2").at("hidden") == Json{second});
+	CHECK(f.call("mixer.redoVisibility", {{"mixer", "window2"}}).at("hidden") == hidden);
+	CHECK(f.view("window1").at("hidden") == hidden);
+
+	// A window that unlinks stays as it is and no longer follows.
+	f.call("mixer.set", {{"mixer", "window1"}, {"linked", false}});
+	f.call("mixer.set", {{"mixer", "window2"}, {"hidden", {first}}});
+	CHECK(f.view("window1").at("hidden") == hidden);
+	CHECK(f.view("window2").at("hidden") == Json{first});
+
+	// Saved with the project and loaded again.
+	f.call("mixer.set", {{"mixer", "window1"}, {"linked", true}}); // joins window2's state
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "linked.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(f.view("window1").at("linked") == false);
+	f.call("project.load", {{"path", file}});
+	CHECK(f.view("window1").at("linked") == true);
+	CHECK(f.view("window2").at("linked") == true);
+	CHECK(f.view("window1").at("hidden") == Json{first});
 }

@@ -1366,7 +1366,7 @@ namespace gnubase::engine
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
 			{"sectionHeight", view.sectionHeight}, {"channelCount", view.channelCount}, {"lockedLeft", view.lockedLeft},
-			{"lockedRight", view.lockedRight}};
+			{"lockedRight", view.lockedRight}, {"linked", view.linked}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -3420,7 +3420,8 @@ namespace gnubase::engine
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
 				zoom(view, "sectionHeight"),
 				std::clamp(view.value("channelCount", 0), 0, g_mixerMaxChannelCount), // before #542: none
-				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight")};
+				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight"),
+				name != "lower" && view.value("linked", false)}; // before #542: none; the lower zone is never linked
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none

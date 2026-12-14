@@ -1810,6 +1810,10 @@ namespace gnubase::engine
 		// 443): always shown, and left out of the scrolling.
 		std::vector<ObjectId> lockedLeft;
 		std::vector<ObjectId> lockedRight;
+		// Link Mixer Windows (reference manual p. 462, mixer-window.md): the linked mixer windows share what they
+		// hide, their filter and their fader section's zoom, and scroll as one. The lower zone's mixer is never
+		// linked.
+		bool linked = false;
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
