@@ -88,6 +88,20 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
   the split off in the row too.
+- `tests/mcptools_tests.cpp`: an MCP client lists the built-in effects with `plugins.get`, inserts one with
+  `plugin.insert`, waits until it is active, finds its Gain through `parameter.list`, sets it with `parameter.set` and
+  renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
+  the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
+  removes the slot with `plugin.remove` and undoes and redoes the removal.
+
+## Not yet
+
+- Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
+  them then.
+- Third-party plugins in slots, and the scan that finds them (#66), come with their tickets; the MCP tools follow from
+  the commands, which this change does not add.
+- Presets of hosted plugins come with plugin state and presets (#72); `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` already cover the built-in instruments' programs and sounds.
 
 ## Files
 
