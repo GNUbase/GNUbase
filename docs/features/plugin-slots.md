@@ -30,6 +30,11 @@ none) and like an effect slot's (#71). Until the plugin is active, the track pla
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
 `plugin.changed` event yet: only a channel's insert slots are announced.
 
+`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
+and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
+no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
+isn't retried until the instrument changes.
+
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
 ## Stereo outputs as two mono ones (#638)
@@ -118,7 +123,10 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
   `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
-  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency.
+  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency,
+  that a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden
+  plugin instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and
+  freezing a hosted instrument track render its audio through the remote factory.
 
 ## Not yet
 
