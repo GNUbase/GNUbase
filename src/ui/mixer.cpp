@@ -373,11 +373,13 @@ namespace gnubase::ui
 			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 			{
 				const std::string number = std::to_string(slot);
-				rml += R"(<div class="mixer-quick-control" slot=")" + number + R"("><select control="quickControl-)" +
-					number +
-					R"(" title="Parameter Assignment"/>)"
-					R"(<div class="quick-control-value" slot=")" +
-					number + R"("/></div>)";
+				rml += R"(<div class="mixer-quick-control" slot=")";
+				rml += number;
+				rml += R"("><select control="quickControl-)";
+				rml += number;
+				rml += R"(" title="Parameter Assignment"/><div class="quick-control-value" slot=")";
+				rml += number;
+				rml += R"("/></div>)";
 			}
 			return rml + "</div>";
 		}
@@ -1644,18 +1646,28 @@ namespace gnubase::ui
 					tracks.insert(channel.track);
 		// Tracks that no longer show go, with the parameters they offered.
 		for (auto it = m_quickControls.begin(); it != m_quickControls.end();)
+		{
 			if (tracks.count(it->first) == 0)
 			{
 				m_quickParameters.erase(it->first);
 				it = m_quickControls.erase(it);
 			}
 			else
+			{
 				++it;
+			}
+		}
 		for (auto it = m_quickParameters.begin(); it != m_quickParameters.end();)
+		{
 			if (tracks.count(it->first) == 0)
+			{
 				it = m_quickParameters.erase(it);
+			}
 			else
+			{
 				++it;
+			}
+		}
 		for (const uint64_t track : tracks)
 			requestQuickControl(track, parameters);
 	}
@@ -1739,12 +1751,19 @@ namespace gnubase::ui
 				const std::string name = "quickControl-" + number + "-value";
 				if (!item.at("options").empty())
 				{
-					rml = R"(<select control=")" + name + R"(" title=")" + label + R"(">)";
+					rml = R"(<select control=")";
+					rml += name;
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"(">)";
 					for (const Json& option : item.at("options"))
 					{
 						const std::string text = Rml::StringUtilities::EncodeRml(option.get<std::string>());
-						rml += R"(<option value=")" + text +
-							(item.at("text") == option ? R"(" selected="">)" : R"(">)") + text + "</option>";
+						rml += R"(<option value=")";
+						rml += text;
+						rml += item.at("text") == option ? R"(" selected="">)" : R"(">)";
+						rml += text;
+						rml += "</option>";
 					}
 					rml += "</select>";
 				}
@@ -1753,15 +1772,24 @@ namespace gnubase::ui
 					const double minimum = item.at("minimum").get<double>();
 					const double maximum = item.at("maximum").get<double>();
 					const bool stepped = item.at("stepped") == true;
-					rml = R"(<valuefield control=")" + name + R"(" min=")" +
-						widgets::format(static_cast<float>(minimum)) + R"(" max=")" +
-						widgets::format(static_cast<float>(maximum)) + R"(" default=")" +
-						widgets::format(static_cast<float>(item.at("default").get<double>())) + R"(" step=")" +
-						widgets::format(
-							static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01))) +
-						R"(" decimals=")" + (stepped ? "0" : "2") + R"(" unit=")" +
-						Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>()) + R"(" title=")" + label +
-						R"("/>)";
+					rml = R"(<valuefield control=")";
+					rml += name;
+					rml += R"(" min=")";
+					rml += widgets::format(static_cast<float>(minimum));
+					rml += R"(" max=")";
+					rml += widgets::format(static_cast<float>(maximum));
+					rml += R"(" default=")";
+					rml += widgets::format(static_cast<float>(item.at("default").get<double>()));
+					rml += R"(" step=")";
+					rml += widgets::format(
+						static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01)));
+					rml += R"(" decimals=")";
+					rml += stepped ? "0" : "2";
+					rml += R"(" unit=")";
+					rml += Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>());
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"("/>)";
 				}
 			}
 			if (Rml::Element* holder =
@@ -1794,23 +1822,19 @@ namespace gnubase::ui
 		if (slots == m_quickControls.end())
 			return false;
 		const MixerChannel* own = channelOfTrack(track);
-		for (const Json& slot : slots->second)
-		{
-			const Json target = slot.value("target", Json());
-			if (!target.is_object())
-				continue;
-			if (target.contains("track") && target.at("track").is_number_integer())
+		return std::any_of(slots->second.begin(), slots->second.end(),
+			[&](const Json& slot)
 			{
-				const MixerChannel* other = channelOfTrack(target.at("track").get<uint64_t>());
-				if (other != nullptr && other->id == channel)
-					return true;
-			}
-			else if (own != nullptr && own->id == channel)
-			{
-				return true;
-			}
-		}
-		return false;
+				const Json target = slot.value("target", Json());
+				if (!target.is_object())
+					return false;
+				if (target.contains("track") && target.at("track").is_number_integer())
+				{
+					const MixerChannel* other = channelOfTrack(target.at("track").get<uint64_t>());
+					return other != nullptr && other->id == channel;
+				}
+				return own != nullptr && own->id == channel;
+			});
 	}
 
 	void Mixer::changeQuickControl(Rml::Element& control, Rml::Event& event)
