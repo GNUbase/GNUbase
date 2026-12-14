@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -288,9 +289,10 @@ namespace gnubase::testformat
 								 private testplugins::Host
 		{
 		public:
-			TestPlugin(const Entry& entry, plugin::Host& host)
+			TestPlugin(const Entry& entry, plugin::Host& host, bool triggerOnScan)
 				: m_descriptor(describe(entry)), m_entry(entry), m_instrument(entry.descriptor().instrument),
-				  m_hardRealtime(entry.hardRealtime), m_host(host), m_core(entry.create(*this))
+				  m_hardRealtime(entry.hardRealtime), m_triggerOnScan(triggerOnScan), m_host(host),
+				  m_core(entry.create(*this))
 			{
 			}
 
@@ -305,6 +307,8 @@ namespace gnubase::testformat
 				m_hostVoices = plugin::extension<HostVoices>(m_host);
 				m_hostTrackInfo = plugin::extension<HostTrackInfo>(m_host);
 				trackInfoChanged(); // as a plugin may, it reads its channel's info while it initializes
+				if (m_triggerOnScan)
+					m_core->setParam(1, 1.0); // the crash and hang plugins' trigger, on the scan host's main thread
 				return true;
 			}
 
@@ -607,6 +611,7 @@ namespace gnubase::testformat
 			Entry m_entry;
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
+			bool m_triggerOnScan = false;
 			plugin::Host& m_host;
 			HostLatency* m_hostLatency = nullptr;
 			HostParams* m_hostParams = nullptr;
@@ -631,26 +636,52 @@ namespace gnubase::testformat
 			TestFactory()
 			{
 				for (const Entry& entry : g_entries)
-					m_descriptors.push_back(describe(entry));
+					add(entry);
 			}
+
+			// One plugin only, for a scan path that names it; 'triggerOnScan' makes the crash and hang plugins trigger.
+			TestFactory(const Entry& entry, bool triggerOnScan) : m_triggerOnScan(triggerOnScan) { add(entry); }
 
 			size_t count() const override { return m_descriptors.size(); }
 			const Descriptor& descriptor(size_t index) const override { return m_descriptors.at(index); }
 			std::unique_ptr<Plugin> create(std::string_view id, Host& host) override
 			{
-				return createTestPlugin(id, host);
+				return createTestPlugin(id, host, m_triggerOnScan);
 			}
 
 		private:
+			void add(const Entry& entry)
+			{
+				m_entries.push_back(&entry);
+				m_descriptors.push_back(describe(entry));
+			}
+
+			std::vector<const Entry*> m_entries;
 			std::vector<Descriptor> m_descriptors;
+			bool m_triggerOnScan = false;
 		};
 
 		class TestFormat final : public pluginhost::Format
 		{
 		public:
 			std::string_view name() const override { return "test"; }
-			std::unique_ptr<Factory> load(const std::string& /*path*/) override
+			bool handles(std::string_view path) const override
 			{
+				constexpr std::string_view suffix = ".test";
+				return path.size() >= suffix.size() && path.substr(path.size() - suffix.size()) == suffix;
+			}
+			std::unique_ptr<Factory> load(const std::string& path) override
+			{
+				// A scan's path names the plugin in its file: "crash.test" is the crash plugin, and the scan triggers
+				// it; a path that names none gives the whole format, as before the scan (#66).
+				const std::string name = std::filesystem::path(path).stem().string();
+				for (const Entry& entry : g_entries)
+				{
+					if (name != entry.name)
+						continue;
+					const bool trigger = name == "crash" || name == "hang";
+					return std::make_unique<TestFactory>(entry, trigger);
+				}
 				return std::make_unique<TestFactory>();
 			}
 		};
@@ -661,12 +692,12 @@ namespace gnubase::testformat
 		return std::make_unique<TestFormat>();
 	}
 
-	std::unique_ptr<plugin::Plugin> createTestPlugin(std::string_view id, plugin::Host& host)
+	std::unique_ptr<plugin::Plugin> createTestPlugin(std::string_view id, plugin::Host& host, bool triggerOnScan)
 	{
 		for (const Entry& entry : g_entries)
 		{
 			if (id == std::string("test:") + entry.name)
-				return std::make_unique<TestPlugin>(entry, host);
+				return std::make_unique<TestPlugin>(entry, host, triggerOnScan);
 		}
 		return nullptr;
 	}

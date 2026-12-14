@@ -73,20 +73,21 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 
 ## In the mixer
 
-The mixer's strips (`ui::Mixer`) have three more sections of the docking set `channel`, hidden by default and shown with
-Set up Window Layout: Pre (`.mixer-pre`), Equalizer (`.mixer-eq`) and Strip (`.mixer-strip`), on audio channels and
-input/output busses; the fader section has the panner (p. 465): the pan bypass button (`panBypass`) to the left of a
-knob (`.mixer-pan`) for `pan`, or while the channel has the combined panner (the strip is `.combined`) two knobs for
-`panLeft` and `panRight`. A channel whose routing gives it no panner (`pannerFor`: mono into mono, destinations wider
-than stereo, no output) is `.no-panner`, which hides the panner and keeps its place, so the faders line up. A MIDI
-channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by default, none until set; the knob sends whole
-numbers), without pan bypass. Every control has a `param` attribute, the path of its value in the channel's JSON
-(`pre.lowCut.on`, `eq.bands.3.gain`): toggle buttons for the switches, knobs for gains, thresholds, ratios and Q, value
-fields in Hz for frequencies, and drop-down lists for the cut filters' slopes (6 to 48 dB per octave) and the types of
-EQ bands 1 and 4 (Parametric, and Low or High Shelf or Cut). A change sends `channel.set` for a track channel or
-`bus.set` for a bus with that value, a knob's or value field's drag, wheel turns or held arrow key as one undo step
-(`EngineBinding::sendStep`, #716); the strip shows the engine's values after every undo step, whichever client changed
-them.
+The mixer's strips (`ui::Mixer`) have three more sections of the docking set `channel`, hidden by default and shown
+with Set up Window Layout: Pre (`.mixer-pre`), Equalizer (`.mixer-eq`) and Strip (`.mixer-strip`), on audio channels
+and input/output busses; a track's strip also has the Quick Controls section (reference manual p. 495,
+[quick-controls.md](quick-controls.md)). The fader section has the panner (p. 465): the pan bypass button
+(`panBypass`) to the left of a knob (`.mixer-pan`) for `pan`, or while the channel has the combined panner (the strip
+is `.combined`) two knobs for `panLeft` and `panRight`. A channel whose routing gives it no panner (`pannerFor`: mono
+into mono, destinations wider than stereo, no output) is `.no-panner`, which hides the panner and keeps its place, so
+the faders line up. A MIDI channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by default, none until
+set; the knob sends whole numbers), without pan bypass. Every control has a `param` attribute, the path of its value in
+the channel's JSON (`pre.lowCut.on`, `eq.bands.3.gain`): toggle buttons for the switches, knobs for gains, thresholds,
+ratios and Q, value fields in Hz for frequencies, and drop-down lists for the cut filters' slopes (6 to 48 dB per
+octave) and the types of EQ bands 1 and 4 (Parametric, and Low or High Shelf or Cut). A change sends `channel.set` for
+a track channel or `bus.set` for a bus with that value, a knob's or value field's drag, wheel turns or held arrow key
+as one undo step (`EngineBinding::sendStep`, #716); the strip shows the engine's values after every undo step,
+whichever client changed them.
 
 Bus controls follow `bus.sections.changed` and `bus.volume.changed` in place, so each drag step needs no full project
 read. Bus strips have the same section defaults, cut slopes, EQ types and controls as audio channels. Their sends,

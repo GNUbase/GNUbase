@@ -2,6 +2,7 @@
 #pragma once
 
 #include "plugin/plugin.h"
+#include "plugin/remote/protocol.h"
 
 #include <map>
 #include <memory>
@@ -28,6 +29,10 @@ namespace gnubase::pluginhost
 		// The format's name, which is also the prefix of its plugins' ids: "clap" for "clap:<CLAP id>", "vst3".
 		virtual std::string_view name() const = 0;
 
+		// Whether this format owns plugin files with this name, e.g. a .clap or .vst3 file: the scan sends each file to
+		// the one format that handles it.
+		virtual bool handles(std::string_view path) const = 0;
+
 		// [main] The plugins of a plugin file, e.g. a .clap bundle or a .vst3 module. Formats without files ignore the
 		// path. Throws std::runtime_error if the file can't be loaded.
 		virtual std::unique_ptr<plugin::Factory> load(const std::string& path) = 0;
@@ -44,6 +49,11 @@ namespace gnubase::pluginhost
 		// [main] A new plugin from a file, by its id: the part before the first ':' names the format. Not initialized
 		// yet. Throws std::runtime_error for an unknown format, file or plugin.
 		std::unique_ptr<plugin::Plugin> create(const std::string& id, const std::string& path, plugin::Host& host);
+
+		// [main] A plugin file's format and its plugins, each created and initialized in turn, so that a plugin that
+		// crashes or hangs while it loads does so here, in the scan's process. Throws std::runtime_error if no format
+		// handles the file or the file can't be loaded.
+		plugin::remote::ScanResult scan(const std::string& path);
 
 	private:
 		std::vector<std::unique_ptr<Format>> m_formats;

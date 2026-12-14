@@ -663,4 +663,42 @@ namespace gnubase::plugin::remote
 			return ipc::ReadStatus::Ok;
 		}
 	}
+
+	void writeScanResult(Writer& writer, const ScanResult& result)
+	{
+		writer.string(result.format);
+		writer.u32(static_cast<uint32_t>(result.plugins.size()));
+		for (const plugin::Descriptor& descriptor : result.plugins)
+		{
+			writer.string(descriptor.id);
+			writer.string(descriptor.format);
+			writer.string(descriptor.formatId);
+			writer.string(descriptor.name);
+			writer.string(descriptor.vendor);
+			writer.string(descriptor.version);
+			writer.u32(static_cast<uint32_t>(descriptor.features.size()));
+			for (const std::string& feature : descriptor.features)
+				writer.string(feature);
+		}
+	}
+
+	bool readScanResult(Reader& reader, ScanResult& result)
+	{
+		result.format = reader.string();
+		result.plugins.clear();
+		// Six strings and the feature count, each at least its length prefix.
+		const auto count = reader.count(7 * sizeof(uint32_t));
+		result.plugins.resize(count);
+		for (plugin::Descriptor& descriptor : result.plugins)
+		{
+			descriptor.id = reader.string();
+			descriptor.format = reader.string();
+			descriptor.formatId = reader.string();
+			descriptor.name = reader.string();
+			descriptor.vendor = reader.string();
+			descriptor.version = reader.string();
+			descriptor.features = readStrings(reader);
+		}
+		return reader.ok();
+	}
 }

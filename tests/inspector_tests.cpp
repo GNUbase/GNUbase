@@ -1713,7 +1713,7 @@ TEST_CASE("the info line's setup pane shows, hides and orders its fields, with p
 	CHECK(defaults ==
 		std::vector<std::string>{"name", "start", "end", "length", "topTrack", "bottomTrack", "pitch", "volume",
 			"invertPhase", "mute", "lock", "transpose", "velocity", "releaseVelocity", "channel", "rootKey",
-			"globalTranspose", "value", "terminator"});
+			"globalTranspose", "value", "terminator", "clickPattern"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#info-line-setup", "open"))

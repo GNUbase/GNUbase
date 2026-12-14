@@ -29,6 +29,8 @@ namespace gnubase::plugin::remote
 		{
 			host->m_control = ipc::Connection::create(controlConfig());
 			std::vector<std::string> arguments{"--connect", host->m_control.name()};
+			if (!options.scanPath.empty())
+				arguments.insert(arguments.end(), {"--scan", options.scanPath});
 			if (!options.logFile.empty())
 				arguments.insert(arguments.end(), {"--log", options.logFile});
 			host->m_process = platform::ChildProcess::start(options.executable, arguments, options.errorOutput);
@@ -263,7 +265,13 @@ namespace gnubase::plugin::remote
 				break;
 			}
 			if (wait == ipc::WaitResult::PeerClosed || !m_process.running())
+			{
+				// The host may have answered between the read above and its exit, as a scan host does right before
+				// it exits: read what it sent, or finish() fails that request although its reply is here.
+				while (reader.read(message) == ipc::ReadStatus::Ok)
+					received(message);
 				break;
+			}
 		}
 		finish();
 	}
@@ -279,6 +287,9 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock lock(m_mutex);
 		for (auto& [id, pending] : m_pending)
 		{
+			// A request answered before the host went stays in the list until its thread wakes: keep its reply.
+			if (pending->done)
+				continue;
 			pending->reply = {false, "the plugin host is gone", {}, false};
 			pending->done = true;
 		}

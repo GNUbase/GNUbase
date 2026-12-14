@@ -3144,12 +3144,18 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	CHECK(!disabled(app, "#hub-test-signal"));
 	CHECK(!checked());
 	click(app, "#hub-test-signal");
+	// The button switches itself and the engine before its answer comes, which starts the meter's reading: render
+	// until the meter has read it.
 	REQUIRE(app.waitUntil([&] { return playing() && checked(); }));
-	app.call("audio.render", {{"frames", 4800}});
-	REQUIRE(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-20.0", "-20.0"}; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.call("audio.render", {{"frames", 4800}});
+			return levels() == std::vector<std::string>{"-20.0", "-20.0"};
+		}));
 	click(app, "#hub-test-signal");
 	REQUIRE(app.waitUntil([&] { return !playing() && !checked(); }));
-	CHECK(levels() == std::vector<std::string>{"-200", "-200"}); // silence once it is off
+	CHECK(app.waitUntil([&levels] { return levels() == std::vector<std::string>{"-200", "-200"}; })); // silence
 
 	// Closing the start screen switches it off.
 	click(app, "#hub-test-signal");
@@ -3163,6 +3169,43 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	openStartScreen();
 	CHECK(disabled(app, "#hub-test-signal"));
 	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE(
+	"Play Test Signal clicked while the start screen's audio.get is out still stops as the start screen closes", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app({900, 640});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	Client holder(app.engine(), "holder");
+	app.appUi().showProject();
+	gnubase::ui::EngineBinding& binding = app.appUi().binding();
+
+	// The engine answers the start screen's audio.get, from before the click, and then holds: the click's
+	// audio.testSignal waits behind the hold while the UI hands audio.get's answer on, and the start screen closes
+	// before the click's answer comes. Its audio.get goes out as audio.devices' answer comes, and the holds let each
+	// through on its own.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.appUi().openStartScreen();
+	holder.send("test.hold"); // after audio.devices
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	REQUIRE(app.waitUntil([&binding] { return binding.waiting("audio.devices") == 0; })); // audio.get went out
+	holder.send("test.hold");                                                             // after audio.get
+	holds.release(2);
+	REQUIRE(holds.waitEntered(3));
+	CHECK(test::selectOptions(app, "#hub-audio-driver").empty()); // audio.get's answer isn't handed on yet
+	click(app, "#hub-test-signal");
+	REQUIRE(app.waitUntil([&app] { return !test::selectOptions(app, "#hub-audio-driver").empty(); }));
+	CHECK(elements(app, "#hub-test-signal").at(0).value("attributes", Json::object()).contains("checked"));
+	click(app, "#start-screen button[result=cancel]");
+	holds.release(3);
+	REQUIRE(app.waitUntil([&binding] { return binding.waiting("audio.testSignal") == 0; }));
+	CHECK(!app.call("audio.get").at("testSignal").at("playing").get<bool>());
 }
 
 namespace
