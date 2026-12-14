@@ -570,7 +570,7 @@ namespace gnubase::engine::midifile
 		class TrackReader
 		{
 		public:
-			// conductor: a type 1 file's first track, which makes no track of nothing but text.
+			// conductor: a type 1 file's first track, which makes no track of nothing but text and SMF events.
 			TrackReader(int ticksPerQuarter, bool byChannel, bool conductor, Ticks offset)
 				: m_ticksPerQuarter(ticksPerQuarter), m_byChannel(byChannel), m_conductor(conductor), m_offset(offset)
 			{
@@ -596,6 +596,19 @@ namespace gnubase::engine::midifile
 						controller.type = event.meta == g_metaText ? ControllerType::Text : ControllerType::Lyrics;
 						const std::string text = fileText(event.data);
 						controller.data.assign(text.begin(), text.end());
+						target(0).controllers.push_back(std::move(controller));
+					}
+					else if (event.status == g_statusMeta && event.meta < 0x80 && event.meta != g_metaEndOfTrack &&
+						event.meta != g_metaTempo && event.meta != g_metaTimeSignature && event.meta != g_metaMarker)
+					{
+						// A track name after the first (the first is the track's name, as above) is an SMF event like
+						// any other; the end of track isn't an event, and the tempo, time signature and marker events
+						// are read as tempo, signatures and markers elsewhere in this file.
+						Controller controller;
+						controller.position = toProject(event.tick);
+						controller.type = ControllerType::Smf;
+						controller.number = event.meta;
+						controller.data = event.data;
 						target(0).controllers.push_back(std::move(controller));
 					}
 					else if (event.status >= 0x80 && event.status < 0xF0)
@@ -647,7 +660,7 @@ namespace gnubase::engine::midifile
 				std::vector<ImportedTrack> tracks;
 				for (auto& [key, track] : m_tracks)
 				{
-					// A conductor track's text alone makes no track; a lyrics track does.
+					// A conductor track's text and SMF events alone make no track; a lyrics track does.
 					if (m_conductor && textOnly(track))
 						continue;
 					if (m_byChannel)
