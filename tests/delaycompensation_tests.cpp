@@ -115,6 +115,38 @@ namespace
 		return std::all_of(samples.begin() + static_cast<ptrdiff_t>(begin),
 			samples.begin() + static_cast<ptrdiff_t>(end), [](float sample) { return sample == 0.0f; });
 	}
+
+	// Two monitored tracks with the same sine, one through the limiter. Plays for a while, then (with rebuild) changes
+	// the graph on an unrelated track, which builds a new processing graph while the audio plays, and keeps playing.
+	std::vector<float> renderAcrossRebuild(int threads, bool rebuild)
+	{
+		constexpr int64_t block = 64;
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		addMonitoredTrack(client);
+		const ObjectId second = addMonitoredTrack(client);
+		insertLimiter(client, second);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		run(client, "audio.render", {{"frames", 4 * block}});
+		if (rebuild)
+		{
+			// A send on an unrelated track changes the graph without touching either monitored path.
+			const ObjectId unrelated =
+				run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+			const ObjectId effect =
+				run(client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+			run(client, "channel.set",
+				{{"channel", unrelated},
+					{"sends", Json::array({{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}})}});
+		}
+		run(client, "audio.render", {{"frames", 8 * block}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 12 * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
 }
 
 TEST_CASE("a plugin's latency on one path is compensated where the paths merge", "[integration]")
@@ -136,6 +168,20 @@ TEST_CASE("a plugin's latency on one path is compensated where the paths merge",
 
 		// And the output doesn't depend on how many threads process the graph.
 		CHECK(render(route, true, 8) == compensated);
+	}
+}
+
+TEST_CASE("a graph rebuilt while playing keeps the compensated path's delay line", "[integration]")
+{
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		const std::vector<float> reference = renderAcrossRebuild(threads, false);
+		const std::vector<float> rebuilt = renderAcrossRebuild(threads, true);
+		REQUIRE(reference.size() == rebuilt.size());
+		// The unrelated send doesn't change the mix, and the delayed path doesn't drop out for its delay length.
+		for (size_t frame = 0; frame < reference.size(); ++frame)
+			CHECK(rebuilt[frame] == reference[frame]);
 	}
 }
 

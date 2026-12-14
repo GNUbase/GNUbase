@@ -510,6 +510,50 @@ TEST_CASE("a node delays its shorter input paths so all of them arrive at the sa
 	}
 }
 
+TEST_CASE("a rebuilt graph carries over the delay lines of paths whose compensation stays the same", "[unit]")
+{
+	// The input reaches the output directly and through a processor that delays it by 5 samples. The direct path's
+	// delay line is filled while the first graph plays; the graph that replaces it keeps the same compensation, so it
+	// takes the line over instead of starting it from silence.
+	GraphDesc graph;
+	auto delayed = std::make_shared<Delayed>(5);
+	graph.nodes.push_back(node(NodeKind::InputBus, 2));
+	graph.nodes.push_back(node(NodeKind::PluginSlot, 2, delayed));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+	graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+
+	constexpr uint32_t frames = 16;
+	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
+	std::vector<float> expected;
+	for (uint32_t frame = 0; frame < 8 * frames; ++frame)
+		expected.push_back(frame >= 5 ? 2.0f * input(frame - 5) : 0.0f);
+
+	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
+	{
+		for (uint32_t i = 0; i < frames; ++i)
+			for (int c = 0; c < 2; ++c)
+				compiled.audio(0)[c][i] = input((block * frames) + i);
+		compiled.process(frames);
+	};
+
+	const CompiledGraph first(graph, g_sampleRate, g_maxFrames);
+	for (uint32_t block = 0; block < 4; ++block)
+	{
+		play(first, block);
+		for (uint32_t i = 0; i < frames; ++i)
+			CHECK(first.audio(2)[0][i] == expected[(block * frames) + i]);
+	}
+
+	// The graph is replaced while it plays: no block goes silent at the start of the compensated path.
+	const CompiledGraph second(graph, g_sampleRate, g_maxFrames, &first);
+	for (uint32_t block = 4; block < 8; ++block)
+	{
+		play(second, block);
+		for (uint32_t i = 0; i < frames; ++i)
+			CHECK(second.audio(2)[0][i] == expected[(block * frames) + i]);
+	}
+}
+
 TEST_CASE("a merge with a single input path adds no delay", "[unit]")
 {
 	GraphDesc graph;
