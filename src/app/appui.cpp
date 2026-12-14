@@ -81,6 +81,43 @@ namespace gnubase::app
 			std::function<void()> m_recall;
 		};
 
+		// Listens to the failed plugins' notice (resources/ui/plugin-failed.rml, #65): Reload reloads every plugin the
+		// notice offers, and Close and Escape close it. Reload has no result attribute, so the notice stays open while
+		// the reloads run and one that fails shows its error in it.
+		class PluginFailedNotice final : public Rml::EventListener
+		{
+		public:
+			PluginFailedNotice(Rml::ElementDocument& dialog, std::function<void()> reload) : m_reload(std::move(reload))
+			{
+				if (Rml::Element* button = dialog.GetElementById("plugin-failed-reload"))
+				{
+					m_button = button->GetObserverPtr();
+					button->AddEventListener(Rml::EventId::Click, this);
+				}
+			}
+			~PluginFailedNotice() override
+			{
+				if (Rml::Element* button = m_button.get())
+					button->RemoveEventListener(Rml::EventId::Click, this);
+			}
+			PluginFailedNotice(const PluginFailedNotice&) = delete;
+			PluginFailedNotice& operator=(const PluginFailedNotice&) = delete;
+			PluginFailedNotice(PluginFailedNotice&&) = delete;
+			PluginFailedNotice& operator=(PluginFailedNotice&&) = delete;
+
+			void ProcessEvent(Rml::Event& event) override
+			{
+				const Rml::Element* button = m_button.get();
+				if (event.GetId() == Rml::EventId::Click && button != nullptr && !button->HasAttribute("disabled") &&
+					m_reload)
+					m_reload();
+			}
+
+		private:
+			Rml::ObserverPtr<Rml::Element> m_button;
+			std::function<void()> m_reload;
+		};
+
 		// GNUbase's fonts, which documents need, then the themes.
 		ui::Themes fontsAndThemes(const std::filesystem::path& resources)
 		{
@@ -733,6 +770,12 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 			  })),
+		  m_pluginFailedEvent(
+			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
+		  m_pluginRecoveredEvent(m_binding.on(
+			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
+		  m_pluginReloadFailedEvent(m_binding.on(
+			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
@@ -2145,6 +2188,121 @@ namespace gnubase::app
 				m_snapshotWarningListener = std::make_unique<SnapshotWarning>(
 					dialog, [this, parameters] { m_binding.send("mixer.recallSnapshot", parameters); });
 			});
+	}
+
+	void AppUi::showPluginFailed(const engine::Json& failure)
+	{
+		const uint64_t instance = failure.value("instance", uint64_t{0});
+		std::string name = failure.value("name", std::string());
+		if (name.empty())
+			name = failure.value("plugin", std::string());
+		const std::string reason = failure.value("reason", std::string());
+		const bool blocklisted = failure.value("blocklisted", false);
+		// One notice at a time: failures that arrive while it is open collect in it, so Reload offers every plugin of
+		// a process that crashed or hung with them. Only a failure after it was closed starts a new list.
+		auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_pluginFailed.get());
+		if (dialog == nullptr || dialog->GetParentNode() == nullptr)
+		{
+			m_pluginFailures.clear();
+			Rml::ElementDocument& opened = openDialog(m_main, "plugin-failed.rml");
+			m_pluginFailed = opened.GetObserverPtr();
+			m_pluginFailedListener = std::make_unique<PluginFailedNotice>(opened, [this] { reloadFailedPlugins(); });
+		}
+		const auto found = std::find_if(m_pluginFailures.begin(), m_pluginFailures.end(),
+			[instance](const PluginFailureNoticeEntry& entry) { return entry.instance == instance; });
+		if (found != m_pluginFailures.end())
+			*found = {instance, name, reason, blocklisted, {}};
+		else
+			m_pluginFailures.push_back({instance, name, reason, blocklisted, {}});
+		updatePluginFailedNotice();
+	}
+
+	void AppUi::updatePluginFailedNotice()
+	{
+		auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_pluginFailed.get());
+		if (dialog == nullptr || dialog->GetParentNode() == nullptr)
+			return;
+		std::string html;
+		bool reloadable = false;
+		for (const PluginFailureNoticeEntry& entry : m_pluginFailures)
+		{
+			const std::string reasonText = m_strings.text(std::string("plugin.reason.") + entry.reason);
+			html += Rml::StringUtilities::EncodeRml(
+				m_strings.text(entry.blocklisted ? "plugin.failedBlocked" : "plugin.failedMessage",
+					{{"name", entry.name}, {"reason", reasonText}}));
+			html += "<br/>";
+			if (entry.blocklisted)
+				continue;
+			reloadable = true;
+			if (!entry.error.empty())
+			{
+				html += Rml::StringUtilities::EncodeRml(
+					m_strings.text("plugin.reloadFailed", {{"name", entry.name}, {"error", entry.error}}));
+				html += "<br/>";
+			}
+		}
+		if (Rml::Element* message = dialog->GetElementById("plugin-failed-message"))
+			message->SetInnerRML(html);
+		if (Rml::Element* reload = dialog->GetElementById("plugin-failed-reload"))
+		{
+			if (reloadable)
+				reload->RemoveAttribute("disabled");
+			else
+				reload->SetAttribute("disabled", "");
+		}
+	}
+
+	void AppUi::reloadFailedPlugins()
+	{
+		// The button stays down until every reload is answered, so a click can't queue one twice.
+		if (Rml::Element* dialog = m_pluginFailed.get())
+		{
+			if (Rml::Element* reload = dialog->GetElementById("plugin-failed-reload"))
+				reload->SetAttribute("disabled", "");
+		}
+		std::vector<uint64_t> instances;
+		for (PluginFailureNoticeEntry& entry : m_pluginFailures)
+		{
+			if (entry.blocklisted)
+				continue;
+			entry.error.clear();
+			instances.push_back(entry.instance);
+		}
+		for (const uint64_t instance : instances)
+			m_binding.send("pluginhost.reload", {{"instance", instance}});
+	}
+
+	void AppUi::pluginReloaded(const engine::Json& recovery, bool recovered)
+	{
+		const uint64_t instance = recovery.value("instance", uint64_t{0});
+		const auto found = std::find_if(m_pluginFailures.begin(), m_pluginFailures.end(),
+			[instance](const PluginFailureNoticeEntry& entry) { return entry.instance == instance; });
+		if (found == m_pluginFailures.end())
+			return;
+		auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_pluginFailed.get());
+		const bool open = dialog != nullptr && dialog->GetParentNode() != nullptr;
+		if (recovered)
+		{
+			m_pluginFailures.erase(found);
+			if (m_pluginFailures.empty())
+			{
+				if (open)
+					dialog->Close();
+				return;
+			}
+			if (open)
+				updatePluginFailedNotice();
+			return;
+		}
+		found->error = recovery.value("error", "");
+		// A failed reload must show its error, even if the notice was closed meanwhile.
+		if (!open)
+		{
+			Rml::ElementDocument& reopened = openDialog(m_main, "plugin-failed.rml");
+			m_pluginFailed = reopened.GetObserverPtr();
+			m_pluginFailedListener = std::make_unique<PluginFailedNotice>(reopened, [this] { reloadFailedPlugins(); });
+		}
+		updatePluginFailedNotice();
 	}
 
 	std::unique_ptr<ui::TransportControls> AppUi::transportControls(Rml::Element& root, ui::Window& window, bool fill)
