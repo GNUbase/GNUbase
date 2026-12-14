@@ -276,8 +276,9 @@ namespace gnubase::engine
 
 		struct Program
 		{
-			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames)
-				: graph(desc, sampleRate, maxFrames)
+			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
+				const graph::CompiledGraph* previous)
+				: graph(desc, sampleRate, maxFrames, previous)
 			{
 			}
 
@@ -346,7 +347,7 @@ namespace gnubase::engine
 		};
 
 		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
-		void rebuild();
+		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
 		// choice as the user's if asked (start, fallBackToDummy, remember). dummy: what the dummy device opens with if
