@@ -281,6 +281,44 @@ TEST_CASE("controller input keeps writing across cycle laps", "[integration]")
 	CHECK(written);
 }
 
+TEST_CASE("controller input punches out where playback stopped after the device reopens", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	// Cycle playback first: the transport keeps its lap count across a device reopen, the played positions restart
+	// theirs.
+	run(client, "transport.set", {{"left", 0}, {"right", 2400}, {"cycle", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 7200}});
+	run(client, "transport.stop");
+	// Reopening the device with another block size used to restart the played positions' lap count, so every pass the
+	// stop punched out afterwards was taken for a pass the cycle had jumped out of, and ended at the right locator.
+	run(client, "audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run(client, "transport.set", {{"cycle", false}});
+	run(client, "transport.record");
+	setup.inject({message(500, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 2000}});
+	run(client, "automation.writeInput");
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+
+	const Json lane = controllerLane(client, setup.track, 1);
+	REQUIRE(lane.is_object());
+	bool atStop = false;
+	bool atRight = false;
+	for (const Json& point : lane.at("points"))
+	{
+		if (point.at("position") == 2000)
+			atStop = true;
+		if (point.at("position") == 2400)
+			atRight = true;
+	}
+	// The latch pass ends where playback stopped, not at the right locator of the cycle that ran before.
+	CHECK(atStop);
+	CHECK(!atRight);
+}
+
 TEST_CASE("controller input after a locate isn't blocked as a held control", "[integration]")
 {
 	Setup setup(true);

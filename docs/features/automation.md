@@ -170,26 +170,26 @@ instrument.
   whatever the write mode, so that no old point stands past it), between the left and right locators, or into every gap
   between the lane's points.
 
-- **MIDI controller input** (#2502, reference manual pp. 1183-1185). The CC Automation Setup dialog
-  (`ccAutomation.get` and `ccAutomation.set`) says where the controller data goes that a record-enabled MIDI or
-  instrument track receives while it records and writes automation. `recordDestinationOnConflict` is `midiPart` (the
-  default) or `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller
-  number. `globalMergeMode` and each controller's merge mode say how its part and automation track data combine on
-  playback: Replace 1 - Part Range, Replace 2 - Last Value Continues, Average or Modulation, and for an individual
-  setting also Use Global Settings. The settings are saved with the project and are no undo step; the merge modes are
-  stored until playback combines the data. While the transport records and the track writes automation, the audio
-  thread takes each controller event from the track's MIDI input and, when its destination is the automation track,
-  queues it in a lock-free queue without allocating, with the position, cycle lap and arranger turns playback had when
-  it played it. The cue thread posts `automation.writeInput`, which writes the queued events as points of their
-  controller's lane there, as a write pass does, one undo step per call; a call that writes nothing records no undo
-  step and leaves the project unmodified. Controller input is no touch that stays held, since a MIDI controller has no
-  release: a cycle lap or a transport jump ends the pass where playback was, and the input after it starts a new pass
-  instead of blocking the lane. A transport stop or jump writes the queue out before it punches the passes out, and a
-  change of the settings during a take moves the controllers after it, which the take's recording follows too.
-  Controllers whose destination is the MIDI part are recorded there instead, not in both; input from before recording
-  started, which the catch range takes, stays in the part, because the audio thread only queues controller input while
-  the transport records ([midi-recording.md](midi-recording.md)); without writing or without recording the input records
-  as before.
+- **MIDI controller input** (#2502, reference manual pp. 1183-1185). The CC Automation Setup dialog (`ccAutomation.get`
+  and `ccAutomation.set`) says where the controller data goes that a record-enabled MIDI or instrument track receives
+  while it records and writes automation. `recordDestinationOnConflict` is `midiPart` (the default) or
+  `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller number.
+  `globalMergeMode` and each controller's merge mode say how its part and automation track data combine on playback:
+  Replace 1 - Part Range, Replace 2 - Last Value Continues, Average or Modulation, and for an individual setting also
+  Use Global Settings. The settings are saved with the project and are no undo step; the merge modes are stored until
+  playback combines the data. While the transport records and the track writes automation, the audio thread takes each
+  controller event from the track's MIDI input and, when its destination is the automation track, queues it in a
+  lock-free queue without allocating, with the position, the transport's cycle lap count and arranger turns playback had
+  when it played it, so that the pass and the punch out that ends it count laps the same way also after the device
+  reopens. The cue thread posts `automation.writeInput`, which writes the queued events as points of their controller's
+  lane there, as a write pass does, one undo step per call; a call that writes nothing records no undo step and leaves
+  the project unmodified. Controller input is no touch that stays held, since a MIDI controller has no release: a cycle
+  lap or a transport jump ends the pass where playback was, and the input after it starts a new pass instead of blocking
+  the lane. A transport stop or jump writes the queue out before it punches the passes out, and a change of the settings
+  during a take moves the controllers after it, which the take's recording follows too. Controllers whose destination is
+  the MIDI part are recorded there instead, not in both; input from before recording started, which the catch range
+  takes, stays in the part, because the audio thread only queues controller input while the transport records
+  ([midi-recording.md](midi-recording.md)); without writing or without recording the input records as before.
 
 ## Playback
 
@@ -211,14 +211,14 @@ automation track data on playback, and Save As Default and Load Default for its 
 
 ## Checks
 
-- `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the
-  refusal of a global Use Global Settings and of a controller number out of range, and their round trip through the
-  project file; controller input that a record-enabled track receives while it records and writes automation going to
-  the automation track or the MIDI part by the record destination, an individual controller's setting choosing for its
+- `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
+  of a global Use Global Settings and of a controller number out of range, and their round trip through the project
+  file; controller input that a record-enabled track receives while it records and writes automation going to the
+  automation track or the MIDI part by the record destination, an individual controller's setting choosing for its
   controller only, and no lane when the track doesn't write; input kept across cycle laps and after a locate, a stop
-  writing the queue before it punches out, input before the punch in left out, the catch range keeping input from
-  before the start in the part, a mid-take destination change sending a controller to one place, and a call that writes
-  nothing leaving the project unchanged.
+  writing the queue before it punches out, input before the punch in left out, the catch range keeping input from before
+  the start in the part, a mid-take destination change sending a controller to one place, a punch out after the device
+  reopened keeping the stop's place, and a call that writes nothing leaving the project unchanged.
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
   taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
