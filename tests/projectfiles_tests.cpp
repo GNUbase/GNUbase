@@ -915,17 +915,15 @@ TEST_CASE(
 	CHECK(run(client, "project.preview").at("file") == utf8(file));
 	run(client, "audio.render", {{"frames", 5 * 48000}});
 	CHECK(capture(0, 5 * 48000, 5 * 48000) == mainLeft);
-	CHECK(capture(1, 5 * 48000, 5 * 48000) == mainRight);	// It stops at its end.
-	CHECK(waitForEvent(client, "project.previewChanged",
-		[](const Json& data) { return data.at("playing") == false; }));
+	CHECK(capture(1, 5 * 48000, 5 * 48000) == mainRight); // It stops at its end.
+	CHECK(waitForEvent(client, "project.previewChanged", [](const Json& data) { return data.at("playing") == false; }));
 	CHECK(run(client, "project.preview").at("playing") == false);
 
 	// Stopping it earlier leaves silence.
 	run(client, "project.playPreview", {{"file", utf8(file)}});
 	run(client, "audio.render", {{"frames", 4800}});
 	run(client, "project.stopPreview");
-	CHECK(waitForEvent(client, "project.previewChanged",
-		[](const Json& data) { return data.at("playing") == false; }));
+	CHECK(waitForEvent(client, "project.previewChanged", [](const Json& data) { return data.at("playing") == false; }));
 	run(client, "audio.render", {{"frames", 4800}});
 	CHECK(capture(0, (10 * 48000) + 4800, 4800) == std::vector<float>(4800, 0.0f));
 
@@ -3276,6 +3274,75 @@ TEST_CASE("the start screen's Play Test Signal plays the test signal, which its 
 	openStartScreen();
 	CHECK(disabled(app, "#hub-test-signal"));
 	click(app, "#start-screen button[result=cancel]");
+}
+
+TEST_CASE("the start screen's Play Project Preview plays a project's preview without opening it", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call(
+		"audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	audio.samples.assign(3 * 48000 * 2, 0.5f);
+	test::writeWav(dir.path() / "tone.wav", audio);
+	const ObjectId media =
+		app.call("media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = app.call("clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	app.call(
+		"audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 3 * 48000}});
+	app.call("project.createPreview");
+	const auto capture = [&app](int channel, size_t start, size_t frames)
+	{
+		return app.call("audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> preview = capture(0, 0, 5 * 48000);
+	const fs::path with = dir.path() / "With.dawproject";
+	app.call("project.save", {{"path", utf8(with)}});
+	// A project without a preview, the newest of the two.
+	app.call("project.new");
+	app.call("track.add", {{"type", "audio"}});
+	const fs::path without = dir.path() / "Without.dawproject";
+	app.call("project.save", {{"path", utf8(without)}});
+
+	const auto rightClick = [&app](const std::string& selector)
+	{
+		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 2; }));
+	// Play Project Preview is only available for a project that has one (reference manual p. 122).
+	rightClick("#start-recent listitem[value=0]");
+	CHECK(disabled(app, "#play-preview"));
+	click(app, "#start-screen");
+	rightClick("#start-recent listitem[value=1]");
+	CHECK(!disabled(app, "#play-preview"));
+
+	// It plays without opening the project, and the start screen stays open.
+	click(app, "#play-preview");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("playing").get<bool>(); }));
+	CHECK(shown(app, "#start-screen"));
+	CHECK(app.call("project.revision").at("modified").get<bool>() == false); // Without stays as it is
+	app.call("audio.render", {{"frames", 5 * 48000}});
+	CHECK(capture(0, 5 * 48000, 5 * 48000) == preview);
+	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("playing").get<bool>(); }));
+
+	// Closing the start screen stops the preview it plays.
+	rightClick("#start-recent listitem[value=1]");
+	click(app, "#play-preview");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("playing").get<bool>(); }));
+	click(app, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("playing").get<bool>(); }));
 }
 
 TEST_CASE(
