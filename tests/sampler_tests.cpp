@@ -643,52 +643,55 @@ TEST_CASE("Vintage quality plays 12 bits at a lower rate, lower still from a fas
 	}
 }
 
-// Keeps a warp's stretch until the test completes it, as the engine's WarpLoader runs it off the command thread.
-class HeldWarp : public processors::WarpWorker
+namespace
 {
-public:
-	void request(std::shared_ptr<const Sample> source, double ratio) override
+	// Keeps a warp's stretch until the test completes it, as the engine's WarpLoader runs it off the command thread.
+	class HeldWarp : public processors::WarpWorker
 	{
-		const std::scoped_lock lock(m_mutex);
-		if (m_source == nullptr)
+	public:
+		void request(std::shared_ptr<const Sample> source, double ratio) override
 		{
-			m_source = std::move(source);
-			m_ratio = ratio;
+			const std::scoped_lock lock(m_mutex);
+			if (m_source == nullptr)
+			{
+				m_source = std::move(source);
+				m_ratio = ratio;
+			}
 		}
-	}
 
-	std::shared_ptr<const Sample> result(const Sample* source, double ratio) const override
-	{
-		const std::scoped_lock lock(m_mutex);
-		if (m_result == nullptr || source != m_source.get() || ratio != m_ratio)
-			return nullptr;
-		return m_result;
-	}
+		std::shared_ptr<const Sample> result(const Sample* source, double ratio) const override
+		{
+			const std::scoped_lock lock(m_mutex);
+			if (m_result == nullptr || source != m_source.get() || ratio != m_ratio)
+				return nullptr;
+			return m_result;
+		}
 
-	bool asked() const
-	{
-		const std::scoped_lock lock(m_mutex);
-		return m_source != nullptr;
-	}
+		bool asked() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_source != nullptr;
+		}
 
-	double ratio() const
-	{
-		const std::scoped_lock lock(m_mutex);
-		return m_ratio;
-	}
+		double ratio() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_ratio;
+		}
 
-	void complete(std::shared_ptr<const Sample> result)
-	{
-		const std::scoped_lock lock(m_mutex);
-		m_result = std::move(result);
-	}
+		void complete(std::shared_ptr<const Sample> result)
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_result = std::move(result);
+		}
 
-private:
-	mutable std::mutex m_mutex;
-	std::shared_ptr<const Sample> m_source;
-	std::shared_ptr<const Sample> m_result;
-	double m_ratio = 1.0;
-};
+	private:
+		mutable std::mutex m_mutex;
+		std::shared_ptr<const Sample> m_source;
+		std::shared_ptr<const Sample> m_result;
+		double m_ratio = 1.0;
+	};
+}
 
 TEST_CASE("a warped sample keeps playing until its stretch is ready, then continues proportionally", "[unit]")
 {
@@ -719,12 +722,12 @@ TEST_CASE("a warped sample keeps playing until its stretch is ready, then contin
 	auto stretched = std::make_shared<Sample>();
 	stretched->sampleRate = g_sampleRate;
 	for (int64_t k = 0; k < 2000; ++k)
-		stretched->left.push_back(rampAt(static_cast<double>(k / 2)));
+		stretched->left.push_back(rampAt(static_cast<double>(k) / 2.0));
 	worker.complete(stretched);
 	sampler.publishWarpedSample();
 	const std::vector<float> after = bench.left(1);
-	CHECK_THAT(after[0], WithinAbs(rampAt(64), 1e-6));
-	CHECK_THAT(after[63], WithinAbs(rampAt(95), 1e-6));
+	CHECK_THAT(after[0], WithinAbs(rampAt(64.0), 1e-6));
+	CHECK_THAT(after[63], WithinAbs(rampAt(95.5), 1e-6));
 }
 
 TEST_CASE("Quality and Turntable don't apply while Warp is on", "[unit]")

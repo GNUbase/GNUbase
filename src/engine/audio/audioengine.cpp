@@ -1638,11 +1638,12 @@ namespace gnubase::engine
 
 	bool AudioEngine::warpsPending() const
 	{
-		for (const auto& entry : m_instruments)
-			if (const auto* sampler = dynamic_cast<const processors::Sampler*>(entry.second.player.get());
-				sampler != nullptr && sampler->pendingWarp())
-				return true;
-		return false;
+		return std::any_of(m_instruments.begin(), m_instruments.end(),
+			[](const auto& entry)
+			{
+				const auto* sampler = dynamic_cast<const processors::Sampler*>(entry.second.player.get());
+				return sampler != nullptr && sampler->pendingWarp().has_value();
+			});
 	}
 
 	void AudioEngine::postWarpUpdate()

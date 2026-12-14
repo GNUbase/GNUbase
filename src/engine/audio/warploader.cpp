@@ -97,7 +97,9 @@ namespace gnubase::engine
 			const Key key = m_queue.front();
 			std::shared_ptr<const processors::Sample> source;
 			const auto found = m_entries.find(key);
-			if (found == m_entries.end() || (source = found->second.source.lock()) == nullptr)
+			if (found != m_entries.end())
+				source = found->second.source.lock();
+			if (source == nullptr)
 			{
 				m_queue.pop_front();
 				continue;
