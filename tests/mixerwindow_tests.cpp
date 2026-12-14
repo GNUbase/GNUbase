@@ -1489,6 +1489,86 @@ TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner 
 	CHECK(!has(element(app, window, control("pre.phase")), "checked"));
 }
 
+TEST_CASE("the mixer's Quick Controls section assigns parameters to slots and changes their values", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string section = strip(keys.channel) + " [section=quickControls]";
+	const auto slot = [](size_t number) { return "select[control=quickControl-" + std::to_string(number) + "]"; };
+	const auto value = [](size_t number) { return "[control=quickControl-" + std::to_string(number) + "-value]"; };
+	const auto quickControls = [&]
+	{ return app.call("quickControl.list", {{"track", keys.track}}).at("quickControls"); };
+	const auto select = [&](const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)); };
+	const Json volume = {{"type", "volume"}};
+	const Json mute = {{"type", "mute"}};
+
+	// The section is hidden until Set up Window Layout shows it (reference manual p. 495), and only the track's strip
+	// has it: busses have no quick controls.
+	CHECK(has(element(app, window, section), "hidden"));
+	CHECK(elements(app, window, ".mixer-channel[type=input] [section=quickControls]").empty());
+	click(app, window, "#mixer-layout");
+	CHECK(elements(app, window, "#mixer-layout-pane [setup-section=quickControls]").size() == 1);
+	click(app, window, "#mixer-layout-pane [setup-section=quickControls]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+
+	// The slots start empty, with the track's parameters to assign in each list.
+	REQUIRE(app.waitUntil([&] { return select(section + " " + slot(0)) != nullptr; }));
+	REQUIRE(app.waitUntil([&] { return select(section + " " + slot(0))->GetNumOptions() > 1; }));
+	CHECK(element(app, window, section + " " + slot(0)).at("attributes").value("value", "x").empty());
+	CHECK(elements(app, window, section + " " + value(0)).empty());
+
+	// Assign Volume to the first slot; its value field shows. A value typed into the field changes the parameter in one
+	// undo step.
+	select(section + " " + slot(0))->SetValue(volume.dump());
+	REQUIRE(app.waitUntil([&] { return quickControls().at(0).at("target") == volume; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " valuefield" + value(0)).size() == 1; }));
+	const int64_t history = app.call("history.get").at("position").get<int64_t>();
+	const std::string field = section + " valuefield" + value(0);
+	app.ui().click(window, {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "-6");
+	app.ui().key(window, "Enter");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, keys.channel).at("volume") == -6.0; }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == history + 1);
+	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("attributes").value("value", "") == "-6"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, keys.channel).at("volume") == 0.0; }));
+	CHECK(app.waitUntil([&] { return element(app, window, field).at("attributes").value("value", "") == "0"; }));
+
+	// A stepped parameter gets a drop-down list of its options, and picking one sends quickControl.set.
+	REQUIRE(app.waitUntil([&] { return select(section + " " + slot(0))->GetValue() == volume.dump(); }));
+	select(section + " " + slot(1))->SetValue(mute.dump());
+	REQUIRE(app.waitUntil([&] { return quickControls().at(1).at("target") == mute; }));
+	REQUIRE(app.waitUntil([&] { return select(section + " select" + value(1)) != nullptr; }));
+	REQUIRE(app.waitUntil([&] { return select(section + " select" + value(1))->GetNumOptions() == 2; }));
+	select(section + " select" + value(1))->SetValue("On");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, keys.channel).at("mute") == true; }));
+	CHECK(element(app, window, section + " select" + value(1)).at("attributes").value("value", "") == "On");
+
+	// No Parameter clears a slot.
+	select(section + " " + slot(1))->SetValue("");
+	REQUIRE(app.waitUntil([&] { return quickControls().at(1).at("target").is_null(); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section + " " + value(1)).empty(); }));
+
+	// Another client's assignments and values show, and quickControl.clear empties every slot.
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 2}, {"target", mute}});
+	REQUIRE(app.waitUntil([&] { return select(section + " " + slot(2))->GetValue() == mute.dump(); }));
+	app.call("quickControl.set", {{"track", keys.track}, {"slot", 0}, {"value", -12.0}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, keys.channel).at("volume") == -12.0; }));
+	CHECK(app.waitUntil([&] { return element(app, window, field).at("attributes").value("value", "") == "-12"; }));
+	app.call("quickControl.clear", {{"track", keys.track}});
+	REQUIRE(app.waitUntil([&] { return quickControls().at(0).at("target").is_null(); }));
+	CHECK(app.waitUntil([&] { return select(section + " " + slot(0))->GetValue().empty(); }));
+	CHECK(select(section + " " + slot(2))->GetValue().empty());
+}
+
 TEST_CASE(
 	"the sends section picks a send's destination, switches it on and before the fader and sets its level", "[ui]")
 {

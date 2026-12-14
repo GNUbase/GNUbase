@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/markers.h"
@@ -77,6 +78,13 @@ namespace gnubase::ui
 		{
 			m_arrangerSource = std::move(selection);
 		}
+		// The selected time signature events, by bar, which update asks for (reference manual pp. 163, 321): the first
+		// one in the project shows its signature and the click pattern it clicks, which a click opens the Click
+		// Pattern Editor on.
+		void followSignatures(std::function<std::vector<int64_t>()> selection)
+		{
+			m_signatureSource = std::move(selection);
+		}
 
 	private:
 		// A note selected in an in-place editor, as the key editor's info line shows it (p. 1259).
@@ -105,6 +113,21 @@ namespace gnubase::ui
 			double minimum = -1.0e300; // its parameter's range, from automationLane.targets
 			double maximum = 1.0e300;
 		};
+
+		// The first selected time signature event in timeline order: its bar, its signature and the accents it
+		// clicks, its own or else the project's for its signature (reference manual pp. 163, 321).
+		struct SignatureEvent
+		{
+			int64_t bar = 0;
+			time::TimeSignature signature;
+			std::vector<uint8_t> accents;
+		};
+		std::optional<SignatureEvent> firstSignature() const;
+		void showSignatures();
+		// Opens the Click Pattern Editor on the event shown, editing its own pattern.
+		void openClickPattern();
+		// The open editor takes the pattern of what it edits again, or closes when another event shows or none does.
+		void syncClickPatternEditor();
 
 		void ProcessEvent(Rml::Event& event) override;
 		// An editor.changed of an in-place editor: when its selection changed, the info line shows its notes.
@@ -145,6 +168,10 @@ namespace gnubase::ui
 			if (m_showsPoints)
 			{
 				return !m_points.empty();
+			}
+			if (m_showsSignatures)
+			{
+				return firstSignature().has_value();
 			}
 			return m_showsMarkers ? !m_markers.empty() : !m_events.empty();
 		}
@@ -218,6 +245,10 @@ namespace gnubase::ui
 		bool m_showsPoints = false;                              // the points' selection changed last
 		std::optional<RangeSelection> m_range;                   // the display's selection range, shown
 		bool m_showsRange = false;                               // the range changed last
+		std::function<std::vector<int64_t>()> m_signatureSource;
+		std::vector<int64_t> m_signatureSelection;   // shown
+		bool m_showsSignatures = false;              // the time signature events' selection changed last
+		ClickPatternEditor m_clickEditor{m_binding}; // on the event shown's own pattern
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

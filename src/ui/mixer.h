@@ -311,6 +311,17 @@ namespace gnubase::ui
 		void showSettingsToolbar();
 		void goTo(uint64_t track);
 		const MixerChannel* channelOf(Rml::Element* element) const;
+		const MixerChannel* channelOfTrack(uint64_t track) const;
+		// The Quick Controls section (reference manual p. 495): the shown tracks' slots and the parameters a slot can
+		// be assigned, from quickControl.list and parameter.list, while the section is shown. requestQuickControls asks
+		// for all shown tracks, requestQuickControl for one, showQuickControls fills the strips, and changeQuickControl
+		// sends quickControl.assign or quickControl.set for a slot's list or value.
+		void requestQuickControls(bool parameters = true);
+		void requestQuickControl(uint64_t track, bool parameters = false);
+		void showQuickControls(uint64_t track);
+		void showQuickControls();
+		void changeQuickControl(Rml::Element& control, Rml::Event& event);
+		bool quickControlShows(uint64_t track, uint64_t channel) const;
 		// The meters' values, per channel in m_metered: each audio channel's peak and its peak mark, held as the
 		// Global Meter Settings say (empty without Hold Peaks), then the peak level.
 		std::vector<std::vector<std::string>> readMeters();
@@ -450,6 +461,11 @@ namespace gnubase::ui
 		uint64_t m_latencyDialogChannel = 0;            // the channel it shows
 		bool m_updating = false;                        // while the strips show the project's values
 		bool m_dropping = false;                        // while another project drops the notes being typed
+		// The Quick Controls section (reference manual p. 495): each shown track's slots as quickControl.list has them,
+		// with the parameters its channel offers (parameter.list), by track; and whether the section shows.
+		std::map<uint64_t, engine::Json> m_quickControls;
+		std::map<uint64_t, engine::Json> m_quickParameters;
+		bool m_quickControlsVisible = false;
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
 		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,

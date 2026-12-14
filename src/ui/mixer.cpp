@@ -362,6 +362,28 @@ namespace gnubase::ui
 				section("sends", "Sends", hasSends ? sends : "");
 		}
 
+		// The Quick Controls section (reference manual p. 495): a row per slot with the list of the track's parameters
+		// to assign and, once a parameter is assigned, its value. The strip is narrow, so the value goes below its
+		// list. The slots of a track's strip are filled by Mixer::showQuickControls.
+		std::string quickControlsRml()
+		{
+			std::string rml =
+				R"(<div class="mixer-section mixer-quick-controls" section="quickControls" label="Quick Controls" )"
+				R"(default="hidden">)";
+			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+			{
+				const std::string number = std::to_string(slot);
+				rml += R"(<div class="mixer-quick-control" slot=")";
+				rml += number;
+				rml += R"("><select control="quickControl-)";
+				rml += number;
+				rml += R"(" title="Parameter Assignment"/><div class="quick-control-value" slot=")";
+				rml += number;
+				rml += R"("/></div>)";
+			}
+			return rml + "</div>";
+		}
+
 		// The choices of a section's drop-down list (reference manual pp. 474 and 480): a cut filter's slope, or the
 		// type of EQ band 1 or 4.
 		widgets::Options sectionChoices(const std::string& param)
@@ -863,6 +885,7 @@ namespace gnubase::ui
 						// New routing changes which destinations the other strips' sends can take, and a new routing
 						// or format which strips routed into a channel have a panner.
 						bool rerouted = false;
+						std::set<uint64_t> channels;
 						for (const engine::Event& each : steps)
 						{
 							Json before;
@@ -872,7 +895,9 @@ namespace gnubase::ui
 								rerouted = rerouted || routing(before) != routing(*channel) ||
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
-								showChannel(channel->at("id").get<uint64_t>());
+								const uint64_t id = channel->at("id").get<uint64_t>();
+								channels.insert(id);
+								showChannel(id);
 							}
 							else if (const Json* bus = takeBus(m_project, each))
 							{
@@ -884,6 +909,18 @@ namespace gnubase::ui
 									shown->volume = bus->value("volume", 0.0);
 								showChannel(id);
 							}
+						}
+						// A quick control of a parameter that changed shows its new value; no full project read follows
+						// a step that changed only channels.
+						if (m_quickControlsVisible)
+						{
+							std::set<uint64_t> tracks;
+							for (const uint64_t id : channels)
+								for (const auto& entry : m_quickControls)
+									if (quickControlShows(entry.first, id))
+										tracks.insert(entry.first);
+							for (const uint64_t track : tracks)
+								requestQuickControl(track, false);
 						}
 						if (rerouted)
 							show();
@@ -986,6 +1023,25 @@ namespace gnubase::ui
 					strips != nullptr ? strips->GetNumChildren() : 0};
 			},
 			[this](const std::tuple<float, float, int>&) { fitStrips(); }));
+		// The Quick Controls section (reference manual p. 495): when Set up Window Layout shows it, the strips' slots
+		// are read.
+		m_subscriptions.push_back(m_binding.watch<int>(
+			m_root.get(),
+			[this]
+			{
+				const Rml::Element* section =
+					m_faderSection ? m_faderSection->QuerySelector(".mixer-channel [section=quickControls]") : nullptr;
+				return section != nullptr && !section->IsClassSet("hidden") ? 1 : 0;
+			},
+			[this](int shown)
+			{
+				const bool visible = shown != 0;
+				if (visible == m_quickControlsVisible)
+					return;
+				m_quickControlsVisible = visible;
+				if (visible)
+					requestQuickControls();
+			}));
 
 		if (!settings)
 		{
@@ -1555,6 +1611,8 @@ namespace gnubase::ui
 		requestLatencies();
 		if (m_kind == MixerKind::Window && m_actions.link)
 			m_actions.link->update(); // the linked windows continue one another (reference manual p. 462)
+		// The Quick Controls section's slots and assignment lists of the shown tracks (reference manual p. 495).
+		requestQuickControls();
 		if (Rml::Context* context = strips->GetContext())
 			context->RequestNextUpdate(0);
 	}
@@ -1587,6 +1645,287 @@ namespace gnubase::ui
 			showSettingsToolbar();
 		if (const Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
 			strips->GetContext()->RequestNextUpdate(0);
+	}
+
+	const MixerChannel* Mixer::channelOfTrack(uint64_t track) const
+	{
+		const auto found = std::find_if(m_channels.begin(), m_channels.end(),
+			[track](const MixerChannel& channel) { return channel.track == track; });
+		return found != m_channels.end() ? &*found : nullptr;
+	}
+
+	void Mixer::requestQuickControls(bool parameters)
+	{
+		// The section shows the slots of the tracks whose strips show. While it is hidden, there is nothing to read.
+		if (!m_quickControlsVisible)
+			return;
+		std::set<uint64_t> tracks;
+		for (const uint64_t id : m_shown)
+			for (const MixerChannel& channel : m_channels)
+				if (channel.id == id && channel.track != 0 && channel.channel != nullptr)
+					tracks.insert(channel.track);
+		// Tracks that no longer show go, with the parameters they offered.
+		for (auto it = m_quickControls.begin(); it != m_quickControls.end();)
+		{
+			if (tracks.count(it->first) == 0)
+			{
+				m_quickParameters.erase(it->first);
+				it = m_quickControls.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+		for (auto it = m_quickParameters.begin(); it != m_quickParameters.end();)
+		{
+			if (tracks.count(it->first) == 0)
+			{
+				it = m_quickParameters.erase(it);
+			}
+			else
+			{
+				++it;
+			}
+		}
+		for (const uint64_t track : tracks)
+			requestQuickControl(track, parameters);
+	}
+
+	void Mixer::requestQuickControl(uint64_t track, bool parameters)
+	{
+		if (!m_quickControlsVisible)
+			return;
+		const MixerChannel* channel = channelOfTrack(track);
+		if (channel == nullptr || channel->channel == nullptr)
+			return;
+		m_binding.sendQuietly("quickControl.list", {{"track", track}},
+			[this, alive = std::weak_ptr<bool>(m_alive), track](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_quickControls[track] = result.value.at("quickControls");
+				showQuickControls(track);
+			});
+		if (parameters || m_quickParameters.count(track) == 0)
+			m_binding.sendQuietly("parameter.list", {{"channel", channel->id}},
+				[this, alive = std::weak_ptr<bool>(m_alive), track](const engine::Result& result)
+				{
+					if (alive.expired() || !result.ok())
+						return;
+					m_quickParameters[track] = result.value.at("parameters");
+					showQuickControls(track);
+				});
+	}
+
+	void Mixer::showQuickControls()
+	{
+		for (const auto& entry : m_quickControls)
+			showQuickControls(entry.first);
+	}
+
+	void Mixer::showQuickControls(uint64_t track)
+	{
+		if (!m_quickControlsVisible)
+			return;
+		const MixerChannel* channel = channelOfTrack(track);
+		const auto strip = channel != nullptr ? m_stripOf.find(channel->id) : m_stripOf.end();
+		if (channel == nullptr || strip == m_stripOf.end() || strip->second == nullptr)
+			return;
+		Rml::Element& root = *strip->second;
+		const auto listed = m_quickControls.find(track);
+		const Json slots = listed != m_quickControls.end() ? listed->second : Json::array();
+		// The parameters a slot can be assigned: No Parameter, then the track's channel's, by the targets
+		// quickControl.assign takes.
+		widgets::Options assignments{{"", "No Parameter"}};
+		if (const auto parameters = m_quickParameters.find(track); parameters != m_quickParameters.end())
+			for (const Json& parameter : parameters->second)
+				assignments.emplace_back(parameter.at("target").dump(), parameter.at("name").get<std::string>());
+		m_updating = true; // filling a drop-down list sends a change
+		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
+		{
+			const std::string number = std::to_string(slot);
+			const Json item = slot < slots.size() ? slots.at(slot) : Json::object();
+			const Json target = item.value("target", Json());
+			// A slot another track's parameter went into shows with that track's name: the track's own list doesn't
+			// have the parameter (reference manual p. 1012).
+			widgets::Options choices = assignments;
+			if (target.is_object() && target.contains("track"))
+			{
+				const Json* other = nullptr;
+				for (const Json& each : m_project.value("tracks", Json::array()))
+					if (each.value("id", Json()) == target.at("track"))
+						other = &each;
+				choices.emplace_back(target.dump(),
+					(other != nullptr ? other->value("name", std::string()) : std::string("Removed Track")) + ": " +
+						item.value("name", std::string("No Parameter")));
+			}
+			if (Rml::Element* select = root.QuerySelector("select[control=quickControl-" + number + "]"))
+				widgets::fill(*select, choices, target.is_null() ? "" : target.dump());
+			// The value: a drop-down list for a stepped parameter with options, a value field for the others, none
+			// for an empty slot. Rebuilt only when its RML changes, so that a field being edited stays.
+			std::string rml;
+			if (!target.is_null() && item.contains("name"))
+			{
+				const std::string label = Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>());
+				const std::string name = "quickControl-" + number + "-value";
+				if (!item.at("options").empty())
+				{
+					rml = R"(<select control=")";
+					rml += name;
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"(">)";
+					for (const Json& option : item.at("options"))
+					{
+						const std::string text = Rml::StringUtilities::EncodeRml(option.get<std::string>());
+						rml += R"(<option value=")";
+						rml += text;
+						rml += item.at("text") == option ? R"(" selected="">)" : R"(">)";
+						rml += text;
+						rml += "</option>";
+					}
+					rml += "</select>";
+				}
+				else
+				{
+					const double minimum = item.at("minimum").get<double>();
+					const double maximum = item.at("maximum").get<double>();
+					const bool stepped = item.at("stepped") == true;
+					rml = R"(<valuefield control=")";
+					rml += name;
+					rml += R"(" min=")";
+					rml += widgets::format(static_cast<float>(minimum));
+					rml += R"(" max=")";
+					rml += widgets::format(static_cast<float>(maximum));
+					rml += R"(" default=")";
+					rml += widgets::format(static_cast<float>(item.at("default").get<double>()));
+					rml += R"(" step=")";
+					rml += widgets::format(
+						static_cast<float>(stepped ? 1.0 : std::max((maximum - minimum) / 100.0, 0.01)));
+					rml += R"(" decimals=")";
+					rml += stepped ? "0" : "2";
+					rml += R"(" unit=")";
+					rml += Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>());
+					rml += R"(" title=")";
+					rml += label;
+					rml += R"("/>)";
+				}
+			}
+			if (Rml::Element* holder =
+					root.QuerySelector(".mixer-quick-control[slot=" + number + "] .quick-control-value"))
+			{
+				if (holder->GetAttribute<Rml::String>("value-rml", "") != rml)
+				{
+					holder->SetAttribute("value-rml", rml);
+					holder->SetInnerRML(rml);
+				}
+				if (Rml::Element* value = root.QuerySelector("[control=quickControl-" + number + "-value]");
+					value != nullptr && value->GetTagName() == "valuefield")
+				{
+					const std::string what = stepKey(m_stepOwner, channel->id, "quickControl-" + number + "-value");
+					if (!m_binding.sending(what))
+					{
+						const std::string text = widgets::format(static_cast<float>(item.value("value", 0.0)));
+						if (attribute(*value, "value") != text)
+							value->SetAttribute("value", text);
+					}
+				}
+			}
+		}
+		m_updating = false;
+	}
+
+	bool Mixer::quickControlShows(uint64_t track, uint64_t channel) const
+	{
+		const auto slots = m_quickControls.find(track);
+		if (slots == m_quickControls.end())
+			return false;
+		const MixerChannel* own = channelOfTrack(track);
+		return std::any_of(slots->second.begin(), slots->second.end(),
+			[&](const Json& slot)
+			{
+				const Json target = slot.value("target", Json());
+				if (!target.is_object())
+					return false;
+				if (target.contains("track") && target.at("track").is_number_integer())
+				{
+					const MixerChannel* other = channelOfTrack(target.at("track").get<uint64_t>());
+					return other != nullptr && other->id == channel;
+				}
+				return own != nullptr && own->id == channel;
+			});
+	}
+
+	void Mixer::changeQuickControl(Rml::Element& control, Rml::Event& event)
+	{
+		// "quickControl-N" assigns a parameter to the slot, "quickControl-N-value" changes its value.
+		const MixerChannel* channel = channelOf(&control);
+		if (channel == nullptr || channel->track == 0)
+			return;
+		const std::string name = attribute(control, "control");
+		const std::string prefix = "quickControl-";
+		const std::string rest = name.substr(prefix.size()); // "N" or "N-value"
+		const size_t dash = rest.find('-');
+		const bool isValue = dash != std::string::npos && rest.substr(dash + 1) == "value";
+		const int slot = std::stoi(dash == std::string::npos ? rest : rest.substr(0, dash));
+		const auto listed = m_quickControls.find(channel->track);
+		const Json slots = listed != m_quickControls.end() ? listed->second : Json::array();
+		const Json current = static_cast<size_t>(slot) < slots.size() ? slots.at(slot) : Json::object();
+		if (!isValue)
+		{
+			// The assignment: the target as its option's value, or none for No Parameter.
+			const auto chosen = event.GetParameter<Rml::String>("value", "");
+			Json target = Json();
+			if (!chosen.empty())
+			{
+				try
+				{
+					target = Json::parse(chosen);
+				}
+				catch (const std::exception&)
+				{
+					return;
+				}
+				if (!target.is_object())
+					return;
+			}
+			if (current.value("target", Json()) == target)
+				return;
+			const uint64_t track = channel->track;
+			m_binding.send("quickControl.assign", {{"track", track}, {"slot", slot}, {"target", target}},
+				[this, alive = std::weak_ptr<bool>(m_alive), track](const engine::Result& result)
+				{
+					if (alive.expired())
+						return;
+					if (!result.ok())
+						requestProject();
+					else
+						requestQuickControl(track, false);
+				});
+			return;
+		}
+		// The value: an option's name as text for a stepped parameter with options, a number for the others.
+		Json parameters = {{"track", channel->track}, {"slot", slot}};
+		if (control.GetTagName() == "select")
+			parameters["text"] = event.GetParameter<Rml::String>("value", "");
+		else
+			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		// A drag, wheel turns or a held arrow key on the value: one undo step.
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
+		const std::string what = stepKey(m_stepOwner, channel->id, name);
+		const uint64_t track = channel->track;
+		m_binding.sendStep(gesture, what, "Change Quick Control", Json::array({step}),
+			[this, alive = std::weak_ptr<bool>(m_alive), track, what](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+					requestProject();
+				else if (!m_binding.sending(what))
+					requestQuickControl(track, false);
+			});
 	}
 
 	void Mixer::buildStrips(const std::vector<const MixerChannel*>& strips)
@@ -1632,6 +1971,9 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio);
+			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
+			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
+				rml += quickControlsRml();
 			rml += R"(<div class="mixer-notes" section="notes" label="Notepad" default="hidden">)";
 			if (channel->channel != nullptr)
 				rml += R"(<textarea class="mixer-notes-field" rows="4"/>)";
@@ -3367,6 +3709,11 @@ namespace gnubase::ui
 						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}}}),
 						whenAnswered(what, channel->id));
 				}
+			}
+			else if (target->HasAttribute("control") && attribute(*target, "control").rfind("quickControl-", 0) == 0 &&
+				!m_updating)
+			{
+				changeQuickControl(*target, event);
 			}
 			else if (target->HasAttribute("param") && !m_updating)
 			{
