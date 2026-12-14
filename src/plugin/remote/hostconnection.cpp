@@ -265,7 +265,13 @@ namespace gnubase::plugin::remote
 				break;
 			}
 			if (wait == ipc::WaitResult::PeerClosed || !m_process.running())
+			{
+				// The host may have answered between the read above and its exit, as a scan host does right before
+				// it exits: read what it sent, or finish() fails that request although its reply is here.
+				while (reader.read(message) == ipc::ReadStatus::Ok)
+					received(message);
 				break;
+			}
 		}
 		finish();
 	}
