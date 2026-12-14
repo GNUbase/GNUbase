@@ -175,7 +175,6 @@ add_executable(gnubase-tests
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
 	pluginscan_tests.cpp
-	pluginrecovery_ui_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
@@ -321,6 +320,9 @@ if(GNUBASE_TEST_PLUGINS)
 	target_link_libraries(gnubase-testpluginhost PRIVATE gnubase-testformat)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
+	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
+	# where the test plugins are, as in ui-macos.yml.
+	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
