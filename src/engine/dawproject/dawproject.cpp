@@ -1625,23 +1625,22 @@ namespace gnubase::engine
 					readTrack(child, track.id);
 			}
 
-			// The state file a State element refers to: the entry in the container, or an external file next to the
-			// project. A missing or unsafe one leaves the plugin with no state; the slot stays, so saving the project
-			// again keeps what the file had (#72).
+			// The state file a State element refers to: the entry in the container, or an external file in the
+			// project's folder. Either way only a plain relative path inside it is read, so that a project can't copy
+			// a file from elsewhere into its next save. A missing or unsafe one leaves the plugin with no state; the
+			// slot stays, so saving the project again keeps what the file had (#72).
 			void readState(pugi::xml_node device, Slot& slot)
 			{
 				const pugi::xml_node state = device.child("State");
 				if (!state)
 					return;
-				const std::string path = state.attribute("path").as_string("");
-				if (path.empty())
+				const std::filesystem::path inside = pathOf(state.attribute("path").as_string("")).lexically_normal();
+				if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
 					return;
 				std::vector<uint8_t> bytes;
 				if (state.attribute("external").as_bool(false))
 				{
-					std::filesystem::path file = pathOf(path);
-					if (file.is_relative())
-						file = (m_fileFolder / file).lexically_normal();
+					const std::filesystem::path file = m_fileFolder / inside;
 					std::error_code error;
 					if (!std::filesystem::is_regular_file(file, error) || error)
 						return;
@@ -1657,11 +1656,6 @@ namespace gnubase::engine
 				}
 				else
 				{
-					// Only plain relative paths inside the file, as for media: nothing outside it is read.
-					const std::filesystem::path inside = pathOf(path).lexically_normal();
-					if (inside.empty() || inside.is_absolute() || inside.has_root_name() ||
-						*inside.begin() == std::filesystem::path(".."))
-						return;
 					const std::string name = inside.generic_u8string();
 					if (!m_zip.contains(name))
 						return;

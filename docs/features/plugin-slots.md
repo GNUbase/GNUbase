@@ -76,7 +76,8 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
   `project.xml` alone, with their states as `State` files that come back byte for byte after a save and load, also
   from a file without GNUbase's entry; the state of the state blob test plugin saved in this process and through a
-  host process in every hosting mode, and a plugin this build doesn't have keeping its slot and state.
+  host process in every hosting mode, and a plugin this build doesn't have keeping its slot and state; an external
+  state file is read only from inside the project's folder, not by an absolute path or through `..`.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -103,4 +104,6 @@ for each parameter set on it, with the unit DAWproject requires: dB `decibel`, H
 to the plugin's state file in the container, under `plugins/`: the format's own preset file (`.vstpreset` for VST3,
 `.clap-preset` for CLAP, `.aupreset` for AU, `.fxp` for FST), and `.state` for a built-in processor's blob. The
 state is always embedded, as DAWproject requires, and a plugin this build doesn't have keeps its slot and state, so
-saving the project again doesn't lose it (#72).
+saving the project again doesn't lose it (#72). An external state that another application wrote is read only
+from the project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere
+into its next save.

@@ -2390,6 +2390,62 @@ TEST_CASE("plugin states are state files in the DAWproject container and come ba
 	saved("resaved.dawproject");
 }
 
+TEST_CASE("an external plugin state file is read only from inside the project's folder", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}, {"name", "Audio"}});
+	std::filesystem::create_directories(dir.path() / "project");
+	const std::string file = utf8(dir.path() / "project" / "first.dawproject");
+	run(client, "project.save", {{"path", file}});
+
+	// A state file next to the project, and two outside its folder: one by absolute path, one through "..".
+	const auto writeFile = [](const std::filesystem::path& path, const std::string& content)
+	{
+		std::ofstream out(path, std::ios::binary);
+		out << content;
+	};
+	writeFile(dir.path() / "project" / "inside.clap-preset", "inside");
+	writeFile(dir.path() / "secret.bin", "secret");
+	const std::vector<std::string> paths = {"inside.clap-preset", utf8(dir.path() / "secret.bin"), "../secret.bin"};
+
+	std::map<std::string, std::string> entries = readZip(file);
+	pugi::xml_document xml;
+	REQUIRE(xml.load_string(entries.at("project.xml").c_str()));
+	pugi::xml_node devices = xml.child("Project")
+								 .child("Structure")
+								 .find_child_by_attribute("Track", "name", "Audio")
+								 .child("Channel")
+								 .prepend_child("Devices");
+	for (size_t i = 0; i < paths.size(); ++i)
+	{
+		pugi::xml_node node = devices.append_child("ClapPlugin");
+		node.append_attribute("id") = ("d" + std::to_string(i)).c_str();
+		node.append_attribute("deviceID") = "com.example.unknown";
+		node.append_attribute("deviceName") = "Unknown";
+		node.append_attribute("deviceRole") = "audioFX";
+		pugi::xml_node state = node.append_child("State");
+		state.append_attribute("path") = paths[i].c_str();
+		state.append_attribute("external") = true;
+	}
+	std::ostringstream changed;
+	xml.save(changed);
+	entries["project.xml"] = changed.str();
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	const std::string crafted = utf8(dir.path() / "project" / "crafted.dawproject");
+	writeZip(crafted, entries);
+
+	// Every plugin is a slot, but only the one inside the folder has a state; the others have none, as for a
+	// missing file.
+	run(client, "project.load", {{"path", crafted}});
+	const Json slots = run(client, "project.get").at("slots");
+	REQUIRE(slots.size() == paths.size());
+	CHECK(slots[0].value("state", "") == "aW5zaWRl"); // "inside" in base64
+	CHECK_FALSE(slots[1].contains("state"));
+	CHECK_FALSE(slots[2].contains("state"));
+}
+
 TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allows, and comes back", "[integration]")
 {
 	// The values of the Unit type in DAWproject's schema, and the one each unit of a built-in parameter becomes.
