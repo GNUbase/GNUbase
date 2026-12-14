@@ -623,7 +623,7 @@ namespace gnubase::engine
 				"middle section of the project. setPreviewStart, createPreview, removePreview, playPreview and "
 				"stopPreview announce the change with project.previewChanged, with these fields.",
 				objectSchema({}), previewInfo, true},
-			[this, previewJson](CommandContext&) { return previewJson(); });
+			[previewJson](CommandContext&) { return previewJson(); });
 		addControl(engine,
 			{"project.playPreview", 1,
 				"Plays the preview of the project file file, without opening the project: the hub's Play Project "

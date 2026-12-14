@@ -4259,8 +4259,11 @@ namespace gnubase::engine
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
 		const auto length = static_cast<time::Samples>(total);
 		const time::Samples end = projectEnd();
-		const time::Samples from =
-			start ? std::clamp(*start, time::Samples{0}, end) : (end > length ? (end - length) / 2 : 0);
+		time::Samples from = 0;
+		if (start)
+			from = std::clamp(*start, time::Samples{0}, end);
+		else if (end > length)
+			from = (end - length) / 2;
 
 		const bool running = m_device->running();
 		if (running)
