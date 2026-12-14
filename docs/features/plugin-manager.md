@@ -5,6 +5,8 @@ format, the plug-in collections, hidden plugins, the blocklist and each plugin's
 `plugins.*` commands in `src/engine/plugins/pluginmanager.{h,cpp}`; the window itself is the UI's and only talks to
 them. The known plugins are the built-in ones, every third-party plugin that a plugin host process created, which
 `HostManager::onPluginLoaded` reports, and every plugin the scan (#66) found.
+The blocklist is also written when a plugin fails twice in its host process (#65,
+[plugin-recovery.md](plugin-recovery.md)), through `PluginManager::blocklist`, the one function the scan reuses.
 
 ## The known plugins
 
@@ -56,6 +58,9 @@ its path, and one that loads comes off it and its plugins become known.
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with
 their `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out
 of the Default collections, not in the list. `plugins.scanCache` holds what the scan found, by file.
+`PluginManager::blocklist` writes an entry unless its id is there already and emits `plugins.changed`; the plugin host
+manager calls it when a plugin fails twice ([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the
+engine reported.
 
 ## What the selectors offer
 
@@ -114,4 +119,6 @@ adapters do not exist yet, so only CLAP and VST3 files can be scanned.
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
   `plugins.setHidden`, and lists it again once it is shown.
+- `tests/pluginhost_tests.cpp`: a plugin that fails twice in its host process is put on the blocklist with its reason
+  (see [plugin-recovery.md](plugin-recovery.md)).
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.

@@ -1095,8 +1095,8 @@ namespace gnubase::engine::settings
 				{"plugins.blocklist",
 					"The blocklist (reference manual pp. 1000, 1005-1006): the plug-ins that are installed but not "
 					"loaded, because they can lead to stability problems or even crash GNUbase, each with its id, "
-					"the path of its file and why it is on the list (the plugin scan, #66, adds them; "
-					"plugins.reactivate takes them off).",
+					"the path of its file and why it is on the list (the plugin scan, #66, adds them, and so does a "
+					"plugin that fails twice in its host process, #65; plugins.reactivate takes them off).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},

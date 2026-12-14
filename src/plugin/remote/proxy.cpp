@@ -588,10 +588,11 @@ namespace gnubase::plugin::remote
 		return provide<AudioPorts, NotePorts, NoteNames, Params, State, Latency, Tail, Render, KeySwitches>(this, id);
 	}
 
-	void RemotePlugin::fail(Failure failure) noexcept
+	void RemotePlugin::fail(Failure failure, bool caused) noexcept
 	{
-		Failure expected = Failure::None;
-		m_failure.compare_exchange_strong(expected, failure, std::memory_order_acq_rel);
+		const uint8_t desired = static_cast<uint8_t>(failure) | (caused ? g_failureCaused : 0);
+		uint8_t expected = 0;
+		m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::startProcessing() noexcept
@@ -819,7 +820,7 @@ namespace gnubase::plugin::remote
 		m_lastSent = sent;
 		if (std::chrono::steady_clock::now() - m_lateSince >= m_deadlines.hang)
 		{
-			fail(Failure::Deadline);
+			fail(Failure::Deadline, true);
 			binding.host->markHung();
 		}
 	}
@@ -871,7 +872,7 @@ namespace gnubase::plugin::remote
 			}
 			if (drained == ipc::WaitResult::Ready) // an answer to a block that was never sent
 			{
-				fail(Failure::Protocol);
+				fail(Failure::Protocol, true);
 				return result;
 			}
 		}
@@ -904,7 +905,7 @@ namespace gnubase::plugin::remote
 		sent = sent && resync(binding, &in, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			return result;
 		}
 
@@ -970,14 +971,14 @@ namespace gnubase::plugin::remote
 		ipc::AudioBlock reply;
 		if (audio.receiveBlock(reply) != ipc::ReadStatus::Ok)
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			return result;
 		}
 		const bool valid = readReply(binding, reply, process, out, result.status);
 		audio.releaseBlock();
 		if (!valid)
 		{
-			fail(Failure::Protocol);
+			fail(Failure::Protocol, true);
 			result.status = ProcessStatus::Error;
 		}
 		return result;
@@ -1221,7 +1222,12 @@ namespace gnubase::plugin::remote
 		}
 		Reader reader(reply.body);
 		data = reader.bytes();
-		return reader.ok();
+		if (!reader.ok())
+			return false;
+		// The engine keeps the last state it saved of every remote plugin, to reload a failed one with it.
+		m_lastState = data;
+		m_hasState = true;
+		return true;
 	}
 
 	bool RemotePlugin::loadIn(Binding& binding, const std::vector<uint8_t>& state, PluginInfo& info, std::string& error)
@@ -1255,6 +1261,12 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(std::move(info), false);
+		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
+		if (data != nullptr)
+			m_lastState.assign(data, data + size);
+		else
+			m_lastState.clear();
+		m_hasState = true;
 		return true;
 	}
 
@@ -1299,6 +1311,8 @@ namespace gnubase::plugin::remote
 				error = "cannot save the plugin's state: " + (reply.ok ? std::string("invalid reply") : reply.error);
 				return false;
 			}
+			m_lastState = state;
+			m_hasState = true;
 		}
 		auto fresh = std::make_shared<Binding>();
 		fresh->host = std::move(host);
@@ -1352,6 +1366,67 @@ namespace gnubase::plugin::remote
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), true);
 		if (!m_processing.load(std::memory_order_acquire))
 			flushResync(*fresh);
+		release(*old);
+		return true;
+	}
+
+	bool RemotePlugin::reload(std::shared_ptr<HostConnection> host, std::string& error)
+	{
+		rt::assertNotRealtime("RemotePlugin::reload");
+		const std::scoped_lock calls(m_callMutex);
+		if (failure() == Failure::None)
+		{
+			error = "the plugin didn't fail";
+			return false;
+		}
+		const std::shared_ptr<Binding> old = binding();
+		auto fresh = std::make_shared<Binding>();
+		fresh->host = std::move(host);
+		PluginInfo info;
+		bool ok = create(*fresh, info, error);
+		// The state the engine saved last is what the plugin comes back with; parameter changes since then are
+		// dropped, as the plugin's state has them. Without a saved state, the mirror's values go to the instance.
+		const bool restoring = m_hasState;
+		if (ok && restoring)
+			ok = loadIn(*fresh, m_lastState, info, error);
+		if (ok && m_mode != ProcessMode::Realtime)
+		{
+			Writer writer;
+			writer.u8(static_cast<uint8_t>(m_mode));
+			const HostConnection::Reply reply = call(*fresh, Message::SetProcessMode, writer.data(), m_deadlines.job);
+			ok = reply.ok;
+			if (!ok)
+				error = "cannot set the process mode: " + reply.error;
+		}
+		PluginInfo activeInfo;
+		if (ok && old->active)
+			ok = activateIn(*fresh, activeInfo, error);
+		if (!ok)
+		{
+			release(*fresh);
+			return false;
+		}
+
+		// Take over between two blocks. A plugin without a saved state gets the mirror's values with its first block.
+		if (!restoring)
+		{
+			const std::scoped_lock lock(m_mutex);
+			for (size_t i = 0; i < m_paramIndex.size(); ++i)
+				m_dirty[i].store(true, std::memory_order_relaxed);
+			fresh->resync = true;
+		}
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_binding = fresh;
+		}
+		m_notifications.store(0, std::memory_order_relaxed);
+		m_paramRescan.store(0, std::memory_order_relaxed);
+		m_notePortRescan.store(0, std::memory_order_relaxed);
+		m_late = false;
+		m_stopSent.store(false, std::memory_order_relaxed);
+		if (old->active)
+			publish(fresh.get());
+		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
 		release(*old);
 		return true;
 	}

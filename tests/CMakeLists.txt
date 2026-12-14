@@ -174,6 +174,7 @@ add_executable(gnubase-tests
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
 	pluginscan_tests.cpp
+	pluginrecovery_ui_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
