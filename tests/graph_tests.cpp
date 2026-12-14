@@ -167,6 +167,22 @@ namespace
 		return {kind, object, defaultFormat(channels), std::move(processor)};
 	}
 
+	// Writes the node's first side-chain input to its output, so a test can see what the graph delivered.
+	class SideChainOutput : public Processor
+	{
+	public:
+		void process(const ProcessContext& context) noexcept override
+		{
+			const AudioBus& bus = context.sideChain[0];
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t i = 0; i < context.frames; ++i)
+				{
+					const int source = bus.channels == 1 ? 0 : c;
+					context.audio[c][i] = bus.audio != nullptr && source < bus.channels ? bus.audio[source][i] : 0.0f;
+				}
+		}
+	};
+
 	std::vector<float> channel(const CompiledGraph& graph, int node, int index, uint32_t frames)
 	{
 		const float* samples = graph.audio(node)[index];
@@ -199,6 +215,39 @@ TEST_CASE("a processing graph with a cycle is rejected", "[unit]")
 
 	graph.events = {{0, 7}};
 	CHECK_THROWS_WITH(processingOrder(graph), ContainsSubstring("no node 7"));
+}
+
+TEST_CASE("a side-chain connection orders its source before its node and counts in the cycle check", "[unit]")
+{
+	GraphDesc graph;
+	for (int i = 0; i < 3; ++i)
+		graph.nodes.push_back(node(NodeKind::Channel, 2));
+	// Node 0 feeds node 2's first side-chain input, and node 2 feeds node 1.
+	graph.audio = {{0, 2, 0}, {2, 1}};
+	CHECK(processingOrder(graph) == std::vector<int>{0, 2, 1});
+
+	// A side-chain from a node to itself closes a cycle, as any other connection does.
+	graph.audio.push_back({2, 2, 0});
+	CHECK_THROWS_WITH(processingOrder(graph), ContainsSubstring("cycle"));
+}
+
+TEST_CASE("each node gets its own side-chain bus", "[unit]")
+{
+	// Two nodes, each with a side-chain source of its own: node 0's audio and node 1's. If they shared a bus, the
+	// output would carry one source twice.
+	GraphDesc graph;
+	graph.nodes = {node(NodeKind::InputBus, 1), node(NodeKind::InputBus, 1),
+		node(NodeKind::Builtin, 1, std::make_shared<SideChainOutput>()),
+		node(NodeKind::Builtin, 1, std::make_shared<SideChainOutput>()), node(NodeKind::OutputBus, 1)};
+	graph.audio = {{0, 2, 0}, {1, 3, 0}, {2, 4}, {3, 4}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+	for (uint32_t i = 0; i < g_maxFrames; ++i)
+	{
+		compiled.audio(0)[0][i] = 1.0f;
+		compiled.audio(1)[0][i] = 2.0f;
+	}
+	compiled.process(g_maxFrames);
+	CHECK(channel(compiled, 4, 0, g_maxFrames) == std::vector<float>(g_maxFrames, 3.0f));
 }
 
 TEST_CASE("a node sums its inputs in a fixed order, so the output is bit-identical", "[unit]")

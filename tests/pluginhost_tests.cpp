@@ -5,6 +5,7 @@
 #include "engine/plugins/pluginslot.h"
 #include "ipc/connection.h"
 #include "platform/process.h"
+#include "platform/rt/workerpool.h"
 #include "plugin/checkedplugin.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/hostconnection.h"
@@ -252,6 +253,65 @@ namespace
 
 	private:
 		std::shared_ptr<plugins::PluginSlot> m_slot;
+		std::unique_ptr<graph::CompiledGraph> m_graph;
+	};
+
+	// A graph with a side-chain (#74): the main input runs through a latency plugin, whose output is the side-chain
+	// plugin's main input; the side-chain source reaches the side-chain plugin's first side-chain input directly. The
+	// graph must delay the side-chain source by the latency, so that both inputs line up.
+	class SideChainGraph
+	{
+	public:
+		SideChainGraph(std::unique_ptr<plugin::Plugin> latency, std::unique_ptr<plugin::Plugin> sidechain)
+			: m_latency(std::make_shared<plugins::PluginSlot>(std::move(latency))),
+			  m_sidechain(std::make_shared<plugins::PluginSlot>(std::move(sidechain)))
+		{
+			m_latency->setProcessMode(plugin::ProcessMode::Offline);
+			m_sidechain->setProcessMode(plugin::ProcessMode::Offline);
+			graph::GraphDesc desc;
+			desc.nodes = {{graph::NodeKind::InputBus, 1, engine::ChannelFormat::Stereo, nullptr},
+				{graph::NodeKind::InputBus, 2, engine::ChannelFormat::Stereo, nullptr},
+				{graph::NodeKind::PluginSlot, 3, engine::ChannelFormat::Stereo, m_latency},
+				{graph::NodeKind::PluginSlot, 4, engine::ChannelFormat::Stereo, m_sidechain},
+				{graph::NodeKind::OutputBus, 5, engine::ChannelFormat::Stereo, nullptr}};
+			// The last connection is the side-chain source into the side-chain plugin's first side-chain input.
+			desc.audio = {{0, 2}, {2, 3}, {1, 3, 0}, {3, 4}};
+			// Silent roots make the graph wide enough for eight workers to take part, as an engine setting of eight
+			// threads would.
+			for (int node = 0; node < 8; ++node)
+			{
+				desc.nodes.push_back({graph::NodeKind::InputBus, static_cast<ObjectId>(6 + node),
+					engine::ChannelFormat::Stereo, nullptr});
+				desc.audio.push_back({5 + node, 4});
+			}
+			m_graph = std::make_unique<graph::CompiledGraph>(desc, g_sampleRate, g_maxFrames);
+		}
+
+		uint32_t latency() const { return m_latency->latency(); }
+
+		// Processes `main` and `sidechain` in one block and returns the output's first channel.
+		std::vector<float> render(
+			const std::vector<float>& main, const std::vector<float>& sidechain, rt::WorkerPool* workers = nullptr)
+		{
+			const auto frames = static_cast<uint32_t>(main.size());
+			for (const int node : {0, 1})
+			{
+				const std::vector<float>& input = node == 0 ? main : sidechain;
+				float* const* audio = m_graph->audio(node);
+				for (uint32_t i = 0; i < frames; ++i)
+				{
+					audio[0][i] = input[i];
+					audio[1][i] = input[i] * 0.5f;
+				}
+			}
+			m_graph->process(frames, {}, workers);
+			float* const* out = m_graph->audio(4);
+			return {out[0], out[0] + frames};
+		}
+
+	private:
+		std::shared_ptr<plugins::PluginSlot> m_latency;
+		std::shared_ptr<plugins::PluginSlot> m_sidechain;
 		std::unique_ptr<graph::CompiledGraph> m_graph;
 	};
 
@@ -2747,4 +2807,60 @@ TEST_CASE("the host process serves the timers and file descriptor watches a plug
 #ifndef _WIN32
 	CHECK(unregistered.files == 1);
 #endif
+}
+
+TEST_CASE("a plugin's side-chain input is delay-compensated in process and through a host process", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	constexpr uint32_t block = 64;
+	constexpr uint32_t blocks = 4;
+	constexpr uint32_t expectedLatency = 64; // the latency test plugin's default
+
+	const auto render = [&manager](bool remote, rt::WorkerPool* workers)
+	{
+		LocalHost local;
+		const auto make = [&](const char* id)
+		{ return remote ? createRemote(manager, {id, "", "GNUbase"}) : localPlugin(id, local); };
+		SideChainGraph graph(make("test:latency"), make("test:sidechain"));
+		REQUIRE(graph.latency() == expectedLatency);
+
+		std::vector<float> output;
+		std::vector<float> main(block);
+		std::vector<float> sidechain(block);
+		for (uint32_t b = 0; b < blocks; ++b)
+		{
+			for (uint32_t i = 0; i < block; ++i)
+			{
+				const auto at = static_cast<float>((b * block) + i + 1);
+				main[i] = at * 0.001f;
+				sidechain[i] = -at * 0.002f;
+			}
+			const std::vector<float> rendered = graph.render(main, sidechain, workers);
+			output.insert(output.end(), rendered.begin(), rendered.end());
+		}
+		REQUIRE(output.size() == block * blocks);
+		// Both inputs reach the plugin together, delayed by the latency plugin: the source is compensated by the
+		// graph, not late by the main path's latency.
+		for (uint32_t at = 0; at < output.size(); ++at)
+		{
+			float expected = 0.0f;
+			if (at >= expectedLatency)
+			{
+				const auto source = static_cast<float>(at - expectedLatency + 1);
+				expected = (source * 0.001f) + (-source * 0.002f);
+			}
+			CHECK(output[at] == expected);
+		}
+		return output;
+	};
+
+	const std::vector<float> localOne = render(false, nullptr);
+	rt::WorkerPool localPool(8);
+	const std::vector<float> localEight = render(false, &localPool);
+	CHECK(localOne == localEight);
+	const std::vector<float> remoteOne = render(true, nullptr);
+	CHECK(remoteOne == localOne);
+	rt::WorkerPool remotePool(8);
+	const std::vector<float> remoteEight = render(true, &remotePool);
+	CHECK(remoteEight == remoteOne);
 }

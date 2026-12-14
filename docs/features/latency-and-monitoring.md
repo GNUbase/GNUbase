@@ -46,7 +46,8 @@ How recorded input lines up with what played, and how input is heard while it is
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is
   shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and
   busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses and
-  the listen bus are all nodes and are compensated alike; the graph has no side-chains yet. The main mix is late by its
+  the listen bus are all nodes and are compensated alike, and so are plugin side-chain inputs (#74), each another audio
+  input of its slot's node ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). The main mix is late by its
   longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the output is
   bit-identical for any number of processing threads. A plugin that reports a new latency asks for a restart as before:
   the engine builds the graph again off the audio thread and reads the new latency, which sizes the delay lines anew;
