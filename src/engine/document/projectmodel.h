@@ -554,7 +554,9 @@ namespace gnubase::engine
 		// Jump is on or the control was released before the jump (p. 894). transport is the transport.get result to
 		// use. write carries where a queued write came from; returns whether a lane changed.
 		bool writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
-			const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write = {});
+			const AutomationTarget& target, double value, const Json& transport);
+		bool writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
+			const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write);
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
 		// chain turned. transport is the transport.get result to take the cursor, the locators and the arranger's

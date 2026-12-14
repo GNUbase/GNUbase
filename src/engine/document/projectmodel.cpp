@@ -4576,6 +4576,12 @@ namespace gnubase::engine
 	}
 
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
+		const AutomationTarget& target, double value, const Json& transport)
+	{
+		return writeAutomationPoint(project, context, trackId, target, value, transport, AutomationWrite{});
+	}
+
+	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
