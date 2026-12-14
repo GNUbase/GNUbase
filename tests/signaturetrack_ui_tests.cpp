@@ -928,17 +928,18 @@ TEST_CASE(
 	// The signature track's Inspector lists every time signature event with the pattern it clicks: its own, the
 	// project's for its signature, else the default one.
 	app.appUi().trackList()->select({track});
-	REQUIRE(
-		app.waitUntil([&elements] { return elements(".inspector [section=signature] .signature-row").size() == 3; }));
-	CHECK(text(".inspector .signature-row[signature-bar=\"0\"] .signature-name") == "4/4");
-	CHECK(text(".inspector .signature-row[signature-bar=\"0\"] .signature-pattern") == "1 2 2 2");
-	CHECK(text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 - 3");
-	CHECK(text(".inspector .signature-row[signature-bar=\"2\"] .signature-pattern") == "1 3 3");
+	REQUIRE(app.waitUntil(
+		[&elements] { return elements(".inspector [section=signature] .signature-event-row").size() == 3; }));
+	CHECK(text(".inspector .signature-event-row[signature-bar=\"0\"] .signature-event-name") == "4/4");
+	CHECK(text(".inspector .signature-event-row[signature-bar=\"0\"] .signature-event-pattern") == "1 2 2 2");
+	CHECK(text(".inspector .signature-event-row[signature-bar=\"1\"] .signature-event-pattern") == "1 - 3");
+	CHECK(text(".inspector .signature-event-row[signature-bar=\"2\"] .signature-event-pattern") == "1 3 3");
 
 	// A double click on an event's pattern opens the editor on that event, whose edit gives it a pattern of its own in
 	// one undo step.
 	const size_t steps = app.call("history.get").at("steps").size();
-	app.ui().click(std::nullopt, {".inspector .signature-row[signature-bar=\"1\"] .signature-pattern", 0, std::nullopt},
+	app.ui().click(std::nullopt,
+		{".inspector .signature-event-row[signature-bar=\"1\"] .signature-event-pattern", 0, std::nullopt},
 		ui::MouseButton::Left, 2, {});
 	REQUIRE(app.waitUntil(
 		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
@@ -949,11 +950,11 @@ TEST_CASE(
 		{ return app.call("project.get").at("signatures").at(1).value("clickPattern", Json()) == Json{1, 2, 3}; }));
 	CHECK(app.call("history.get").at("steps").size() == steps + 1);
 	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
-	REQUIRE(app.waitUntil(
-		[&text] { return text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 2 3"; }));
+	REQUIRE(app.waitUntil([&text]
+		{ return text(".inspector .signature-event-row[signature-bar=\"1\"] .signature-event-pattern") == "1 2 3"; }));
 	app.call("history.undo");
-	REQUIRE(app.waitUntil(
-		[&text] { return text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 - 3"; }));
+	REQUIRE(app.waitUntil([&text]
+		{ return text(".inspector .signature-event-row[signature-bar=\"1\"] .signature-event-pattern") == "1 - 3"; }));
 	app.ui().click(std::nullopt, {"#click-pattern-close", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 
 	// The info line shows the selected time signature event's signature and pattern; a click on the pattern opens the
@@ -979,7 +980,7 @@ TEST_CASE(
 	CHECK(!elements("#info-line [info-field=clickPattern].hidden").size());
 	CHECK(text("#info-line textdisplay[field=name]") == "3/4");
 	CHECK(text("#info-line button[field=clickPattern]") == "1 - 3");
-	const size_t infoSteps = app.call("history.get").at("steps").size();
+	const int64_t infoPosition = app.call("history.get").at("position").get<int64_t>();
 	app.ui().click(
 		std::nullopt, {"#info-line button[field=clickPattern]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil(
@@ -989,7 +990,7 @@ TEST_CASE(
 	app.ui().click(std::nullopt, {"#click-pattern-beat-1-4", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("project.get").at("signatures").at(1).value("clickPattern", Json()) == Json{4, 0, 3}; }));
-	CHECK(app.call("history.get").at("steps").size() == infoSteps + 1);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == infoPosition + 1);
 	REQUIRE(app.waitUntil([&text] { return text("#info-line button[field=clickPattern]") == "4 - 3"; }));
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&text] { return text("#info-line button[field=clickPattern]") == "1 - 3"; }));

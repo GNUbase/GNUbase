@@ -192,6 +192,13 @@ namespace gnubase::ui
 			R"(<button class="inspector-version-remove" title="Delete active Track Version">Delete</button>)"
 			R"(</div>)"
 			R"(</div></div>)"
+			// The signature track's (reference manual pp. 183, 321, docs/features/signature-track.md): a row per time
+			// signature event with its click pattern, which a double click opens the Click Pattern Editor on.
+			R"(<div class="inspector-section" section="signature" label="Signature Track">)"
+			R"(<button class="section-header">Signature Track</button><div class="section-body">)"
+			R"(<div class="inspector-list-title">Time Signature Events</div>)"
+			R"(<div class="inspector-signature-events"/>)"
+			R"(</div></div>)"
 			R"(<div class="inspector-section" section="inserts" label="Inserts"/>)"
 			R"(<div class="inspector-section" section="notepad" label="Notepad">)"
 			R"(<button class="section-header">Notepad</button><div class="section-body">)"
@@ -818,9 +825,19 @@ namespace gnubase::ui
 			  {
 				  const Json& touched = event.data.at("touched");
 				  learnQuickControl(touched.empty() ? Json() : touched.at(0));
+			  })),
+		  // The signature track's click patterns change without an undo step.
+		  m_metronomeChanged(binding.on("metronome.changed",
+			  [this](const engine::Event& event)
+			  {
+				  m_metronomeEvent = event.data;
+				  m_metronomeHanded = m_binding.handed();
+				  m_stale = true;
 			  }))
 	{
 		root.SetClass("inspector", true);
+		// A refused pattern edit, such as while the signature track is locked, shows the event's pattern again.
+		m_clickEditor.onRefusal([this] { m_stale = true; });
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
 		root.SetAttribute("contextmenu", "inspector-setup");
 		root.SetInnerRML(g_rml);
@@ -1327,6 +1344,78 @@ namespace gnubase::ui
 				arranger.value("jumpMode", std::string("none")));
 	}
 
+	void Inspector::showSignatureEvents()
+	{
+		if (m_project == nullptr || !m_root)
+			return;
+		m_metronome = readClickPatterns(
+			m_read < m_metronomeHanded ? m_metronomeEvent : m_project->value("metronome", Json::object()));
+		std::string rows;
+		for (const Json& change : m_project->value("signatures", Json::array()))
+		{
+			const int64_t bar = change.value("bar", int64_t{0});
+			const int numerator = change.value("numerator", 4);
+			const int denominator = change.value("denominator", 4);
+			std::vector<uint8_t> accents = change.value("clickPattern", std::vector<uint8_t>());
+			if (accents.empty())
+				accents =
+					engine::metronome::patternFor(m_metronome, time::TimeSignature{numerator, denominator}).accents;
+			rows += R"(<div class="inspector-row signature-event-row" signature-bar=")" + std::to_string(bar) + R"(">)";
+			rows += R"(<span class="inspector-label signature-event-bar">)" + std::to_string(bar + 1) + "</span>";
+			rows += R"(<span class="signature-event-name">)" + std::to_string(numerator) + "/" +
+				std::to_string(denominator) + "</span>";
+			rows += R"(<button class="signature-event-pattern" title="Click Pattern">)" + clickPatternText(accents) +
+				"</button></div>";
+		}
+		if (Rml::Element* list = m_root->QuerySelector(".inspector-signature-events"))
+		{
+			if (list->GetInnerRML() != rows)
+				list->SetInnerRML(rows);
+		}
+		syncSignaturePattern();
+	}
+
+	void Inspector::openSignaturePattern(int64_t bar)
+	{
+		if (m_project == nullptr || !m_root || m_root->GetOwnerDocument() == nullptr)
+			return;
+		for (const Json& change : m_project->value("signatures", Json::array()))
+		{
+			if (change.value("bar", int64_t{0}) != bar)
+				continue;
+			const time::TimeSignature signature{change.value("numerator", 4), change.value("denominator", 4)};
+			std::vector<uint8_t> accents = change.value("clickPattern", std::vector<uint8_t>());
+			if (accents.empty())
+				accents = engine::metronome::patternFor(m_metronome, signature).accents;
+			if (m_clickEditor.isOpen())
+				m_clickEditor.close();
+			m_clickEditor.open(
+				*m_root->GetOwnerDocument(), signature, bar, std::vector<int>(accents.begin(), accents.end()));
+			return;
+		}
+	}
+
+	void Inspector::syncSignaturePattern()
+	{
+		if (!m_clickEditor.isOpen() || m_project == nullptr)
+			return;
+		for (const Json& change : m_project->value("signatures", Json::array()))
+		{
+			if (change.value("bar", int64_t{0}) != m_clickEditor.bar())
+				continue;
+			const time::TimeSignature signature{change.value("numerator", 4), change.value("denominator", 4)};
+			// The event went, or has another signature now: the editor closes, as it does on the lane.
+			if (!(signature == m_clickEditor.signature()))
+				break;
+			std::vector<uint8_t> accents = change.value("clickPattern", std::vector<uint8_t>());
+			if (accents.empty())
+				accents = engine::metronome::patternFor(m_metronome, signature).accents;
+			m_clickEditor.setAccents(std::vector<int>(accents.begin(), accents.end()));
+			return;
+		}
+		m_clickEditor.close();
+	}
+
 	void Inspector::changeStep(Rml::Element& control, const std::string& name, const std::string& value)
 	{
 		// Repeats (1 to 999) and the repeat mode of a step of the active chain, as the list shows it (p. 409).
@@ -1595,6 +1684,10 @@ namespace gnubase::ui
 				if (Rml::Element* field = element("valuefield[control=" + std::string(control) + "]"))
 					field->SetAttribute("value", std::to_string(value));
 		}
+		// The signature track's events and their click patterns (reference manual pp. 183, 321).
+		available("[section=signature]", type == "signature");
+		if (type == "signature")
+			showSignatureEvents();
 		// The arranger track's lists and jump mode.
 		available("[section=arranger]", type == "arranger");
 		available(".inspector-arranger-editor", static_cast<bool>(m_openArranger));
@@ -3559,6 +3652,13 @@ namespace gnubase::ui
 				}
 			break;
 		case Rml::EventId::Dblclick:
+			// A time signature event's pattern opens the Click Pattern Editor on its own pattern (pp. 183, 321).
+			if (const Rml::Element* pattern = target->IsClassSet("signature-event-pattern")
+					? target
+					: target->Closest(".signature-event-pattern"))
+				if (const Rml::Element* row =
+						pattern->IsClassSet("signature-event-row") ? pattern : pattern->Closest(".signature-event-row"))
+					openSignaturePattern(row->GetAttribute<int64_t>("signature-bar", 0));
 			// A step's name opens with Alt and a double click (reference manual p. 405), not with a plain one.
 			for (Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 				if (up->GetAttribute<Rml::String>("control", "") == "arrangerEventName")

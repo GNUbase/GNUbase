@@ -108,7 +108,12 @@ namespace gnubase::ui
 			R"(<textdisplay class="display" field="value"/></div>)"
 			R"(<div class="info-field" info-field="terminator" section="terminator" label="Terminator">)"
 			R"(<span class="info-label">Terminator</span>)"
-			R"(<button type="toggle" field="terminator" title="Terminator">No</button></div>)";
+			R"(<button type="toggle" field="terminator" title="Terminator">No</button></div>)"
+			// A selected time signature event's click pattern (pp. 163, 321): a click opens the Click Pattern Editor on
+			// the event's own pattern.
+			R"(<div class="info-field" info-field="clickPattern" section="clickPattern" label="Pattern">)"
+			R"(<span class="info-label">Pattern</span>)"
+			R"(<button field="clickPattern" title="Click Pattern"/></div>)";
 
 		// The transpose a selected event or part can have either way: a MIDI part's -127 to 127, an audio event's
 		// -24 to 24, the time stretcher's real-time range (#1555).
@@ -228,15 +233,20 @@ namespace gnubase::ui
 	{
 		root.SetInnerRML(g_rml);
 		root.AddEventListener(Rml::EventId::Change, this);
+		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // whether Enter comes with Ctrl, before the field
+		// A refused edit, such as while the signature track is locked: the fields show what the project has.
+		m_clickEditor.onRefusal([this] { syncClickPatternEditor(); });
 		show();
 	}
 
 	InfoLine::~InfoLine()
 	{
+		m_clickEditor.close();
 		if (!m_root)
 			return;
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
+		m_root->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 	}
 
@@ -286,6 +296,7 @@ namespace gnubase::ui
 		m_showsMarkers = false;
 		m_showsPoints = false;
 		m_showsRange = false;
+		m_showsSignatures = false;
 		m_noteView = name;
 		m_noteSelection = selection;
 		m_notesDirty = true;
@@ -325,6 +336,8 @@ namespace gnubase::ui
 		const bool markersChanged = markers != m_markerSelection;
 		std::vector<uint64_t> arranger = m_arrangerSource ? m_arrangerSource() : std::vector<uint64_t>();
 		const bool arrangerChanged = arranger != m_arrangerSelection;
+		std::vector<int64_t> signatures = m_signatureSource ? m_signatureSource() : std::vector<int64_t>();
+		const bool signaturesChanged = signatures != m_signatureSelection;
 		const std::map<uint64_t, std::set<uint64_t>>& points = m_display.selectedPoints();
 		const bool pointsChanged = points != m_pointSelection;
 		const std::optional<RangeSelection>& range = m_display.range();
@@ -332,7 +345,7 @@ namespace gnubase::ui
 			(range && m_range &&
 				(range->start != m_range->start || range->end != m_range->end || range->tracks != m_range->tracks));
 		if ((selection == m_selection && m_display.answers() == m_loads && format == m_format && !markersChanged &&
-				!arrangerChanged && !pointsChanged && !rangeChanged && !m_notesDirty) ||
+				!arrangerChanged && !pointsChanged && !rangeChanged && !signaturesChanged && !m_notesDirty) ||
 			!m_root->IsVisible(true)) // hidden: it asks once it shows
 			return;
 		// Whichever selection changed last shows; a marker clicked on the marker track wins.
@@ -342,6 +355,7 @@ namespace gnubase::ui
 			m_showsNotes = false;
 			m_showsPoints = false;
 			m_showsRange = false;
+			m_showsSignatures = false;
 		}
 		// Markers and arranger events show in the same fields: the one of them deselected doesn't end the other.
 		for (const bool ofArranger : {false, true})
@@ -363,6 +377,7 @@ namespace gnubase::ui
 				m_showsNotes = false;
 				m_showsPoints = false;
 				m_showsRange = false;
+				m_showsSignatures = false;
 			}
 		}
 		if (pointsChanged)
@@ -373,6 +388,7 @@ namespace gnubase::ui
 				m_showsMarkers = false;
 				m_showsNotes = false;
 				m_showsRange = false;
+				m_showsSignatures = false;
 			}
 		}
 		if (rangeChanged)
@@ -383,17 +399,33 @@ namespace gnubase::ui
 				m_showsMarkers = false;
 				m_showsNotes = false;
 				m_showsPoints = false;
+				m_showsSignatures = false;
+			}
+		}
+		// The time signature events' selection shows when it changed, if it has any: a signature track's events
+		// selected deselect the others, so of two changes at once this one is the user's.
+		if (signaturesChanged)
+		{
+			m_showsSignatures = !signatures.empty();
+			if (m_showsSignatures)
+			{
+				m_showsMarkers = false;
+				m_showsNotes = false;
+				m_showsPoints = false;
+				m_showsRange = false;
 			}
 		}
 		m_range = range;
 		m_pointSelection = points;
 		m_markerSelection = std::move(markers);
 		m_arrangerSelection = std::move(arranger);
+		m_signatureSelection = std::move(signatures);
 		m_markers.clear();
 		m_selection = selection;
 		m_loads = m_display.answers();
 		m_format = format;
 		m_notesDirty = false;
+		syncClickPatternEditor();
 		if (m_showsRange)
 		{
 			m_events = Json::array(); // asked for again when the events show
@@ -410,6 +442,12 @@ namespace gnubase::ui
 		m_notes.clear();
 		m_points = m_showsPoints ? pointsOf() : std::vector<Point>();
 		if (m_showsPoints)
+		{
+			m_events = Json::array(); // asked for again when the events show
+			show();
+			return;
+		}
+		if (m_showsSignatures)
 		{
 			m_events = Json::array(); // asked for again when the events show
 			show();
@@ -565,6 +603,7 @@ namespace gnubase::ui
 		setClass(root, "notes", m_showsNotes);
 		setClass(root, "points", m_showsPoints);
 		setClass(root, "range", m_showsRange);
+		setClass(root, "signatures", m_showsSignatures);
 		setSwatch(root, {}); // only events have one
 		if (m_showsRange)
 		{
@@ -578,6 +617,11 @@ namespace gnubase::ui
 		setLabel(root, "start", "Start");
 		setLabel(root, "end", "End");
 		setLabel(root, "length", "Length");
+		if (m_showsSignatures)
+		{
+			showSignatures();
+			return;
+		}
 		if (m_showsPoints)
 		{
 			showPoints();
@@ -604,7 +648,7 @@ namespace gnubase::ui
 				setClass(*shown, "unavailable", false);
 		// The notes' fields show only for an in-place editor's selection (p. 1259), the automation points' only for
 		// selected points (p. 881).
-		for (const char* field : {"pitch", "releaseVelocity", "channel", "value", "terminator"})
+		for (const char* field : {"pitch", "releaseVelocity", "channel", "value", "terminator", "clickPattern"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		const Json& first = m_events.front();
@@ -722,6 +766,17 @@ namespace gnubase::ui
 				m_absoluteTake.emplace(field->GetAttribute<Rml::String>("field", ""), input->GetValue());
 			return;
 		}
+		// The pattern field of a selected time signature event opens the Click Pattern Editor (pp. 163, 321).
+		if (event == Rml::EventId::Click)
+		{
+			const Rml::Element* pattern = target != nullptr && target->GetTagName() == "button" &&
+					target->GetAttribute<Rml::String>("field", "") == "clickPattern"
+				? target
+				: (target != nullptr ? target->Closest("button[field=clickPattern]") : nullptr);
+			if (pattern != nullptr && m_showsSignatures && !m_dropping && !m_showing)
+				openClickPattern();
+			return;
+		}
 		// A display's, a value field's or a button's change, not that of the text field inside a display.
 		if (target == nullptr || !target->HasAttribute("field") || !shows() || m_dropping || m_showing)
 			return;
@@ -773,7 +828,7 @@ namespace gnubase::ui
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", !first.cycle);
 		for (const char* field : {"volume", "mute", "lock", "invertPhase", "transpose", "velocity", "pitch",
-				 "releaseVelocity", "channel", "rootKey", "globalTranspose", "value", "terminator"})
+				 "releaseVelocity", "channel", "rootKey", "globalTranspose", "value", "terminator", "clickPattern"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 	}
@@ -992,6 +1047,85 @@ namespace gnubase::ui
 		m_display.setRange(std::move(range));
 	}
 
+	std::optional<InfoLine::SignatureEvent> InfoLine::firstSignature() const
+	{
+		const Json& project = m_display.project();
+		if (!project.is_object() || m_signatureSelection.empty())
+			return std::nullopt;
+		const auto metronome = readClickPatterns(project.value("metronome", Json::object()));
+		std::optional<SignatureEvent> first;
+		for (const Json& change : project.value("signatures", Json::array()))
+		{
+			const int64_t bar = change.value("bar", int64_t{0});
+			if (std::find(m_signatureSelection.begin(), m_signatureSelection.end(), bar) == m_signatureSelection.end())
+				continue;
+			if (first && first->bar <= bar)
+				continue;
+			const time::TimeSignature signature{change.value("numerator", 4), change.value("denominator", 4)};
+			std::vector<uint8_t> accents = change.value("clickPattern", std::vector<uint8_t>());
+			if (accents.empty())
+				accents = engine::metronome::patternFor(metronome, signature).accents;
+			first = SignatureEvent{bar, signature, std::move(accents)};
+		}
+		return first;
+	}
+
+	// A selected time signature event's signature and the click pattern it clicks (reference manual pp. 163, 321).
+	void InfoLine::showSignatures()
+	{
+		Rml::Element& root = *m_root.get();
+		const std::optional<SignatureEvent> first = firstSignature();
+		setClass(root, "empty", !first);
+		setClass(root, "multiple", m_signatureSelection.size() > 1);
+		if (!first)
+			return;
+		setLabel(root, "name", "Sign.");
+		setLabel(root, "start", "Bar");
+		const std::map<std::string, std::string> texts = {
+			{"name", std::to_string(first->signature.numerator) + "/" + std::to_string(first->signature.denominator)},
+			{"start", std::to_string(first->bar + 1)}};
+		for (const auto& [field, text] : texts)
+			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
+				setValue(*display, text);
+		Rml::ElementList fields;
+		root.QuerySelectorAll(fields, "[info-field]");
+		for (Rml::Element* field : fields)
+		{
+			const auto name = field->GetAttribute<Rml::String>("info-field", "");
+			setClass(*field, "unavailable", name != "name" && name != "start" && name != "clickPattern");
+		}
+		if (Rml::Element* button = root.QuerySelector("button[field=clickPattern]"))
+			setText(button, clickPatternText(first->accents).c_str());
+	}
+
+	void InfoLine::openClickPattern()
+	{
+		if (!m_root || m_root->GetOwnerDocument() == nullptr)
+			return;
+		const std::optional<SignatureEvent> first = firstSignature();
+		if (!first)
+			return;
+		if (m_clickEditor.isOpen())
+			m_clickEditor.close();
+		m_clickEditor.open(*m_root->GetOwnerDocument(), first->signature, first->bar,
+			std::vector<int>(first->accents.begin(), first->accents.end()));
+	}
+
+	void InfoLine::syncClickPatternEditor()
+	{
+		if (!m_clickEditor.isOpen())
+			return;
+		const std::optional<SignatureEvent> first = m_showsSignatures ? firstSignature() : std::nullopt;
+		// Another event shows, or none: the editor closes, as it does when another signature comes to the cursor
+		// (reference manual p. 322).
+		if (!first || first->bar != m_clickEditor.bar() || !(first->signature == m_clickEditor.signature()))
+		{
+			m_clickEditor.close();
+			return;
+		}
+		m_clickEditor.setAccents(std::vector<int>(first->accents.begin(), first->accents.end()));
+	}
+
 	std::vector<InfoLine::Point> InfoLine::pointsOf() const
 	{
 		std::vector<Point> points;
@@ -1152,7 +1286,7 @@ namespace gnubase::ui
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", false);
 		for (const char* field : {"name", "volume", "mute", "lock", "invertPhase", "transpose", "rootKey",
-				 "globalTranspose", "value", "terminator"})
+				 "globalTranspose", "value", "terminator", "clickPattern"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		if (Rml::Element* velocity = root.QuerySelector("valuefield[field=velocity]"))
