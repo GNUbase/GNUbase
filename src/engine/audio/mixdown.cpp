@@ -656,7 +656,8 @@ namespace gnubase::engine
 					for (const Target& target : targets)
 						if (on)
 							m_renderTaps[target.object] = {*point, target.tap};
-					rebuild();
+					// A render from a point starts from silence: it doesn't take over the lines that played last.
+					rebuild(false);
 				};
 				const auto restore = [&]
 				{

@@ -5,6 +5,7 @@
 #include "engine/graph/events.h"
 #include "engine/graph/processor.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -45,6 +46,10 @@ namespace gnubase::engine::graph
 
 	const char* toString(NodeKind kind);
 
+	// NodeDesc::identity: the node's ordinal among those of its kind and object is its place in the graph, which keeps
+	// it steady for a node that stays. A node whose place can change under a rebuild names one itself, as a send does.
+	inline constexpr uint32_t g_autoIdentity = UINT32_MAX;
+
 	struct NodeDesc
 	{
 		NodeKind kind = NodeKind::Channel;
@@ -54,6 +59,7 @@ namespace gnubase::engine::graph
 		// What the processor outputs if it is another format, e.g. stereo from a mono channel's panner; None: the
 		// same. The processor writes every channel of it, after the node's own ones.
 		ChannelFormat output = ChannelFormat::None;
+		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
 	};
 
 	// From the node at index from to the node at index to. port -1: the audio as such; a side-chain input's audio
@@ -86,7 +92,9 @@ namespace gnubase::engine::graph
 		int channel = 0;
 		int destination = 0;
 		bool preFader = false;
-		int bus = -1; // a child bus destination instead of the channel
+		int bus = -1;        // a child bus destination instead of the channel
+		uint32_t number = 0; // the send's number on its channel, 0 to 7
+		uint32_t slot = 0;   // which of the send's two gain slots glides out
 	};
 
 	struct GraphDesc
@@ -127,6 +135,13 @@ namespace gnubase::engine::graph
 	// is immutable; audio, delay and event buffers are the audio thread's scratch memory, so they can be used through a
 	// const graph, as rt::SnapshotPublisher hands it out.
 	//
+	// A graph that replaces another may take that one as previous: an input delay whose compensation stayed the same
+	// (matched by node and input) then carries the old line over instead of starting from silence, so a rebuild does
+	// not make the compensated paths drop out (#2510). What is taken over is chosen at the swap on the audio thread,
+	// from the graph that actually played, which may not be the newest one if rebuilds came close together. A line
+	// whose compensation changed is shifted, crossfaded into the new length over at most a block, or, when it drops to
+	// zero, crossfaded out into the undelayed input.
+	//
 	// A node's input is the sum of its audio inputs, added in the order of their node indices once all of them are
 	// done, so the output is bit-identical for the same graph and input, however many threads process it. Each input
 	// is converted to the node's format with conversionGains: speakers that both formats have connect one to one, the
@@ -137,8 +152,10 @@ namespace gnubase::engine::graph
 	{
 	public:
 		// Throws std::invalid_argument like processingOrder. Prepares every processor for the sample rate and block
-		// size (Processor::prepareFor).
-		CompiledGraph(const GraphDesc& graph, double sampleRate, uint32_t maxFrames);
+		// size (Processor::prepareFor). previous, when given, is the graph this one replaces: its input delay lines
+		// are carried over, as far as the compensation stayed the same.
+		CompiledGraph(
+			const GraphDesc& graph, double sampleRate, uint32_t maxFrames, const CompiledGraph* previous = nullptr);
 		~CompiledGraph();
 		CompiledGraph(const CompiledGraph&) = delete;
 		CompiledGraph& operator=(const CompiledGraph&) = delete;
@@ -197,14 +214,90 @@ namespace gnubase::engine::graph
 			float gain = 1.0f;
 		};
 
+		// A graph's delay line storage: the rings, one after the other, and each ring's position, pointing at the
+		// oldest sample, which is what the input plays next. A graph that replaces another may keep the storage of
+		// the graph that played alive through its delay states, so their contents survive a rebuild.
+		struct DelayStorage
+		{
+			std::vector<float> samples;
+			std::vector<uint32_t> positions;
+		};
+
+		// A node's identity across graphs: its kind and object, and which one of that kind and object it is, so a
+		// graph built anew can find the delay lines of the one it replaces. That ordinal is a node's place in the
+		// graph, which keeps it steady for a node that stays, or the identity describe gives it, as a send's number,
+		// which doesn't change with the channel's other sends.
+		struct NodeIdentity
+		{
+			NodeKind kind = NodeKind::Channel;
+			ObjectId object = 0;
+			uint32_t ordinal = 0;
+
+			bool operator==(const NodeIdentity& other) const
+			{
+				return kind == other.kind && object == other.object && ordinal == other.ordinal;
+			}
+			bool operator<(const NodeIdentity& other) const
+			{
+				if (kind != other.kind)
+					return kind < other.kind;
+				if (object != other.object)
+					return object < other.object;
+				return ordinal < other.ordinal;
+			}
+		};
+
+		// A delay line belongs to one (target node, input): a main audio input, or a side-chain input bus.
+		struct DelayKey
+		{
+			NodeIdentity target;
+			NodeIdentity input;
+			int sideChain = -1; // -1: a main audio input; otherwise the side-chain bus's index
+
+			bool operator<(const DelayKey& other) const
+			{
+				if (!(target == other.target))
+					return target < other.target;
+				if (!(input == other.input))
+					return input < other.input;
+				return sideChain < other.sideChain;
+			}
+		};
+
 		// The delay that lines one audio input up with the node's other inputs: its path latency, below the longest
-		// one, is made up here. A ring of frames samples per channel of the input, written by the audio thread as the
-		// node processes.
+		// one, is made up here. The ring is written by the audio thread as the node processes, and may be taken over
+		// from the graph this one replaces (#2510). What to take over is chosen at the swap on the audio thread: the
+		// queue of graphs a rebuild may have skipped is read then, not at compile, since the audio thread was still
+		// changing it.
+		struct DelayState
+		{
+			std::shared_ptr<DelayStorage> storage; // this line's samples and position
+			size_t firstSample = 0;                // into storage->samples, the first channel's ring
+			size_t positionSlot = 0;               // into storage->positions
+			uint32_t frames = 0;                   // 0: no line of its own; it fades an old one out into the input
+			int channels = 0;
+			// The old line, while it plays or is crossfaded out.
+			std::shared_ptr<const DelayStorage> origin;
+			size_t originFirstSample = 0;
+			uint32_t originFrames = 0;
+			int originChannels = 0;
+			// The matched delay of the graph this one replaces, until the swap resolves the graph that actually
+			// played. It also links a graph that never played to the one before it, which then holds the line.
+			std::shared_ptr<const DelayState> previous;
+			std::atomic<bool> pending{false}; // not primed at the swap yet: the audio thread does that
+			// The audio thread's take-over: the origin's read position while shrinking or fading out, the new
+			// delay's offset of the old signal while growing, and how much of the old delay is still played or
+			// crossfaded.
+			uint32_t carryRead = 0;
+			uint32_t shift = 0;
+			uint32_t hold = 0;
+			uint32_t fadeLeft = 0;
+			uint32_t fadeTotal = 0;
+		};
+
 		struct InputDelay
 		{
-			uint32_t frames = 0;    // 0: the input arrives with the longest path, so it needs no delay
-			size_t firstSample = 0; // into m_delaySamples, the first channel's ring
-			mutable uint32_t position = 0;
+			std::shared_ptr<DelayState> state; // none when the input arrives with the longest path
 		};
 
 		// One node's audio into a side-chain input bus, with its conversion taps and delay.
@@ -228,6 +321,7 @@ namespace gnubase::engine::graph
 		{
 			NodeKind kind = NodeKind::Channel;
 			ObjectId object = 0;
+			uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
 			int channels = 0;
 			int outputChannels = 0;               // what it sends to its receivers; its buffers are the wider of both
 			Processor* processor = nullptr;       // owned by m_processors
@@ -248,22 +342,34 @@ namespace gnubase::engine::graph
 			uint32_t frames) const noexcept;
 		void mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, float* const* target,
 			uint32_t frames) const noexcept;
+		// Finds the delay line of a previous graph for the same node and input, if it has one. Command thread.
+		std::shared_ptr<const DelayState> findDelay(const DelayKey& key) const;
+		void assignIdentities();
+		// Audio thread, at the first process after the swap: takes over the line of the graph that actually played,
+		// and moves the resolved reference there so the audio thread never frees it.
+		void carryDelayLines() const noexcept;
+		void primeDelay(DelayState& state) const noexcept;
 
 		double m_sampleRate;
 		uint32_t m_maxFrames;
 		std::vector<Node> m_nodes;
+		std::vector<NodeIdentity> m_identities; // per node, for matching delays across graphs
 		std::vector<int> m_order;
 		size_t m_width = 0;
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
 
 		// The audio thread's scratch memory: sized here, never resized.
 		mutable std::vector<float> m_samples;
-		mutable std::vector<float*> m_channels;         // into m_samples, maxFrames apart
-		mutable std::vector<float> m_delaySamples;      // the input delays' rings
-		mutable std::vector<AudioBus> m_sideChainBuses; // the side-chain buses' channels, into m_channels
+		mutable std::vector<float*> m_channels;               // into m_samples, maxFrames apart
+		mutable std::vector<AudioBus> m_sideChainBuses;       // the side-chain buses' channels, into m_channels
+		mutable std::shared_ptr<DelayStorage> m_delayStorage; // this graph's rings and their positions
 		mutable std::vector<EventBuffer> m_eventsIn;
 		mutable std::vector<EventBuffer> m_eventsOut;
 		std::unique_ptr<Scheduler> m_scheduler; // the parallel cycle's state
+		mutable bool m_carryPending = false;    // some delay still has to take over its line at the swap
+		// Audio thread: the previous delay states resolved at the swap, held here so the command thread frees them
+		// when it frees the graph, never the audio thread.
+		mutable std::vector<std::shared_ptr<const DelayState>> m_resolvedPrevious;
 	};
 
 	// The most events a node receives or sends in one block; the rest are dropped, a node's input dropping note-offs
