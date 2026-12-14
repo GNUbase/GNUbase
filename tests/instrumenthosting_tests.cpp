@@ -105,7 +105,9 @@ TEST_CASE("a hosted instrument is initialized once", "[unit]")
 		return plugin;
 	};
 	plugins::SlotInstances slots(hosts, [] {}, [](uint64_t) { return true; }, {}, remote);
-	const RenderSlot slot{1, "test:count"};
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:count";
 	slots.update({{&slot, 2, true}}, 48000.0, 64);
 	hosts.run([] {}).get(); // the plugin is made on the job thread
 	CHECK(inits->load() == 1);
