@@ -179,10 +179,17 @@ instrument.
   setting also Use Global Settings. The settings are saved with the project and are no undo step; the merge modes are
   stored until playback combines the data. While the transport records and the track writes automation, the audio
   thread takes each controller event from the track's MIDI input and, when its destination is the automation track,
-  queues it in a lock-free queue without allocating. The cue thread posts `automation.writeInput`, which writes the
-  queued events as points of their controller's lane at the positions playback played them, as a write pass does, one
-  undo step per call. Controllers whose destination is the MIDI part are recorded there instead, not in both; without
-  writing or without recording the input records as before.
+  queues it in a lock-free queue without allocating, with the position, cycle lap and arranger turns playback had when
+  it played it. The cue thread posts `automation.writeInput`, which writes the queued events as points of their
+  controller's lane there, as a write pass does, one undo step per call; a call that writes nothing records no undo
+  step and leaves the project unmodified. Controller input is no touch that stays held, since a MIDI controller has no
+  release: a cycle lap or a transport jump ends the pass where playback was, and the input after it starts a new pass
+  instead of blocking the lane. A transport stop or jump writes the queue out before it punches the passes out, and a
+  change of the settings during a take moves the controllers after it, which the take's recording follows too.
+  Controllers whose destination is the MIDI part are recorded there instead, not in both; input from before recording
+  started, which the catch range takes, stays in the part, because the audio thread only queues controller input while
+  the transport records ([midi-recording.md](midi-recording.md)); without writing or without recording the input records
+  as before.
 
 ## Playback
 
@@ -208,7 +215,10 @@ automation track data on playback, and Save As Default and Load Default for its 
   refusal of a global Use Global Settings and of a controller number out of range, and their round trip through the
   project file; controller input that a record-enabled track receives while it records and writes automation going to
   the automation track or the MIDI part by the record destination, an individual controller's setting choosing for its
-  controller only, and no lane when the track doesn't write.
+  controller only, and no lane when the track doesn't write; input kept across cycle laps and after a locate, a stop
+  writing the queue before it punches out, input before the punch in left out, the catch range keeping input from
+  before the start in the part, a mid-take destination change sending a controller to one place, and a call that writes
+  nothing leaving the project unchanged.
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
   taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
