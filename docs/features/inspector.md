@@ -416,3 +416,6 @@ The MIDI output chooser tests in `tests/inspector_tests.cpp` choose ports by dis
 installed devices with their patches, apply Shift+Alt to the selected MIDI tracks in one undo step, reselect an already
 chosen port for the other tracks, retain unplugged ports and recover their names after reconnection. MIDI send ports
 are chosen and undone on both MIDI and instrument tracks.
+
+The word-label test in `tests/inspector_tests.cpp` measures the labels of the inspector's Learn, Bypass, Pre, Root and
+Fat toggles after a layout step and checks that each lies inside its button (#2492).

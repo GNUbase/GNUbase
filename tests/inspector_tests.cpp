@@ -26,6 +26,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <catch2/catch_approx.hpp>
@@ -75,6 +77,33 @@ namespace
 	{
 		const Json attributes = element(app, selector).value("attributes", Json::object());
 		return attributes.contains(name) ? attributes.at(name).get<std::string>() : std::string();
+	}
+
+	// The one Rml element the selector matches, in any of the context's documents.
+	Rml::Element* findElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	// Checks that a toggle button's text label lies inside the button: the text node has no box of its own, so its line
+	// starts at the text's absolute offset and is as wide as the font draws it.
+	void checkLabelFits(test::UiApp& app, const std::string& selector, const std::string& label)
+	{
+		Rml::Element* button = findElement(app, selector);
+		REQUIRE(button != nullptr);
+		auto* text = dynamic_cast<Rml::ElementText*>(button->GetChild(0));
+		REQUIRE(text != nullptr);
+		CHECK(text->GetText() == label);
+		const float textWidth = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text->GetText()));
+		const Rml::Vector2f buttonOffset = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f buttonSize = button->GetBox().GetSize(Rml::BoxArea::Border);
+		const Rml::Vector2f textOffset = text->GetAbsoluteOffset(Rml::BoxArea::Border);
+		CHECK(textOffset.x >= buttonOffset.x - 0.5F);
+		CHECK(textOffset.x + textWidth <= buttonOffset.x + buttonSize.x + 0.5F);
 	}
 
 	// The project window at a dp ratio of 1 with the info line and the inspector shown.
@@ -1129,6 +1158,39 @@ TEST_CASE("the default theme's inspector, info line and status line look as the 
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line [info-field=name]", "unavailable"); }));
 	CHECK(line("start") == 0.0F);
 	CHECK(line("end") > 0.0F);
+}
+
+TEST_CASE("the inspector's word-labeled toggle buttons hold their labels", "[ui]")
+{
+	// The shared 20 dp toggle has room for a letter or an icon. A word label takes a text toggle's width plus side
+	// padding, so the label stays inside the button (#2492).
+	Window window;
+	const uint64_t notes = window.addTrack({{"type", "midi"}, {"name", "Notes"}});
+	window.list.select({notes});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Notes"));
+	const auto check = [&window](const std::string& selector, const std::string& label)
+	{
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				Rml::Element* button = findElement(window.app, selector);
+				return button != nullptr && button->GetBox().GetSize().x > 0.0F;
+			}));
+		checkLabelFits(window.app, selector, label);
+	};
+	check(".inspector [section=quickControls] button[control=quickControls-learn]", "Learn");
+	check(".inspector [section=noteExpression] button[control=noteExpression-learn]", "Learn");
+	check(".inspector [section=noteExpression] button[control=noteExpression-bypass]", "Bypass");
+	check(".inspector [section=modifiers] button[control=modifiers-bypass]", "Bypass");
+	check(".inspector [section=midiSends] button[control=midiSends-pre]", "Pre");
+
+	// The chord track's Custom Voicing options are shown for the piano library.
+	const uint64_t chords = window.addTrack({{"type", "chord"}, {"name", "Chords"}});
+	window.call("chord.setTrack", {{"voicing", {{"library", "piano"}}}});
+	window.list.select({chords});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Chords"));
+	check(".inspector [section=chordTrack] button[control=chordAddRoot]", "Root");
+	check(".inspector [section=chordTrack] button[control=chordFattenUp]", "Fat");
 }
 
 TEST_CASE("the default theme's inspector shows the selected track's color before its name", "[ui]")
