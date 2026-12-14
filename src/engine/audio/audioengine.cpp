@@ -353,8 +353,9 @@ namespace gnubase::engine
 						activityTaken = now;
 						m_engine->post("midi.activity");
 					}
-					// Controller input waits for the command thread to write it onto automation tracks.
-					if (m_controllerInputPending.load(std::memory_order_acquire) && m_engine != nullptr)
+					// Controller input waits for the command thread to write it onto automation tracks. Clearing it
+					// here keeps one command per batch; a message that arrives meanwhile sets it again.
+					if (m_engine != nullptr && m_controllerInputPending.exchange(false, std::memory_order_acq_rel))
 						m_engine->post("automation.writeInput");
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
