@@ -149,7 +149,7 @@ TEST_CASE("documents, style sheets and fonts load from paths with any characters
 
 TEST_CASE("every style sheet in the resources parses without a warning or an error", "[unit]")
 {
-	OneWindow fixture; // RmlUi running, so that its parser can read style sheets
+	const OneWindow fixture; // RmlUi running, so that its parser can read style sheets
 	const test::TempDir temp;
 	const std::filesystem::path log = temp.path() / "style-sheets.log";
 	{
