@@ -190,6 +190,24 @@ The editor is `ui::ClickPatternEditor` (`src/ui/clickpatterneditor.h`), which th
 time signature event, from the plus sign that Show Click Patterns shows (p. 322,
 [signature-track.md](signature-track.md)); there it always edits the event's own pattern.
 
+## The signature track's Inspector and the info line
+
+With a signature track, the signature track's Inspector (reference manual pp. 163, 183, 321) lists every time signature
+event: its bar, its signature and the click pattern it clicks, its own or else the project's for its signature, else
+the default one. A double click on a pattern opens the Click Pattern Editor on that event's own pattern, initialized
+with the pattern it clicks; an edit gives the event a pattern of its own, one `signature.set` and undo step each, which
+Lock refuses. The list follows the project, undo, other clients and `metronome.changed`, and the open editor takes the
+event's accents again after any of them, closing when its event goes or gets another signature.
+
+The info line shows the first selected time signature event in timeline order while time signature events are selected
+(pp. 163, 321): its signature as Sign., its bar as Bar and the click pattern it clicks. A click on the pattern opens
+the same editor on that event, editing its own pattern. The editor closes when another event shows or none does. The
+project window selects one kind of object at a time, so selecting an event, a marker or an arranger event gives the
+info line back to it.
+
+Both use `ui::ClickPatternEditor`, as the transport bar and the lane's plus signs do, and show the patterns from the
+project's signature events and `metronome.get` patterns.
+
 ## Grid line emphasis
 
 Use Metronome Click Pattern Level for Grid Line Emphasis in the project window ruler's context menu (reference manual
@@ -201,9 +219,7 @@ display alike.
 
 ## Still to do
 
-The Click Pattern Editor in the signature track's Inspector and on the info line (pp. 163, 321,
-[signature-track.md](signature-track.md)), and grid line emphasis in the key and drum editors' rulers (p. 320), which
-come with those editors' rulers.
+Grid line emphasis in the key and drum editors' rulers (p. 320), which comes with those editors' rulers.
 
 ## Checks
 
@@ -242,6 +258,10 @@ emphasis with the default pattern, a project pattern with a muted click on the b
 event's own pattern and turning it off; `tests/uiapp_tests.cpp` the ruler context menu's item, also following another
 client, without an undo step; `tests/snap_tests.cpp` the setting saved with the project and refused when it isn't a
 boolean.
+
+Signature track Inspector and info line tests open the Click Pattern Editor on an event from its pattern row and
+from the info line, edit the event's own pattern in one undo step, keep the project-wide patterns, follow undo, show
+an inherited pattern, and close on deselecting the event.
 
 Default-pattern tests cover project and transport isolation, snapshotting all signatures, existing project files and
 templates, initial projects after restart, concurrent library changes, invalid selections, rename, replacement, removal
