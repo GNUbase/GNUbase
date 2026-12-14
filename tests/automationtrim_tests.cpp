@@ -900,3 +900,112 @@ TEST_CASE("a lane plays its curve with the trim curve added while the trim is ke
 	CHECK(points[1].position == 48000);
 	CHECK(points[1].value == Approx(volumeGain(-3.0)));
 }
+
+TEST_CASE("a track's own trim mode trims its passes while trim is off for the others", "[integration]")
+{
+	TrimPass pass(stepCurve(), "onLeavingTrimMode");
+	run(pass.client, "automation.set", {{"trim", false}});
+	CHECK(run(pass.client, "track.set", {{"track", pass.track}, {"trimAutomation", true}})
+			  .at("track")
+			  .at("trimAutomation") == true);
+	REQUIRE(waitPast(pass.client, 4800));
+	pass.write(-3.0); // 3 dB above the step: a trim of +3 dB
+	REQUIRE(waitPast(pass.client, 14400));
+	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	CHECK(pass.points().size() == 2); // the curve stays, the change is the trim curve
+	const std::vector<Written> trim = pass.trim();
+	REQUIRE(!trim.empty());
+	CHECK(trim[0].value == 3.0);
+
+	// On Leaving Trim Mode for the track (reference manual p. 894) freezes its trim curves, in track.set's undo step.
+	run(pass.client, "transport.stop");
+	run(pass.client, "track.set", {{"track", pass.track}, {"trimAutomation", false}});
+	CHECK(pass.trim().empty());
+	CHECK(valueAt(pass.points(), trim[0].position) == -3.0);
+	run(pass.client, "history.undo");
+	CHECK(pass.trim().size() == trim.size());
+	CHECK(pass.points().size() == 2);
+}
+
+TEST_CASE("a track's trim mode is saved, and leaving trim mode freezes only the tracks that leave it", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const auto [first, firstLane] = volumeLane(client);
+	const auto [second, secondLane] = volumeLane(client);
+	setTrim(client, firstLane, 48000, -4.5);
+	setTrim(client, secondLane, 48000, 3.0);
+	CHECK(run(client, "project.get").at("tracks").at(0).at("trimAutomation") == false);
+	const ObjectId marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id").get<ObjectId>();
+	CHECK_THAT(reject(client, "track.set", {{"track", marker}, {"trimAutomation", true}}), ContainsSubstring("trim"));
+
+	run(client, "automation.set", {{"trim", true}, {"freezeTrim", "onLeavingTrimMode"}});
+	run(client, "track.set", {{"track", first}, {"trimAutomation", true}});
+	// Trim switched off globally: the first track stays in trim mode of its own, so only the second one freezes.
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(laneJson(client, firstLane).at("trim").size() == 1);
+	CHECK(laneJson(client, secondLane).at("trim").empty());
+
+	// Saved with the project.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "tracktrim.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto trims = [&tracks](ObjectId id)
+	{
+		for (const Json& track : tracks)
+			if (track.at("id") == id)
+				return track.at("trimAutomation").get<bool>();
+		FAIL("no track " << id);
+	};
+	CHECK(trims(first));
+	CHECK(!trims(second));
+
+	// The track leaving trim mode while trim is on globally stays in trim mode: nothing freezes.
+	run(client, "automation.set", {{"trim", true}});
+	run(client, "track.set", {{"track", first}, {"trimAutomation", false}});
+	CHECK(laneJson(client, firstLane).at("trim").size() == 1);
+	// With trim off globally, it leaves trim mode and freezes.
+	run(client, "track.set", {{"track", first}, {"trimAutomation", true}});
+	run(client, "automation.set", {{"trim", false}});
+	CHECK(laneJson(client, firstLane).at("trim").size() == 1);
+	run(client, "track.set", {{"track", first}, {"trimAutomation", false}});
+	CHECK(laneJson(client, firstLane).at("trim").empty());
+	CHECK(valueAt(laneJson(client, firstLane), 960000) == -22.5);
+}
+
+TEST_CASE(
+	"a write-enabled track in trim mode adds no volume lane, while other parameters still get theirs", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const auto track = added.at("id").get<ObjectId>();
+	const auto channel = added.at("channel").get<ObjectId>();
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	std::vector<std::string> expected{std::string("pan")};
+	SECTION("in a trim mode of its own, with trim off globally")
+	{
+		run(client, "track.set", {{"track", track}, {"trimAutomation", true}});
+	}
+	SECTION("in trim mode globally")
+	{
+		run(client, "automation.set", {{"trim", true}});
+	}
+	SECTION("out of trim mode")
+	{
+		expected.emplace_back("volume");
+	}
+	run(client, "audio.start");
+	run(client, "transport.play");
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}, {"pan", 0.25}});
+	run(client, "transport.stop");
+	const Json listed = run(client, "automationLane.list", {{"track", track}});
+	std::vector<std::string> targets;
+	for (const Json& lane : listed.at("lanes"))
+		targets.push_back(lane.at("target").at("type").get<std::string>());
+	std::sort(targets.begin(), targets.end());
+	CHECK(targets == expected);
+}

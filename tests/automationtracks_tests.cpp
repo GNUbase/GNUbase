@@ -1428,6 +1428,48 @@ TEST_CASE(
 	CHECK(markers.selection() == std::vector<uint64_t>{marker});
 }
 
+// #122: a volume lane with a trim curve kept apart shows its curve lighter and the curve it plays, with the trim added,
+// darker over it (reference manual p. 888).
+TEST_CASE("an automation track shows the trimmed curve over its curve while the lane keeps a trim curve", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	f.app.call("automationPoint.add",
+		{{"lane", volume},
+			{"points",
+				{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+					{{"position", 96000}, {"value", -18.0}, {"shape", "step"}}}}});
+	f.settle(volume);
+	const std::string lane = ".automation-lane[lane=\"" + volume.dump() + "\"]";
+	CHECK(f.curve("trimmed-curve", volume).empty());
+	CHECK(!hasClass(elements(f.app, lane).at(0), "trimmed"));
+
+	f.app.call("automationLane.set",
+		{{"lane", volume}, {"trim", Json::array({{{"position", 48000}, {"value", 3.0}, {"shape", "step"}}})}});
+	f.settle(volume);
+	CHECK(hasClass(elements(f.app, lane).at(0), "trimmed"));
+	const std::vector<ui::CurvePoint> original = f.curve("automation-curve", volume);
+	const std::vector<ui::CurvePoint> trimmed = f.curve("trimmed-curve", volume);
+	REQUIRE(original.size() == 2);
+	REQUIRE(trimmed.size() == 3);
+	CHECK(trimmed[0].position == Approx(0.0));
+	CHECK(trimmed[0].value == Approx(original[0].value)); // no trim before its first point
+	CHECK(trimmed[1].position == Approx(1.0));
+	CHECK(trimmed[1].value > original[0].value); // 3 dB up
+	CHECK(trimmed[2].position == Approx(2.0));
+	CHECK(trimmed[2].value > original[1].value);
+	CHECK(trimmed[2].value < trimmed[1].value);
+	CHECK(original[0].shape == engine::AutomationShape::Step);
+	CHECK(trimmed[1].shape == engine::AutomationShape::Step);
+
+	// Frozen, the lane has its curve alone again.
+	f.app.call("automation.freezeTrim", {{"lane", volume}});
+	f.settle(volume);
+	CHECK(f.curve("trimmed-curve", volume).empty());
+	CHECK(!hasClass(elements(f.app, lane).at(0), "trimmed"));
+	CHECK(f.curve("automation-curve", volume).size() == 3);
+}
+
 TEST_CASE("a channel's volume automation track shows the curve it plays through its VCA fader (p. 519)", "[ui]")
 {
 	Automation f;

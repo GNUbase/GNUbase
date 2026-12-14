@@ -537,6 +537,12 @@ namespace gnubase::engine
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
 		// suspended, punches a running pass out (reference manual pp. 885, 892).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
+		// Freezes the trim curves of the lanes which picks (automation.freezeTrim, reference manual p. 889), punching
+		// out their running passes first; the lanes it froze.
+		Json freezeTrims(
+			Project& project, CommandContext& context, const std::function<bool(const AutomationLane&)>& which);
+		// Whether write passes on a track's volume lanes trim them: the automation panel's Trim, or the track's own.
+		bool inTrimMode(const Track& track) const { return m_automationSettings.trim || track.trimAutomation; }
 		// Ends every running write pass at the project cursor (see punchOutLane), as part of the command that called
 		// this; the lanes whose passes ended.
 		std::vector<ObjectId> punchOutPasses(

@@ -1017,10 +1017,26 @@
 		color: #17202d;
 		stroke-color: #6554c0;
 	}
+	.event-display .automation-lane.trimmed .automation-curve
+	{
+		stroke-color: #6554c066;
+	}
+	.event-display .trimmed-curve
+	{
+		stroke-color: #6554c0;
+	}
 	.event-display .automation-lane.off .automation-curve
 	{
 		color: #566273;
 		stroke-color: #566273;
+	}
+	.event-display .automation-lane.off .trimmed-curve
+	{
+		stroke-color: #566273;
+	}
+	.event-display .automation-lane.off.trimmed .automation-curve
+	{
+		stroke-color: #56627366;
 	}
 	.event-display .static-value
 	{
