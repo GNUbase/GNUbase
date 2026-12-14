@@ -279,6 +279,10 @@ namespace gnubase::engine::processors
 			SliceMode,           // Equal, Grid, Manual (p. 720)
 			Grid,                // index into dsp::Delay::noteValues(), Grid mode's note value (p. 720)
 			SampleTempo,         // BPM, Grid mode's tempo of the sample (p. 714)
+			Warp,                // plays the sample time-stretched (p. 718)
+			WarpSync,            // Sync: the stretch follows the project tempo instead of Speed (p. 718)
+			WarpTempo,           // BPM, the sample's own tempo with Sync (p. 718)
+			WarpSpeed,           // %, the playback speed with Sync off (p. 718)
 		};
 
 		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.

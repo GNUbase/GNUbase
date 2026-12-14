@@ -165,6 +165,11 @@ namespace gnubase::engine::processors
 			parameters.push_back(choice(Sampler::SliceMode, "Slice mode", {"Equal", "Grid", "Manual"}, 0.0));
 			parameters.push_back(choice(Sampler::Grid, "Grid", noteNames(), 4.0)); // 1/16
 			parameters.push_back(number(Sampler::SampleTempo, "Sample tempo", 10.0, 300.0, 120.0, "BPM"));
+			// Warp (p. 718): the sample plays time-stretched, following the project tempo or a manual speed.
+			parameters.push_back(onOff(Sampler::Warp, "Warp", false));
+			parameters.push_back(onOff(Sampler::WarpSync, "Sync", false));
+			parameters.push_back(number(Sampler::WarpTempo, "Original tempo", 10.0, 300.0, 120.0, "BPM"));
+			parameters.push_back(number(Sampler::WarpSpeed, "Speed", 12.5, 400.0, 100.0, "%"));
 			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{

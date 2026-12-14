@@ -50,8 +50,8 @@ namespace gnubase::ui
 		{
 			static const std::vector<Section> list = {
 				{"playback", "Playback",
-					{"Playback mode", "Quality", "Turntable", "Loop mode", "Start", "End", "Loop start", "Loop end",
-						"Loop crossfade", "Fade in", "Fade out"}},
+					{"Playback mode", "Quality", "Turntable", "Warp", "Sync", "Original tempo", "Speed", "Loop mode",
+						"Start", "End", "Loop start", "Loop end", "Loop crossfade", "Fade in", "Fade out"}},
 				{"voices", "",
 					{"Reverse", "One shot", "Monophonic", "Legato", "Slice mode", "Slices", "Sample tempo", "Grid",
 						"Slice fade in", "Slice fade out", "Sample gain"}},
