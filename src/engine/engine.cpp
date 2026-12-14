@@ -175,6 +175,14 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
+		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
+		// from the hub without opening the project.
+		m_project->setPreviewRenderer([this](double seconds) { return m_audio->renderPreview(seconds); });
+		m_project->setPreviewPlayback(
+			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
+				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
+				[this] { m_audio->stopPreview(); }, [this] { return m_audio->previewPlaying(); },
+				[this] { return m_audio->previewFile(); }});
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for

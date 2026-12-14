@@ -8,6 +8,7 @@
 #include "engine/audio/miditap.h"
 #include "engine/audio/performance.h"
 #include "engine/audio/playback.h"
+#include "engine/audio/preview.h"
 #include "engine/audio/recorder.h"
 #include "engine/audio/sampleloader.h"
 #include "engine/audio/sequencer.h"
@@ -170,6 +171,17 @@ namespace gnubase::engine
 		// Command thread: opens the device again at a new project sample rate if it supports it, and compiles a new
 		// graph if the project or the automatic monitoring mode changed since the last one.
 		void sync();
+
+		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
+		// offline for seconds seconds from a middle section of the project, and fails without a device, a stereo main
+		// mix or audio to play. playPreview plays samples at sampleRate, named as file, on the device's first two
+		// outputs, replacing what played; stopPreview stops it; previewPlaying and previewFile say whether one plays
+		// and which. The preview belongs to the hub, not to the open project.
+		PreviewAudio renderPreview(double seconds);
+		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
+		void stopPreview();
+		bool previewPlaying() const { return m_preview.playing(); }
+		const std::string& previewFile() const { return m_preview.file(); }
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
@@ -774,6 +786,8 @@ namespace gnubase::engine
 		// the sine's phase in cycles, which the audio thread keeps.
 		std::atomic<bool> m_testSignal{false};
 		double m_testSignalPhase = 0.0;
+		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
+		Preview m_preview;
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread

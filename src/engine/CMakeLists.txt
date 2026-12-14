@@ -113,6 +113,7 @@ add_library(gnubase-engine STATIC
 	audio/mixdownfiles.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
+	audio/preview.cpp audio/preview.h
 	audio/recorder.cpp audio/recorder.h
 	audio/sampleloader.cpp audio/sampleloader.h
 	audio/sequencer.cpp audio/sequencer.h

@@ -5796,6 +5796,7 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				DawProjectSaveOptions options;
 				options.embedMedia = parameters.value("embedMedia", true);
+				options.preview = m_preview;
 				require(
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::string path = parameters.value("path", m_file);
@@ -5863,7 +5864,17 @@ namespace gnubase::engine
 				{
 					throw CommandError(error.what());
 				}
+				std::optional<DawProjectPreview> preview;
+				try
+				{
+					preview = readDawProjectPreview(path);
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The preview of {} isn't read: {}", path, error.what());
+				}
 				opened(std::move(project), std::filesystem::absolute(file).u8string(), context);
+				m_preview = std::move(preview);
 				return Json{{"warnings", warnings}};
 			});
 		addControl(engine,

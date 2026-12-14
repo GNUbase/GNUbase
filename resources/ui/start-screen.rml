@@ -198,6 +198,7 @@
 			<menuitem id="reveal-template" class="reveal">Show in File Explorer</menuitem>
 		</menu>
 		<menu id="start-recent-menu">
+			<menuitem id="play-preview">Play Project Preview</menuitem>
 			<menuitem id="forget-recent" result="forget-recent">Remove from List</menuitem>
 			<menuitem id="reveal-recent" class="reveal">Show in File Explorer</menuitem>
 			<menuitem id="rename-recent" result="rename-recent">Rename...</menuitem>

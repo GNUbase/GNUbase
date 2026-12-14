@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/preview.h"
 #include "engine/controllerautomation.h"
+#include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
@@ -303,6 +305,22 @@ namespace gnubase::engine
 		{
 			m_controllerAutomationInput = std::move(take);
 		}
+
+		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
+		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
+		// without opening its project. The audio engine wires these.
+		struct PreviewPlayback
+		{
+			std::function<void(std::vector<float> samples, int channels, double sampleRate, std::string file)> play;
+			std::function<void()> stop;
+			std::function<bool()> playing;
+			std::function<std::string()> file;
+		};
+		void setPreviewRenderer(std::function<PreviewAudio(double seconds)> render)
+		{
+			m_renderPreview = std::move(render);
+		}
+		void setPreviewPlayback(PreviewPlayback playback) { m_previewPlayback = std::move(playback); }
 		// What the channel.latency command reports for a slot's plugin: its latency in samples and what latency
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
@@ -455,6 +473,10 @@ namespace gnubase::engine
 
 		Project m_project;
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
+		// The project's preview, which project.save writes into the file; none if it has none.
+		std::optional<DawProjectPreview> m_preview;
+		std::function<PreviewAudio(double seconds)> m_renderPreview;
+		PreviewPlayback m_previewPlayback;
 		History m_history;
 		std::map<std::string, Edit> m_edits; // the commands a transaction can run
 		uint64_t m_revision = 0;
