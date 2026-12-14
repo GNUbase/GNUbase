@@ -172,6 +172,15 @@ namespace gnubase::engine
 		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
+	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.
+	struct RenderSideChainSource
+	{
+		uint32_t input = 0; // the plugin's side-chain input, 0 for its first
+		int channel = -1;   // an index into RenderSnapshot::channels
+		float gain = 0.0f;  // linear; 0 while the source is silent
+		bool preFader = false;
+	};
+
 	// A plugin slot of a channel, as the engine makes and runs its plugin.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderSlot
@@ -186,6 +195,7 @@ namespace gnubase::engine
 		// channels the slot's left and right side are routed to, or -1 for none (the split off).
 		int splitLeft = -1;
 		int splitRight = -1;
+		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, in the order their sends add up
 	};
 
 	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).

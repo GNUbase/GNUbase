@@ -1065,7 +1065,7 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(id);
 				if (!track.frozen || !track.frozen->inserts)
 					render.slots.push_back(
-						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state});
+						{slot.id, slot.plugin, slot.bypass, slot.active, slot.parameters, slot.state, -1, -1, {}});
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;
@@ -1241,6 +1241,18 @@ namespace gnubase::engine
 				{
 					slot.splitLeft = left->second;
 					slot.splitRight = right->second;
+				}
+				// Its side-chain sources, by their channels' indices and levels, now that every channel is indexed.
+				for (const SideChainSource& sideChain : source.sideChain)
+				{
+					const auto found = channelIndex.find(sideChain.channel);
+					if (found == channelIndex.end())
+						continue;
+					slot.sideChain.push_back({sideChain.input, found->second,
+						static_cast<float>(volumeGain(sideChain.level)), sideChain.preFader});
+					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
+					feeds[static_cast<size_t>(found->second)].push_back(
+						static_cast<size_t>(channelIndex.at(render.id)));
 				}
 			}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard

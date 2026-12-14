@@ -802,6 +802,14 @@ namespace gnubase::engine
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
 		if (slot.splitLeft != 0 || slot.splitRight != 0)
 			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
+		if (!slot.sideChain.empty())
+		{
+			Json sideChain = Json::array();
+			for (const SideChainSource& source : slot.sideChain)
+				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}});
+			json["sideChain"] = std::move(sideChain);
+		}
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
 		return json;
@@ -1760,6 +1768,27 @@ namespace gnubase::engine
 				const Json& split = item.at("split");
 				slot.splitLeft = split.value("left", ObjectId{0});
 				slot.splitRight = split.value("right", ObjectId{0});
+			}
+			if (item.contains("sideChain"))
+			{
+				const Json& sideChain = item.at("sideChain");
+				if (!sideChain.is_array())
+					throw std::invalid_argument(name + " has a sideChain that isn't an array");
+				if (sideChain.size() > g_maxSideChainSources)
+					throw std::invalid_argument(
+						name + " has more side-chain sources than " + std::to_string(g_maxSideChainSources));
+				for (const Json& source : sideChain)
+				{
+					SideChainSource read;
+					read.input = source.value("input", 0U);
+					if (read.input >= g_maxSideChainInputs)
+						throw std::invalid_argument(
+							name + " has a side-chain input index of " + std::to_string(read.input));
+					read.channel = source.at("channel").get<ObjectId>();
+					read.level = source.value("level", 0.0);
+					read.preFader = source.value("preFader", false);
+					slot.sideChain.push_back(read);
+				}
 			}
 			if (item.contains("state"))
 			{
@@ -3047,6 +3076,20 @@ namespace gnubase::engine
 				slot.splitLeft = 0;
 				slot.splitRight = 0;
 			}
+			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
+			// that would close a loop go (#74), like a send's destination.
+			std::vector<SideChainSource>& sources = slot.sideChain;
+			const ObjectId channel = slot.channel;
+			sources.erase(std::remove_if(sources.begin(), sources.end(),
+							  [&project, channel](const SideChainSource& source)
+							  {
+								  const auto found = project.channels.find(source.channel);
+								  return found == project.channels.end() ||
+									  found->second.format == ChannelFormat::None ||
+									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
+									  routingLoops(project, source.channel, channel);
+							  }),
+				sources.end());
 		}
 		for (const Json& item : json.at("media"))
 		{

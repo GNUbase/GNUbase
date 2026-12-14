@@ -44,10 +44,11 @@ namespace gnubase::engine::plugins
 	// a remote plugin::remote::RemotePlugin, so the graph doesn't know the difference (docs/plugin-api.md). The engine
 	// activates the plugin in a job before a graph with the slot is compiled; otherwise compiling the graph does. Per
 	// block it passes the node's audio to the plugin's main input port, its events as plugin events and the transport
-	// as transport segments, and the main output port back as the node's audio. Other ports get silence. A block the
-	// plugin fails (ProcessStatus::Error, which a remote plugin also returns once its host crashed or hung) outputs
-	// silence. A bypassed slot processes the plugin and outputs its input, delayed by the plugin's latency. Events that
-	// don't fit its event lists are dropped, and it logs how many in the first block that drops them.
+	// as transport segments, and the main output port back as the node's audio. The node's side-chain buses go to the
+	// plugin's side-chain inputs, in their order; other ports get silence. A block the plugin fails
+	// (ProcessStatus::Error, which a remote plugin also returns once its host crashed or hung) outputs silence. A
+	// bypassed slot processes the plugin and outputs its input, delayed by the plugin's latency. Events that don't fit
+	// its event lists are dropped, and it logs how many in the first block that drops them.
 	//
 	// Threads: [main] calls are the plugin's main thread, the plugin job thread in the engine; they may only happen
 	// while no graph processes the slot.
@@ -136,6 +137,7 @@ namespace gnubase::engine::plugins
 		std::vector<Port> m_outputPorts;
 		std::vector<plugin::AudioBuffer> m_inputs;
 		std::vector<plugin::AudioBuffer> m_outputs;
+		std::vector<int> m_inputSideChain; // per input port, its side-chain index or -1
 		uint32_t m_mainInput = 0;
 		uint32_t m_mainOutput = 0;
 		plugin::EventList m_eventsIn;
