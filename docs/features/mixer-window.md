@@ -33,7 +33,8 @@ and panners' engine side is in [mixer.md](mixer.md).
   of the fader section, and scrolling one moves the chain by the same amount. A window that links joins the chain's
   state; the Zones tab's locks stay with each window. The lower zone's mixer is excluded, and `mixer.set` refuses to
   link it. Each linked window records a broadcast change as its own visibility change, so Undo Visibility Change in
-  one undoes it in them all.
+  one undoes it in them all. A window that joins takes the chain's history, so undo and redo in any of them act on
+  the chain's last change, not on the join.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
   project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
@@ -263,7 +264,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
   window. A window the user closes lets go of its mixer. Linked windows (p. 462) scroll as one chain in window order:
   the first starts at the left, each next one where the previous window's visible channels end, and scrolling any of
   them moves them all by the same amount, so several windows on several monitors show all channels of the fader
-  section. The lower zone's mixer is never part of the chain.
+  section. The chain counts the channels in one list, so a channel a window locks to a side of its fader section
+  stays out of its scrolling but still counts where it belongs. The lower zone's mixer is never part of the chain.
 - **The lower zone's mixer** (pp. 434–436): the project window's Mixer panel, with the view `lower`.
   `window.lowerZoneMixer` (Alt+F3, Studio > Mixer in Project Window) shows it as the lower zone's tab, or hides the
   lower zone while it shows it; while the panel is in a window of its own, it brings that window to the front with the
@@ -389,8 +391,10 @@ Routing's Summing Mode, After Fader Listen Mode and EQ/Filter Transition. The wi
   dark with a click.
 - `tests/mixerviews_tests.cpp`: linked mixer windows share what they hide, their filter and their zoom, a window that
   links later joins the chain's state, the lower zone's mixer refuses to link and stays out, the visibility agents
-  and Undo Visibility Change reach the linked windows, a window that unlinks stops following, and `linked` is saved
-  and loaded with the project.
+  and Undo Visibility Change reach the linked windows, undo and redo act on the chain as a whole, a synced track list
+  change reaches the linked windows, a window that unlinks stops following, and `linked` is saved and loaded with the
+  project.
 - `tests/mixerwindow_tests.cpp`: Link Mixer Windows in the Functions menu links two mixer windows; the second starts
-  where the first one's visible channels end, scrolling either one moves the other by the same amount, and hiding a
-  channel or a type reaches both windows, while the lower zone's mixer stays unlinked.
+  where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
+  channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
+  zone's mixer stays unlinked.
