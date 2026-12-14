@@ -338,9 +338,8 @@ namespace gnubase::engine::processors
 	{
 		if (valueOr(values, Warp) < 0.5)
 			return 1.0;
-		const double ratio = valueOr(values, WarpSync) >= 0.5
-			? valueOr(values, WarpTempo) / std::max(tempo, 1e-9)
-			: 100.0 / std::max(valueOr(values, WarpSpeed), 1e-9);
+		const double ratio = valueOr(values, WarpSync) >= 0.5 ? valueOr(values, WarpTempo) / std::max(tempo, 1e-9)
+															  : 100.0 / std::max(valueOr(values, WarpSpeed), 1e-9);
 		return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
 	}
 

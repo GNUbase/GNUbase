@@ -202,8 +202,12 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	f.open();
 	CHECK(f.elements("#sampler-file").at(0).value("text", "") == "sine");
 	// Every parameter has a control, in its section.
-	CHECK(f.elements("#sampler-panel [parameter]").size() == 78);
+	CHECK(f.elements("#sampler-panel [parameter]").size() == 82);
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Quality")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Warp")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Sync")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Original tempo")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Speed")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice fade in")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice mode")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Sample tempo")).empty());

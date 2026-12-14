@@ -643,6 +643,53 @@ TEST_CASE("Vintage quality plays 12 bits at a lower rate, lower still from a fas
 	}
 }
 
+TEST_CASE("warp plays the sample time-stretched, in sync with the project tempo or at a speed", "[unit]")
+{
+	// Reference manual p. 718: Warp time-stretches the sample; Sync follows the project tempo, else Speed sets the
+	// playback rate. The pitch stays the sample's, so a 440 Hz sine still crosses zero 440 times a second, over twice
+	// the length at half speed.
+	const auto played = [](double sync, double tempo, double speed, double projectTempo)
+	{
+		Sampler sampler;
+		sampler.setSample(sine(440.0)); // 4800 frames, 0.1 s
+		std::map<uint32_t, double> values;
+		values[Sampler::Warp] = 1.0;
+		values[Sampler::WarpSync] = sync;
+		values[Sampler::WarpTempo] = tempo;
+		values[Sampler::WarpSpeed] = speed;
+		sampler.setModulationValues(values, projectTempo);
+		Bench bench(sampler);
+		bench.add(note(0, true, 60));
+		return bench.left(150); // 9600 frames, 0.2 s
+	};
+	const auto crossings = [](const std::vector<float>& values)
+	{
+		int count = 0;
+		for (size_t i = 1; i < values.size(); ++i)
+			count += (values[i - 1] < 0.0f) != (values[i] < 0.0f) ? 1 : 0;
+		return count;
+	};
+	SECTION("sync to half the project tempo stretches it to twice its length at the same pitch")
+	{
+		const std::vector<float> stretched = played(1.0, 120.0, 100.0, 60.0);
+		CHECK(std::abs(crossings(stretched) - 176) <= 20); // 440 Hz over 0.2 s
+		const auto late = std::max_element(
+			stretched.begin() + 9000, stretched.end(), [](float x, float y) { return std::abs(x) < std::abs(y); });
+		CHECK(std::abs(*late) > 0.1f);
+	}
+	SECTION("speed 50% stretches it the same without sync")
+	{
+		const std::vector<float> stretched = played(0.0, 120.0, 50.0, 120.0);
+		CHECK(std::abs(crossings(stretched) - 176) <= 20);
+	}
+	SECTION("speed 100% plays it as it is")
+	{
+		const std::vector<float> same = played(0.0, 120.0, 100.0, 120.0);
+		CHECK(std::abs(crossings(same) - 88) <= 10); // 0.1 s
+		CHECK(std::all_of(same.begin() + 4800, same.end(), [](float value) { return value == 0.0f; }));
+	}
+}
+
 TEST_CASE("in monophonic mode a new note takes over and a held note plays again when it ends", "[unit]")
 {
 	Sampler sampler;
@@ -2852,6 +2899,115 @@ TEST_CASE("a sampler track renders its sample from MIDI notes, and swaps it whil
 	CHECK(std::all_of(swapped.samples.begin(), swapped.samples.end(), [](float value) { return value == 0.0f; }));
 	run(client, "history.undo");
 	CHECK(render(client, 4800).samples == std::vector<float>(phrase.samples.begin(), phrase.samples.begin() + 9600));
+}
+
+TEST_CASE("a warped sampler track fills its sample's beats at the project's tempo", "[integration]")
+{
+	// Reference manual p. 718: with Warp and Sync the sample plays at the project tempo. A 1 s sample at 120 BPM is 2
+	// beats; at 60 BPM those 2 beats are 2 s, so the sample plays twice as long at the same pitch.
+	Session session;
+	Client& client = session.client;
+	gnubase::test::Audio tone;
+	tone.channels = 1;
+	for (int i = 0; i < 48000; ++i)
+		tone.samples.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * 440.0 * i / g_sampleRate)));
+	const fs::path file = session.folder.path() / "tone.wav";
+	gnubase::test::writeWav(file, tone);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}});
+	const auto clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	const Json created = run(client, "sampler.create", {{"clip", clip}});
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 120.0}});
+	run(client, "project.set", {{"tempo", 60.0}});
+	addNotes(client, track, {{60, 0, 2}}); // two quarters: 2 s at 60 BPM
+
+	const gnubase::test::Audio rendered = render(client, 120000);
+	const auto peak = [&rendered](size_t from, size_t frames)
+	{
+		double highest = 0.0;
+		for (size_t i = from; i < from + frames && i < rendered.frames(); ++i)
+			highest = std::max(highest, std::abs(static_cast<double>(rendered.samples[2 * i])));
+		return highest;
+	};
+	CHECK(peak(4800, 4800) > 0.2);    // still sounding after the sample's 1 s at 120 BPM would have ended
+	CHECK(peak(90000, 4800) > 0.2);   // through the second second
+	CHECK(peak(100000, 4800) == 0.0); // silence after the two beats at 60 BPM
+	// The pitch is the sample's: 440 Hz crosses zero twice a period, over the first second.
+	int crossings = 0;
+	for (size_t i = 1; i < 48000; ++i)
+		crossings += (rendered.samples[2 * (i - 1)] < 0.0f) != (rendered.samples[2 * i] < 0.0f) ? 1 : 0;
+	CHECK(std::abs(crossings - 880) <= 40);
+}
+
+TEST_CASE("sampler.slicePhrase follows the warped sample's tempo", "[integration]")
+{
+	// A warped sample plays longer or shorter than its file, so its slices and the phrase at that tempo do too.
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	setParameter(Sampler::PlaybackMode, 1.0);
+	setParameter(Sampler::Slices, 4.0);
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 120.0}});
+	run(client, "project.set", {{"tempo", 60.0}});
+	// The 1 s sample is 2 beats at 120 BPM and 2 beats at 60 BPM, but 2 s long: four slices of half a quarter each.
+	const Json part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", 0}}).at("part");
+	CHECK(part.at("length") == 2 * gnubase::time::g_ticksPerQuarter);
+	CHECK(part.at("notes").size() == 4);
+	run(client, "sampler.warp", {{"track", track}, {"warp", false}});
+	const Json plain = run(client, "sampler.slicePhrase", {{"track", track}, {"position", 0}}).at("part");
+	CHECK(plain.at("length") == gnubase::time::g_ticksPerQuarter); // one quarter at 60 BPM
+}
+
+TEST_CASE("sampler.warp sets the warp settings, which save with the project and undo in one step", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto channelNow = [&]()
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item;
+		return Json();
+	};
+	const Json warped = run(
+		client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 90.0}, {"speed", 50.0}});
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::Warp) == 1.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpSync) == 1.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpTempo) == 90.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpSpeed) == 50.0);
+
+	// One undo step for the settings that were set together.
+	run(client, "history.undo");
+	Json now = channelNow();
+	CHECK(instrumentParameter(now, Sampler::Warp) == -1.0); // not set: the parameter's default
+	run(client, "history.redo");
+
+	// The project keeps them.
+	const std::string path = (session.folder.path() / "warp.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	now = channelNow();
+	CHECK(instrumentParameter(now, Sampler::Warp) == 1.0);
+	CHECK(instrumentParameter(now, Sampler::WarpSync) == 1.0);
+	CHECK(instrumentParameter(now, Sampler::WarpTempo) == 90.0);
+	CHECK(instrumentParameter(now, Sampler::WarpSpeed) == 50.0);
+
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"tempo", 400.0}}), ContainsSubstring("10 to 300"));
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"speed", 5.0}}), ContainsSubstring("12.5 to 400"));
+	CHECK_THAT(
+		reject(client, "sampler.warp", {{"track", track}}), ContainsSubstring("give warp, sync, tempo or speed"));
 }
 
 namespace
