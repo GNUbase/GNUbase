@@ -1012,7 +1012,7 @@ namespace gnubase::engine
 				controllerInput.track = found->track;
 				controllerInput.controllers = found->controllersToAutomation;
 			}
-			program->controllerInput.push_back(std::move(controllerInput));
+			program->controllerInput.push_back(controllerInput);
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.

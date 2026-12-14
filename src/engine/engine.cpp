@@ -222,14 +222,16 @@ namespace gnubase::engine
 				if (!channel->second.recordEnable)
 				{
 					if (notes && chords && channel->second.monitor)
-						setup.midiTracks.push_back({id, track.channel, true});
+						setup.midiTracks.push_back({id, track.channel, true, {}});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
+				{
 					setup.tracks.push_back({id, track.name, {}});
+				}
 				else if (notes)
 				{
-					MidiRecordTrack midi{id, track.channel, false};
+					MidiRecordTrack midi{id, track.channel, false, {}};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
 					if (track.writeAutomation)
@@ -237,7 +239,7 @@ namespace gnubase::engine
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
-					setup.midiTracks.push_back(std::move(midi));
+					setup.midiTracks.push_back(midi);
 				}
 			}
 			return setup;
