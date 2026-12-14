@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
 
@@ -163,6 +164,14 @@ namespace gnubase::ui
 		// each with its arrow, the one playing .current, and the jump mode. A step's name is a disabled textdisplay
 		// that Alt and a double click open (p. 405).
 		void showArranger();
+		// The Signature Track Inspector (pp. 183, 321): a row per time signature event with its bar, its signature
+		// and the click pattern it clicks, whose double click opens the Click Pattern Editor on the event's own
+		// pattern. The click patterns are not undo steps of their own until an edit gives the event one.
+		void showSignatureEvents();
+		void openSignaturePattern(int64_t bar);
+		// The open Click Pattern Editor takes the event's accents again, or closes when the event went or changed its
+		// signature.
+		void syncSignaturePattern();
 		// The pointer over a step of the Current Arranger Chain list: a drag with Alt (Opt) copies the steps
 		// (reference manual p. 410), not on a step's buttons, where a press runs a command. The style sheets choose
 		// the pointer by the element's pointer attribute, which this names (docs/features/pointers.md).
@@ -320,6 +329,13 @@ namespace gnubase::ui
 		Subscription m_portsChanged;        // midi.changed, for them
 		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
 		Subscription m_quickTouchedEvent;   // automation.touched, for QC Learn Mode
+		// The Signature Track section's click patterns (pp. 183, 321): the project's patterns per signature, and the
+		// editor that edits one event's own pattern.
+		engine::Json m_metronomeEvent; // the last metronome.changed, which brings no project read
+		uint64_t m_metronomeHanded = 0;
+		engine::metronome::MetronomeSettings m_metronome;
+		Subscription m_metronomeChanged;
+		ClickPatternEditor m_clickEditor{m_binding};
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

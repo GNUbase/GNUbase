@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "engine/metronome/metronomesettings.h"
 #include "engine/time/signaturemap.h"
 #include "ui/enginebinding.h"
 
@@ -24,6 +25,11 @@ namespace Rml
 
 namespace gnubase::ui
 {
+	// The project's click patterns from metronome settings as metronome.get has them; nothing else counts.
+	engine::metronome::MetronomeSettings readClickPatterns(const engine::Json& metronome);
+	// A pattern's accents as text, such as "1 2 2 2", with "-" for a muted click.
+	std::string clickPatternText(const std::vector<uint8_t>& accents);
+
 	// The Click Pattern Editor (reference manual pp. 321-322), resources/ui/click-pattern.rml, which the transport bar
 	// opens at the cursor and the signature track on a time signature event (docs/features/metronome.md). It edits
 	// the click pattern of one time signature: with an event's bar that time signature event's own pattern
