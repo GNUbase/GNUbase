@@ -86,6 +86,15 @@ namespace gnubase::engine
 
 		constexpr struct
 		{
+			ControllerCurve curve;
+			const char* name;
+		} g_controllerCurveNames[] = {
+			{ControllerCurve::Step, "step"},
+			{ControllerCurve::Ramp, "ramp"},
+		};
+
+		constexpr struct
+		{
 			FadeShape shape;
 			const char* name;
 		} g_fadeShapeNames[] = {
@@ -328,6 +337,22 @@ namespace gnubase::engine
 		for (const auto& entry : g_controllerTypeNames)
 			if (name == entry.name)
 				return entry.type;
+		return std::nullopt;
+	}
+
+	const char* controllerCurveName(ControllerCurve curve)
+	{
+		for (const auto& entry : g_controllerCurveNames)
+			if (entry.curve == curve)
+				return entry.name;
+		return "step"; // not reached: every curve is in the table
+	}
+
+	std::optional<ControllerCurve> controllerCurveFromName(const std::string& name)
+	{
+		for (const auto& entry : g_controllerCurveNames)
+			if (name == entry.name)
+				return entry.curve;
 		return std::nullopt;
 	}
 
@@ -802,6 +827,14 @@ namespace gnubase::engine
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
 		if (slot.splitLeft != 0 || slot.splitRight != 0)
 			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
+		if (!slot.sideChain.empty())
+		{
+			Json sideChain = Json::array();
+			for (const SideChainSource& source : slot.sideChain)
+				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}});
+			json["sideChain"] = std::move(sideChain);
+		}
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
 		return json;
@@ -985,6 +1018,8 @@ namespace gnubase::engine
 			{"id", controller.id}, {"position", controller.position}, {"type", controllerTypeName(controller.type)}};
 		if (controller.muted)
 			json["muted"] = true;
+		if (canCurve(controller.type) && controller.curve != ControllerCurve::Step)
+			json["curve"] = controllerCurveName(controller.curve);
 		switch (controller.type)
 		{
 		case ControllerType::Control:
@@ -1031,6 +1066,9 @@ namespace gnubase::engine
 		// Only what the type uses; the rest stays zero, as toJson leaves it out.
 		const ControllerType type = controller.type;
 		controller.muted = json.value("muted", false);
+		if (canCurve(type))
+			controller.curve =
+				controllerCurveFromName(json.value("curve", std::string("step"))).value_or(ControllerCurve::Step);
 		if (hasNumber(type) || type == ControllerType::Smf)
 			controller.number = json.value("number", uint16_t{0});
 		if (hasChannel(type))
@@ -1760,6 +1798,27 @@ namespace gnubase::engine
 				const Json& split = item.at("split");
 				slot.splitLeft = split.value("left", ObjectId{0});
 				slot.splitRight = split.value("right", ObjectId{0});
+			}
+			if (item.contains("sideChain"))
+			{
+				const Json& sideChain = item.at("sideChain");
+				if (!sideChain.is_array())
+					throw std::invalid_argument(name + " has a sideChain that isn't an array");
+				if (sideChain.size() > g_maxSideChainSources)
+					throw std::invalid_argument(
+						name + " has more side-chain sources than " + std::to_string(g_maxSideChainSources));
+				for (const Json& source : sideChain)
+				{
+					SideChainSource read;
+					read.input = source.value("input", 0U);
+					if (read.input >= g_maxSideChainInputs)
+						throw std::invalid_argument(
+							name + " has a side-chain input index of " + std::to_string(read.input));
+					read.channel = source.at("channel").get<ObjectId>();
+					read.level = source.value("level", 0.0);
+					read.preFader = source.value("preFader", false);
+					slot.sideChain.push_back(read);
+				}
 			}
 			if (item.contains("state"))
 			{
@@ -3049,6 +3108,20 @@ namespace gnubase::engine
 				slot.splitLeft = 0;
 				slot.splitRight = 0;
 			}
+			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
+			// that would close a loop go (#74), like a send's destination.
+			std::vector<SideChainSource>& sources = slot.sideChain;
+			const ObjectId channel = slot.channel;
+			sources.erase(std::remove_if(sources.begin(), sources.end(),
+							  [&project, channel](const SideChainSource& source)
+							  {
+								  const auto found = project.channels.find(source.channel);
+								  return found == project.channels.end() ||
+									  found->second.format == ChannelFormat::None ||
+									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
+									  routingLoops(project, source.channel, channel);
+							  }),
+				sources.end());
 		}
 		for (const Json& item : json.at("media"))
 		{

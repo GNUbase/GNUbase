@@ -31,6 +31,8 @@ namespace gnubase::testplugins
 	std::unique_ptr<TestPlugin> hangCreatePlugin(Host& host);
 	const Descriptor& stateblobPluginDescriptor();
 	std::unique_ptr<TestPlugin> stateblobCreatePlugin(Host& host);
+	const Descriptor& sidechainPluginDescriptor();
+	std::unique_ptr<TestPlugin> sidechainCreatePlugin(Host& host);
 }
 
 namespace gnubase::testformat
@@ -51,6 +53,7 @@ namespace gnubase::testformat
 			uint32_t trackInfoParam = 0;             // TrackInfoListener: the parameter it writes the channels to
 			uint32_t contextValueParam = 0;          // ContextMenu: the parameter its actions change
 			uint32_t sidechainParam = 0;             // AudioPortsActivation: 1 while the side-chain is active
+			bool sideChainInput = false;             // a second input port, a side-chain input
 		};
 
 		// test:stall's parameters.
@@ -154,6 +157,8 @@ namespace gnubase::testformat
 			Entry{"stateblob", testplugins::stateblobPluginDescriptor, testplugins::stateblobCreatePlugin},
 			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
 				g_sidechainId},
+			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
+				0, 0, 0, 0, true},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -346,6 +351,11 @@ namespace gnubase::testformat
 				{
 					block.inputs = process.audioInputs[0].channels;
 					block.inputChannels = process.audioInputs[0].channelCount;
+					if (m_entry.sideChainInput && process.audioInputCount > 1)
+					{
+						block.sidechain = process.audioInputs[1].channels;
+						block.sidechainChannels = process.audioInputs[1].channelCount;
+					}
 				}
 				block.outputs = process.audioOutputs[0].channels;
 				block.outputChannels = process.audioOutputs[0].channelCount;
@@ -363,19 +373,27 @@ namespace gnubase::testformat
 					State, Latency, Tail, Render, Voices, ContextMenu, TrackInfoListener>(this, id);
 			}
 
-			// AudioPorts: one stereo output, and one stereo input for effects. ConfigurableAudioPorts changes the
-			// channel counts and layouts while inactive.
-			uint32_t audioPortCount(bool input) const override { return input && m_instrument ? 0 : 1; }
+			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
+			// for one. ConfigurableAudioPorts changes the channel counts and layouts while inactive.
+			uint32_t audioPortCount(bool input) const override
+			{
+				if (input && m_instrument)
+					return 0;
+				return input && m_entry.sideChainInput ? 2 : 1;
+			}
 
 			bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override
 			{
 				if (index >= audioPortCount(input))
 					return false;
 				info = AudioPortInfo{};
-				info.name = input ? "Main In" : "Main Out";
+				if (!input)
+					info.name = "Main Out";
+				else
+					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
-				info.flags = AudioPortInfo::Main;
+				info.flags = index == 0 ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
 			}
 
@@ -386,7 +404,9 @@ namespace gnubase::testformat
 				{
 					if (request.input && m_instrument)
 						return false;
-					if (request.index != 0 || request.channelCount == 0 || request.channelCount > 2)
+					const uint32_t inputs = m_entry.sideChainInput ? 2 : 1;
+					if (request.index >= (request.input ? inputs : 1) || request.channelCount == 0 ||
+						request.channelCount > 2)
 						return false;
 					if (request.layout != (request.channelCount == 1 ? ChannelLayout::Mono : ChannelLayout::Stereo))
 						return false;

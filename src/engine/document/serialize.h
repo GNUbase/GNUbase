@@ -23,6 +23,8 @@ namespace gnubase::engine
 	std::optional<TrackType> trackTypeFromName(const std::string& name);
 	const char* controllerTypeName(ControllerType type);
 	std::optional<ControllerType> controllerTypeFromName(const std::string& name);
+	const char* controllerCurveName(ControllerCurve curve);
+	std::optional<ControllerCurve> controllerCurveFromName(const std::string& name);
 	const char* timeBaseName(time::TimeBase base);
 	time::TimeBase timeBaseFromName(const std::string& name);
 	const char* directionName(BusDirection direction);

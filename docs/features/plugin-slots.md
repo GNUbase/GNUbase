@@ -57,6 +57,34 @@ mono to stereo conversion. In the render snapshot the destinations are channel i
 in the native entry and so in DAWproject's own entry, and a file's split to a missing or non-mono channel, or one
 that would close a loop, is dropped on load.
 
+## Side-chain sources (#74)
+
+Many effects and instruments have side-chain inputs beside their main input: `AudioPorts` gives the other inputs
+(reference manual pp. 558-561, 996-997). `plugin.set` `sideChain` gives the sources of a slot's side-chain inputs as
+a list of `{input, channel, level, preFader}`: a send from `channel` into the plugin's side-chain input `input` (0
+for the first), at `level` in dB, after the source channel's fader, or before it with `preFader`. Sources into one
+input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. The routing is
+refused if the source channel would come back to the slot's channel (a loop; `routingLoops` follows side-chain edges
+as it follows sends), if the source is a MIDI channel, or if the level is outside the fader's range. The sources are
+saved with the project in GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range,
+or one that would close a loop is dropped on load, as a send's destination is. A removed source channel removes the
+source, and a copy of a slot (track duplication, pasted channel settings, a track preset) loses its side-chain
+connections, as the reference's do when an effect is copied to another channel (p. 558).
+
+In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`). `graph::describe` adds a
+`Send` node per source, after the source channel's other sends, whichever channel the slot is on: a post-fader source
+receives the source channel's output in its output format, a pre-fader one the source channel's pre-fader tap and
+follows it by an event connection, as a send does. `SideChainStrip` glides the source's gain over a block, as a
+send's does; the slot's channel keeps the gain, by the slot's index there and the source's. The send node reaches the
+slot's node by a connection whose `port` is the side-chain input index; the graph orders the source before the slot
+and counts the edge in its cycle check, and `graph.get` lists those sources apart from the node's audio inputs, each
+with its input's index. `CompiledGraph` sums each side-chain input's sources in node order into a bus of the node's
+format, and `PluginSlot` copies each bus into the plugin's input ports after the main one, so a remote plugin gets
+them through its audio connection too. A side-chain input counts in the node's path latency like any other input: the
+longest path into the node sets its latency, and every input whose path is shorter, main or side-chain, gets a delay
+line of the difference, so the main and side-chain signals line up and the output stays bit-identical for any number
+of processing threads.
+
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
@@ -127,6 +155,21 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   that a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden
   plugin instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and
   freezing a hosted instrument track render its audio through the remote factory.
+- `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
+  is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
+  apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
+  back; a MIDI source and a level out of range are refused; the routing into the source and the side-chain into a
+  destination that plays into the source are both refused as loops; null and an empty array turn it off; a file's
+  source from a missing channel or one that would close a loop is dropped.
+- `tests/plugincommands_tests.cpp` (`a side-chain source reaches a plugin's side-chain input in a mixdown`, `the audio
+  engine renders a project with a side-chain from another channel`): a mixdown with the test format's side-chain
+  plugin, whose output is what its side-chain input got, plays the source channel's signal and falls silent when the
+  side-chain is turned off; the audio engine renders a project whose side-chain comes from another channel without
+  closing a cycle.
+- `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
+  side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
+  graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
+  through a host process, and bit-identical at 1 and 8 threads.
 
 ## Not yet
 

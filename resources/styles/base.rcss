@@ -2860,6 +2860,14 @@ splitter.column .splitter-grip-horizontal
 	text-align: left;
 }
 
+/* A selected time signature event's click pattern, which a click opens the Click Pattern Editor on
+   (docs/features/inspector.md). */
+.info-line button[field=clickPattern]
+{
+	min-width: 96dp;
+	text-align: left;
+}
+
 .info-empty, .info-line.empty .info-field, .info-field.unavailable
 {
 	display: none;
@@ -3157,6 +3165,42 @@ menuitem svg.effect-favorite
 .inspector-list-title
 {
 	padding: 2dp 0;
+}
+
+/* The Signature Track section's time signature events (docs/features/signature-track.md): the bar, the signature
+   and the click pattern each clicks, which a double click opens the Click Pattern Editor on. */
+.inspector-signature-events
+{
+	max-height: 176dp;
+	overflow-y: auto;
+}
+
+.inspector .signature-event-row
+{
+	height: 22dp;
+}
+
+.inspector .signature-event-bar
+{
+	width: 32dp;
+	flex-shrink: 0;
+}
+
+.inspector .signature-event-name
+{
+	width: 40dp;
+	flex-shrink: 0;
+}
+
+.inspector .signature-event-pattern
+{
+	flex: 1 1 0;
+	min-width: 0;
+	height: 20dp;
+	margin-left: 4dp;
+	padding: 2dp 4dp;
+	text-align: left;
+	overflow: hidden;
 }
 
 /* The Note Expression section's expressions (docs/features/note-expression-setup.md): the In column, then the name. */
