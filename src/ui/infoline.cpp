@@ -769,10 +769,12 @@ namespace gnubase::ui
 		// The pattern field of a selected time signature event opens the Click Pattern Editor (pp. 163, 321).
 		if (event == Rml::EventId::Click)
 		{
-			const Rml::Element* pattern = target != nullptr && target->GetTagName() == "button" &&
-					target->GetAttribute<Rml::String>("field", "") == "clickPattern"
-				? target
-				: (target != nullptr ? target->Closest("button[field=clickPattern]") : nullptr);
+			const Rml::Element* pattern = nullptr;
+			if (target != nullptr)
+				pattern =
+					target->GetTagName() == "button" && target->GetAttribute<Rml::String>("field", "") == "clickPattern"
+					? target
+					: target->Closest("button[field=clickPattern]");
 			if (pattern != nullptr && m_showsSignatures && !m_dropping && !m_showing)
 				openClickPattern();
 			return;

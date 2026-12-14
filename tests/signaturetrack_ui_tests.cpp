@@ -964,12 +964,12 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
-			return app.ui()
-					   .dom(std::nullopt, "#info-line", 0)
-					   .at("elements")
-					   .at(0)
-					   .value("classes", Json::array())
-					   .size() > 0;
+			return !app.ui()
+						.dom(std::nullopt, "#info-line", 0)
+						.at("elements")
+						.at(0)
+						.value("classes", Json::array())
+						.empty();
 		}));
 	REQUIRE(app.waitUntil(
 		[&elements]
