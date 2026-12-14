@@ -287,6 +287,9 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock lock(m_mutex);
 		for (auto& [id, pending] : m_pending)
 		{
+			// A request answered before the host went stays in the list until its thread wakes: keep its reply.
+			if (pending->done)
+				continue;
 			pending->reply = {false, "the plugin host is gone", {}, false};
 			pending->done = true;
 		}
