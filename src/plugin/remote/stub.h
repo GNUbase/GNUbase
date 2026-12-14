@@ -27,9 +27,10 @@ namespace gnubase::plugin::remote
 	// and are processed on a real-time thread of the stub's own while the plugin is active.
 	//
 	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostParams,
-	// HostState, HostLatency and HostTail, and passes what the plugin asks of the engine on: as notifications (idle)
-	// or as flags of the next block's result. Nothing from the engine is trusted: requests and blocks are checked
-	// against what the plugin was activated with before the plugin sees them.
+	// HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostTimers and HostFileDescriptors, and passes
+	// what the plugin asks of the engine on: as notifications (idle) or as flags of the next block's result. Nothing
+	// from the engine is trusted: requests and blocks are checked against what the plugin was activated with before
+	// the plugin sees them.
 	class PluginStub final : public Host,
 							 public HostAudioPorts,
 							 public HostNotePorts,
@@ -37,6 +38,8 @@ namespace gnubase::plugin::remote
 							 public HostState,
 							 public HostLatency,
 							 public HostTail,
+							 public HostVoices,
+							 public HostTrackInfo,
 							 public HostTimers,
 							 public HostFileDescriptors
 	{
@@ -54,8 +57,9 @@ namespace gnubase::plugin::remote
 		Plugin* plugin() const { return m_plugin.get(); }
 
 		// [main] Handles a request for this instance: Activate, Deactivate, SaveState, LoadState, ParamToText,
-		// TextToParam, FlushParams, Describe, SetProcessMode, KeySwitches and NoteNames. Writes what it returns into
-		// `reply`, or returns false with the reason.
+		// TextToParam, FlushParams, Describe, SetProcessMode, KeySwitches, NoteNames, ConfigureAudioPorts,
+		// SetAudioPortActive, ContextMenu, ContextMenuAction and TrackInfo. Writes what it returns into `reply`, or
+		// returns false with the reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error);
 
 		// [main] Calls Plugin::onMainThread if the plugin asked for it, fires the timers and ready file descriptor
@@ -77,8 +81,8 @@ namespace gnubase::plugin::remote
 			if (id == HostFileDescriptors::extensionId())
 				return static_cast<HostFileDescriptors*>(this);
 #endif
-			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail>(
-				this, id);
+			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail,
+				HostVoices, HostTrackInfo>(this, id);
 		}
 
 		// Host extensions
@@ -89,6 +93,20 @@ namespace gnubase::plugin::remote
 		void markStateDirty() override { notify(Notification::StateDirty); }
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
+		void voiceInfoChanged() override { notify(Notification::VoicesChanged); }
+		// The engine pushed the channel's info with Message::Create or Message::TrackInfo.
+		void setTrackInfo(TrackInfo info)
+		{
+			m_trackInfo = std::move(info);
+			m_hasTrackInfo = true;
+		}
+		bool trackInfo(TrackInfo& info) const override
+		{
+			if (!m_hasTrackInfo)
+				return false;
+			info = m_trackInfo;
+			return true;
+		}
 		// Timers and file descriptor watches are served by the host process's main loop (idle) and never cross to the
 		// engine.
 		uint32_t registerTimer(uint32_t periodMs) override;
@@ -124,6 +142,9 @@ namespace gnubase::plugin::remote
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;
+		AudioPortsActivation* m_audioPortActivation = nullptr; // looked up once, called on the audio thread
+		TrackInfo m_trackInfo;
+		bool m_hasTrackInfo = false; // the engine pushed it (main thread only)
 		std::vector<PluginTimer> m_timers;
 		std::vector<WatchedFileDescriptor> m_fileDescriptors;
 		std::vector<uint32_t> m_dueTimers;                        // fired timers of one idle(), to allow unregistering
@@ -153,6 +174,16 @@ namespace gnubase::plugin::remote
 		EventList m_out{g_maxEvents, g_maxSysexBytes};
 		std::array<TransportSegment, g_maxTransportSegments> m_transport{};
 		std::vector<std::byte> m_message = std::vector<std::byte>(g_maxAudioMessage);
+		// Port switches the engine sent with a block, applied before the plugin processes it. Only the audio thread
+		// touches them.
+		struct BlockActivation
+		{
+			bool input = false;
+			uint32_t index = 0;
+			bool active = false;
+		};
+		std::array<BlockActivation, 8> m_blockActivations{};
+		uint32_t m_blockActivationCount = 0;
 		// Set by the audio thread between startProcessing and stopProcessing; the main thread reads it to refuse
 		// flushParams meanwhile.
 		std::atomic<bool> m_processing{false};

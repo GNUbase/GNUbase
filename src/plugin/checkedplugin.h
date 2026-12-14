@@ -13,11 +13,20 @@
 // A Plugin that checks every call against the thread tags and the lifecycle of plugin.h before passing it on. Hosts
 // wrap plugins in it in debug builds: the engine around every plugin of a slot, the plugin host process around every
 // adapter (docs/plugin-api.md, "Threading rules"). A call on the wrong thread or in the wrong state is reported and
-// not passed on: it returns false, ProcessStatus::Error or nullptr instead. NotePorts, NoteNames and Render are
-// checked the same way and returned from extension() in place of the plugin's own.
+// not passed on: it returns false, ProcessStatus::Error or nullptr instead. The extensions NotePorts, NoteNames,
+// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu and TrackInfoListener are checked the same
+// way and returned from extension() in place of the plugin's own.
 namespace gnubase::plugin
 {
-	class CheckedPlugin final : public Plugin, public NotePorts, public NoteNames, public Render
+	class CheckedPlugin final : public Plugin,
+								public NotePorts,
+								public NoteNames,
+								public Render,
+								public ConfigurableAudioPorts,
+								public AudioPortsActivation,
+								public Voices,
+								public ContextMenu,
+								public TrackInfoListener
 	{
 	public:
 		enum class Lifecycle : uint8_t
@@ -151,7 +160,8 @@ namespace gnubase::plugin
 			void* wrapped = m_plugin->extension(id);
 			if (wrapped == nullptr)
 				return nullptr;
-			if (void* checked = provide<NotePorts, NoteNames, Render>(this, id))
+			if (void* checked = provide<NotePorts, NoteNames, Render, ConfigurableAudioPorts, AudioPortsActivation,
+					Voices, ContextMenu, TrackInfoListener>(this, id))
 				return checked;
 			return wrapped;
 		}
@@ -184,6 +194,74 @@ namespace gnubase::plugin
 			return render != nullptr && render->hasHardRealtimeRequirement();
 		}
 
+		// ConfigurableAudioPorts
+		bool applyAudioPortRequests(const std::vector<AudioPortRequest>& requests) override
+		{
+			if (!onMain("ConfigurableAudioPorts::applyAudioPortRequests: not on the main thread") ||
+				!in(Lifecycle::Inactive, "ConfigurableAudioPorts::applyAudioPortRequests: not inactive"))
+				return false;
+			auto* ports = plugin::extension<ConfigurableAudioPorts>(*m_plugin);
+			return ports != nullptr && ports->applyAudioPortRequests(requests);
+		}
+
+		// AudioPortsActivation
+		bool audioPortsActivatableWhileProcessing() const override
+		{
+			const auto* activation = checked<AudioPortsActivation>(
+				"AudioPortsActivation::audioPortsActivatableWhileProcessing: not on the main thread or before init");
+			return activation != nullptr && activation->audioPortsActivatableWhileProcessing();
+		}
+
+		bool setAudioPortActive(bool input, uint32_t index, bool active) override
+		{
+			if (!onMain("AudioPortsActivation::setAudioPortActive: not on the main thread") ||
+				!in(Lifecycle::Inactive, "AudioPortsActivation::setAudioPortActive: not inactive"))
+				return false;
+			auto* activation = plugin::extension<AudioPortsActivation>(*m_plugin);
+			return activation != nullptr && activation->setAudioPortActive(input, index, active);
+		}
+
+		bool setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept override
+		{
+			if (!onAudio("AudioPortsActivation::setAudioPortActiveWhileProcessing: not on an audio thread") ||
+				!isActive("AudioPortsActivation::setAudioPortActiveWhileProcessing: not active"))
+				return false;
+			auto* activation = plugin::extension<AudioPortsActivation>(*m_plugin);
+			return activation != nullptr && activation->setAudioPortActiveWhileProcessing(input, index, active);
+		}
+
+		// Voices
+		bool voiceInfo(VoiceInfo& info) const override
+		{
+			const auto* voices =
+				activeVoices<Voices>("Voices::voiceInfo: not on the main thread, not active or before init");
+			return voices != nullptr && voices->voiceInfo(info);
+		}
+
+		// ContextMenu
+		bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override
+		{
+			auto* menu =
+				checked<ContextMenu>("ContextMenu::populateContextMenu: not on the main thread or before init");
+			return menu != nullptr && menu->populateContextMenu(param, items);
+		}
+
+		bool performContextMenuAction(uint32_t param, uint32_t action) override
+		{
+			auto* menu =
+				checked<ContextMenu>("ContextMenu::performContextMenuAction: not on the main thread or before init");
+			return menu != nullptr && menu->performContextMenuAction(param, action);
+		}
+
+		// TrackInfoListener
+		void trackInfoChanged() override
+		{
+			auto* listener = checked<TrackInfoListener>(
+				"TrackInfoListener::trackInfoChanged: not on the main thread or before init");
+			if (listener != nullptr)
+				listener->trackInfoChanged();
+		}
+
 		void onMainThread() override
 		{
 			if (!onMain("Plugin::onMainThread: not on the main thread") ||
@@ -199,6 +277,26 @@ namespace gnubase::plugin
 			if (!onMain(message) || !initialized(message))
 				return nullptr;
 			return plugin::extension<Ext>(*m_plugin);
+		}
+
+		// The wrapped plugin's extension, if the call is on the main thread and the plugin is active.
+		template <typename Ext> Ext* activeVoices(const char* message) const
+		{
+			if (!m_threads.isMainThread())
+			{
+				violation(message);
+				return nullptr;
+			}
+			return isActive(message) ? plugin::extension<Ext>(*m_plugin) : nullptr;
+		}
+
+		bool isActive(const char* message) const noexcept
+		{
+			const Lifecycle lifecycle = m_lifecycle.load();
+			if (lifecycle == Lifecycle::Active || lifecycle == Lifecycle::Processing)
+				return true;
+			violation(message);
+			return false;
 		}
 
 		void violation(const char* message) const noexcept

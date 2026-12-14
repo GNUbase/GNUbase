@@ -48,6 +48,7 @@ namespace gnubase::plugin::remote
 		m_plugin = std::move(plugin);
 		m_timerCallbacks = gnubase::plugin::extension<Timers>(*m_plugin);
 		m_fileDescriptorCallbacks = gnubase::plugin::extension<FileDescriptors>(*m_plugin);
+		m_audioPortActivation = gnubase::plugin::extension<AudioPortsActivation>(*m_plugin);
 	}
 
 	void PluginStub::notify(Notification notification, uint32_t detail) noexcept
@@ -344,6 +345,75 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
+		case Message::ConfigureAudioPorts:
+		{
+			auto* configurable = gnubase::plugin::extension<ConfigurableAudioPorts>(plugin);
+			std::vector<AudioPortRequest> requests;
+			const bool valid = request.ok() && read(request, requests);
+			if (configurable == nullptr || !valid || m_active)
+			{
+				error = m_active ? "the plugin is active" : "invalid request";
+				return false;
+			}
+			reply.u8(configurable->applyAudioPortRequests(requests) ? 1 : 0);
+			return true;
+		}
+		case Message::SetAudioPortActive:
+		{
+			auto* activation = gnubase::plugin::extension<AudioPortsActivation>(plugin);
+			const bool input = request.u8() != 0;
+			const uint32_t index = request.u32();
+			const bool active = request.u8() != 0;
+			if (activation == nullptr || !request.ok() || m_active)
+			{
+				error = m_active ? "the plugin is active" : "invalid request";
+				return false;
+			}
+			reply.u8(activation->setAudioPortActive(input, index, active) ? 1 : 0);
+			return true;
+		}
+		case Message::ContextMenu:
+		{
+			auto* menu = gnubase::plugin::extension<ContextMenu>(plugin);
+			const uint32_t param = request.u32();
+			std::vector<MenuItem> items;
+			if (menu == nullptr || !request.ok())
+			{
+				error = "the plugin has no context menu";
+				return false;
+			}
+			const bool found = menu->populateContextMenu(param, items);
+			reply.u8(found ? 1 : 0);
+			if (found)
+				write(reply, items);
+			return true;
+		}
+		case Message::ContextMenuAction:
+		{
+			auto* menu = gnubase::plugin::extension<ContextMenu>(plugin);
+			const uint32_t param = request.u32();
+			const uint32_t action = request.u32();
+			if (menu == nullptr || !request.ok())
+			{
+				error = "the plugin has no context menu";
+				return false;
+			}
+			reply.u8(menu->performContextMenuAction(param, action) ? 1 : 0);
+			return true;
+		}
+		case Message::TrackInfo:
+		{
+			TrackInfo info;
+			if (!read(request, info))
+			{
+				error = "invalid track info";
+				return false;
+			}
+			setTrackInfo(std::move(info));
+			if (auto* listener = gnubase::plugin::extension<TrackInfoListener>(plugin))
+				listener->trackInfoChanged();
+			return true;
+		}
 		case Message::FlushParams:
 		{
 			// The audio thread flushes while the plugin processes (Params::flushParams); never both at once.
@@ -499,6 +569,7 @@ namespace gnubase::plugin::remote
 		Event sysex;
 		bool pendingSysex = false;
 		bool valid = true;
+		m_blockActivationCount = 0;
 		for (auto& buffer : m_inputs)
 			buffer.constantMask = 0;
 		for (uint32_t i = 0; i < input.eventCount; ++i)
@@ -527,6 +598,18 @@ namespace gnubase::plugin::remote
 					std::memcpy(&m_transport[segments], m_message.data(), sizeof(TransportSegment));
 				++segments;
 				break;
+			case AudioMessage::SetAudioPortActive:
+			{
+				if (header.size != 6)
+					return false;
+				BlockActivation activation;
+				activation.input = std::to_integer<uint8_t>(m_message[0]) != 0;
+				std::memcpy(&activation.index, m_message.data() + 1, sizeof(activation.index));
+				activation.active = std::to_integer<uint8_t>(m_message[5]) != 0;
+				if (m_blockActivationCount < m_blockActivations.size())
+					m_blockActivations[m_blockActivationCount++] = activation;
+				break;
+			}
 			case AudioMessage::Event:
 			{
 				if (header.size != sizeof(Event))
@@ -587,7 +670,18 @@ namespace gnubase::plugin::remote
 			return false; // the event ring is out of step with the blocks: the engine broke the protocol
 		const bool valid = validBlock(input, info, segments);
 		if (!valid)
+		{
 			logging::error("The engine sent an invalid block of {} frames", input.frames);
+		}
+		else if (m_audioPortActivation != nullptr)
+		{
+			for (uint32_t i = 0; i < m_blockActivationCount; ++i)
+			{
+				const BlockActivation& activation = m_blockActivations[i];
+				m_audioPortActivation->setAudioPortActiveWhileProcessing(
+					activation.input, activation.index, activation.active);
+			}
+		}
 
 		ipc::AudioBlock output;
 		if (!m_audio.beginBlock(output)) // the engine hasn't read the last answers: it gave up on them
