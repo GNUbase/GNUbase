@@ -899,3 +899,124 @@ TEST_CASE("Show Click Patterns shows the events' click patterns, and their plus 
 	lane.clickPatternOption("showClickPatterns");
 	REQUIRE(app.waitUntil([&found] { return found(nullptr, ".click-pattern").empty(); }));
 }
+
+TEST_CASE(
+	"the signature track's inspector and the info line open the Click Pattern Editor on a time signature event", "[ui]")
+{
+	// Reference manual pp. 163, 183, 321: the signature track's Inspector lists its events with the click pattern they
+	// use, and the info line shows the selected event's. A double click on a pattern there opens the Click Pattern
+	// Editor on that event's own pattern, one undo step per edit, as the plus signs on the lane do.
+	test::UiApp app{{1200, 700}};
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "infoLine", true);
+	app.appUi().docking().open("inspector");
+	app.shell().step(milliseconds(0));
+	const uint64_t track = app.call("track.add", {{"type", "signature"}}).at("track").at("id").get<uint64_t>();
+	Json own = change(1, 3, 4);
+	own["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", own);
+	app.call("signature.add", change(2, 3, 4));
+	app.call("metronome.setPattern", {{"numerator", 3}, {"denominator", 4}, {"accents", {1, 3, 3}}});
+	ui::SignatureLane& lane = *app.appUi().signatureLane();
+	REQUIRE(app.waitUntil([&lane] { return lane.row().time().signatures.changes().size() == 3; }));
+	const auto elements = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements"); };
+	const auto text = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).value("text", ""); };
+
+	// The signature track's Inspector lists every time signature event with the pattern it clicks: its own, the
+	// project's for its signature, else the default one.
+	app.appUi().trackList()->select({track});
+	REQUIRE(
+		app.waitUntil([&elements] { return elements(".inspector [section=signature] .signature-row").size() == 3; }));
+	CHECK(text(".inspector .signature-row[signature-bar=\"0\"] .signature-name") == "4/4");
+	CHECK(text(".inspector .signature-row[signature-bar=\"0\"] .signature-pattern") == "1 2 2 2");
+	CHECK(text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 - 3");
+	CHECK(text(".inspector .signature-row[signature-bar=\"2\"] .signature-pattern") == "1 3 3");
+
+	// A double click on an event's pattern opens the editor on that event, whose edit gives it a pattern of its own in
+	// one undo step.
+	const size_t steps = app.call("history.get").at("steps").size();
+	app.ui().click(std::nullopt, {".inspector .signature-row[signature-bar=\"1\"] .signature-pattern", 0, std::nullopt},
+		ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	CHECK(app.ui().dom(std::nullopt, "#click-pattern-heading", 0).at("elements").at(0).value("text", "") ==
+		"Click Pattern Editor: 3/4, bar 2");
+	app.ui().click(std::nullopt, {"#click-pattern-beat-2-2", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("signatures").at(1).value("clickPattern", Json()) == Json{1, 2, 3}; }));
+	CHECK(app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
+	REQUIRE(app.waitUntil(
+		[&text] { return text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 2 3"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&text] { return text(".inspector .signature-row[signature-bar=\"1\"] .signature-pattern") == "1 - 3"; }));
+	app.ui().click(std::nullopt, {"#click-pattern-close", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+
+	// The info line shows the selected time signature event's signature and pattern; a click on the pattern opens the
+	// editor on that event, whose edit is one undo step too.
+	lane.row().setSelection({1});
+	app.shell().step(milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.ui()
+					   .dom(std::nullopt, "#info-line", 0)
+					   .at("elements")
+					   .at(0)
+					   .value("classes", Json::array())
+					   .size() > 0;
+		}));
+	REQUIRE(app.waitUntil(
+		[&elements]
+		{
+			return !elements("#info-line [info-field=clickPattern].unavailable").size() &&
+				elements("#info-line [info-field=clickPattern]").size() == 1;
+		}));
+	CHECK(!elements("#info-line [info-field=clickPattern].hidden").size());
+	CHECK(text("#info-line textdisplay[field=name]") == "3/4");
+	CHECK(text("#info-line button[field=clickPattern]") == "1 - 3");
+	const size_t infoSteps = app.call("history.get").at("steps").size();
+	app.ui().click(
+		std::nullopt, {"#info-line button[field=clickPattern]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	CHECK(app.ui().dom(std::nullopt, "#click-pattern-heading", 0).at("elements").at(0).value("text", "") ==
+		"Click Pattern Editor: 3/4, bar 2");
+	app.ui().click(std::nullopt, {"#click-pattern-beat-1-4", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("signatures").at(1).value("clickPattern", Json()) == Json{4, 0, 3}; }));
+	CHECK(app.call("history.get").at("steps").size() == infoSteps + 1);
+	REQUIRE(app.waitUntil([&text] { return text("#info-line button[field=clickPattern]") == "4 - 3"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&text] { return text("#info-line button[field=clickPattern]") == "1 - 3"; }));
+
+	// An event without a pattern of its own shows the project's, and an edit gives it one of its own.
+	lane.row().setSelection({2});
+	REQUIRE(app.waitUntil([&text] { return text("#info-line button[field=clickPattern]") == "1 3 3"; }));
+	app.ui().click(
+		std::nullopt, {"#info-line button[field=clickPattern]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil(
+		[&app] { return !app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+	CHECK(app.ui().dom(std::nullopt, "#click-pattern-heading", 0).at("elements").at(0).value("text", "") ==
+		"Click Pattern Editor: 3/4, bar 3");
+	app.ui().click(std::nullopt, {"#click-pattern-beat-3-1", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("project.get").at("signatures").at(2).value("clickPattern", Json()) == Json{1, 3, 1}; }));
+	CHECK(app.call("metronome.get").at("patterns").at(0).at("accents") == Json{1, 3, 3});
+
+	// Deselecting the event gives the info line back to its empty state and closes the editor.
+	lane.row().setSelection({});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json line = app.ui().dom(std::nullopt, "#info-line", 0).at("elements").at(0);
+			const Json classes = line.value("classes", Json::array());
+			return std::find(classes.begin(), classes.end(), "empty") != classes.end();
+		}));
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
+}
