@@ -21,11 +21,13 @@
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -43,6 +45,7 @@ using namespace gnubase::engine;
 namespace test = gnubase::test;
 namespace fs = std::filesystem;
 using Catch::Matchers::ContainsSubstring;
+using gnubase::test::waitForEvent;
 
 namespace
 {
@@ -837,6 +840,110 @@ TEST_CASE("saved and opened projects are recent projects, newest first, until fo
 	CHECK(recent(client) == std::vector<std::string>{utf8(fs::absolute(a))});
 	run(client, "project.forgetRecent");
 	CHECK(recent(client).empty());
+}
+
+TEST_CASE(
+	"a project preview is a five-second stereo mixdown that the hub plays without opening the project", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	const auto capture = [&client](int channel, size_t start, size_t frames)
+	{
+		return run(client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+
+	// A project with no audio has nothing to preview, and the preview needs a device and a stereo main mix.
+	CHECK_THAT(reject(client, "project.createPreview"), ContainsSubstring("no audio"));
+	const Json stereo = run(client, "audio.ports").at("mainMix");
+	const Json surround = run(client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(client, "bus.set", {{"bus", surround}, {"mainMix", true}});
+	CHECK_THAT(reject(client, "project.createPreview"), ContainsSubstring("stereo"));
+	run(client, "bus.set", {{"bus", stereo}, {"mainMix", true}});
+	run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	audio.samples.assign(3 * 48000 * 2, 0.5f);
+	test::writeWav(dir.path() / "tone.wav", audio);
+	const ObjectId media =
+		run(client, "media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "project.get").at("tracks").at(0).at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 3 * 48000}});
+
+	// The preview is five seconds of the main mix, from a middle section: the project is shorter, so from its start.
+	CHECK(run(client, "project.preview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
+	const Json created = run(client, "project.createPreview");
+	CHECK(created.at("sampleRate") == 48000.0);
+	CHECK(created.at("channels") == 2);
+	CHECK(created.at("seconds") == 5.0);
+	CHECK(run(client, "project.preview").at("available") == true);
+	CHECK(modified(client)); // the file holds the preview now, so it is saved
+
+	// The render that made the preview is its mixdown: the media plays from the start, then silence.
+	const std::vector<float> mainLeft = capture(0, 0, 5 * 48000);
+	const std::vector<float> mainRight = capture(1, 0, 5 * 48000);
+	CHECK_THAT(mainLeft[0], Catch::Matchers::WithinAbs(0.5, 1e-6));
+	CHECK(mainRight[0] == mainLeft[0]);
+	CHECK(std::vector<float>(mainLeft.begin() + (4 * 48000), mainLeft.end()) ==
+		std::vector<float>(48000, 0.0f)); // the media ends after 3 s
+
+	// The preview is saved in the project file, and the recent projects say so.
+	const fs::path file = fs::absolute(dir.path() / "Song.dawproject");
+	run(client, "project.save", {{"path", utf8(file)}});
+	const Json projects = run(client, "project.recent").at("projects");
+	REQUIRE(!projects.empty());
+	CHECK(projects.at(0).at("preview") == true);
+	CHECK(run(client, "project.preview").at("available") == true);
+
+	// The hub plays it without opening the project.
+	run(client, "project.new");
+	CHECK(run(client, "project.recent").at("projects").at(0).at("preview") == true);
+	CHECK(run(client, "project.preview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
+	const Json played = run(client, "project.playPreview", {{"file", utf8(file)}});
+	CHECK(played.at("playing") == true);
+	CHECK(played.at("seconds") == 5.0);
+	CHECK(waitForEvent(client, "project.previewChanged",
+		[&file](const Json& data) { return data.at("playing") == true && data.at("file") == utf8(file); }));
+	CHECK(run(client, "project.preview").at("playing") == true);
+	CHECK(run(client, "project.preview").at("file") == utf8(file));
+	run(client, "audio.render", {{"frames", 5 * 48000}});
+	CHECK(capture(0, 5 * 48000, 5 * 48000) == mainLeft);
+	CHECK(capture(1, 5 * 48000, 5 * 48000) == mainRight);	// It stops at its end.
+	CHECK(waitForEvent(client, "project.previewChanged",
+		[](const Json& data) { return data.at("playing") == false; }));
+	CHECK(run(client, "project.preview").at("playing") == false);
+
+	// Stopping it earlier leaves silence.
+	run(client, "project.playPreview", {{"file", utf8(file)}});
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "project.stopPreview");
+	CHECK(waitForEvent(client, "project.previewChanged",
+		[](const Json& data) { return data.at("playing") == false; }));
+	run(client, "audio.render", {{"frames", 4800}});
+	CHECK(capture(0, (10 * 48000) + 4800, 4800) == std::vector<float>(4800, 0.0f));
+
+	// A file without a preview can't play, and Remove takes the open project's away from the file on the next save.
+	run(client, "project.new");
+	run(client, "track.add", {{"type", "audio"}});
+	const fs::path other = dir.path() / "Other.dawproject";
+	run(client, "project.save", {{"path", utf8(other)}});
+	CHECK(run(client, "project.recent").at("projects").at(0).at("preview") == false);
+	CHECK_THAT(reject(client, "project.playPreview", {{"file", utf8(other)}}), ContainsSubstring("no preview"));
+	CHECK_THAT(reject(client, "project.removePreview"), ContainsSubstring("no preview"));
+
+	run(client, "project.load", {{"path", utf8(file)}});
+	CHECK(run(client, "project.preview").at("available") == true);
+	CHECK(run(client, "project.removePreview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
+	CHECK(modified(client));
+	run(client, "project.save");
+	CHECK(run(client, "project.recent").at("projects").at(0).at("preview") == false);
 }
 
 TEST_CASE(

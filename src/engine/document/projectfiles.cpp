@@ -244,6 +244,7 @@ namespace gnubase::engine
 		m_project = std::move(project);
 		m_file = autoSave ? std::string() : file;
 		m_autoSaveOf = autoSave ? projectFileOf(fs::u8path(file), m_settingsDirectory) : std::string();
+		m_preview.reset();
 		m_autoSaveSeries.clear();
 		m_history.clear();
 		m_clipboard.reset();           // it holds the old project's track and clip ids
@@ -360,6 +361,7 @@ namespace gnubase::engine
 				const fs::path file = nextVersion(fs::u8path(m_file));
 				DawProjectSaveOptions options;
 				options.embedMedia = context.parameters().value("embedMedia", true);
+				options.preview = m_preview;
 				std::vector<std::string> missing;
 				try
 				{
@@ -477,8 +479,10 @@ namespace gnubase::engine
 			{{"projects",
 				{{"type", "array"},
 					{"items",
-						objectSchema({{"file", stringSchema}, {"name", stringSchema}, {"exists", booleanSchema}},
-							{"file", "name", "exists"})}}}},
+						objectSchema(
+							{{"file", stringSchema}, {"name", stringSchema}, {"exists", booleanSchema},
+								{"preview", booleanSchema}},
+							{"file", "name", "exists", "preview"})}}}},
 			{"projects"});
 		const auto listRecent = [this]
 		{
@@ -487,8 +491,22 @@ namespace gnubase::engine
 			{
 				std::error_code error;
 				const fs::path path = fs::u8path(file.get<std::string>());
-				projects.push_back(
-					{{"file", file}, {"name", projectFileStem(path)}, {"exists", fs::is_regular_file(path, error)}});
+				const bool exists = fs::is_regular_file(path, error);
+				bool preview = false;
+				if (exists)
+				{
+					try
+					{
+						preview = dawProjectHasPreview(file.get<std::string>());
+					}
+					catch (const std::exception& error)
+					{
+						logging::warning("Cannot read whether {} has a preview: {}", file.get<std::string>(),
+							error.what());
+					}
+				}
+				projects.push_back({{"file", file}, {"name", projectFileStem(path)}, {"exists", exists},
+					{"preview", preview}});
 			}
 			return Json{{"projects", std::move(projects)}};
 		};
@@ -496,8 +514,9 @@ namespace gnubase::engine
 			{"project.recent", 1,
 				"The recent projects: the project files saved (not auto saved) or opened last, the newest first, at "
 				"most 10, kept in the user settings' folder. name is the file's "
-				"name without the .dawproject extension, as versions are named (see project.saveNewVersion), and "
-				"exists says whether the file is still there.",
+				"name without the .dawproject extension, as versions are named (see project.saveNewVersion), "
+				"exists says whether the file is still there, and preview whether it has a project preview (see "
+				"project.createPreview).",
 				objectSchema({}), recentResult, true},
 			[listRecent](CommandContext&) { return listRecent(); });
 		addControl(engine,
@@ -522,6 +541,109 @@ namespace gnubase::engine
 					});
 				return listRecent();
 			});
+
+		// The project's preview (reference manual pp. 122, 132-133): a 5-second stereo mixdown of the main mix, which
+		// project.save writes into the project file and the hub plays without opening the project.
+		const Json previewState = objectSchema(
+			{{"available", booleanSchema}, {"playing", booleanSchema}, {"file", {{"type", {"string", "null"}}}}},
+			{"available", "playing", "file"});
+		const std::string previewDescription =
+			"The project's preview (reference manual pp. 132-133): a 5-second stereo mixdown of the main mix, from "
+			"a middle section of the project, which project.save then writes into the project file. The hub plays it "
+			"without opening the project. Needs a stereo output bus as the main mix and audio to play.";
+		addControl(engine,
+			{"project.createPreview", 1, previewDescription,
+				objectSchema({}),
+				objectSchema(
+					{{"sampleRate", {{"type", "number"}}}, {"channels", {{"type", "integer"}}},
+						{"seconds", {{"type", "number"}}}},
+					{"sampleRate", "channels", "seconds"}),
+				false},
+			[this](CommandContext& context)
+			{
+				require(m_renderPreview != nullptr, "the preview can't be rendered");
+				PreviewAudio audio = m_renderPreview(5.0);
+				require(audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0,
+					"the preview is empty");
+				const double seconds =
+					static_cast<double>(audio.samples.size() / 2) / audio.sampleRate;
+				m_preview = DawProjectPreview{audio.sampleRate, audio.channels, std::move(audio.samples)};
+				++m_revision; // the project file changes
+				context.emit("transport.changed", context.call("transport.get"));
+				return Json{{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels},
+					{"seconds", seconds}};
+			});
+		addControl(engine,
+			{"project.removePreview", 1,
+				"Removes the project's preview (see project.createPreview), so that the hub can't play it any more. "
+				"project.save then writes a file without it.",
+				objectSchema({}), previewState, false},
+			[this](CommandContext&)
+			{
+				require(m_preview.has_value(), "the project has no preview");
+				m_preview.reset();
+				++m_revision;
+				return Json{{"available", false}, {"playing", false}, {"file", Json()}};
+			});
+		addControl(engine,
+			{"project.preview", 1,
+				"The project's preview and what plays: available says whether the open project has one (see "
+				"project.createPreview), playing whether a preview plays, and file the project file it came from "
+				"(null while none plays). playPreview and stopPreview announce the change with project.previewChanged.",
+				objectSchema({}), previewState, true},
+			[this](CommandContext&)
+			{
+				const bool playing = m_previewPlayback.playing != nullptr && m_previewPlayback.playing();
+				const std::string file = m_previewPlayback.file != nullptr ? m_previewPlayback.file() : std::string();
+				return Json{{"available", m_preview.has_value()}, {"playing", playing},
+					{"file", playing && !file.empty() ? Json(file) : Json()}};
+			});
+		addControl(engine,
+			{"project.playPreview", 1,
+				"Plays the preview of the project file file, without opening the project: the hub's Play Project "
+				"Preview (reference manual p. 122). Replaces a preview that plays. A file without a preview can't be "
+				"played (see project.createPreview). Plays through the audio device's first two outputs.",
+				objectSchema({{"file", stringSchema}}, {"file"}),
+				objectSchema(
+					{{"file", stringSchema}, {"playing", booleanSchema}, {"seconds", {{"type", "number"}}},
+						{"sampleRate", {{"type", "number"}}}},
+					{"file", "playing", "seconds", "sampleRate"}),
+				false},
+			[this](CommandContext& context)
+			{
+				const std::string file = context.parameters().at("file").get<std::string>();
+				std::optional<DawProjectPreview> preview;
+				try
+				{
+					preview = readDawProjectPreview(file);
+				}
+				catch (const std::exception& error)
+				{
+					throw CommandError(error.what());
+				}
+				require(preview.has_value() && !preview->samples.empty() && preview->channels > 0,
+					"the project file has no preview: create one first");
+				require(m_previewPlayback.play != nullptr, "the preview can't play");
+				const double seconds =
+					static_cast<double>(preview->samples.size() / static_cast<size_t>(preview->channels)) /
+					preview->sampleRate;
+				const double sampleRate = preview->sampleRate;
+				m_previewPlayback.play(std::move(preview->samples), preview->channels, preview->sampleRate, file);
+				context.emit("project.previewChanged", {{"playing", true}, {"file", file}});
+				return Json{{"file", file}, {"playing", true}, {"seconds", seconds}, {"sampleRate", sampleRate}};
+			});
+		addControl(engine,
+			{"project.stopPreview", 1,
+				"Stops the preview that plays (see project.playPreview). Sends project.previewChanged.",
+				objectSchema({}), previewState, false},
+			[this](CommandContext& context)
+			{
+				if (m_previewPlayback.stop != nullptr)
+					m_previewPlayback.stop();
+				context.emit("project.previewChanged", {{"playing", false}, {"file", Json()}});
+				return Json{{"available", m_preview.has_value()}, {"playing", false}, {"file", Json()}};
+			});
+
 		// The project file that project.renameFile and project.deleteFile change: a .dawproject file, but not the open
 		// project's. The recent projects that name it follow: to renamed, or out of the list without it.
 		const auto projectFile = [this](CommandContext& context, const char* openProblem)
