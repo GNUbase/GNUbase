@@ -1136,13 +1136,15 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"]}),
         (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": c["background"]}),
         # The controller lanes (docs/features/controller-lanes.md): the lanes' areas like the note display, a line
-        # between lanes, the bars and steps in the notes' colors, selected ones in the second accent, those outside
-        # the part editing mode dimmed
+        # between lanes, the bars, steps and ramp lines in the notes' colors, selected ones in the second accent,
+        # those outside the part editing mode dimmed
         (".controller-lane-area", {"background-color": c["surface"], "border-bottom-width": f"{widths['hairline']}px",
                                    "border-bottom-color": c["border"]}),
-        (".controller-bar, .controller-step", {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
-        (".controller-bar.selected, .controller-step.selected", {"background-color": c["accent2"]}),
-        (".controller-bar.inactive, .controller-step.inactive",
+        (".controller-bar, .controller-step, .controller-ramp",
+         {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
+        (".controller-bar.selected, .controller-step.selected, .controller-ramp.selected",
+         {"background-color": c["accent2"]}),
+        (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
         # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
         (".controller-step.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55)}),

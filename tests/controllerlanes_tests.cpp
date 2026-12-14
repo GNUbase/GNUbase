@@ -4,6 +4,7 @@
 // controller selection and Auto Select Controllers of the editor views. tests/controllerlanes_ui_tests.cpp drives the
 // lanes in the app.
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/time/tempomap.h"
@@ -104,6 +105,11 @@ namespace
 		}
 
 		std::vector<engine::RenderNote> rendered() { return engine.renderSnapshots().acquire().channels.at(0).notes; }
+
+		std::vector<engine::RenderController> renderedControllers()
+		{
+			return engine.renderSnapshots().acquire().channels.at(0).controllers;
+		}
 
 		engine::Engine engine;
 		engine::Client client{engine};
@@ -819,6 +825,99 @@ TEST_CASE("controller.line on a note lane changes the notes in its range", "[uni
 	// One undo step each.
 	f.call("history.undo");
 	CHECK_FALSE(f.note(ids[0]).contains("velocityVariance"));
+}
+
+TEST_CASE("controller events have a Type of New Controller Events", "[unit]")
+{
+	// #737, reference manual pp. 1159, 1181-1182: Type of New Controller Events, and an event's Curve Type.
+	Fixture f;
+	CHECK(f.call("settings.get", {{"key", "midi.newControllerEvents"}}).at("value") == "step");
+	const auto add = [&f](const Json& items)
+	{ return f.call("controller.add", {{"part", f.part}, {"controllers", items}}).at("controllers"); };
+	Json added = add(Json::array({{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.0}},
+		{{"position", g_quarter}, {"type", "controller"}, {"number", 7}, {"value", 1.0}}}));
+	CHECK_FALSE(added.at(0).contains("curve")); // step
+	CHECK_FALSE(added.at(1).contains("curve"));
+
+	// The setting makes the next new events ramps.
+	f.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "ramp"}});
+	added = add(Json::array({{{"position", g_quarter}, {"type", "controller"}, {"number", 11}, {"value", 0.5}}}));
+	CHECK(added.at(0).at("curve") == "ramp");
+	// An event that names its curve overrides the setting.
+	added = add(
+		Json::array({{{"position", 0}, {"type", "controller"}, {"number", 12}, {"value", 0.5}, {"curve", "step"}}}));
+	CHECK_FALSE(added.at(0).contains("curve"));
+	// Only continuous events curve.
+	CHECK_THAT(f.fails("controller.add",
+				   {{"part", f.part},
+					   {"controllers", {{{"position", 0}, {"type", "program"}, {"number", 3}, {"curve", "ramp"}}}}}),
+		ContainsSubstring("curve"));
+	CHECK_THAT(
+		f.fails("controller.add",
+			{{"part", f.part},
+				{"controllers",
+					{{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.5}, {"curve", "curve"}}}}}),
+		ContainsSubstring("step"));
+
+	// controller.set changes the curve too.
+	const uint64_t id = added.at(0).at("id").get<uint64_t>();
+	Json changed = f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"curve", "ramp"}}}}});
+	CHECK(changed.at("controllers").at(0).at("curve") == "ramp");
+	changed = f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"curve", "step"}}}}});
+	CHECK_FALSE(changed.at("controllers").at(0).contains("curve"));
+}
+
+TEST_CASE("a controller event's curve is saved with the project", "[integration]")
+{
+	const test::TempDir dir;
+	Fixture f;
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.5}, {"curve", "ramp"}}}}});
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	CHECK(f.controllers().at(0).at("curve") == "ramp");
+	(void)added;
+}
+
+TEST_CASE("controller events ramp between their values in playback", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: the engine interpolates between two events of a lane.
+	Fixture f;
+	const Json events = Json::array({{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.0}},
+		{{"position", g_quarter}, {"type", "controller"}, {"number", 7}, {"value", 1.0}, {"curve", "ramp"}},
+		{{"position", 0}, {"type", "controller"}, {"number", 11}, {"value", 0.0}},
+		{{"position", g_quarter}, {"type", "controller"}, {"number", 11}, {"value", 1.0}}});
+	f.call("controller.add", {{"part", f.part}, {"controllers", events}});
+	f.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+
+	const auto lane = [&f](int number)
+	{
+		std::vector<engine::RenderController> events;
+		for (const engine::RenderController& controller : f.renderedControllers())
+			if (controller.type == engine::ControllerType::Control && controller.number == number)
+				events.push_back(controller);
+		std::stable_sort(events.begin(), events.end(),
+			[](const engine::RenderController& a, const engine::RenderController& b)
+			{ return a.position < b.position; });
+		return events;
+	};
+	const auto ramp = lane(7);
+	REQUIRE(ramp.size() > 2); // the two events and the values between them
+	CHECK(ramp.front().position == 0);
+	CHECK(ramp.front().value == 0);
+	CHECK(ramp.back().position == 24000); // a quarter note at 120 BPM and 48 kHz
+	CHECK(ramp.back().value == static_cast<uint32_t>(engine::g_maxControllerValue));
+	for (size_t i = 1; i < ramp.size(); ++i)
+	{
+		CHECK(ramp[i].position % 64 == 0); // g_automationInterval
+		CHECK(ramp[i].position > ramp[i - 1].position);
+		CHECK(ramp[i].value > ramp[i - 1].value);
+	}
+	// The step lane has only its two events.
+	CHECK(lane(11).size() == 2);
 }
 
 TEST_CASE("controller events drawn with controller.line play back", "[integration]")

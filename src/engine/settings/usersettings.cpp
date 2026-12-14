@@ -1034,6 +1034,11 @@ namespace gnubase::engine::settings
 					"Import to Left Locator (reference manual p. 365): File > Import > MIDI File places the file at "
 					"the left locator instead of the project start (midiFile.import position).",
 					Json{{"type", "boolean"}}, false, true},
+				{"midi.newControllerEvents",
+					"Type of New Controller Events (reference manual p. 1159): how new MIDI controller events change "
+					"from the previous event of their lane, step or ramp (reference manual pp. 1181-1182). Recorded "
+					"control changes 0, 32, 64, 98 to 101 and 120 to 122 stay steps.",
+					Json{{"type", "string"}, {"enum", {"step", "ramp"}}}, "step"},
 				{"midi.portSettings",
 					"The MIDI ports' settings (midi.setPort), by backend/in or out/port id, also for ports that aren't "
 					"connected: the name shown (showAs), whether it is visible, and for inputs whether it belongs to "

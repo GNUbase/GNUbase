@@ -35,6 +35,17 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   lane's `channel`, or keep the channel they were copied with, and the lane's events in the pasted span go. One undo
   step "Paste".
 
+- **Ramps and curves** (pp. 1159, 1181-1182): a controller event's `curve` says how it changes from the event before
+  it on its lane: `step` holds that value until the event, `ramp` goes gradually there. Only control changes, pitch
+  bend and channel pressure have one. `controller.add` and `controller.set` take it; a new event without one takes
+  the user setting `midi.newControllerEvents` (Type of New Controller Events, `step` or `ramp`, default `step`),
+  recorded control changes 0, 32, 64, 98 to 101 and 120 to 122 stay steps, and MIDI file import gives steps.
+  Playback adds the values between the two events every 64 frames (`g_automationInterval`) where the event's MIDI 1.0
+  value changes, in the render snapshot, so the audio thread allocates nothing. MIDI file export writes a point every
+  sixteenth note where the value changes, and Merge MIDI in Loop writes them too, without MIDI inserts. A muted event
+  plays nothing and doesn't break the ramp: it goes from the last event that plays. `controller.line` still draws
+  steps, so a curve drawn with the line tool stays as it was drawn.
+
 - **`controller.line`** (p. 1186) draws on a lane: `lane` is `{type, number, channel}`, `from` and `to` are positions
   in the part and values, `mode` is `line`, `parabola` (with `reverse` fast first), or `sine`, `triangle` and `square`,
   which go from the start value to the end value and back every `period` ticks. The line tool's modifier keys shape the
@@ -167,6 +178,10 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 | Mute | A click mutes or unmutes the controller event; a drag from beside the events draws the rectangle that toggles the mute of each event it encloses, the events of several parts in one undo step, and selects nothing | p. 1255 |
 | Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
 
+- **Ramps** (pp. 1181-1182): a ramp event's line (`.controller-ramp`) goes from the event before it to the event,
+  rotated to the slope, in the steps' colors; muted events get none and don't break the ramp. The Controller Lane
+  Setup menu's Type of New Controller Events submenu checks Step or Ramp and sets `midi.newControllerEvents`, which
+  `controller.add` applies to the events the tools draw, and the info line shows the selected event's Curve Type.
 - **The pitchbend lane's semitones grid** (pp. 1173-1176): while the shown parts' track has Show Semitones Grid on,
   the lane's area shows a line at each semitone of its range, labelled with its value, the middle one stronger; the
   grid is the active part's track's, else the first part's. Beside the lane's name are Snap Pitchbend Events, which
@@ -231,17 +246,19 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 ## Not yet
 
-Ramps and curves between controller events and Type of New Controller Events (pp. 1159, 1181); SysEx and dynamics
-lanes, and the Dynamics Mapping Setup (pp. 1177-1179); recording RPN and NRPN input as registered and assignable
-controller events, and the rule editor and MIDI effects seeing them; a channel per lane; a velocity variance and play
-probability chosen anew on each cycle pass; Freeze MIDI Modifiers applying them.
-The drum editor
-([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
-editor's lanes.
+SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); changing an existing event's curve type in
+the editor (p. 1181), on the info line's Curve Type field also for several selected events and by double-clicking the
+handle between two events; bending a ramp into a curve (p. 1182); ramps for poly pressure and for registered and
+assignable controllers; recording RPN and NRPN input as registered and assignable controller events, and the rule editor
+and MIDI effects seeing them; a channel per lane; a velocity variance and play probability chosen anew on each cycle
+pass; Freeze MIDI Modifiers applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
+([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
 
-- `tests/controllerlanes_tests.cpp`: play probability and velocity variance on `note.add` and `note.set`, their ranges
+- `tests/controllerlanes_tests.cpp`: a controller event's curve, from the user setting, `controller.add` and
+  `controller.set`, and saved with the project, and playback adding the values of a ramp between two events while a
+  step event adds none; play probability and velocity variance on `note.add` and `note.set`, their ranges
   and undo, saved and loaded; muted notes (`mute` on `note.add` and `note.set`) left out of playback, with undo, saved
   and loaded, and `note.apply` keeping a muted note of probability 1, still muted; playback leaving out notes of
   probability 0, about half of those of 0.5 and the same ones each time, velocities varied within the variance up and
@@ -276,7 +293,8 @@ editor's lanes.
   shaping the curve on the lane: Ctrl (Cmd) reversing the parabola or shifting a periodic curve's phase, Alt (Opt)
   moving the whole curve, Shift the parabola's exponent or a periodic curve's period, Shift+Ctrl the square's pulse; the
   key editor's info line showing the selected controller event's Type, Start, Value, Channel and Curve Type, and the
-  note's fields again when a note is selected last; Ctrl painting only where the mouse went; poly pressure lanes taking
+  note's fields again when a note is selected last; the Controller Lane Setup menu's Type of New Controller Events
+  setting and the line a ramp event draws; Ctrl painting only where the mouse went; poly pressure lanes taking
   the selected note's pitch and program change lanes; the poly pressure pitch menu's pitches and choice, the topmost
   poly pressure lane following a newly selected note, and Ctrl+Alt with the draw tool editing that pitch's events; Show
   Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn, applied and
@@ -310,6 +328,10 @@ editor's lanes.
   and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI
   Controller Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
   `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
-  Merge MIDI in Loop chasing each registered and assignable controller by its number.
+  Merge MIDI in Loop chasing each registered and assignable controller by its number, and writing a ramp's values from
+  the last event that plays, not a muted one.
   `tests/midifileimport_tests.cpp`: parameter number and data entry read as registered and assignable controllers, an
-  LSB alone, and those that stay control changes.
+  LSB alone, and those that stay control changes. `tests/midifile_tests.cpp`: MIDI file export writing the values of a
+  controller ramp. `tests/midirecording_tests.cpp`: recorded controllers taking Type of New Controller Events, with
+  CC 0, 32, 64, 98 to 101 and 120 to 122 kept as steps. `tests/settings_tests.cpp`: the range of
+  `midi.newControllerEvents`.

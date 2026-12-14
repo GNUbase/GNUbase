@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -179,6 +180,34 @@ TEST_CASE("MIDI injected through MCP is recorded with exact timing and plays bac
 	CHECK(notesPlayed(client) ==
 		std::vector<std::vector<int64_t>>{
 			{0x90, 60, start + 1000}, {0x90, 64, start + 2500}, {0x80, 60, start + 3000}, {0x80, 64, start + 5000}});
+}
+
+TEST_CASE("recorded controllers take Type of New Controller Events, but CC 0, 32, 64, 98 to 101 and 120 to 122 "
+		  "stay steps",
+	"[integration]")
+{
+	// #737, reference manual p. 1159: the setting applies to recorded MIDI CC events, but bank select, sustain, the
+	// parameter numbers of registered and assignable controllers and the channel mode messages are always recorded as
+	// steps.
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "settings.set", {{"key", "midi.newControllerEvents"}, {"value", "ramp"}});
+	CHECK(run(client, "transport.record").at("recording") == true);
+	setup.inject({message(1000, {0xB0, 7, 64}), message(2000, {0xB0, 0, 5}), message(3000, {0xB0, 32, 5}),
+		message(4000, {0xB0, 64, 127}), message(5000, {0xB0, 98, 5}), message(6000, {0xB0, 101, 1}),
+		message(7000, {0xB0, 120, 0}), message(8000, {0xB0, 121, 0}), message(9000, {0xB0, 122, 0})});
+	run(client, "audio.render", {{"frames", 10000}});
+	const Json added = setup.stop();
+	REQUIRE(added.is_object());
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	std::map<int, Json> byNumber;
+	for (const Json& controller : parts[0].at("controllers"))
+		byNumber[controller.at("number").get<int>()] = controller;
+	REQUIRE(byNumber.size() == 9);
+	CHECK(byNumber.at(7).at("curve") == "ramp");
+	for (const int number : {0, 32, 64, 98, 101, 120, 121, 122})
+		CHECK(!byNumber.at(number).contains("curve"));
 }
 
 TEST_CASE("only record-enabled MIDI tracks record, and only what comes while the transport records", "[integration]")

@@ -1251,15 +1251,15 @@
 		border-bottom-width: 1px;
 		border-bottom-color: #b9c1cc;
 	}
-	.controller-bar, .controller-step
+	.controller-bar, .controller-step, .controller-ramp
 	{
 		background-color: #68a3e8;
 	}
-	.controller-bar.selected, .controller-step.selected
+	.controller-bar.selected, .controller-step.selected, .controller-ramp.selected
 	{
 		background-color: #6554c0;
 	}
-	.controller-bar.inactive, .controller-step.inactive
+	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
 		background-color: #ccd0d5;
 	}
