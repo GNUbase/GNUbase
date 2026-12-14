@@ -4207,8 +4207,8 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto bus = std::find_if(snapshot.busses.begin(), snapshot.busses.end(),
 			[](const RenderBus& candidate) { return candidate.mainMix && playsTestSignal(candidate); });
-		require(bus != snapshot.busses.end(),
-			"the preview is a stereo mixdown: set a stereo output bus as the main mix");
+		require(
+			bus != snapshot.busses.end(), "the preview is a stereo mixdown: set a stereo output bus as the main mix");
 		require(projectEnd() > 0, "the project has no audio to preview");
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;

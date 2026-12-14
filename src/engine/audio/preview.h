@@ -56,10 +56,10 @@ namespace gnubase::engine
 		};
 
 		rt::SnapshotPublisher<State> m_states;
-		std::uint64_t m_counter = 0;                // command thread: the serials handed out
-		std::uint64_t m_announced = 0;              // command thread: the end announced last
-		std::atomic<std::uint64_t> m_finished{0};   // audio thread: the serial that played to its end
-		std::uint64_t m_serial = 0;                 // audio thread: the state it plays
-		double m_position = 0.0;                    // audio thread: frames into the preview
+		std::uint64_t m_counter = 0;              // command thread: the serials handed out
+		std::uint64_t m_announced = 0;            // command thread: the end announced last
+		std::atomic<std::uint64_t> m_finished{0}; // audio thread: the serial that played to its end
+		std::uint64_t m_serial = 0;               // audio thread: the state it plays
+		double m_position = 0.0;                  // audio thread: frames into the preview
 	};
 }

@@ -475,15 +475,14 @@ namespace gnubase::engine
 				return Json{{"file", file.u8string()}};
 			});
 
-		const Json recentResult = objectSchema(
-			{{"projects",
-				{{"type", "array"},
-					{"items",
-						objectSchema(
-							{{"file", stringSchema}, {"name", stringSchema}, {"exists", booleanSchema},
-								{"preview", booleanSchema}},
-							{"file", "name", "exists", "preview"})}}}},
-			{"projects"});
+		const Json recentResult =
+			objectSchema({{"projects",
+							 {{"type", "array"},
+								 {"items",
+									 objectSchema({{"file", stringSchema}, {"name", stringSchema},
+													  {"exists", booleanSchema}, {"preview", booleanSchema}},
+										 {"file", "name", "exists", "preview"})}}}},
+				{"projects"});
 		const auto listRecent = [this]
 		{
 			Json projects = Json::array();
@@ -501,12 +500,12 @@ namespace gnubase::engine
 					}
 					catch (const std::exception& error)
 					{
-						logging::warning("Cannot read whether {} has a preview: {}", file.get<std::string>(),
-							error.what());
+						logging::warning(
+							"Cannot read whether {} has a preview: {}", file.get<std::string>(), error.what());
 					}
 				}
-				projects.push_back({{"file", file}, {"name", projectFileStem(path)}, {"exists", exists},
-					{"preview", preview}});
+				projects.push_back(
+					{{"file", file}, {"name", projectFileStem(path)}, {"exists", exists}, {"preview", preview}});
 			}
 			return Json{{"projects", std::move(projects)}};
 		};
@@ -552,26 +551,23 @@ namespace gnubase::engine
 			"a middle section of the project, which project.save then writes into the project file. The hub plays it "
 			"without opening the project. Needs a stereo output bus as the main mix and audio to play.";
 		addControl(engine,
-			{"project.createPreview", 1, previewDescription,
-				objectSchema({}),
-				objectSchema(
-					{{"sampleRate", {{"type", "number"}}}, {"channels", {{"type", "integer"}}},
-						{"seconds", {{"type", "number"}}}},
+			{"project.createPreview", 1, previewDescription, objectSchema({}),
+				objectSchema({{"sampleRate", {{"type", "number"}}}, {"channels", {{"type", "integer"}}},
+								 {"seconds", {{"type", "number"}}}},
 					{"sampleRate", "channels", "seconds"}),
 				false},
 			[this](CommandContext& context)
 			{
 				require(m_renderPreview != nullptr, "the preview can't be rendered");
 				PreviewAudio audio = m_renderPreview(5.0);
-				require(audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0,
-					"the preview is empty");
-				const double seconds =
-					static_cast<double>(audio.samples.size() / 2) / audio.sampleRate;
+				require(
+					audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0, "the preview is empty");
+				const double seconds = static_cast<double>(audio.samples.size() / 2) / audio.sampleRate;
 				m_preview = DawProjectPreview{audio.sampleRate, audio.channels, std::move(audio.samples)};
 				++m_revision; // the project file changes
 				context.emit("transport.changed", context.call("transport.get"));
-				return Json{{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels},
-					{"seconds", seconds}};
+				return Json{
+					{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels}, {"seconds", seconds}};
 			});
 		addControl(engine,
 			{"project.removePreview", 1,
@@ -604,9 +600,8 @@ namespace gnubase::engine
 				"Preview (reference manual p. 122). Replaces a preview that plays. A file without a preview can't be "
 				"played (see project.createPreview). Plays through the audio device's first two outputs.",
 				objectSchema({{"file", stringSchema}}, {"file"}),
-				objectSchema(
-					{{"file", stringSchema}, {"playing", booleanSchema}, {"seconds", {{"type", "number"}}},
-						{"sampleRate", {{"type", "number"}}}},
+				objectSchema({{"file", stringSchema}, {"playing", booleanSchema}, {"seconds", {{"type", "number"}}},
+								 {"sampleRate", {{"type", "number"}}}},
 					{"file", "playing", "seconds", "sampleRate"}),
 				false},
 			[this](CommandContext& context)

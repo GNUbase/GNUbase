@@ -8,7 +8,9 @@
 
 namespace gnubase::engine
 {
-	Preview::Preview() : m_states(std::make_unique<const State>()) {}
+	Preview::Preview() : m_states(std::make_unique<const State>())
+	{
+	}
 
 	Preview::~Preview() = default;
 

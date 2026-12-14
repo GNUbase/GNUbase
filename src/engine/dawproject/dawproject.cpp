@@ -473,7 +473,8 @@ namespace gnubase::engine
 		// The entry's content: the header, then the interleaved samples as they are.
 		std::vector<char> previewBytes(const DawProjectPreview& preview)
 		{
-			const auto frames = static_cast<std::uint64_t>(preview.samples.size() / static_cast<size_t>(preview.channels));
+			const auto frames =
+				static_cast<std::uint64_t>(preview.samples.size() / static_cast<size_t>(preview.channels));
 			std::vector<char> bytes(g_previewHeaderSize + (preview.samples.size() * sizeof(float)));
 			std::memcpy(bytes.data(), g_previewMagic, sizeof g_previewMagic);
 			size_t offset = sizeof g_previewMagic;
@@ -511,8 +512,8 @@ namespace gnubase::engine
 			std::uint32_t rate = 0;
 			std::uint64_t frames = 0;
 			if (!get(&version, sizeof version) || version != g_previewVersion || !get(&channels, sizeof channels) ||
-				!get(&rate, sizeof rate) || !get(&frames, sizeof frames) || channels == 0 || channels > 8 || rate == 0 ||
-				frames > (SIZE_MAX / sizeof(float)) / channels)
+				!get(&rate, sizeof rate) || !get(&frames, sizeof frames) || channels == 0 || channels > 8 ||
+				rate == 0 || frames > (SIZE_MAX / sizeof(float)) / channels)
 				return std::nullopt;
 			const std::uint64_t expected = frames * channels;
 			if (bytes.size() - offset != expected * sizeof(float))
@@ -526,7 +527,8 @@ namespace gnubase::engine
 		}
 
 		double toBeats(time::Ticks ticks)
-		{			return static_cast<double>(ticks) / static_cast<double>(time::g_ticksPerQuarter);
+		{
+			return static_cast<double>(ticks) / static_cast<double>(time::g_ticksPerQuarter);
 		}
 
 		time::Ticks fromBeats(double beats)
