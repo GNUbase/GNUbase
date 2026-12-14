@@ -98,7 +98,7 @@ namespace
 		auto* text = dynamic_cast<Rml::ElementText*>(button->GetChild(0));
 		REQUIRE(text != nullptr);
 		CHECK(text->GetText() == label);
-		const float textWidth = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text->GetText()));
+		const auto textWidth = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text->GetText()));
 		const Rml::Vector2f buttonOffset = button->GetAbsoluteOffset(Rml::BoxArea::Border);
 		const Rml::Vector2f buttonSize = button->GetBox().GetSize(Rml::BoxArea::Border);
 		const Rml::Vector2f textOffset = text->GetAbsoluteOffset(Rml::BoxArea::Border);
