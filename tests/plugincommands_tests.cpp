@@ -696,3 +696,75 @@ TEST_CASE("a slot's split is saved with the project, and a file's invalid ones a
 			CHECK(!toJson(slot).contains("split"));
 	CHECK(toJson(loaded).at("slots").size() == looped.at("slots").size());
 }
+
+TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack source = addTrack(client, "effect");
+	const TestTrack destination = addTrack(client, "audio");
+	const ObjectId gain = insert(client, destination.channel, "builtin:gainPan");
+	const Json sources =
+		Json::array({{{"input", 0}, {"channel", source.channel}, {"level", -3.0}, {"preFader", true}}});
+
+	Json slot = run(client, "plugin.set", {{"slot", gain}, {"sideChain", sources}}).at("slot");
+	REQUIRE(slot.contains("sideChain"));
+	CHECK(slot.at("sideChain") == sources);
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("sideChain") == sources);
+
+	// It is one undo step, as the slot's other settings are.
+	run(client, "history.undo");
+	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("sideChain"));
+	run(client, "history.redo");
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("sideChain") == sources);
+
+	// It is saved with the project and loaded back, as the project's own entry has it.
+	const Json saved = run(client, "project.get");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sidechain.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("sideChain") == sources);
+
+	// The graph's loop check knows the side-chain edge: the destination channel cannot play into the source, and with
+	// that routing a side-chain from the source is refused too.
+	CHECK_THAT(reject(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}}),
+		ContainsSubstring("would make a loop"));
+	run(client, "plugin.set", {{"slot", gain}, {"sideChain", nullptr}});
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}});
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"sideChain", sources}}), ContainsSubstring("would make a loop"));
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", 0}});
+
+	// A MIDI channel has no audio to send, and a level outside the fader's range is refused.
+	const TestTrack midi = addTrack(client, "midi");
+	CHECK_THAT(
+		reject(client, "plugin.set", {{"slot", gain}, {"sideChain", Json::array({{{"channel", midi.channel}}})}}),
+		ContainsSubstring("MIDI channel"));
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", gain}, {"sideChain", Json::array({{{"channel", source.channel}, {"level", -200.0}}})}}),
+		ContainsSubstring("level"));
+
+	// An empty array or null turns side-chaining off.
+	slot = run(client, "plugin.set", {{"slot", gain}, {"sideChain", Json::array()}}).at("slot");
+	CHECK(!slot.contains("sideChain"));
+	run(client, "plugin.set", {{"slot", gain}, {"sideChain", sources}});
+	slot = run(client, "plugin.set", {{"slot", gain}, {"sideChain", nullptr}}).at("slot");
+	CHECK(!slot.contains("sideChain"));
+
+	// A hand-edited source from a channel that isn't there or would close a loop is dropped, like a send's
+	// destination.
+	Json bad = saved;
+	bad["slots"][0]["sideChain"] = Json::array({{{"channel", 9999}}});
+	CHECK(!toJson(projectFromJson(bad)).at("slots").at(0).contains("sideChain"));
+	bad["slots"][0]["sideChain"] = Json::array({{{"channel", source.channel}}});
+	for (Json& channel : bad["channels"])
+		if (channel.at("id") == destination.channel)
+			channel["output"] = source.channel;
+	const Project looped = projectFromJson(bad);
+	for (const auto& [id, each] : looped.slots)
+		if (each.id == gain)
+			CHECK(!toJson(each).contains("sideChain"));
+}

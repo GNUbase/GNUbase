@@ -1824,6 +1824,32 @@ namespace gnubase::engine
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it. Its gain
+			// glides from the last graph's when it is the same source, and in from silence otherwise.
+			for (size_t slotIndex = 0; slotIndex < channel.slots.size(); ++slotIndex)
+			{
+				const RenderSlot& slot = channel.slots[slotIndex];
+				for (size_t sourceIndex = 0; sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources;
+					++sourceIndex)
+				{
+					const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+					if (sideChain.preFader && !tap)
+					{
+						tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+						fader->tapPreFader(tap, m_mutePreSends);
+					}
+					while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
+						++sendNode;
+					const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
+					ChannelState::SendGain& gainState = state->sideChainSends[index][0];
+					const ObjectId sourceChannel = snapshot.channels[static_cast<size_t>(sideChain.channel)].id;
+					const bool fromSilence =
+						gainState.destination != sourceChannel && state->played.load(std::memory_order_relaxed);
+					gainState.destination = sourceChannel;
+					desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+						state, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+				}
+			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =

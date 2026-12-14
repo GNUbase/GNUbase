@@ -1778,15 +1778,26 @@ namespace gnubase::engine
 				if (input || output || send)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
-			// A slot's split output to a channel that goes is turned off, like a send's destination (#638).
+			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
+			// side-chain sources from channels that go are removed (#74).
 			for (auto& [id, slot] : project.slots)
-				if ((slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
-					(slot.splitRight != 0 && isGone(slot.splitRight)))
+			{
+				const size_t sources = slot.sideChain.size();
+				std::vector<SideChainSource>& sideChain = slot.sideChain;
+				sideChain.erase(std::remove_if(sideChain.begin(), sideChain.end(),
+									[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+					sideChain.end());
+				const bool splitGone = (slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
+					(slot.splitRight != 0 && isGone(slot.splitRight));
+				if (!splitGone && sideChain.size() == sources)
+					continue;
+				if (splitGone)
 				{
 					slot.splitLeft = 0;
 					slot.splitRight = 0;
-					context.emit("plugin.changed", {{"slot", toJson(slot)}});
 				}
+				context.emit("plugin.changed", {{"slot", toJson(slot)}});
+			}
 			removeFromLinkGroups(project, gone, context);
 		}
 
@@ -1999,6 +2010,8 @@ namespace gnubase::engine
 					// The copy's split output stays off: it was routed to the source track's destinations (#638).
 					slot.splitLeft = 0;
 					slot.splitRight = 0;
+					// Its side-chain connections are lost, as when an effect is copied to another channel (#74).
+					slot.sideChain.clear();
 					slots[slotId] = slot.id;
 					slotId = slot.id;
 					project.slots[slot.id] = std::move(slot);

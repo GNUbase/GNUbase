@@ -56,13 +56,18 @@ namespace gnubase::engine::graph
 		ChannelFormat output = ChannelFormat::None;
 	};
 
-	// From the node at index from to the node at index to.
+	// From the node at index from to the node at index to. port -1: the audio as such; a side-chain input's audio
+	// has its index among the side-chain inputs (0 for the first). Events use -1.
 	struct Connection
 	{
 		int from = 0;
 		int to = 0;
+		int port = -1;
 
-		bool operator==(const Connection& other) const { return from == other.from && to == other.to; }
+		bool operator==(const Connection& other) const
+		{
+			return from == other.from && to == other.to && port == other.port;
+		}
 	};
 
 	// An audio connection whose channels are mapped instead of converted between formats: a child bus and its
@@ -91,9 +96,7 @@ namespace gnubase::engine::graph
 		std::vector<Connection> events;          // events one node outputs reach another
 		std::vector<ChannelMap> channelMaps;     // audio connections that map channels
 		double centerGain = 0.70794578438413791; // where mono reaches L and R without C: -3 dB, or the pan law's
-	};
-
-	// The graph of a render snapshot: a node per bus in bus order, then a node per channel in track order. Channels
+	}; // The graph of a render snapshot: a node per bus in bus order, then a node per channel in track order. Channels
 	// receive audio from their input bus and send it to their output bus or group channel; an audio track that records
 	// a channel or an output bus takes that one's node, after its fader, as another input; MIDI channels send events
 	// to their instrument channel instead. Output child busses add their channels to their parent's, input child
@@ -204,25 +207,46 @@ namespace gnubase::engine::graph
 			mutable uint32_t position = 0;
 		};
 
+		// One node's audio into a side-chain input bus, with its conversion taps and delay.
+		struct SideChainSource
+		{
+			int from = 0;
+			std::vector<Tap> taps;
+			InputDelay delay;
+		};
+
+		// A side-chain input bus: the sum of its sources, in the order of their node indices, which the node's
+		// processor reads as one of its side-chain inputs. A node's buses are in the order of the side-chain inputs.
+		struct SideChainBus
+		{
+			int channels = 0;                    // the bus's own format, the node's
+			size_t firstChannel = 0;             // into m_channels
+			std::vector<SideChainSource> inputs; // ascending by from
+		};
+
 		struct Node
 		{
 			NodeKind kind = NodeKind::Channel;
 			ObjectId object = 0;
 			int channels = 0;
-			int outputChannels = 0;             // what it sends to its receivers; its buffers are the wider of both
-			Processor* processor = nullptr;     // owned by m_processors
-			std::vector<int> audioInputs;       // node indices, ascending
-			std::vector<std::vector<Tap>> taps; // per audio input, how its channels reach this node's
-			std::vector<InputDelay> delays;     // per audio input, to line it up with the others
-			std::vector<int> eventInputs;       // node indices, ascending
-			std::vector<int> receivers;         // the nodes that receive its audio or events, ascending, once each
-			int senders = 0;                    // the nodes it receives from, once each
-			size_t firstChannel = 0;            // into m_channels
+			int outputChannels = 0;               // what it sends to its receivers; its buffers are the wider of both
+			Processor* processor = nullptr;       // owned by m_processors
+			std::vector<int> audioInputs;         // node indices, ascending
+			std::vector<std::vector<Tap>> taps;   // per audio input, how its channels reach this node's
+			std::vector<InputDelay> delays;       // per audio input, to line it up with the others
+			std::vector<SideChainBus> sideChains; // the side-chain input buses, by side-chain input
+			size_t firstSideChain = 0;            // into m_sideChainBuses
+			std::vector<int> eventInputs;         // node indices, ascending
+			std::vector<int> receivers;           // the nodes that receive its audio or events, ascending, once each
+			int senders = 0;                      // the nodes it receives from, once each
+			size_t firstChannel = 0;              // into m_channels
 			uint32_t pathLatency = 0;
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
 		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
+			uint32_t frames) const noexcept;
+		void mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, float* const* target,
 			uint32_t frames) const noexcept;
 
 		double m_sampleRate;
@@ -234,8 +258,9 @@ namespace gnubase::engine::graph
 
 		// The audio thread's scratch memory: sized here, never resized.
 		mutable std::vector<float> m_samples;
-		mutable std::vector<float*> m_channels;    // into m_samples, maxFrames apart
-		mutable std::vector<float> m_delaySamples; // the input delays' rings
+		mutable std::vector<float*> m_channels;         // into m_samples, maxFrames apart
+		mutable std::vector<float> m_delaySamples;      // the input delays' rings
+		mutable std::vector<AudioBus> m_sideChainBuses; // the side-chain buses' channels, into m_channels
 		mutable std::vector<EventBuffer> m_eventsIn;
 		mutable std::vector<EventBuffer> m_eventsOut;
 		std::unique_ptr<Scheduler> m_scheduler; // the parallel cycle's state

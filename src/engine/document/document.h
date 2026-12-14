@@ -398,6 +398,28 @@ namespace gnubase::engine
 	// A channel has at most this many plugin slots (reference manual p. 544).
 	inline constexpr size_t g_maxSlots = 16;
 
+	// A plugin slot has at most this many side-chain sources (#74).
+	inline constexpr size_t g_maxSideChainSources = 8;
+
+	// The most side-chain input buses a plugin can have (#74).
+	inline constexpr uint32_t g_maxSideChainInputs = 64;
+
+	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
+	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
+	struct SideChainSource
+	{
+		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
+		ObjectId channel = 0;  // the channel its audio comes from
+		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		bool preFader = false; // from before the channel's fader
+
+		bool operator==(const SideChainSource& other) const
+		{
+			return input == other.input && channel == other.channel && level == other.level &&
+				preFader == other.preFader;
+		}
+	};
+
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -422,6 +444,9 @@ namespace gnubase::engine
 		// on its own channel as before.
 		ObjectId splitLeft = 0;
 		ObjectId splitRight = 0;
+		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::vector<SideChainSource> sideChain = {};
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
@@ -2215,8 +2240,10 @@ namespace gnubase::engine
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
 		return sameState &&
-			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight) ==
-			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight);
+			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
+				a.sideChain) ==
+			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
+				b.sideChain);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)
