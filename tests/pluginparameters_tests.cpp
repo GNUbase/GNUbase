@@ -773,10 +773,12 @@ TEST_CASE("a reported plugin parameter outside its range is rejected", "[integra
 	const ScriptedSetup setup = setUpScripted(engine, client);
 	const auto listed = [&](double minimum, double maximum)
 	{
-		return Json{{"slots", {{{"slot", setup.slot},
-			{"parameters", {{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""},
-				{"minimum", minimum}, {"maximum", maximum}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
-				{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}};
+		return Json{{"slots",
+			{{{"slot", setup.slot},
+				{"parameters",
+					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", minimum},
+						{"maximum", maximum}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+						{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}};
 	};
 	const Result bad = client.call("plugin.parameters", listed(1.0, 0.0));
 	CHECK(!bad.ok());

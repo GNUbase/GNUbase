@@ -201,8 +201,8 @@ namespace gnubase::engine::plugins
 		uint32_t m_delay = 0;    // the plugin's latency when it was activated
 		bool m_bypassed = false; // the last block's bypass
 		uint32_t m_maxFrames = 0;
-		// The plugin's parameters as activate last captured them, and their index by id; the capture happens on the
-		// plugin's main thread, reading it on the command thread.
+		// The plugin's parameters as the engine captured them when it made the plugin and after loadState, and their
+		// index by id; the capture happens on the plugin's main thread, reading it on the command thread.
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id

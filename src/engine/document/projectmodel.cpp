@@ -7360,13 +7360,12 @@ namespace gnubase::engine
 					context.markUnchanged();
 				return Json::object();
 			});
-		const Json pluginChange =
-			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
-							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
-							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
-							 {"lapFrom", {{"type", "integer"}}}, {"arrangerJumpFrom", {{"type", "integer"}}},
-							 {"gesture", {{"type", "integer"}}}},
-				{"kind", "value", "position"});
+		const Json pluginChange = objectSchema(
+			{{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
+				{"position", {{"type", "integer"}}}, {"playing", booleanSchema}, {"lap", {{"type", "integer"}}},
+				{"arrangerJumps", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
+				{"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
+			{"kind", "value", "position"});
 		addEdit(
 			engine,
 			{"automation.pluginChanges", 1,
