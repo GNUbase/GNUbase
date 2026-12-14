@@ -61,6 +61,21 @@ namespace
 		return curve(shape, static_cast<double>(end - at) / static_cast<double>(length));
 	}
 
+	// How far a fade through [start, end) is at a project sample: 0 at start, 1 at end, with its halfway point at
+	// splice through the span (0.5 keeps it straight, as a fade without a splice point).
+	double splicePosition(int64_t at, int64_t start, int64_t end, double splice)
+	{
+		if (at <= start)
+			return 0.0;
+		if (at >= end)
+			return 1.0;
+		const double span = static_cast<double>(end - start);
+		const double middle = static_cast<double>(start) + (splice * span);
+		if (static_cast<double>(at) < middle)
+			return 0.5 * static_cast<double>(at - start) / (middle - static_cast<double>(start));
+		return 0.5 + (0.5 * (static_cast<double>(at) - middle) / (static_cast<double>(end) - middle));
+	}
+
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -536,6 +551,63 @@ TEST_CASE("crossfade.set takes curves drawn with points", "[unit]")
 		ContainsSubstring("fade in"));
 }
 
+TEST_CASE("crossfade.set takes the splice points of its fade curves", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 10000, one));
+	const ObjectId a = session.addEvent(track, clip, 0, 3000);
+	const ObjectId b = session.addEvent(track, clip, 2000, 3000);
+	const auto crossfadeOf = [&client]() { return run(client, "project.get").at("audioEvents")[1].at("crossfade"); };
+
+	// Both splice points are the middle of their curve at first, so the project writes only the ones of their own.
+	run(client, "crossfade.set", {{"from", a}, {"to", b}});
+	CHECK(!crossfadeOf().contains("splicePoint"));
+	CHECK(!crossfadeOf().contains("outSplicePoint"));
+
+	// Where the fade in's and the fade out's curves are halfway (reference manual pp. 390, 392), through the curve
+	// from above 0 to below 1.
+	const Json changed =
+		run(client, "crossfade.set", {{"from", a}, {"to", b}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}})
+			.at("event")
+			.at("crossfade");
+	CHECK(changed.at("splicePoint") == 0.25);
+	CHECK(changed.at("outSplicePoint") == 0.75);
+	CHECK(crossfadeOf().at("splicePoint") == 0.25);
+	CHECK(crossfadeOf().at("outSplicePoint") == 0.75);
+
+	// What isn't given stays, and 0.5 goes back to the middle.
+	CHECK(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"length", 500}})
+			  .at("event")
+			  .at("crossfade")
+			  .at("splicePoint") == 0.25);
+	CHECK(!run(client, "crossfade.set", {{"from", a}, {"to", b}, {"splicePoint", 0.5}, {"outSplicePoint", 0.5}})
+			.at("event")
+			.at("crossfade")
+			.contains("splicePoint"));
+	for (const double wrong : {0.0, 1.0, -0.25, 1.5})
+		CHECK_THAT(reject(client, "crossfade.set", {{"from", a}, {"to", b}, {"splicePoint", wrong}}),
+			ContainsSubstring("splicePoint"));
+	CHECK_THAT(reject(client, "crossfade.set", {{"from", a}, {"to", b}, {"outSplicePoint", 1.0}}),
+		ContainsSubstring("outSplicePoint"));
+
+	// Each change is an undo step.
+	run(client, "history.undo");
+	CHECK(crossfadeOf().at("splicePoint") == 0.25);
+	CHECK(crossfadeOf().at("outSplicePoint") == 0.75);
+
+	// The project saves them and opens them again.
+	run(client, "crossfade.set", {{"from", a}, {"to", b}, {"splicePoint", 0.2}, {"outSplicePoint", 0.8}});
+	const std::string file = (dir.path() / "splice.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("audioEvents")[1].at("crossfade").at("splicePoint") == 0.2);
+	CHECK(run(client, "project.get").at("audioEvents")[1].at("crossfade").at("outSplicePoint") == 0.8);
+}
+
 TEST_CASE("crossfade.set makes a new crossfade without a mode the default crossfade", "[unit]")
 {
 	const gnubase::test::TempDir dir;
@@ -787,6 +859,82 @@ TEST_CASE("equal gain and equal power crossfades keep the gain or the power cons
 		const auto output = session.render(5000);
 		checkSamples(output[0], [&](int64_t at) { return fadeOut("linear", at, 3000, 1000); });
 		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeIn("linear", at, 2000, 1000) : 0.0; });
+	}
+}
+
+TEST_CASE("crossfade splice points move where its fades are halfway", "[integration]")
+{
+	const int blockSize = GENERATE(1, 64, 100);
+	INFO("block size " << blockSize);
+	const gnubase::test::TempDir dir;
+	Session session(blockSize);
+	const ObjectId track = session.addTrack();
+	// The event fading out plays on the left, the one fading in on the right, over the overlap from 2000 to 3000.
+	const ObjectId left =
+		session.addClip(writeClip(dir, "left", 2, 5000, [](int64_t, int c) { return c == 0 ? 1.0f : 0.0f; }));
+	const ObjectId right =
+		session.addClip(writeClip(dir, "right", 2, 5000, [](int64_t, int c) { return c == 1 ? 1.0f : 0.0f; }));
+	const ObjectId a = session.addEvent(track, left, 0, 3000);
+	const ObjectId b = session.addEvent(track, right, 2000, 3000);
+	// The gain of the fade in at a sample, and of the fade out with its mirrored curve.
+	const auto fadeInAt = [](const std::string& shape, double splice, int64_t at)
+	{ return curve(shape, splicePosition(at, 2000, 3000, splice)); };
+	const auto fadeOutAt = [](const std::string& shape, double splice, int64_t at)
+	{
+		if (at >= 3000)
+			return 0.0;
+		return curve(shape, 1.0 - splicePosition(at, 2000, 3000, splice));
+	};
+
+	SECTION("the same splice point in mirrored curves keeps equal gain at 1")
+	{
+		for (const auto& [inShape, outShape] : {std::pair<std::string, std::string>{"linear", "linear"},
+				 {"sCurve", "sCurve"}, {"exponential", "logarithmic"}, {"logarithmic", "exponential"}})
+		{
+			INFO(inShape << " into " << outShape);
+			run(session.client, "crossfade.set",
+				{{"from", a}, {"to", b}, {"mode", "custom"}, {"shape", inShape}, {"outShape", outShape},
+					{"splicePoint", 0.3}, {"outSplicePoint", 0.3}});
+			const auto output = session.render(5000);
+			checkSamples(output[0], [&](int64_t at) { return fadeOutAt(outShape, 0.3, at); });
+			checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeInAt(inShape, 0.3, at) : 0.0; });
+			for (size_t i = 0; i < 5000; ++i)
+				REQUIRE_THAT(output[0][i] + output[1][i], WithinAbs(1.0, 1e-6));
+		}
+	}
+
+	SECTION("different splice points make an asymmetric crossfade")
+	{
+		run(session.client, "crossfade.set",
+			{{"from", a}, {"to", b}, {"mode", "custom"}, {"shape", "linear"}, {"outShape", "linear"},
+				{"splicePoint", 0.25}, {"outSplicePoint", 0.75}});
+		const auto output = session.render(5000);
+		checkSamples(output[0], [&](int64_t at) { return fadeOutAt("linear", 0.75, at); });
+		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeInAt("linear", 0.25, at) : 0.0; });
+		// At the fade in's splice point it is halfway, while the fade out is still beyond its own.
+		REQUIRE_THAT(output[1][2250], WithinAbs(0.5, 1e-6));
+		REQUIRE_THAT(output[0][2250], WithinAbs(5.0 / 6.0, 1e-6));
+		REQUIRE_THAT(output[0][2250] + output[1][2250], WithinAbs(4.0 / 3.0, 1e-6));
+	}
+
+	SECTION("a splice point moves where a fade shorter than the overlap is halfway")
+	{
+		run(session.client, "crossfade.set",
+			{{"from", a}, {"to", b}, {"mode", "custom"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 500},
+				{"outLength", 500}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}});
+		const auto output = session.render(5000);
+		// The fade in over its 500 frames from the event's start, the fade out over the last 500.
+		checkSamples(output[1], [&](int64_t at)
+			{ return at < 5000 && at >= 2000 ? curve("linear", splicePosition(at, 2000, 2500, 0.25)) : 0.0; });
+		checkSamples(output[0],
+			[&](int64_t at)
+			{
+				if (at < 2000)
+					return 1.0;
+				if (at >= 3000)
+					return 0.0;
+				return at < 2500 ? 1.0 : 1.0 - splicePosition(at, 2500, 3000, 0.75);
+			});
 	}
 }
 

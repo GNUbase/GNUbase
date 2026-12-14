@@ -151,6 +151,14 @@ namespace gnubase::engine
 			fresh.mode = crossfadeModeFromName(made.at("mode").get<std::string>()).value_or(fresh.mode);
 			fresh.shape = fadeShapeFromName(made.at("shape").get<std::string>()).value_or(fresh.shape);
 			fresh.outShape = fadeShapeFromName(made.at("outShape").get<std::string>()).value_or(fresh.outShape);
+			// Its splice points, the middle where the setting has none.
+			for (const auto& [key, splicePoint] : {std::pair<const char*, double*>{"splicePoint", &fresh.splicePoint},
+					 {"outSplicePoint", &fresh.outSplicePoint}})
+			{
+				*splicePoint = made.value(key, 0.5);
+				require(*splicePoint > 0.0 && *splicePoint < 1.0,
+					std::string("editing.defaultCrossfade: ") + key + " must be between 0 and 1");
+			}
 			if (fresh.mode == CrossfadeMode::EqualPower)
 				return fresh;
 			const auto curveOf = [&made](const char* points, const char* interpolation)
@@ -308,6 +316,20 @@ namespace gnubase::engine
 			};
 			crossfade.length = length("length", crossfade.length, in.ratio);
 			crossfade.outLength = length("outLength", crossfade.outLength, out.ratio);
+
+			// The splice points (reference manual pp. 390, 392): where each fade's curve is halfway, through the
+			// fade's stretch, which the editor shows as its Overlap control and, for both, the Splice Point Offset.
+			const auto splicePoint = [&parameters](const char* key, double current)
+			{
+				if (!parameters.contains(key))
+					return current;
+				const double value = parameters.at(key).get<double>();
+				require(value > 0.0 && value < 1.0,
+					std::string(key) + " must be between 0 and 1, through the fade's curve");
+				return value;
+			};
+			crossfade.splicePoint = splicePoint("splicePoint", crossfade.splicePoint);
+			crossfade.outSplicePoint = splicePoint("outSplicePoint", crossfade.outSplicePoint);
 
 			// An event fades out into one event only.
 			for (auto& [id, event] : project.audioEvents)
@@ -886,12 +908,18 @@ namespace gnubase::engine
 				"sines whose power adds up to 1; custom: shape and outShape of their own. Instead of a shape, the fade "
 				"in's curve can be drawn with points and interpolation, the fade out's with outPoints and "
 				"outInterpolation (custom only; equal gain mirrors the fade in's points), as for "
-				"audioEvent.setFades. An event fades out into one event only. Changing a crossfade keeps what isn't "
+				"audioEvent.setFades. splicePoint and outSplicePoint are where the fade in's and the fade out's "
+				"curves are halfway, their middle handles (reference manual pp. 390, 392), as a fraction of each "
+				"fade's stretch from above 0 to below 1; the editor's Overlap controls show where they land in the "
+				"crossfade area, and their distance is the Splice Point Offset. 0.5, the middle, plays the curve "
+				"straight. An event fades out into one event only. Changing a crossfade keeps what isn't "
 				"given. After an edit that moves the events apart, the crossfade rests and both play their own fades "
 				"until they overlap like that again. Returns to.",
 				object({{"from", id}, {"to", id}, {"mode", modes}, {"shape", shapes}, {"outShape", shapes},
 						   {"points", points}, {"interpolation", interpolation}, {"outPoints", points},
-						   {"outInterpolation", interpolation}, {"length", integer}, {"outLength", integer}},
+						   {"outInterpolation", interpolation}, {"length", integer}, {"outLength", integer},
+						   {"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
+						   {"outSplicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}},
 					{"from", "to"}),
 				result("event"), false},
 			setCrossfade);
@@ -995,10 +1023,12 @@ namespace gnubase::engine
 		registerPresets(engine, crossfadePresets, "crossfade", "crossfade preset", "crossfade",
 			object({{"mode", modes}, {"shape", shapes}, {"outShape", shapes}, {"points", points},
 					   {"interpolation", interpolation}, {"outPoints", points}, {"outInterpolation", interpolation},
-					   {"length", seconds}},
+					   {"length", seconds},
+					   {"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
+					   {"outSplicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}},
 				{"mode", "shape", "outShape", "length"}),
 			"the crossfade editor's mode, the curves of its fade in and fade out (a shape each, plus the points and "
-			"interpolation of a curve drawn with points), and its length in seconds, as the user setting "
-			"editing.defaultCrossfade has them.");
+			"interpolation of a curve drawn with points), its splice points and its length in seconds, as the user "
+			"setting editing.defaultCrossfade has them.");
 	}
 }

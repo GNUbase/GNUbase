@@ -526,6 +526,13 @@ namespace gnubase::engine
 		FadeInterpolation interpolation = FadeInterpolation::Spline;
 		std::vector<FadePoint> outPoints; // the fade out's; for equal gain, mirroredPoints(points)
 		FadeInterpolation outInterpolation = FadeInterpolation::Spline;
+		// The splice points (reference manual pp. 390, 392), where each fade's curve is halfway: the middle handle of
+		// the fade in's curve, and of the fade out's, as a fraction of the fade's stretch from above 0 to below 1. The
+		// editor shows where they land in its crossfade area as the Overlap controls, and the distance between them as
+		// the Splice Point Offset. 0.5 for both at first: halfway, the middle of the overlap where the fades are that
+		// long, as a crossfade without splice points plays.
+		double splicePoint = 0.5;    // the fade in's
+		double outSplicePoint = 0.5; // the fade out's
 	};
 
 	inline constexpr double g_minAutoFadeLength = 1.0; // milliseconds
@@ -2283,9 +2290,9 @@ namespace gnubase::engine
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
 	{
 		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength, a.points, a.interpolation,
-				   a.outPoints, a.outInterpolation) ==
+				   a.outPoints, a.outInterpolation, a.splicePoint, a.outSplicePoint) ==
 			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength, b.points, b.interpolation, b.outPoints,
-				b.outInterpolation);
+				b.outInterpolation, b.splicePoint, b.outSplicePoint);
 	}
 
 	inline bool operator==(const AutoFades& a, const AutoFades& b)

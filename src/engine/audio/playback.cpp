@@ -162,10 +162,21 @@ namespace gnubase::engine
 				const time::Samples overlap = out.end - in.start;
 				const auto length = [overlap](time::Samples frames, double ratio)
 				{ return frames > 0 ? std::clamp<time::Samples>(scaled(frames, ratio), 1, overlap) : overlap; };
-				in.fadeIn = GainRamp{
-					in.start, in.start + length(crossfade.length, in.ratio), crossfadeCurve(crossfade, false), false};
-				out.fadeOut = GainRamp{
-					out.end - length(crossfade.outLength, out.ratio), out.end, crossfadeCurve(crossfade, true), true};
+				const time::Samples inLength = length(crossfade.length, in.ratio);
+				const time::Samples outLength = length(crossfade.outLength, out.ratio);
+				// The splice points (Crossfade::splicePoint): where each fade's curve is halfway through its stretch.
+				// Halfway is the middle, which plays straight, so only another point is a splice.
+				const auto spliceAt = [](time::Samples at, time::Samples end,
+										  double through) -> std::optional<time::Samples>
+				{
+					if (through == 0.5)
+						return std::nullopt;
+					return at + std::llround(through * static_cast<double>(end - at));
+				};
+				in.fadeIn = GainRamp{in.start, in.start + inLength, crossfadeCurve(crossfade, false), false,
+					spliceAt(in.start, in.start + inLength, crossfade.splicePoint)};
+				out.fadeOut = GainRamp{out.end - outLength, out.end, crossfadeCurve(crossfade, true), true,
+					spliceAt(out.end - outLength, out.end, crossfade.outSplicePoint)};
 				in.crossfadeIn = true;
 				out.crossfadeOut = true;
 				transitions.push_back({from->second, i, in.start, out.end, std::nullopt, std::nullopt});
@@ -476,16 +487,41 @@ namespace gnubase::engine
 
 	double GainRamp::gainAt(time::Samples position) const noexcept
 	{
-		const auto length = static_cast<double>(end - start);
 		if (!out)
 		{
 			if (position < start)
 				return 0.0;
-			return position >= end ? 1.0 : fadeGain(curve, static_cast<double>(position - start) / length);
+			if (position >= end)
+				return 1.0;
 		}
-		if (position >= end)
-			return 0.0;
-		return position < start ? 1.0 : fadeGain(curve, static_cast<double>(end - position) / length);
+		else
+		{
+			if (position >= end)
+				return 0.0;
+			if (position < start)
+				return 1.0;
+		}
+		const double length = static_cast<double>(end - start);
+		// Where the curve is at position, from its start (0) to its end (1): straight through the span, or with its
+		// halves stretched to the ends from the splice point.
+		double x = 0.0;
+		if (!splice || *splice <= start || *splice >= end || *splice - start == end - *splice)
+		{
+			x = out ? static_cast<double>(end - position) / length : static_cast<double>(position - start) / length;
+		}
+		else if (!out)
+		{
+			x = position < *splice
+				? 0.5 * static_cast<double>(position - start) / static_cast<double>(*splice - start)
+				: 0.5 + (0.5 * static_cast<double>(position - *splice) / static_cast<double>(end - *splice));
+		}
+		else
+		{
+			x = position < *splice
+				? 0.5 + (0.5 * static_cast<double>(*splice - position) / static_cast<double>(*splice - start))
+				: 0.5 * static_cast<double>(end - position) / static_cast<double>(end - *splice);
+		}
+		return fadeGain(curve, x);
 	}
 
 	float PlaylistEntry::gainAt(time::Samples position) const noexcept

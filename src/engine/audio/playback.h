@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -32,10 +33,15 @@ namespace gnubase::engine
 		time::Samples end = 0;
 		Fade curve; // its shape or points; the length isn't used
 		bool out = false;
+		// Where the curve is halfway (a crossfade's splice point, Crossfade::splicePoint), if not the middle: the
+		// curve's two halves stretch to the ends from there, so a fade out and a fade in with the same splice point
+		// and mirrored curves still add up to 1.
+		std::optional<time::Samples> splice;
 
 		// The gain at a position (fades.h): a fade in at start + n has fadeGain(curve, n / (end - start)), a fade
-		// out at end - n has fadeGain(curve, n / (end - start)). So a fade in and a fade out over the same range,
-		// with mirrored curves, add up to 1 at every sample.
+		// out at end - n has fadeGain(curve, n / (end - start)); through a splice point, n goes up to it from start
+		// over half the curve and on from it to end over the other half. So a fade in and a fade out over the same
+		// range, with mirrored curves and the same splice point, add up to 1 at every sample.
 		double gainAt(time::Samples position) const noexcept;
 	};
 
