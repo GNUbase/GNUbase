@@ -492,9 +492,9 @@ namespace gnubase::engine
 			uint64_t lap = 0; // transport.get's laps at the last write: a cycle jump since punched the pass out
 			uint64_t arrangerJumps = 0; // transport.get's arrangerJumps at the last write: an arranger turn since
 			// punched the pass out
-			// Whether the pass's control is held: set on every write, cleared by a release (channel.set's or
-			// parameter.set's released) in latch and cross-over mode, which doesn't punch the pass out. A jump of
-			// playback blocks only a held pass (p. 894).
+			// Whether the pass's control is held: set on every parameter write, cleared by a release (channel.set's or
+			// parameter.set's released) in latch and cross-over mode, which doesn't punch the pass out. MIDI controller
+			// input has no release, so it never holds the pass. A jump of playback blocks only a held pass (p. 894).
 			bool held = true;
 			// Trim mode (p. 888): the pass writes the change to the curve it started with (before) as a trim curve,
 			// over the trim curve the lane kept apart when the pass started (trimBefore). The lane keeps it apart,
@@ -520,8 +520,13 @@ namespace gnubase::engine
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
-		// positions playback played them (automation.writeInput, reference manual p. 1184).
-		void writeControllerAutomation(Project& project, CommandContext& context);
+		// positions playback played them (automation.writeInput, reference manual p. 1184). transport is the state to
+		// punch a pass out by; returns whether any lane changed. Does nothing and returns false without new input.
+		bool writeControllerAutomation(Project& project, CommandContext& context, const Json& transport);
+		bool writeControllerAutomation(Project& project, CommandContext& context)
+		{
+			return writeControllerAutomation(project, context, context.call("transport.get"));
+		}
 		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
 		// released): a lane that a jump punched out while its control was held writes again from the next touch,
 		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
@@ -531,17 +536,25 @@ namespace gnubase::engine
 		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
 		// the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
-		// Writes one parameter change as a point of its lane's write pass at the project cursor, starting the pass if
-		// none runs; punches out if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of
-		// since its last write punches out where playback was first (reference manual p. 885), and then, as a lane a
-		// locate punched out, the lane writes nothing until the control is released or playback stops, unless
-		// Continue Writing on Transport Jump is on or the control was released before the jump (p. 894). transport is
-		// the transport.get result to use. position is where the write goes, in project samples: MIDI controller input
-		// arrives with the position playback played it at, behind the cursor by the time the command thread writes it;
-		// null writes at the cursor.
-		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
-			const AutomationTarget& target, double value, const Json& transport,
-			std::optional<time::Samples> position = std::nullopt);
+		// Where a write came from when the command that runs now didn't play it: MIDI controller input carries the
+		// position, cycle lap and arranger turns that playback had when it played it. held says whether the write is a
+		// touch of a control that stays held until it is released; controller input has no release, so a jump ends its
+		// pass and the next input starts a new one instead of blocking the lane (p. 894).
+		struct AutomationWrite
+		{
+			std::optional<time::Samples> position; // in project samples; null writes at the project cursor
+			std::optional<uint64_t> lap;           // transport.get's laps; null the transport's now
+			std::optional<uint64_t> arrangerJumps; // the same for the arranger chain's turns
+			bool held = true;
+		};
+		// Writes one parameter change as a point of its lane's write pass, starting the pass if none runs; punches out
+		// if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of since its last write
+		// punches out where playback was first (reference manual p. 885), and then, as a lane a locate punched out, the
+		// lane writes nothing until the control is released or playback stops, unless Continue Writing on Transport
+		// Jump is on or the control was released before the jump (p. 894). transport is the transport.get result to
+		// use. write carries where a queued write came from; returns whether a lane changed.
+		bool writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
+			const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write = {});
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
 		// chain turned. transport is the transport.get result to take the cursor, the locators and the arranger's

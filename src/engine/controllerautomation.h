@@ -18,5 +18,10 @@ namespace gnubase::engine
 		uint8_t controller = 0; // 0-127
 		uint8_t channel = 0;    // the MIDI channel, 0-15
 		double value = 0.0;     // 0 to 1
+		// What playback had when it played it, which a later command thread no longer sees: the cycle lap
+		// (PlayedPositions::lapAt) and the arranger chain turns before it. A write pass starts a new pass where either
+		// changed since its last write.
+		uint64_t lap = 0;
+		uint64_t arrangerJumps = 0;
 	};
 }

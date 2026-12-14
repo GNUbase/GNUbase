@@ -2414,6 +2414,7 @@ namespace gnubase::engine
 		if (!transport.recording)
 			return;
 		bool pushed = false;
+		const uint64_t arrangerJumps = m_transport.arrangerJumps();
 		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
 		{
 			const Program::ControllerInput& target = program.controllerInput[i];
@@ -2426,7 +2427,10 @@ namespace gnubase::engine
 				const auto controller = static_cast<uint8_t>(event.key % 128U);
 				if (!target.controllers.test(controller))
 					continue;
-				const time::Samples position = m_played.at(static_cast<int64_t>(block.position + event.offset));
+				// recordedAt is -1 for the frames before a punch in or after a punch out in the block that crosses
+				// them: the recorder keeps those out of the part, and the lane takes only what recording played.
+				const int64_t frame = static_cast<int64_t>(block.position + event.offset);
+				const time::Samples position = m_played.recordedAt(frame);
 				if (position < 0)
 					continue;
 				ControllerAutomationInput message;
@@ -2435,6 +2439,8 @@ namespace gnubase::engine
 				message.controller = controller;
 				message.channel = event.channel;
 				message.value = event.value / g_maxControllerValue;
+				message.lap = m_played.lapAt(frame).lap;
+				message.arrangerJumps = arrangerJumps;
 				// Full: the newest messages are dropped, as midi.capture drops what doesn't fit.
 				if (!m_controllerInput.tryPush(message))
 					break;
