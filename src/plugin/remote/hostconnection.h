@@ -32,6 +32,7 @@ namespace gnubase::plugin::remote
 	{
 		std::filesystem::path executable;         // gnubase-pluginhost
 		std::string logFile;                      // the host's log file name in the log folder
+		std::string scanPath;                     // non-empty: a scan host for this plugin file, which then exits
 		std::filesystem::path errorOutput;        // the host's standard error goes there; empty: GNUbase's own
 		std::chrono::milliseconds timeout{10000}; // for starting and the handshake
 		// The versions sent in the handshake; tests change them to check that hosts refuse other versions.
