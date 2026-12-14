@@ -121,10 +121,10 @@ Assignments are saved with the project.
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
-than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the
-default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); global
-(VST) quick controls (pp. 1089–1090); and remote control: connecting a MIDI controller to the slots (pp. 1088–1090,
-saved globally, with pick-up mode), which needs the MIDI remote setup.
+than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the default quick
+controls of plugins other than the built-in instruments, which are the plugin's own (#283); global (VST) quick
+controls (pp. 1089–1090); and remote control: connecting a MIDI controller to the slots (pp. 1088–1090, saved
+globally, with pick-up mode), which needs the MIDI remote setup.
 
 ## Checks
 

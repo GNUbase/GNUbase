@@ -93,7 +93,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
-      .mixer-quick-controls[section=quickControls]   Quick Controls on a track's channel, hidden by default (quick-controls.md)
+      .mixer-quick-controls[section=quickControls]   Quick Controls (track channels), hidden by default (quick-controls.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
