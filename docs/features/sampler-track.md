@@ -82,15 +82,20 @@ How it plays:
   sampler held it: 12 bits at 26 040 Hz, without interpolation, so its artifacts move with the pitch. Turntable
   (Vintage only) is the speed a 33 1/3 rpm record was sampled at to fit the sampler's memory: 45 and 78 rpm leave 1.35
   and 2.34 times fewer frames of the sound. All of them are a function of the position alone, so rendering stays
-  deterministic.
+  deterministic. Quality and Turntable are only available while Warp is off (p. 718); while Warp is on, the engine
+  transposes the stretched sample with Standard and ignores Turntable.
 - Warp (p. 718, #1122) plays the sample time-stretched: it goes through the time-stretch engine's offline mode
   (`dsp::stretch`) when the warp settings or the project tempo where the transport is change, and the voices read the
   stretched sample, so transposing a note resamples it as usual and the pitch stays the sample's. With Sync the stretch
   follows the project tempo, the sample's Original tempo over the project tempo, so a sample that is N beats long still
   fills N beats at another tempo; without Sync, Speed sets the playback rate (100% as it is, 50% twice as long). The
-  ratio is clamped to the stretcher's range of 0.1 to 10. The stretch renders on the command thread, never on the audio
-  thread, and the same settings give the same output. A tempo change takes effect at the next graph rebuild, which
-  reads the tempo at the transport's position, so playback doesn't follow a tempo ramp until then.
+  ratio is clamped to the stretcher's range of 0.1 to 10. The stretch renders off the command thread, on the engine's
+  warp loader (`WarpLoader`, `src/engine/audio/warploader.h`), the way samples load, so a warp setting or a tempo
+  change holds up neither the command thread nor a client; the sampler keeps playing the sample before until the
+  stretched one is ready, and a voice that sounds keeps its place in the source when the buffer swaps (its position
+  scales with the new length). Offline renders wait for the stretch, as they wait for samples to be read. The same
+  settings give the same output. A tempo change takes effect at the next graph rebuild, which reads the tempo at the
+  transport's position, so playback doesn't follow a tempo ramp until then.
 - Slice mode (p. 720) cuts the range between Start and End into slices mapped to the keys from the root key up, each
   at the sample's pitch without loops (p. 735). The Slice mode says how they are cut: Equal divides the range into
   Slices equal parts, Grid puts a boundary every Grid note value at the Sample tempo from Start, and Manual puts them
@@ -356,3 +361,8 @@ stretches a sample to twice its length at half the project tempo at the same pit
 render in which a 1 s sample that is 2 beats at 120 BPM fills 2 beats at 60 BPM, and the phrase at that tempo
 following the stretched slices; `tests/sampler_ui_tests.cpp` checks the Warp, Sync, Original tempo and Speed
 controls.
+The review of #2530 then moved the stretch off the command thread: `tests/sampler_tests.cpp` checks that a warp command
+returns while the stretch is held back and that an offline render waits for it, that the sampler plays the sample
+before until the stretch is ready and a sounding voice keeps its place in the longer buffer, and that Quality and
+Turntable don't apply while Warp is on; `tests/sampler_ui_tests.cpp` checks that the panel disables them while Warp is
+on.

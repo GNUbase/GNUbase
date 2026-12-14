@@ -643,6 +643,113 @@ TEST_CASE("Vintage quality plays 12 bits at a lower rate, lower still from a fas
 	}
 }
 
+// Keeps a warp's stretch until the test completes it, as the engine's WarpLoader runs it off the command thread.
+class HeldWarp : public processors::WarpWorker
+{
+public:
+	void request(std::shared_ptr<const Sample> source, double ratio) override
+	{
+		const std::scoped_lock lock(m_mutex);
+		if (m_source == nullptr)
+		{
+			m_source = std::move(source);
+			m_ratio = ratio;
+		}
+	}
+
+	std::shared_ptr<const Sample> result(const Sample* source, double ratio) const override
+	{
+		const std::scoped_lock lock(m_mutex);
+		if (m_result == nullptr || source != m_source.get() || ratio != m_ratio)
+			return nullptr;
+		return m_result;
+	}
+
+	bool asked() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return m_source != nullptr;
+	}
+
+	double ratio() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return m_ratio;
+	}
+
+	void complete(std::shared_ptr<const Sample> result)
+	{
+		const std::scoped_lock lock(m_mutex);
+		m_result = std::move(result);
+	}
+
+private:
+	mutable std::mutex m_mutex;
+	std::shared_ptr<const Sample> m_source;
+	std::shared_ptr<const Sample> m_result;
+	double m_ratio = 1.0;
+};
+
+TEST_CASE("a warped sample keeps playing until its stretch is ready, then continues proportionally", "[unit]")
+{
+	// Reference manual p. 718 with #1122: the stretch runs off the command thread. The sampler plays the sample
+	// before until it is ready, and a sounding note continues at the same place in the new, longer buffer.
+	auto source = std::make_shared<const Sample>(*ramp(1000));
+	HeldWarp worker;
+	Sampler sampler;
+	sampler.setWarpWorker(&worker);
+	sampler.setSample(source);
+	std::map<uint32_t, double> values;
+	values[Sampler::Warp] = 1.0;
+	values[Sampler::WarpSync] = 0.0;
+	values[Sampler::WarpSpeed] = 50.0; // twice as long
+	sampler.setModulationValues(values, 120.0);
+	REQUIRE(worker.asked());
+	CHECK(worker.ratio() == 2.0);
+
+	// Until the stretch is ready, the source plays as it is.
+	Bench bench(sampler);
+	bench.add(note(0, true, 60));
+	const std::vector<float> before = bench.left(1);
+	CHECK_THAT(before[10], WithinAbs(rampAt(10), 1e-6));
+	CHECK_THAT(before[63], WithinAbs(rampAt(63), 1e-6));
+
+	// The stretch is twice as long: its frame k is the source at k / 2. The voice was 64 frames into the source,
+	// so it continues at frame 128 of the stretch, not at frame 64.
+	auto stretched = std::make_shared<Sample>();
+	stretched->sampleRate = g_sampleRate;
+	for (int64_t k = 0; k < 2000; ++k)
+		stretched->left.push_back(rampAt(static_cast<double>(k / 2)));
+	worker.complete(stretched);
+	sampler.publishWarpedSample();
+	const std::vector<float> after = bench.left(1);
+	CHECK_THAT(after[0], WithinAbs(rampAt(64), 1e-6));
+	CHECK_THAT(after[63], WithinAbs(rampAt(95), 1e-6));
+}
+
+TEST_CASE("Quality and Turntable don't apply while Warp is on", "[unit]")
+{
+	// Reference manual p. 718: Quality, and Turntable with it, are only available while Warp is off. With Warp
+	// on, the engine transposes the stretched sample with Standard, so a ramp comes out exactly.
+	Sampler sampler;
+	sampler.setSample(ramp(1000));
+	std::map<uint32_t, double> values;
+	values[Sampler::Warp] = 1.0;
+	values[Sampler::WarpSync] = 0.0;
+	values[Sampler::WarpSpeed] = 100.0; // the sample plays as it is
+	values[Sampler::Quality] = 4.0;     // Vintage
+	values[Sampler::Turntable] = 2.0;   // 78 rpm
+	sampler.setModulationValues(values, 120.0);
+	Bench bench(sampler);
+	bench.add(note(0, true, 60));
+	const std::vector<float> played = bench.left(1);
+	for (int frame = 0; frame < 64; ++frame)
+	{
+		INFO("frame " << frame);
+		CHECK_THAT(played[static_cast<size_t>(frame)], WithinAbs(rampAt(frame), 1e-6));
+	}
+}
+
 TEST_CASE("warp plays the sample time-stretched, in sync with the project tempo or at a speed", "[unit]")
 {
 	// Reference manual p. 718: Warp time-stretches the sample; Sync follows the project tempo, else Speed sets the
@@ -3077,6 +3184,76 @@ namespace
 		std::shared_ptr<State> m_state;
 	};
 
+	// Stretches the samplers' warped samples as the engine does, but holds the stretch back until released, at most
+	// 10 s, so that a command that waited for it would show.
+	class HeldStretch
+	{
+	public:
+		explicit HeldStretch(Engine& engine) : m_state(std::make_shared<State>())
+		{
+			engine.setWarpStretcher(
+				[state = m_state](const processors::Sample& source, double /*ratio*/)
+				{
+					{
+						std::unique_lock lock(state->mutex);
+						++state->stretches;
+						state->waiting = true;
+						state->wake.notify_all();
+						state->wake.wait_for(lock, std::chrono::seconds(10), [&state] { return state->open; });
+						state->waiting = false;
+					}
+					return std::make_shared<const processors::Sample>(source); // as it is, so its length stays
+				});
+		}
+		~HeldStretch() { release(); } // so that the engine's loader can stop
+		HeldStretch(const HeldStretch&) = delete;
+		HeldStretch& operator=(const HeldStretch&) = delete;
+		HeldStretch(HeldStretch&&) = delete;
+		HeldStretch& operator=(HeldStretch&&) = delete;
+
+		// How often a stretch ran.
+		int stretches()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->stretches;
+		}
+
+		// Waits until more than after stretches ran, waiting at most 30 s.
+		bool stretched(int after)
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(
+				lock, std::chrono::seconds(30), [this, after] { return m_state->stretches > after; });
+		}
+
+		// Whether a stretch waits for release now.
+		bool holding()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->waiting;
+		}
+
+		void release()
+		{
+			{
+				const std::scoped_lock lock(m_state->mutex);
+				m_state->open = true;
+			}
+			m_state->wake.notify_all();
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool waiting = false;
+			bool open = false;
+			int stretches = 0;
+		};
+		std::shared_ptr<State> m_state;
+	};
+
 	// The dummy device's output frames so far, on its own thread in real time (audio.start).
 	int64_t captured(Client& client)
 	{
@@ -3395,6 +3572,38 @@ TEST_CASE("an offline render logs a warning naming the file at every round of it
 	CHECK(files.size() >= 2);
 	for (const std::string& file : files)
 		CHECK_THAT(file, ContainsSubstring("sine.wav"));
+}
+
+TEST_CASE("a warp's stretch runs off the command thread and offline renders wait for it", "[integration]")
+{
+	// #1122 and reference manual p. 718: turning Warp on returns at once while the whole sample is stretched on the
+	// loader's thread, and an offline render waits for that stretch instead of playing without it.
+	Session session;
+	Client& client = session.client;
+	const auto track = run(client, "sampler.create", {{"clip", session.clip}}).at("track").at("id").get<ObjectId>();
+	run(client, "audio.render", {{"frames", 64}}); // the file is read before the stretch is held
+	HeldStretch held(session.engine);
+	const int before = held.stretches();
+	const auto start = std::chrono::steady_clock::now();
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 240.0}});
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
+	REQUIRE(held.stretched(before));
+	CHECK(held.holding()); // the command didn't wait for it
+	// Other commands run meanwhile.
+	run(client, "transport.get");
+	// The render waits for the stretch: it returns only once the stretch is released.
+	std::thread releasing(
+		[&held]
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			held.release();
+		});
+	const gnubase::test::StopAndJoin joinRelease(releasing);
+	const auto renderStart = std::chrono::steady_clock::now();
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto waited = std::chrono::steady_clock::now() - renderStart;
+	joinRelease.join();
+	CHECK(waited >= std::chrono::milliseconds(150));
 }
 
 TEST_CASE("an offline render gives up with an error after its last round of waiting for a sample", "[integration]")

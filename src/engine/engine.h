@@ -327,6 +327,11 @@ namespace gnubase::engine
 		// For tests: reads the samplers' samples asked for from now on with read instead of processors::sharedSample,
 		// e.g. to hold a read back (AudioEngine::setSampleReader). Any thread.
 		void setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read);
+		// For tests: stretches the samplers' warped samples asked for from now on with stretch instead of the offline
+		// stretcher, e.g. to hold a stretch back (AudioEngine::setWarpStretcher). Any thread.
+		void setWarpStretcher(
+			std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+				stretch);
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.
 		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }

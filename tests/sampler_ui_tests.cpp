@@ -257,6 +257,23 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-loop", "off"); }));
 }
 
+TEST_CASE("Quality and Turntable are disabled while Warp is on", "[ui]")
+{
+	// Reference manual p. 718: Quality, and Turntable with it, are only available while Warp is off.
+	Fixture f;
+	f.open();
+	const auto disabled = [&f](const std::string& name)
+	{ return f.elements(f.control(name)).at(0).at("attributes").contains("disabled"); };
+	CHECK(!disabled("Quality"));
+	CHECK(!disabled("Turntable"));
+	f.click(f.control("Warp"));
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 1.0; }));
+	REQUIRE(f.app.waitUntil([&] { return disabled("Quality") && disabled("Turntable"); }));
+	f.click(f.control("Warp"));
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 0.0; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("Quality") && !disabled("Turntable"); }));
+}
+
 TEST_CASE("the bars between the markers move start and end, or the loop, together", "[ui]")
 {
 	Fixture f;

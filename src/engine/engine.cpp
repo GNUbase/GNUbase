@@ -447,6 +447,13 @@ namespace gnubase::engine
 		m_audio->setSampleReader(std::move(read));
 	}
 
+	void Engine::setWarpStretcher(
+		std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+			stretch)
+	{
+		m_audio->setWarpStretcher(std::move(stretch));
+	}
+
 	void Engine::setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 	{
 		m_audio->setRenderPluginFactory(std::move(factory));

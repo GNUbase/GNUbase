@@ -963,12 +963,13 @@ namespace gnubase::engine
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
 		const auto sampleWait = m_offlineSampleWait.load();
+		const auto warpStretch = m_warps.stretch();
 		const auto factory = m_renderPluginFactory;
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		return [prepared, blockSize, hosts, samples, lease, sampleWait, chase, factory, batch = std::move(batch)](
-				   JobContext& job)
+		return [prepared, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory,
+				   batch = std::move(batch)](JobContext& job)
 		{
 			(void)lease; // keeps this snapshot's sample reads alive through completion
 			job.checkCancelled();
@@ -981,6 +982,7 @@ namespace gnubase::engine
 			renderer.m_renderSamples = samples;
 			renderer.m_renderJob = &job;
 			renderer.setOfflineSampleWait(sampleWait);
+			renderer.setWarpStretcher(warpStretch);
 			renderer.setChase(chase);
 			renderer.m_multiProcessing = false;
 			renderer.m_threads = 1;
