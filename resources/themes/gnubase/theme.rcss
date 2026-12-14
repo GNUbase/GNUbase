@@ -730,6 +730,22 @@
 		color: #090b18;
 		background-color: #e12ad8;
 	}
+	.signature-row .click
+	{
+		background-color: #e12ad8;
+	}
+	.signature-row .click.accent-0
+	{
+		background-color: #aeb7d0;
+	}
+	.signature-row .click-pattern-open
+	{
+		color: #e12ad8;
+	}
+	.signature-row .click-pattern-open:hover
+	{
+		color: #f1f4ff;
+	}
 	.signature-row .signature-bar
 	{
 		border-left-width: 1dp;
@@ -1011,6 +1027,11 @@
 	.event-display .static-value
 	{
 		stroke-color: #f1f4ff;
+		stroke-width: 1dp;
+	}
+	.event-display .combined-curve
+	{
+		stroke-color: #10dff2;
 		stroke-width: 1dp;
 	}
 	.event-display .automation-editor
@@ -1541,12 +1562,12 @@
 	{
 		color: #ff5270;
 	}
-	.sampler-received
+	.event-indicator
 	{
 		background-color: #aeb7d0;
 		border-radius: 999dp;
 	}
-	.sampler-received.lit
+	.event-indicator.lit
 	{
 		background-color: #10dff2;
 	}

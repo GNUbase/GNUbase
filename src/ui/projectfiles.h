@@ -224,6 +224,15 @@ namespace gnubase::ui
 		void showTestSignal(Rml::ElementDocument& dialog, const engine::Json& current);
 		void toggleTestSignal(Rml::ElementDocument& dialog);
 		void stopTestSignal();
+		// Select Stereo Output (pp. 121-122): showStereoOutput fills it with the device's output ports in pairs from
+		// audio.ports, selects the main mix's pair and disables it, as Play Test Signal, while audio.get's testSignal
+		// isn't available. setStereoOutput gives the main mix the pair the select chose (bus.set): one undo step of
+		// the open project or, while no project is open, the output that new empty projects take (p. 120). No project
+		// is open, as at GNUbase's start, while the engine's project is still the one the UI started with
+		// (m_startProject), without a file or changes: then the change also goes into the Default output preset, if
+		// the user has one, and project.new starts that project over with it, so that it stays unchanged.
+		void showStereoOutput(Rml::ElementDocument& dialog, const engine::Json& current);
+		void setStereoOutput(Rml::ElementDocument& dialog, const Rml::Element* select);
 		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
 		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
 		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
@@ -282,7 +291,13 @@ namespace gnubase::ui
 		// device (audio.get), which setAudioDriver doesn't send again.
 		std::vector<std::pair<std::string, std::string>> m_audioDevices;
 		std::pair<std::string, std::string> m_audioDevice;
-		bool m_testSignal = false;                            // the test signal plays, as the start screen last heard
+		bool m_testSignal = false; // the test signal plays, as the start screen last heard
+		// Select Stereo Output's options, the output port pairs by name; the main mix (bus id) and its ports.
+		engine::Json m_stereoOutputs = engine::Json::array();
+		engine::Json m_mainMix;
+		engine::Json m_mainMixPorts;
+		// project.revision's project at the UI's start, and after setStereoOutput's project.new
+		engine::Json m_startProject;
 		std::shared_ptr<std::vector<uint64_t>> m_outputShows; // while the Output Level meter shows the main mix
 		std::optional<Subscription> m_outputLevel;
 		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them

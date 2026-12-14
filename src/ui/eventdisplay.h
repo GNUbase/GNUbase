@@ -1068,6 +1068,9 @@ namespace gnubase::ui
 		void requestChangedTargets();
 		// Asks for the track's automationLane.targets again; then runs when they are in.
 		void requestTargets(uint64_t track, std::function<void()> then = {});
+		// Asks for automationLane.combined of the tracks with open lanes whose channel a VCA fader controls, which
+		// their volume automation tracks show (reference manual p. 519), and forgets it for the others.
+		void requestCombined();
 		// Asks for automation.touched again; with Show at Top, moves the last touched parameter's track to the top.
 		void requestTouched();
 		// A lane for an automation track that shows the target on the track without a lane yet, its id.
@@ -1381,6 +1384,7 @@ namespace gnubase::ui
 		uint64_t m_nextUnadded = uint64_t{1} << 52;                 // above the project's ids, exact as a double
 		std::map<uint64_t, engine::Json> m_targets;                 // automationLane.targets, by track
 		std::map<uint64_t, std::string> m_targetsKeys;  // by track, what its targets depended on when last asked
+		std::map<uint64_t, engine::Json> m_combined;    // automationLane.combined's points, by track
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed

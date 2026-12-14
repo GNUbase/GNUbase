@@ -22,6 +22,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -133,6 +134,9 @@ namespace
 	// What the fake backend's driver does, shared with the test.
 	struct FakeDriver
 	{
+		// The rates the driver's device lists; guarded, as the engine lists devices from another thread.
+		mutable std::mutex rateMutex;
+		std::vector<double> sampleRates{44100.0, 48000.0};
 		std::atomic<uint32_t> preferredBlockSize{256};
 		std::atomic<int> controlPanels{0};
 		std::atomic<DummyDevice*> device{nullptr}; // the device opened last
@@ -154,7 +158,10 @@ namespace
 		info.name = driver.unnamed ? "" : "Fake interface";
 		info.inputs = {"Mic", "Line"};
 		info.outputs = {"Main L", "Main R"};
-		info.sampleRates = {44100.0, 48000.0};
+		{
+			const std::scoped_lock lock(driver.rateMutex);
+			info.sampleRates = driver.sampleRates;
+		}
 		info.blockSizes = {128, 256};
 		info.clockSources = {"Internal", "Word clock"};
 		info.clockSource = 0;
@@ -606,6 +613,45 @@ TEST_CASE("a driver's reset request reopens its device with the new settings and
 	const Json reset = run(client, "audio.reset");
 	CHECK(reset.at("device").at("blockSize") == 256);
 	CHECK(reset.at("running") == false);
+}
+
+TEST_CASE(
+	"a device that follows the default opens at the new default's own rate when the project's rate is gone (#2473)",
+	"[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 44100.0}});
+	run(client, "audio.setDevice", {{"backend", "fake"}});
+	run(client, "audio.start");
+	CHECK(run(client, "audio.get").at("device").at("sampleRate") == 44100.0);
+
+	// Another application changes the default to a device that only runs at another rate, and the driver asks for a
+	// reset; the device opens at the new default's own rate, as no sample rate of its own was stored (#2473).
+	{
+		const std::scoped_lock lock(driver->rateMutex);
+		driver->sampleRates = {48000.0};
+	}
+	driver->device.load()->requestReset();
+	CHECK(waitForEvent(client, "audio.changed", [](const Json& data) { return data.at("device").is_object(); }));
+	CHECK(run(client, "audio.get").at("device").at("sampleRate") == 48000.0);
+	CHECK(run(client, "audio.get").at("lost").is_null());
+}
+
+TEST_CASE("an explicit sample rate a device can't run still fails audio.setDevice (#2473)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	{
+		const std::scoped_lock lock(driver->rateMutex);
+		driver->sampleRates = {48000.0};
+	}
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"sampleRate", 48000.0}});
+	CHECK(run(client, "audio.get").at("device").at("sampleRate") == 48000.0);
+	CHECK_THAT(reject(client, "audio.setDevice", {{"backend", "fake"}, {"sampleRate", 44100.0}}),
+		ContainsSubstring("sample rate"));
 }
 
 TEST_CASE("audio.reset keeps the dummy device's settings", "[unit]")

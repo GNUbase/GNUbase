@@ -186,6 +186,10 @@ to another event with a pattern of its own, or from one to an event without, clo
 signature. The open editor takes its accents again from what it edits after every metronome or project answer or
 event, so an undo, a refused edit or another client's change shows there and the next edit starts from it.
 
+The editor is `ui::ClickPatternEditor` (`src/ui/clickpatterneditor.h`), which the signature track also opens on a
+time signature event, from the plus sign that Show Click Patterns shows (p. 322,
+[signature-track.md](signature-track.md)); there it always edits the event's own pattern.
+
 ## Grid line emphasis
 
 Use Metronome Click Pattern Level for Grid Line Emphasis in the project window ruler's context menu (reference manual
@@ -197,9 +201,9 @@ display alike.
 
 ## Still to do
 
-The rest of the signature track's click pattern controls (pp. 163-164, 322: the Click Pattern Editor on a signature
-event, in the Inspector and on the info line, and Show Click Patterns, [signature-track.md](signature-track.md)), and
-grid line emphasis in the key and drum editors' rulers (p. 320), which come with those editors' rulers.
+The Click Pattern Editor in the signature track's Inspector and on the info line (pp. 163, 321,
+[signature-track.md](signature-track.md)), and grid line emphasis in the key and drum editors' rulers (p. 320), which
+come with those editors' rulers.
 
 ## Checks
 

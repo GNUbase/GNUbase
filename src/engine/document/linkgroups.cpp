@@ -186,6 +186,46 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// A point of a combined curve (volumeWithVca) as a volume lane of the track has it: in the track's time base
+		// and in dB.
+		AutomationPoint lanePoint(const Project& project, const Track& track, const RenderAutomationPoint& played)
+		{
+			AutomationPoint point;
+			point.position = time::rebase(
+				{time::TimeBase::Linear, played.position}, track.timeBase, project.tempo, project.sampleRate);
+			point.value = played.value <= 0.0
+				? g_minChannelVolume
+				: std::clamp(20.0 * std::log10(played.value), g_minChannelVolume, project.maxVolume);
+			return point;
+		}
+
+		// The volume curve a track's channel plays through the VCA faders that control it (p. 519), which its volume
+		// automation track shows beside its own curve.
+		Json combinedAutomation(Project& project, CommandContext& context)
+		{
+			const auto id = context.parameters().at("track").get<ObjectId>();
+			const auto track = project.trackById.find(id);
+			require(track != project.trackById.end(), "no track " + idText(id));
+			Json points = Json::array();
+			const ObjectId channel = track->second.channel;
+			if (channel == 0 ||
+				(project.channels.at(channel).format == ChannelFormat::None && track->second.type != TrackType::Vca))
+				return {{"points", std::move(points)}}; // a MIDI channel has no volume
+			const std::vector<ObjectId> chain = vcaChain(project, channel);
+			if (chain.empty())
+				return {{"points", std::move(points)}};
+			for (const RenderAutomationPoint& played : volumeWithVca(project, channel, chain))
+			{
+				AutomationPoint point = lanePoint(project, track->second, played);
+				point.shape = played.shape;
+				point.curve = played.curve;
+				Json json = toJson(point);
+				json.erase("id"); // not a point of a lane
+				points.push_back(std::move(json));
+			}
+			return {{"points", std::move(points)}};
+		}
+
 		AutomationLane* volumeLane(Project& project, ObjectId track)
 		{
 			const auto found = std::find_if(project.automation.begin(), project.automation.end(),
@@ -203,7 +243,7 @@ namespace gnubase::engine
 			const Track& track = project.trackById.at(channel.track);
 			if (channel.format == ChannelFormat::None && track.type != TrackType::Vca)
 				return;
-			const std::vector<RenderAutomationPoint> curve = volumeWithVca(project, id, vca.id);
+			const std::vector<RenderAutomationPoint> curve = volumeWithVca(project, id, {vca.id});
 			// Summed in dB, exact where the gains' product isn't (-3 and -10 dB give -13, not -12.999...); silence
 			// stays silent.
 			channel.volume = channel.volume <= g_minChannelVolume || vca.volume <= g_minChannelVolume
@@ -227,13 +267,8 @@ namespace gnubase::engine
 			lane->trim.clear(); // the combined curve has the trim curve kept apart (#122) in it
 			for (const RenderAutomationPoint& played : curve)
 			{
-				AutomationPoint point;
+				AutomationPoint point = lanePoint(project, track, played);
 				point.id = project.newId(); // in the order they play, at one position too
-				point.position = time::rebase(
-					{time::TimeBase::Linear, played.position}, track.timeBase, project.tempo, project.sampleRate);
-				point.value = played.value <= 0.0
-					? g_minChannelVolume
-					: std::clamp(20.0 * std::log10(played.value), g_minChannelVolume, project.maxVolume);
 				point.shape = played.shape;
 				point.curve = played.curve;
 				lane->points[point.id] = point;
@@ -454,5 +489,30 @@ namespace gnubase::engine
 					{"additionalProperties", false}},
 				Json::object(), false},
 			"Combine VCA automation", combineAutomation);
+		model.addEdit(engine,
+			{"automationLane.combined", 1,
+				"The volume curve that a track's channel plays through the VCA faders that control it, nested ones "
+				"included (reference manual p. 519), which its volume automation track shows beside its own curve: "
+				"its own volume automation, or its fader where it has none, combined with each VCA fader's. Positions "
+				"in the track's time base, values in dB; where several curves move at once, straight pieces about "
+				"every 5 ms. Each point has its shape, and a curve point its curve value, named as in the automation "
+				"points (automationPoint.add). Empty when no VCA fader controls the channel, none of the curves has "
+				"automation that plays, or the channel has no volume (a MIDI channel's).",
+				{{"type", "object"}, {"properties", {{"track", idSchema}}}, {"required", {"track"}},
+					{"additionalProperties", false}},
+				{{"type", "object"},
+					{"properties",
+						{{"points",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"},
+										{"properties",
+											{{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}},
+												{"shape", {{"type", "string"}, {"enum", {"linear", "step", "curve"}}}},
+												{"curve", {{"type", "number"}}}}},
+										{"required", {"position", "value", "shape"}}}}}}}},
+					{"required", {"points"}}},
+				true},
+			"", combinedAutomation);
 	}
 }

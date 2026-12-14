@@ -1672,6 +1672,8 @@ namespace gnubase::engine
 				route(project, *channel, project.channels.at(channel->id), parameters);
 				channel = project.channels.at(channel->id);
 			}
+			// A track that plays an instrument from the start gets its default quick controls (p. 1007).
+			assignDefaultQuickControls(project, project.trackById.at(track.id));
 
 			Json result = {{"track", toJson(project.trackById.at(track.id))},
 				{"channel", channel ? toJson(*channel) : Json(nullptr)}};
@@ -1930,6 +1932,11 @@ namespace gnubase::engine
 			{
 				require(track.type == TrackType::Signature, "only the signature track has a lock");
 				track.lock = parameters.at("lock").get<bool>();
+			}
+			if (parameters.contains("showClickPatterns"))
+			{
+				require(track.type == TrackType::Signature, "only the signature track shows click patterns");
+				track.showClickPatterns = parameters.at("showClickPatterns").get<bool>();
 			}
 			if (parameters.contains("writeAutomation"))
 			{
@@ -2435,22 +2442,7 @@ namespace gnubase::engine
 			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
 				if (other != id && std::find(quick.begin(), quick.end(), other) == quick.end())
 					quick.push_back(other);
-			const auto targets = [&](const std::string& key)
-			{
-				std::vector<ObjectId> result = linkedTo(project, id, key, linked);
-				const auto add = [&](ObjectId other)
-				{
-					if (other != id && std::find(result.begin(), result.end(), other) == result.end())
-						result.push_back(other);
-				};
-				for (const ObjectId other : quick)
-				{
-					add(other);
-					for (const ObjectId mate : linkedTo(project, other, key, linked))
-						add(mate);
-				}
-				return result;
-			};
+			const auto targets = [&](const std::string& key) { return linkedTo(project, id, key, linked, quick); };
 			std::map<ObjectId, Channel> changed;
 			const auto follower = [&](ObjectId other) -> Channel&
 			{
@@ -4151,6 +4143,7 @@ namespace gnubase::engine
 			{"quickControl.assign", "Assign quick control"},
 			{"quickControl.set", "Change quick control"},
 			{"quickControl.clear", "Remove all quick control assignments"},
+			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -6045,8 +6038,9 @@ namespace gnubase::engine
 				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
 				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
 				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
-				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset). "
-				"Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
+				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset), and the "
+				"return track and the MIDI track get its default quick controls, as quickControl.loadDefaults gives "
+				"them. Returns the return track and channel, instance folder id and MIDI track id (0 if omitted).",
 				objectSchema({{"instrument", stringSchema}, {"name", stringSchema}, {"output", idSchema},
 								 {"midiTrack", booleanSchema}},
 					{"instrument"}),
@@ -6068,7 +6062,10 @@ namespace gnubase::engine
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
 				"from the first input bus; input, output and instrument set them as channel.set does, and an "
-				"instrument starts with its default preset's sound (instrument.setDefaultPreset). tracks moves "
+				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
+				"plays "
+				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
+				"the instrument's default quick controls, as quickControl.loadDefaults gives them. tracks moves "
 				"those tracks, each listed once, into a new folder, in that order, as track.move does (Move Selected "
 				"Tracks to New Folder); for a group track, their channels play into its channel (Group Track to "
 				"Selected Tracks), and for an effect track, they send to its channel with send (1 to 8), or else "
@@ -6147,7 +6144,9 @@ namespace gnubase::engine
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
 				"range given alone sets the other to its opposite). lock, for the signature track, is its Lock "
 				"(reference manual p. 163): "
-				"while it is on, signature.add, signature.set and signature.remove are refused. eventType is a MIDI or "
+				"while it is on, signature.add, signature.set and signature.remove are refused; showClickPatterns its "
+				"Show Click Patterns, with which its lane shows each time signature event's click pattern, saved with "
+				"the project. eventType is a MIDI or "
 				"instrument track's Event Type (reference manual pp. 142-149, 173-178): midiPart (the default) or "
 				"pattern, with which the parts drawn on it are pattern events (midiPart.add byEventType). "
 				"writeAutomation, for a track with a channel, is its Write Automation (W, reference manual pp. "
@@ -6166,7 +6165,8 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
-						{"lock", booleanSchema}, {"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
+						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
+						{"writeAutomation", booleanSchema}, {"eventType", eventTypes}},
 					{"track"}),
 				resultSchema({"track"}), false},
 			[this](Project& project, CommandContext& context)

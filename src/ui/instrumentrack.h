@@ -38,6 +38,9 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void processors();
+		// The instrument selector (reference manual p. 984): the active collection's offered built-in instruments,
+		// its search field and the Plug-in Collections and Options submenu, for the slot it opened for.
+		void fillSelector();
 		void request();
 		void read(const engine::Json& project);
 		void show();
@@ -62,12 +65,15 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_view;
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		Rml::ObserverPtr<Rml::Element> m_inputsMenu;
+		Rml::ObserverPtr<Rml::Element> m_selectorMenu;
+		uint64_t m_selectorFor = 0; // the channel the selector opened for
+		std::string m_sort;         // the Default collection's sorting: empty, "category" or "vendor"
+		engine::Json m_plugins;     // plugins.get: the collections and each plugin's vendor and features
 		uint64_t m_inputsFor = 0;
 		std::string m_inputsShown;
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
-		std::map<std::string, std::string> m_names;       // processor id to display name, from processor.list
-		std::map<std::string, std::string> m_instruments; // offered instruments for the selector
+		std::map<std::string, std::string> m_names; // processor id to display name, from processor.list
 		std::map<std::string, engine::Json> m_processorInfo;
 		uint64_t m_located = 0;
 		std::set<uint64_t> m_expanded; // quick controls start collapsed, including in compact windows

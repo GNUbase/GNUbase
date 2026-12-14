@@ -36,3 +36,14 @@
 	margin: 8dp 12dp;
 	word-break: break-all;
 }
+
+/* The Attribute Inspector, which Show Attribute Inspector shows (reference manual p. 989). */
+#instrument-presets-dialog #instrument-preset-attributes
+{
+	display: none;
+}
+
+#instrument-presets-dialog #instrument-preset-attributes.shown
+{
+	display: block;
+}

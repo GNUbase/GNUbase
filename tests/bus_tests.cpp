@@ -466,7 +466,7 @@ TEST_CASE("input busses take their ports, input child busses their parent's chan
 	CHECK(sounds(peaks[1]));
 }
 
-TEST_CASE("audio.ports lists the device's ports with their busses, and missing ports", "[integration]")
+TEST_CASE("audio.ports lists the device's ports with their busses, the main mix and missing ports", "[integration]")
 {
 	Engine engine;
 	Client client(engine);
@@ -495,8 +495,15 @@ TEST_CASE("audio.ports lists the device's ports with their busses, and missing p
 	CHECK(ports.at("missing") == Json::array({{{"name", "Output 9"}, {"direction", "output"}, {"busses", {cue}}}}));
 	CHECK(ports.at("beyondDevice") ==
 		Json::array({{{"bus", spare}, {"direction", "output"}, {"channels", Json::array({0, 1})}}}));
+	CHECK(ports.at("mainMix") == stereoOut);
 	run(client, "bus.set", {{"bus", spare}, {"ports", names({"Output 3", "Output 4"})}});
 	CHECK(run(client, "audio.ports").at("beyondDevice") == Json::array());
+	run(client, "bus.set", {{"bus", spare}, {"mainMix", true}});
+	CHECK(run(client, "audio.ports").at("mainMix") == spare);
+	// Without output busses there is no main mix.
+	for (const ObjectId bus : {stereoOut, cue, spare})
+		run(client, "bus.remove", {{"bus", bus}});
+	CHECK(run(client, "audio.ports").at("mainMix").is_null());
 }
 
 TEST_CASE("a project opened on a device with fewer ports finds its missing ports and remaps them", "[integration]")

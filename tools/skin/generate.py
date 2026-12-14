@@ -925,6 +925,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-left-width": f"{widths['hairline']}dp",
                                              "border-left-color": c["accent2"]}),
         (".signature-row .signature-event.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        # Show Click Patterns (reference manual p. 163): an event's clicks, a muted one dim, and its plus sign
+        (".signature-row .click", {"background-color": c["accent2"]}),
+        (".signature-row .click.accent-0", {"background-color": c["textMuted"]}),
+        (".signature-row .click-pattern-open", {"color": c["accent2"]}),
+        (".signature-row .click-pattern-open:hover", {"color": c["text"]}),
         # The bars in the signature track's background (reference manual p. 163)
         (".signature-row .signature-bar", {"border-left-width": f"{widths['hairline']}dp",
                                            "border-left-color": c["border"]}),
@@ -1041,6 +1046,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-lane.off .automation-curve", {"color": c["textMuted"],
                                                                    "stroke-color": c["textMuted"]}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
+        # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
+        (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
@@ -1252,10 +1259,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".sampler-handle.root", {"background-color": c["accent"]}),
         (".sampler-handle.dragged", {"background-color": c["text"]}),
         (".sampler-message.error", {"color": c["danger"]}),
-        # Its event received indicator, lit in the accent at incoming notes and controllers
-        (".sampler-received", {"background-color": c["textMuted"],
-                               "border-radius": f"{theme['radii']['round']}dp"}),
-        (".sampler-received.lit", {"background-color": c["accent"]}),
+        # The event received indicator of the sampler and the instruments' rack slots and panels, lit in the accent
+        # at incoming notes and controllers
+        (".event-indicator", {"background-color": c["textMuted"],
+                              "border-radius": f"{theme['radii']['round']}dp"}),
+        (".event-indicator.lit", {"background-color": c["accent"]}),
         # The drum machine panel (docs/features/drum-track.md): pads raised when they play something, the selected
         # one framed, muted and soloed-out ones dimmed, soloed ones in the second accent; the selected group and page
         # in the accent, and the toolbar's message standing out

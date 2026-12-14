@@ -393,7 +393,7 @@ namespace gnubase::ui
 			});
 	}
 
-	std::array<std::pair<const char*, std::string>, 5> ControllerLanes::menus() const
+	std::array<std::pair<const char*, std::string>, 6> ControllerLanes::menus() const
 	{
 		return {{
 			{"controller-lane-menu",
@@ -418,6 +418,8 @@ namespace gnubase::ui
 					actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
+			// A poly pressure lane's pitch menu (p. 1180), which render fills.
+			{"controller-pitch-menu", ""},
 		}};
 	}
 
@@ -455,10 +457,10 @@ namespace gnubase::ui
 		}
 		if (parameters != values.end())
 			m_parameterControllers = *parameters;
-		// The setup menu, which render fills, stays.
+		// The setup and pitch menus, which render fills, stay.
 		const auto items = menus();
 		for (size_t i = 0; i < items.size() && i < m_menus.size(); ++i)
-			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2)
+			if (Rml::Element* menu = m_menus[i].get(); menu != nullptr && i != 2 && i != 5)
 				menu->SetInnerRML(items.at(i).second);
 		markEvents(); // the new items' rhombus
 	}
@@ -558,6 +560,7 @@ namespace gnubase::ui
 	void ControllerLanes::show(
 		const Json& project, const Json& view, int64_t from, int64_t to, const std::vector<bool>& shown)
 	{
+		const bool opened = m_view.empty();
 		m_view = view;
 		m_from = from;
 		m_to = std::max(to, from + 1);
@@ -638,7 +641,41 @@ namespace gnubase::ui
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
 			m_editor.reset();
+		// A newly selected note sets the pitch of the topmost poly pressure lane (p. 1179), not the selection the
+		// editor opens with; once the note is in the project, which can come after the view.
+		const Json selection = m_view.value("selection", Json::array());
+		const std::optional<int> pitch = selectedPitch();
+		if (opened || selection.empty())
+		{
+			m_followedSelection = selection;
+		}
+		else if (pitch && selection != m_followedSelection)
+		{
+			m_followedSelection = selection;
+			std::vector<Lane> lanes = m_lanes;
+			const auto topmost =
+				std::find_if(lanes.begin(), lanes.end(), [](const Lane& lane) { return lane.type == "polyPressure"; });
+			if (topmost != lanes.end() && topmost->number != *pitch)
+			{
+				topmost->number = *pitch;
+				Json json = Json::array();
+				for (const Lane& lane : lanes)
+					json.push_back(laneSpec(lane));
+				setView({{"lanes", json}});
+			}
+		}
 		render();
+	}
+
+	std::optional<int> ControllerLanes::selectedPitch() const
+	{
+		const Json selection = m_view.value("selection", Json::array());
+		if (!selection.empty())
+			if (const Json* part = partJson(selection.at(0).at("part").get<uint64_t>()))
+				for (const Json& note : part->at("notes"))
+					if (note.at("id") == selection.at(0).at("note"))
+						return note.at("pitch").get<int>();
+		return std::nullopt;
 	}
 
 	const Json* ControllerLanes::partJson(uint64_t id) const
@@ -764,6 +801,11 @@ namespace gnubase::ui
 			// The value at the project cursor below the menu (p. 1166), which showValues fills.
 			if (lane.type != "articulations")
 				header += R"(<div class="controller-lane-value"/>)";
+			// A poly pressure lane's pitch, whose menu shows another one (p. 1180).
+			if (lane.type == "polyPressure")
+				header += R"(<button class="poly-pressure-pitch" lane-menu=")" + index +
+					R"(" menu="controller-pitch-menu)" + m_menuSuffix + R"(">)" + engine::midi::pitchName(lane.number) +
+					"</button>";
 			// The pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid.
 			if (lane.type == "pitchBend")
 			{
@@ -884,6 +926,23 @@ namespace gnubase::ui
 		showKeyLane();
 		showValues();
 		markEvents();
+		// The pitch menu: the pitches with poly pressure events, and those of the poly pressure lanes.
+		if (Rml::Element* menu = m_menus.size() > 5 ? m_menus[5].get() : nullptr)
+		{
+			std::set<int> pitches;
+			for (const Lane& lane : m_lanes)
+				if (lane.type == "polyPressure")
+					pitches.insert(lane.number);
+			for (const Part& part : m_parts)
+				for (const Json& event : part.json.at("controllers"))
+					if (event.at("type") == "polyPressure")
+						pitches.insert(event.value("number", 0));
+			std::string items;
+			for (const int pitch : pitches)
+				items += R"(<menuitem lane-pitch=")" + std::to_string(pitch) + R"(">)" +
+					engine::midi::pitchName(pitch) + "</menuitem>";
+			menu->SetInnerRML(items);
+		}
 		if (m_gesture != Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0));
 
@@ -1360,20 +1419,22 @@ namespace gnubase::ui
 			Lane lane{attribute(item, "lane-type"), std::stoi(attribute(item, "lane-number"))};
 			// A poly pressure lane takes the pitch of the first selected note (p. 1179).
 			if (lane.type == "polyPressure")
-			{
-				lane.number = 60;
-				const Json selection = m_view.value("selection", Json::array());
-				if (!selection.empty())
-					if (const Json* part = partJson(selection.at(0).at("part").get<uint64_t>()))
-						for (const Json& note : part->at("notes"))
-							if (note.at("id") == selection.at(0).at("note"))
-								lane.number = note.at("pitch").get<int>();
-			}
+				lane.number = selectedPitch().value_or(60);
 			if (laneMenu && m_menuLane && *m_menuLane < lanes.size())
 				lanes[*m_menuLane] = lane;
 			else
 				lanes.push_back(lane);
 			setLanes(lanes);
+			return;
+		}
+		// A poly pressure lane's pitch menu (p. 1180) shows that pitch's events on the lane.
+		if (item.HasAttribute("lane-pitch"))
+		{
+			if (m_menuLane && *m_menuLane < lanes.size() && lanes[*m_menuLane].type == "polyPressure")
+			{
+				lanes[*m_menuLane].number = std::stoi(attribute(item, "lane-pitch"));
+				setLanes(lanes);
+			}
 			return;
 		}
 		if (item.HasAttribute("lane-preset"))
@@ -1853,6 +1914,8 @@ namespace gnubase::ui
 		else if (m_tool == "draw" || (m_tool == "line" && m_lineMode == "paint"))
 		{
 			m_gesture = Gesture::Paint;
+			m_editExisting =
+				m_tool == "draw" && shown.type == "polyPressure" && m_snapOff && event.GetParameter("alt_key", 0) != 0;
 			m_painted.emplace_back(std::llround(m_pressedAt.first), m_pressedAt.second);
 			feedback(m_pressed, m_pressedAt.second);
 		}
@@ -2082,7 +2145,8 @@ namespace gnubase::ui
 
 	// Painting (p. 1180): on a note lane the notes from the first point to the last take the value painted nearest
 	// to them, and a click on a bar its value; on a controller lane an event at every step of the length quantize
-	// painted over, replacing the lane's events there.
+	// painted over, replacing the lane's events there. On a poly pressure lane Ctrl+Alt (Cmd+Opt) edits its events
+	// (p. 1180): those from the first point to the last take the value painted there, as notes do, and none is added.
 	void ControllerLanes::finishPaint(size_t lane)
 	{
 		const Lane& shown = m_lanes[lane];
@@ -2119,6 +2183,18 @@ namespace gnubase::ui
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
 			edit("Change notes", std::move(commands));
+			return;
+		}
+		if (m_editExisting)
+		{
+			std::map<uint64_t, Json> changes;
+			for (const Item& item : items(shown))
+				if (item.editable && item.start >= m_painted.front().first && item.start <= m_painted.back().first)
+					changes[item.part].push_back(controllerChange(shown, item.id, valueAt(item.start)));
+			for (auto& [part, items] : changes)
+				commands.push_back(
+					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+			edit("Change controllers", std::move(commands));
 			return;
 		}
 		// The part where the paint started, wherever it ended.

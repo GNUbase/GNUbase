@@ -24,6 +24,7 @@
 
 namespace gnubase::engine
 {
+	class CommandContext;
 	class Engine;
 }
 
@@ -59,13 +60,26 @@ namespace gnubase::engine::plugins
 	};
 
 	// A plugin that stopped working because its host process crashed, hung or broke the protocol. It is bypassed and
-	// outputs silence; reloading it is #65.
+	// outputs silence until it is reloaded (#65).
 	struct PluginFailure
 	{
 		uint64_t instance = 0;
 		std::string plugin;
+		std::string name;
+		std::string path;
 		uint32_t process = 0;
-		std::string reason; // "crashed", "hung" or "protocol"
+		std::string reason;  // "crashed", "hung" or "protocol"
+		uint32_t repeat = 0; // how often the plugin itself failed and was counted since the engine started; 0 if not
+		bool blocklisted = false; // it failed often enough to be put on the blocklist
+	};
+
+	// The result of reloading a failed plugin: a new instance in a new host process, or why it couldn't be.
+	struct PluginRecovery
+	{
+		uint64_t instance = 0;
+		std::string plugin;
+		bool recovered = false;
+		std::string error;
 	};
 
 	// The engine's host connection manager. It starts plugin host processes and decides which process runs a plugin,
@@ -159,12 +173,23 @@ namespace gnubase::engine::plugins
 
 		// Failures that were not taken yet, oldest first.
 		std::vector<PluginFailure> takeFailures();
+		// Reloads that are done and were not taken yet, oldest first.
+		std::vector<PluginRecovery> takeRecoveries();
 		// The results of hosting mode changes whose moves are done and that were not taken yet, oldest first: the
 		// plugins that could not move.
 		std::vector<std::vector<std::string>> takeMoves();
 
-		// Called on the monitor or the job thread when there are failures or moves to take. Must not wait for jobs.
+		// [command thread] Queues reloading a failed plugin instance in a new host process, with the state the engine
+		// kept of it. Returns why it can't, or an empty string; the recovery follows as a PluginRecovery.
+		std::string reloadInstance(uint64_t instance);
+
+		// Called on the monitor or the job thread when there are failures, recoveries or moves to take. Must not
+		// wait for jobs.
 		void onReport(std::function<void()> callback);
+
+		// Called on the command thread while pluginhost.check reports a failure often enough to be blocklisted: the
+		// engine adds the plugin to the blocklist.
+		void onRepeatedFailure(std::function<void(CommandContext&, const PluginFailure&)> callback);
 
 		// Called on the job thread after a remote plugin was created and initialized, with what the engine knows of
 		// it and its descriptor, e.g. for the plugin manager's list of known plugins (#117).
@@ -197,7 +222,9 @@ namespace gnubase::engine::plugins
 			// By group: the group's process, then any that started while the ones before were silent.
 			std::map<std::string, std::vector<std::shared_ptr<plugin::remote::HostConnection>>> hosts;
 			std::vector<PluginFailure> failures;
+			std::vector<PluginRecovery> recoveries;
 			std::vector<std::vector<std::string>> moves;
+			std::map<std::string, uint32_t> failureCounts; // by plugin id
 			HostingMode mode = g_defaultHostingMode;
 			std::map<std::string, HostingMode> overrides;
 			uint64_t nextInstance = 1;
@@ -212,7 +239,8 @@ namespace gnubase::engine::plugins
 		};
 
 		static std::string groupOf(const Shared& shared, uint64_t instance, const PluginRef& plugin);
-		std::shared_ptr<plugin::remote::HostConnection> hostFor(const std::string& group);
+		std::shared_ptr<plugin::remote::HostConnection> hostFor(
+			const std::string& group, plugin::remote::HostConnection* exclude = nullptr);
 		bool answers(const plugin::remote::HostConnection& host) const; // new plugins may go there
 		bool awayFromGroup(const Instance& instance) const;             // with Shared::mutex locked
 		static void post(Shared& shared, std::function<void()> job);
@@ -233,6 +261,7 @@ namespace gnubase::engine::plugins
 		std::mutex m_monitorMutex; // guards the callbacks and the monitor's stop
 		std::condition_variable m_monitorWake;
 		std::function<void()> m_onReport;
+		std::function<void(CommandContext&, const PluginFailure&)> m_onRepeatedFailure;
 		std::function<void(const PluginRef&, const plugin::Descriptor&)> m_onPluginLoaded;
 		bool m_stopping = false;
 		std::thread m_monitor;

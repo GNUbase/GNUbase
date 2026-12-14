@@ -1461,3 +1461,194 @@ TEST_CASE("newVca makes a new VCA track control the link group, in the same undo
 		ContainsSubstring("not both"));
 	CHECK(vcaChannels().size() == 1); // a refused command adds no track
 }
+
+TEST_CASE("parameter.set and quickControl.set take absolute and quickLink as channel.set does (Abs, Q-Link, "
+		  "pp. 460-461)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId c = add(client, "audio");
+	const ObjectId d = add(client, "audio");
+	run(client, "channel.set", {{"channel", b}, {"volume", -10.0}});
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"eq", true}, {"inserts", true}});
+	run(client, "linkGroup.add", {{"channels", {c, d}}}); // links the volume
+	const auto set = [&client](ObjectId channel, const Json& target, double value, const Json& more = Json::object())
+	{
+		Json parameters = {{"channel", channel}, {"target", target}, {"value", value}};
+		parameters.update(more);
+		run(client, "parameter.set", std::move(parameters));
+	};
+	const auto valueOf = [&client](ObjectId channel, const Json& target)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const Json volume = {{"type", "volume"}};
+	const Json eqGain = {{"type", "strip"}, {"parameter", 14}}; // EQ 1's gain
+	const Json preGain = {{"type", "strip"}, {"parameter", 0}};
+
+	// Abs: the linked channels take the value as given.
+	set(a, volume, -4.0, {{"absolute", true}});
+	CHECK(valueOf(b, volume) == -4.0);
+	set(b, eqGain, 2.0, {{"linked", false}});
+	set(a, eqGain, 5.0, {{"absolute", true}});
+	CHECK(valueOf(b, eqGain) == 5.0);
+	const auto insert = [&client](ObjectId channel)
+	{
+		return run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const Json pluginA = {{"type", "plugin"}, {"slot", insert(a)}, {"parameter", 0}};
+	const Json pluginB = {{"type", "plugin"}, {"slot", insert(b)}, {"parameter", 0}};
+	const Json pluginC = {{"type", "plugin"}, {"slot", insert(c)}, {"parameter", 0}};
+	set(b, pluginB, 0.2, {{"linked", false}});
+	set(a, pluginA, 0.7, {{"absolute", true}});
+	CHECK(valueOf(b, pluginB) == 0.7);
+
+	// Q-Link: the channels given take the change by as much as it moved, with their own group mates, in one undo
+	// step; the plugin's parameter in the same slot, and the pre section, which no group links.
+	set(a, volume, -6.0, {{"quickLink", {c}}});
+	CHECK(valueOf(b, volume) == -6.0);
+	CHECK(valueOf(c, volume) == -2.0);
+	CHECK(valueOf(d, volume) == -2.0);
+	run(client, "history.undo");
+	CHECK(valueOf(a, volume) == -4.0);
+	CHECK(valueOf(c, volume) == 0.0);
+	CHECK(valueOf(d, volume) == 0.0);
+	set(a, pluginA, 0.9, {{"quickLink", {c}}});
+	CHECK(valueOf(c, pluginC) == Catch::Approx(0.2)); // 0 + (0.9 - 0.7)
+	set(a, preGain, 3.0, {{"quickLink", {c}}});
+	CHECK(valueOf(c, preGain) == 3.0);
+	CHECK(valueOf(b, preGain) == 0.0); // the group doesn't link the pre section
+	// Also while linked is false, which suspends only the groups; with absolute, as given.
+	set(a, volume, -8.0, {{"quickLink", {c}}, {"linked", false}, {"absolute", true}});
+	CHECK(valueOf(c, volume) == -8.0);
+	CHECK(valueOf(b, volume) == -4.0);
+	CHECK(valueOf(d, volume) == 0.0);
+	CHECK_THAT(
+		reject(client, "parameter.set", {{"channel", a}, {"target", volume}, {"value", 0.0}, {"quickLink", {999}}}),
+		ContainsSubstring("no channel 999"));
+	CHECK(valueOf(a, volume) == -8.0);
+
+	// A send's level goes on like the fader: to the group, which links the sends, and to the Q-Link channels, by as
+	// much as it moved and stopping at its ends, or as given with absolute; a channel without sends is left out.
+	const Json send = {{"type", "sendLevel"}, {"number", 1}};
+	const ObjectId midi = add(client, "midi");
+	set(a, send, -20.0, {{"linked", false}});
+	set(b, send, -10.0, {{"linked", false}});
+	set(a, send, -14.0, {{"quickLink", {c, midi}}});
+	CHECK(valueOf(b, send) == -4.0);
+	CHECK(valueOf(c, send) == 6.0);
+	CHECK(valueOf(d, send) == 6.0); // c's group mate
+	const double top =
+		run(client, "parameter.get", {{"channel", a}, {"target", send}}).at("parameter").at("maximum").get<double>();
+	set(a, send, top); // b would go 20 dB up, beyond its end
+	CHECK(valueOf(b, send) == top);
+	set(a, send, -30.0, {{"absolute", true}, {"quickLink", {c}}});
+	CHECK(valueOf(b, send) == -30.0);
+	CHECK(valueOf(c, send) == -30.0);
+
+	// The combined panner's sides, which no group links, go on only to the Q-Link channels.
+	const Json panLeft = {{"type", "panLeft"}};
+	set(a, panLeft, -0.5, {{"quickLink", {c}}});
+	CHECK(valueOf(c, panLeft) == -0.5); // -1 + 0.5
+	CHECK(valueOf(b, panLeft) == -1.0);
+	set(c, panLeft, -0.75, {{"linked", false}});
+	set(a, panLeft, 0.0, {{"quickLink", {c}}});
+	CHECK(valueOf(c, panLeft) == -0.25); // by as much as it moved
+	set(a, panLeft, 0.25, {{"quickLink", {c}}, {"absolute", true}});
+	CHECK(valueOf(c, panLeft) == 0.25);
+	CHECK(valueOf(b, panLeft) == -1.0);
+
+	// quickControl.set alike.
+	const ObjectId track = trackOf(client, a);
+	run(client, "quickControl.assign", {{"track", track}, {"slot", 0}, {"target", volume}});
+	run(client, "quickControl.set",
+		{{"track", track}, {"slot", 0}, {"value", -1.0}, {"quickLink", {c}}, {"absolute", true}});
+	CHECK(valueOf(c, volume) == -1.0);
+	CHECK(valueOf(b, volume) == -1.0);
+}
+
+TEST_CASE("automationLane.combined gives the volume curve a channel plays through the VCA faders that control it "
+		  "(p. 519)",
+	"[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId vca = add(client, "vca");
+	const ObjectId outer = add(client, "vca");
+	const ObjectId a = add(client, "audio");
+	const ObjectId free = add(client, "audio");
+	const ObjectId midi = add(client, "midi");
+	run(client, "linkGroup.add", {{"channels", {a, midi}}, {"vca", vca}});
+	run(client, "linkGroup.add", {{"channels", {vca}}, {"vca", outer}}); // nested (p. 518)
+	run(client, "channel.set", {{"channel", a}, {"volume", -6.0}});
+	run(client, "channel.set", {{"channel", outer}, {"volume", 2.0}});
+	const auto combined = [&client](ObjectId channel)
+	{ return run(client, "automationLane.combined", {{"track", trackOf(client, channel)}}).at("points"); };
+
+	// Static faders only: no curve.
+	CHECK(combined(a).empty());
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackOf(client, vca)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}, {{"position", 960}, {"value", 0.0}}}}});
+
+	// A channel without automation shows the VCA fader's curve, moved by its fader and the outer VCA fader's.
+	Json points = combined(a);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 0);
+	CHECK(points.at(0).at("value").get<double>() == Catch::Approx(-10.0).margin(1e-9)); // -6 - 6 + 2
+	CHECK(points.at(1).at("position") == 960);
+	CHECK(points.at(1).at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // -6 + 0 + 2
+	// A channel with its own automation shows both combined.
+	const ObjectId own =
+		run(client, "automationLane.add", {{"track", trackOf(client, a)}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", own}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 960}, {"value", 0.0}}}}});
+	points = combined(a);
+	REQUIRE(points.size() >= 2);
+	CHECK(points.front().at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // 0 - 6 + 2
+	CHECK(points.back().at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));   // 0 + 0 + 2
+	// A nested VCA fader's through the one above.
+	points = combined(vca);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("value").get<double>() == Catch::Approx(-4.0).margin(1e-9)); // -6 + 2
+	CHECK(points.at(1).at("value").get<double>() == Catch::Approx(2.0).margin(1e-9));
+	CHECK(points.at(0).at("shape") == "linear");
+	CHECK_FALSE(points.at(0).contains("curve"));
+	// A bent segment of the VCA fader's over a static channel fader keeps its shape and its curve value.
+	run(client, "automationLane.remove", {{"lane", own}});
+	const Json first = run(client, "project.get").at("automation");
+	ObjectId bent = 0;
+	for (const Json& each : first)
+		if (each.at("id") == lane)
+			bent = each.at("points").at(0).at("id").get<ObjectId>();
+	run(client, "automationPoint.set",
+		{{"lane", lane}, {"points", {{{"id", bent}, {"shape", "curve"}, {"curve", 0.5}}}}});
+	points = combined(a);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("shape") == "curve");
+	CHECK(points.at(0).at("curve").get<double>() == 0.5);
+	// No curve for a channel no VCA fader controls, or for a MIDI channel, which has no volume.
+	CHECK(combined(free).empty());
+	CHECK(combined(midi).empty());
+	CHECK_THAT(reject(client, "automationLane.combined", {{"track", 12345}}), ContainsSubstring("no track"));
+	// A query: the project stays as it is.
+	const Json before = run(client, "project.get");
+	combined(a);
+	CHECK(run(client, "project.get") == before);
+}
