@@ -974,10 +974,10 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&elements]
 		{
-			return !elements("#info-line [info-field=clickPattern].unavailable").size() &&
+			return elements("#info-line [info-field=clickPattern].unavailable").empty() &&
 				elements("#info-line [info-field=clickPattern]").size() == 1;
 		}));
-	CHECK(!elements("#info-line [info-field=clickPattern].hidden").size());
+	CHECK(elements("#info-line [info-field=clickPattern].hidden").empty());
 	CHECK(text("#info-line textdisplay[field=name]") == "3/4");
 	CHECK(text("#info-line button[field=clickPattern]") == "1 - 3");
 	const int64_t infoPosition = app.call("history.get").at("position").get<int64_t>();
