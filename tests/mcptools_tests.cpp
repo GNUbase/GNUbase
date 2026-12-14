@@ -329,8 +329,10 @@ TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin pa
 	REQUIRE(effect != plugins.end());
 	CHECK(effect->at("kind") == "effect");
 
-	// A reference render of the device input through the channel, without a plugin.
-	const int64_t channel = idOf(mcp.call("track_add", {{"type", "audio"}}).at("channel"));
+	// A reference render of the device input through the channel, without a plugin. The track counts in samples, so
+	// the automation points below sit at sample positions.
+	const Json track = mcp.call("track_add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const int64_t channel = idOf(track.at("channel"));
 	mcp.call("channel_set", {{"channel", channel}, {"monitor", true}});
 	const auto peak = [&mcp](int64_t start, int64_t frames)
 	{
@@ -376,8 +378,25 @@ TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin pa
 		changed.at("parameter"));
 
 	// The rendered output is 6 dB lower.
+	const auto gainOf = [](double decibels) { return std::pow(10.0, decibels / 20.0); };
 	mcp.call("audio_render", {{"frames", 4800}});
-	CHECK(std::abs((peak(4800, 4800) / dry) - std::pow(10.0, -6.0 / 20.0)) < 1e-3);
+	CHECK(std::abs((peak(4800, 4800) / dry) - gainOf(-6.0)) < 1e-3);
+
+	// Automate the Gain through a lane: 0 dB from the start, a step to -12 dB at sample 2400. On playback the plugin
+	// follows the lane instead of its static -6 dB.
+	const Json lane =
+		mcp.call("automationLane_add", {{"track", idOf(track.at("track"))}, {"target", target}}).at("lane");
+	CHECK(lane.at("target") == target);
+	mcp.call("automationPoint_add",
+		{{"lane", idOf(lane)},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 2400}, {"value", -12.0}, {"shape", "step"}}}}});
+	CHECK(mcp.call("transport_play").at("playing") == true);
+	mcp.call("audio_render", {{"frames", 4800}});
+	mcp.call("transport_stop");
+	CHECK(std::abs((peak(9600, 2400) / dry) - gainOf(0.0)) < 1e-3);
+	CHECK(std::abs((peak(12000, 2400) / dry) - gainOf(-12.0)) < 1e-3);
 
 	// Remove the slot again, and undo and redo the removal.
 	mcp.call("plugin_remove", {{"slot", slotId}});

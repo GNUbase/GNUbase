@@ -90,7 +90,9 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   the split off in the row too.
 - `tests/mcptools_tests.cpp`: an MCP client lists the built-in effects with `plugins.get`, inserts one with
   `plugin.insert`, waits until it is active, finds its Gain through `parameter.list`, sets it with `parameter.set` and
-  renders the sine through it 6 dB lower, then removes it with `plugin.remove` and undoes and redoes the removal.
+  renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
+  the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
+  removes the slot with `plugin.remove` and undoes and redoes the removal.
 
 ## Not yet
 
