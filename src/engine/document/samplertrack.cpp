@@ -10,6 +10,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
 #include "engine/dsp/delay.h"
+#include "engine/dsp/timestretch.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/sampler.h"
@@ -101,6 +102,18 @@ namespace gnubase::engine
 		{
 			return processors::trimmedFrames(parameter(channel, processors::g_samplerTrimStart, 0.0),
 				parameter(channel, processors::g_samplerTrimEnd, 1.0), frames);
+		}
+
+		// The stretch ratio the sampler's warp settings ask for at tempo (p. 718): 1 without Warp, else the sample's
+		// tempo over the project's with Sync or the inverse of Speed, clamped to the stretcher's range.
+		double warpRatio(const Channel& channel, double tempo)
+		{
+			if (parameter(channel, Sampler::Warp, 0.0) < 0.5)
+				return 1.0;
+			const double ratio = parameter(channel, Sampler::WarpSync, 0.0) >= 0.5
+				? parameter(channel, Sampler::WarpTempo, 120.0) / std::max(tempo, 1e-9)
+				: 100.0 / std::max(parameter(channel, Sampler::WarpSpeed, 100.0), 1e-9);
+			return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
 		}
 
 		// Manual slicing's markers (p. 720), sorted, as shares of the sample.
@@ -553,7 +566,7 @@ namespace gnubase::engine
 				"ratio is the sample's tempo over the project's with sync, else the inverse of speed, clamped to the "
 				"stretcher's range of 0.1 to 10. Emits channel.changed. Returns the track and its channel.",
 				objectSchema({{"track", integer}, {"warp", {{"type", "boolean"}}}, {"sync", {{"type", "boolean"}}},
-							 {"tempo", number}, {"speed", number}},
+								 {"tempo", number}, {"speed", number}},
 					{"track"}),
 				resultSchema, false},
 			"Set sampler warp",
@@ -631,7 +644,10 @@ namespace gnubase::engine
 				// own rate.
 				const MediaFile& media = project.media.at(project.clips.at(channel.sample).media);
 				const processors::TrimmedFrames trim = trimmed(channel, media.length);
-				const double seconds = static_cast<double>(trim.frames) / media.sampleRate;
+				// A warped sample plays longer or shorter than its file, so its slices and the phrase at that tempo do
+				// too (p. 718).
+				const double seconds =
+					(static_cast<double>(trim.frames) / media.sampleRate) * warpRatio(channel, project.tempo.bpmAt(at));
 				const std::vector<double> markers = sliceMarkers(channel);
 				const auto& noteValues = dsp::Delay::noteValues();
 				const int grid = std::clamp(static_cast<int>(std::lround(parameter(channel, Sampler::Grid, 4.0))), 0,
