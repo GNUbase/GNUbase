@@ -750,6 +750,10 @@ namespace gnubase::engine
 				quickControls.back()["track"] = track.quickControlTracks.at(slot);
 		}
 		json["quickControls"] = std::move(quickControls);
+		Json globalQuickControls = Json::array();
+		for (const std::optional<AutomationTarget>& assigned : track.globalQuickControls)
+			globalQuickControls.push_back(assigned ? toJson(*assigned) : Json(nullptr));
+		json["globalQuickControls"] = std::move(globalQuickControls);
 		if (track.frozen)
 			json["frozen"] = {{"path", track.frozen->path}, {"sampleRate", track.frozen->sampleRate},
 				{"channels", track.frozen->channels}, {"length", track.frozen->length},
@@ -2792,6 +2796,14 @@ namespace gnubase::engine
 					if (const Json& entry = quickControls.at(slot);
 						track.quickControls[slot] && entry.contains("track") && entry.at("track").is_number_unsigned())
 						track.quickControlTracks[slot] = entry.at("track").get<ObjectId>();
+				}
+			// And no global (VST) quick controls either. Only an instrument parameter fits one.
+			if (const Json global = item.value("globalQuickControls", Json::array()); global.is_array())
+				for (size_t slot = 0; slot < track.globalQuickControls.size() && slot < global.size(); ++slot)
+				{
+					const std::optional<AutomationTarget> target = quickControlTargetFromJson(global.at(slot));
+					if (target && target->type == AutomationTargetType::Instrument)
+						track.globalQuickControls[slot] = target;
 				}
 			if (const Json frozen = item.value("frozen", Json()); !frozen.is_null()) // and before #116 none
 			{

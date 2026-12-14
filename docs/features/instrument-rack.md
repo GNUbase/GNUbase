@@ -26,8 +26,8 @@ local to each rack window and adds no undo step.
 Show All Track QCs expands every slot's existing track quick controls; with all expanded it becomes Hide All Track QCs.
 When only some sections are open, Show All opens the others. Both actions keep the toolbar button alive while changing
 the sections, use the existing small quick-control queries and add no project reads or history steps. The control is
-disabled in an empty rack. These remain track assignments; global instrument quick-control defaults and remote focus are
-not exposed by the engine yet.
+disabled in an empty rack. These remain track assignments, and the rack has no section for an instrument's separate
+global (VST) quick controls (`quickControl.global*`) or their remote-control focus yet.
 
 Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
 field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names

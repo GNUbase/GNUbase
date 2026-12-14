@@ -117,15 +117,31 @@ Assignments are saved with the project.
   assigns once. The slot stays selected until another is clicked, Learn is turned off or another track shows. It is a
   mode of the inspector, not of the engine: a client does the same with `automation.touched` and `quickControl.assign`.
 
+- **Global (VST) quick controls** (pp. 985–986, 1089–1090). A track that plays an instrument — an instrument track or
+  a rack return — has 8 global quick controls of its own (`g_maxQuickControls`, `Track::globalQuickControls`), the
+  ones the rack shows for each loaded instrument ("up to 8 quick controls for each added instrument"), assigned the
+  instrument's own parameters. They are not a track's own quick controls above, and a MIDI track that plays another
+  track's instrument has none: they belong to the instrument that plays. `quickControl.globalList` returns them as
+  `quickControl.list` returns a track's, and `quickControl.globalAssign` assigns a target of type `instrument` from
+  `parameter.list`, or null to clear the slot; one undo step, emits `track.changed`. `quickControl.globalSet`
+  changes the assigned parameter from `value` or `text` as `parameter.set` does, one undo step, and
+  `quickControl.globalClear` removes all of them in one undo step. A new track that plays a built-in instrument gets
+  the instrument's default global quick controls in the same undo step (`processors::defaultQuickControls`, the same
+  as its track quick controls get), and `quickControl.globalLoadDefaults` restores them; an instrument loaded later
+  gets none, as its track quick controls get none. They are saved with the project in the track of `project.get` and
+  in the file's GNUbase entry; files from before them have none, and an entry whose type this build doesn't know
+  leaves its slot empty. Duplicating a track copies them.
+
 ## Not yet
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
 than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the default quick
-controls of plugins other than the built-in instruments, which are the plugin's own (#283); global (VST) quick
-controls (pp. 1089–1090); the mixer section's right click on its header, which shows the quick controls
-combined or separate (pp. 495–496); and remote control: connecting a MIDI controller to the slots (pp. 1088–1090, saved
-globally, with pick-up mode), which needs the MIDI remote setup.
+controls of plugins other than the built-in instruments, which are the plugin's own (#283); the mixer section's right
+click on its header, which shows the quick controls combined or separate (pp. 495–496); the global quick controls'
+UI in the rack (show/hide all, showing one slot only, and the remote-control focus that follows the track selection, pp.
+985–986, 1089–1090), and remote control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with
+pick-up mode), which needs the MIDI remote setup.
 
 ## Checks
 
@@ -154,6 +170,14 @@ globally, with pick-up mode), which needs the MIDI remote setup.
   track), a sampler and a drum track getting theirs, and none for an audio, a MIDI and an instrument track added
   without an instrument; `quickControl.loadDefaults` replacing the slots in one undo step, announced to every client,
   for an instrument track and a MIDI track routed to it later, and refusing an audio track and an unknown one.
+  The global (VST) quick controls: `quickControl.globalList`'s 8 slots, a new instrument track's, a rack return's and
+  a sampler's defaults, and the refusals (a MIDI track that plays the instrument, an audio track, an unknown track);
+  `quickControl.globalAssign` of an instrument parameter, its `track.changed` to every client, undo and redo, null
+  clearing a slot, and the refusals (a channel parameter, a parameter the instrument lacks, a slot out of range, a
+  track without an instrument); `quickControl.globalSet` by value and text, one undo step, and its refusals (an empty
+  slot, a track without an instrument); `quickControl.globalLoadDefaults` restoring the defaults in one undo step and
+  refusing an audio track; and the assignments saved with the project, in `projectFromJson` and
+  `project.save`/`project.load`, with files from before them and with an unknown target type.
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, its Presets submenu saves a

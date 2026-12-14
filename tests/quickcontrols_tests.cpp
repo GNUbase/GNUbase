@@ -818,3 +818,212 @@ TEST_CASE("quickControl.loadDefaults gets the default quick controls back in one
 		ContainsSubstring("plays no instrument"));
 	CHECK_THAT(reject(client, "quickControl.loadDefaults", {{"track", 9999}}), ContainsSubstring("9999"));
 }
+
+// Global (VST) quick controls (#195, reference manual pp. 985-986, 1089-1090): up to 8 for each loaded instrument, in
+// the instrument rack, assigned the instrument's own parameters. They are saved with the project, like a track's quick
+// controls.
+
+namespace
+{
+	Json globalList(Client& client, ObjectId track)
+	{
+		return run(client, "quickControl.globalList", {{"track", track}}).at("quickControls");
+	}
+
+	Json globalAssign(Client& client, ObjectId track, int slot, const Json& target)
+	{
+		return run(client, "quickControl.globalAssign", {{"track", track}, {"slot", slot}, {"target", target}})
+			.at("quickControls");
+	}
+
+	Json instrumentTarget(uint32_t parameter)
+	{
+		return {{"type", "instrument"}, {"parameter", parameter}};
+	}
+
+	double parameterValue(Client& client, ObjectId channel, uint32_t parameter)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", instrumentTarget(parameter)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	}
+}
+
+TEST_CASE("quickControl.globalList lists an instrument's 8 global slots, and refuses tracks without one", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// A new instrument track gets the instrument's default global quick controls, its first 8.
+	const Json synth = run(client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const auto synthTrack = synth.at("track").at("id").get<ObjectId>();
+	const Json slots = globalList(client, synthTrack);
+	REQUIRE(slots.size() == 8);
+	CHECK(slot(slots, 0).at("target") == instrumentTarget(processors::TestSynth::Level));
+	CHECK(slot(slots, 0).at("name") == "Level");
+	CHECK(slot(slots, 2).at("name") == "Release");
+	CHECK(slot(slots, 3).at("target").is_null());
+
+	// The assignments are saved with the project, in project.get's track.
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto found =
+		std::find_if(tracks.begin(), tracks.end(), [id = synthTrack](const Json& t) { return t.at("id") == id; });
+	REQUIRE(found != tracks.end());
+	CHECK(found->at("globalQuickControls").size() == 8);
+	CHECK(found->at("globalQuickControls").at(0) == instrumentTarget(processors::TestSynth::Level));
+
+	// The sampler's 8 sound parameters, and a rack instrument's return track gets its instrument's defaults.
+	const Json sampler = globalList(client, run(client, "sampler.create").at("track").at("id").get<ObjectId>());
+	CHECK(slot(sampler, 0).at("name") == "Coarse");
+	CHECK(slot(sampler, 7).at("name") == "Release");
+	const Json rack = run(client, "instrument.createRack", {{"instrument", "testSynth"}});
+	CHECK(slot(globalList(client, rack.at("track").at("id").get<ObjectId>()), 0).at("name") == "Level");
+
+	// Global quick controls belong to the instrument, not to a MIDI track that plays it.
+	const TestTrack midi = addTrack(client, "midi");
+	run(client, "channel.set", {{"channel", midi.channel}, {"output", synth.at("channel").at("id")}});
+	CHECK_THAT(
+		reject(client, "quickControl.globalList", {{"track", midi.track}}), ContainsSubstring("plays no instrument"));
+	CHECK_THAT(reject(client, "quickControl.globalList", {{"track", addTrack(client, "audio").track}}),
+		ContainsSubstring("plays no instrument"));
+	CHECK_THAT(reject(client, "quickControl.globalList", {{"track", 9999}}), ContainsSubstring("9999"));
+}
+
+TEST_CASE("quickControl.globalAssign assigns an instrument parameter, one undo step, and clears it", "[unit]")
+{
+	Engine engine;
+	Client sender(engine);
+	Client listener(engine);
+	const TestTrack synth = addSynth(sender); // the instrument loaded later: no defaults yet
+	for (const Json& each : globalList(sender, synth.track))
+		CHECK(each.at("target").is_null());
+
+	const Json assigned = globalAssign(sender, synth.track, 0, instrumentTarget(processors::TestSynth::Attack));
+	CHECK(slot(assigned, 0).at("target") == instrumentTarget(processors::TestSynth::Attack));
+	CHECK(slot(assigned, 0).at("name") == "Attack");
+	CHECK(slot(assigned, 1).at("target").is_null());
+
+	bool announced = false;
+	while (const auto message = listener.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			announced =
+				announced || (event->name == "track.changed" && event->data.at("track").at("id") == synth.track);
+	CHECK(announced);
+
+	run(sender, "history.undo");
+	CHECK(slot(globalList(sender, synth.track), 0).at("target").is_null());
+	run(sender, "history.redo");
+	CHECK(slot(globalList(sender, synth.track), 0).at("name") == "Attack");
+
+	// Null clears the slot with no parameter left.
+	const Json cleared = globalAssign(sender, synth.track, 0, Json(nullptr));
+	CHECK(slot(cleared, 0).at("target").is_null());
+
+	// Only the instrument's own parameters: not its channel's fader, and not a parameter it lacks.
+	const TestTrack audio = addTrack(sender, "audio");
+	CHECK_THAT(reject(sender, "quickControl.globalAssign",
+				   {{"track", synth.track}, {"slot", 0}, {"target", {{"type", "volume"}}}}),
+		ContainsSubstring("instrument parameter"));
+	CHECK_THAT(reject(sender, "quickControl.globalAssign",
+				   {{"track", synth.track}, {"slot", 0}, {"target", instrumentTarget(9999)}}),
+		ContainsSubstring("no parameter"));
+	CHECK_THAT(
+		reject(sender, "quickControl.globalAssign", {{"track", audio.track}, {"slot", 0}, {"target", Json(nullptr)}}),
+		ContainsSubstring("plays no instrument"));
+	CHECK_THAT(reject(sender, "quickControl.globalAssign",
+				   {{"track", synth.track}, {"slot", 8}, {"target", instrumentTarget(0)}}),
+		ContainsSubstring("slot must be"));
+}
+
+TEST_CASE("quickControl.globalSet changes the assigned instrument parameter, one undo step", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack synth = addSynth(client);
+	globalAssign(client, synth.track, 0, instrumentTarget(processors::TestSynth::Level));
+
+	const Json changed = run(client, "quickControl.globalSet", {{"track", synth.track}, {"slot", 0}, {"value", 1.0}});
+	CHECK(changed.at("parameter").at("value") == 1.0);
+	CHECK(parameterValue(client, synth.channel, processors::TestSynth::Level) == 1.0);
+
+	run(client, "history.undo");
+	CHECK(parameterValue(client, synth.channel, processors::TestSynth::Level) == 0.25);
+
+	// Text sets it as parameter.set does, and an empty slot has nothing to set.
+	run(client, "quickControl.globalSet", {{"track", synth.track}, {"slot", 0}, {"text", "0.5"}});
+	CHECK(parameterValue(client, synth.channel, processors::TestSynth::Level) == 0.5);
+	CHECK_THAT(reject(client, "quickControl.globalSet", {{"track", synth.track}, {"slot", 1}, {"value", 0.5}}),
+		ContainsSubstring("no parameter assigned"));
+	CHECK_THAT(reject(client, "quickControl.globalSet",
+				   {{"track", addTrack(client, "audio").track}, {"slot", 0}, {"value", 0.5}}),
+		ContainsSubstring("plays no instrument"));
+}
+
+TEST_CASE("quickControl.globalLoadDefaults restores the instrument's default global quick controls", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client other(engine);
+	const TestTrack synth = addSynth(client);
+	globalAssign(client, synth.track, 7, instrumentTarget(processors::TestSynth::Release));
+
+	const Json loaded = run(client, "quickControl.globalLoadDefaults", {{"track", synth.track}}).at("quickControls");
+	CHECK(slot(loaded, 0).at("name") == "Level");
+	CHECK(slot(loaded, 2).at("name") == "Release");
+	CHECK(slot(loaded, 3).at("target").is_null());
+
+	bool announced = false;
+	while (const auto message = other.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			announced =
+				announced || (event->name == "track.changed" && event->data.at("track").at("id") == synth.track);
+	CHECK(announced);
+
+	run(client, "history.undo");
+	CHECK(slot(globalList(client, synth.track), 0).at("target").is_null());
+	CHECK(slot(globalList(client, synth.track), 7).at("target") == instrumentTarget(processors::TestSynth::Release));
+	CHECK_THAT(reject(client, "quickControl.globalLoadDefaults", {{"track", addTrack(client, "audio").track}}),
+		ContainsSubstring("plays no instrument"));
+}
+
+TEST_CASE("global quick controls are saved with the project, and files from before them load", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack synth = addSynth(client);
+	globalAssign(client, synth.track, 1, instrumentTarget(processors::TestSynth::Attack));
+	globalAssign(client, synth.track, 2, instrumentTarget(processors::TestSynth::Release));
+
+	const Json saved = run(client, "project.get");
+	const Project loaded = projectFromJson(saved);
+	CHECK(loaded.trackById.at(synth.track).globalQuickControls.at(1) ==
+		AutomationTarget{AutomationTargetType::Instrument, processors::TestSynth::Attack, 0, 0, 0});
+	CHECK(loaded.trackById.at(synth.track).globalQuickControls.at(2) ==
+		AutomationTarget{AutomationTargetType::Instrument, processors::TestSynth::Release, 0, 0, 0});
+	CHECK(!loaded.trackById.at(synth.track).globalQuickControls.at(0).has_value());
+	CHECK(toJson(loaded) == saved);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "globalquickcontrols.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(slot(globalList(client, synth.track), 1).at("name") == "Attack");
+	CHECK(slot(globalList(client, synth.track), 2).at("name") == "Release");
+
+	// A file from before them has none, and one from a newer build with an unknown target type leaves the slot empty.
+	Json old = saved;
+	for (Json& track : old.at("tracks"))
+		track.erase("globalQuickControls");
+	CHECK(!projectFromJson(old).trackById.at(synth.track).globalQuickControls.at(1).has_value());
+	Json newer = saved;
+	for (Json& track : newer.at("tracks"))
+		if (track.at("id") == synth.track)
+			track.at("globalQuickControls").at(1) = {{"type", "futureTarget"}};
+	CHECK(!projectFromJson(newer).trackById.at(synth.track).globalQuickControls.at(1).has_value());
+	// A channel parameter doesn't fit a global slot either, as quickControl.globalAssign refuses it.
+	for (Json& track : newer.at("tracks"))
+		if (track.at("id") == synth.track)
+			track.at("globalQuickControls").at(1) = {{"type", "volume"}};
+	CHECK(!projectFromJson(newer).trackById.at(synth.track).globalQuickControls.at(1).has_value());
+}
