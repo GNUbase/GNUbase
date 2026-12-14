@@ -98,18 +98,19 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project's file, which Save As renames.
 - **Project previews** (reference manual pp. 122, 132-133). `project.createPreview` renders a 5-second stereo mixdown
   of the main mix from a middle section of the project (from the start for a project shorter than that) offline through
-  the audio engine, and keeps it for the next save; it needs a stereo output bus as the main mix and audio to play. It
-  is not an undo step but counts as a change, as the project file changes. `project.removePreview` takes it away, and
-  `project.save` and `project.saveNewVersion` write what is there: a GNUbase entry `gnubase-preview` in the container
-  (a fixed header with the sample rate, the channels and the frames, then interleaved 32-bit float samples), which other
-  DAWproject applications ignore. `project.load` and `project.revert` read it back; auto saves and templates don't carry
-  a preview. `project.recent` says which files have one (`preview`). `project.playPreview` plays the preview of a
-  project file through the device's first two outputs, resampled from its rate with linear interpolation, without
-  opening the project; only one plays, and a new one replaces it. It stops at its end, `project.stopPreview` stops it
-  earlier, and the hub stops it when it closes. `project.preview` says whether the open project has one, whether one
-  plays and which file it came from; both commands announce `project.previewChanged` with `playing` and `file`. The
-  manual doesn't say how a preview's playback stops beyond its being five seconds long. The preview start and creating
-  a preview when a project closes (pp. 132-133) come with the Project menu's items.
+  the audio engine, and keeps it for the next save; it needs the device at the project's sample rate, a stereo output
+  bus as the main mix and audio to play. It is not an undo step but counts as a change, as the project file changes.
+  `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
+  entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
+  interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
+  read it back; auto saves and templates don't carry a preview. `project.recent` says which files have one (`preview`).
+  `project.playPreview` plays the preview of a project file through the device's first two outputs, resampled from its
+  rate with linear interpolation, without opening the project; only one plays, and a new one replaces it. It stops at
+  its end, `project.stopPreview` stops it earlier, and the hub stops it when it closes. `project.preview` says whether
+  the open project has one, whether one plays and which file it came from; both commands announce
+  `project.previewChanged` with `playing` and `file`. The manual doesn't say how a preview's playback stops beyond its
+  being five seconds long. The preview start and creating a preview when a project closes (pp. 132-133) come with the
+  Project menu's items.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for

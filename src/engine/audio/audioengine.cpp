@@ -4210,6 +4210,10 @@ namespace gnubase::engine
 		require(
 			bus != snapshot.busses.end(), "the preview is a stereo mixdown: set a stereo output bus as the main mix");
 		require(projectEnd() > 0, "the project has no audio to preview");
+		require(m_device->format().sampleRate == snapshot.sampleRate,
+			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
+				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
+				" Hz; set the device to the project's sample rate");
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
 		preview.sampleRate = snapshot.sampleRate;
