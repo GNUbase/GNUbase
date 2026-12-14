@@ -4237,7 +4237,7 @@ namespace gnubase::engine
 			sequencer->setChase(chase);
 	}
 
-	PreviewAudio AudioEngine::renderPreview(double seconds)
+	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start)
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -4259,7 +4259,8 @@ namespace gnubase::engine
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
 		const auto length = static_cast<time::Samples>(total);
 		const time::Samples end = projectEnd();
-		const time::Samples start = end > length ? (end - length) / 2 : 0;
+		const time::Samples from =
+			start ? std::clamp(*start, time::Samples{0}, end) : (end > length ? (end - length) / 2 : 0);
 
 		const bool running = m_device->running();
 		if (running)
@@ -4295,8 +4296,8 @@ namespace gnubase::engine
 			sent(m_transport.set(plain));
 			if (playing)
 				sent(m_transport.stop());
-			cue(start, false, format.blockSize, true);
-			sent(m_transport.locate(start));
+			cue(from, false, format.blockSize, true);
+			sent(m_transport.locate(from));
 			play();
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
 			const int node = graph.find(bus->id);

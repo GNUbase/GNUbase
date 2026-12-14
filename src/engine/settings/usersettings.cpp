@@ -1199,6 +1199,10 @@ namespace gnubase::engine::settings
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 100}}, 5, true},
 				{"project.autoSaveInterval", "Minutes between auto saves.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}, 15, true},
+				{"project.createPreviewWhenClosing",
+					"Create when Closing Projects (reference manual pp. 132-133): creates a preview of a project each "
+					"time it closes, and saves the preview with the project file.",
+					Json{{"type", "boolean"}}, false},
 				// Render in place and freeze (docs/features/render-in-place.md).
 				{"render.freezeTail",
 					"The Freeze Channel Options dialog's Tail Size in seconds (reference manual p. 992), which Freeze "

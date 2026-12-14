@@ -309,7 +309,7 @@ namespace gnubase::engine
 			std::function<bool()> playing;
 			std::function<std::string()> file;
 		};
-		void setPreviewRenderer(std::function<PreviewAudio(double seconds)> render)
+		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
 		{
 			m_renderPreview = std::move(render);
 		}
@@ -468,7 +468,7 @@ namespace gnubase::engine
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
-		std::function<PreviewAudio(double seconds)> m_renderPreview;
+		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
 		PreviewPlayback m_previewPlayback;
 		History m_history;
 		std::map<std::string, Edit> m_edits; // the commands a transaction can run

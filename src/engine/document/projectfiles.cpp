@@ -546,10 +546,16 @@ namespace gnubase::engine
 		const Json previewState = objectSchema(
 			{{"available", booleanSchema}, {"playing", booleanSchema}, {"file", {{"type", {"string", "null"}}}}},
 			{"available", "playing", "file"});
+		const Json previewInfo =
+			objectSchema({{"available", booleanSchema}, {"playing", booleanSchema},
+							 {"file", {{"type", {"string", "null"}}}}, {"start", {{"type", {"integer", "null"}}}}},
+				{"available", "playing", "file", "start"});
 		const std::string previewDescription =
 			"The project's preview (reference manual pp. 132-133): a 5-second stereo mixdown of the main mix, from "
-			"a middle section of the project, which project.save then writes into the project file. The hub plays it "
-			"without opening the project. Needs a stereo output bus as the main mix and audio to play.";
+			"the preview start (see project.setPreviewStart) or from a middle section of the project without one, "
+			"which project.save then writes into the project file. The hub plays it without opening the project. "
+			"Needs a stereo output bus as the main mix and audio to play.";
+		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
 		addControl(engine,
 			{"project.createPreview", 1, previewDescription, objectSchema({}),
 				objectSchema({{"sampleRate", {{"type", "number"}}}, {"channels", {{"type", "integer"}}},
@@ -559,7 +565,7 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				require(m_renderPreview != nullptr, "the preview can't be rendered");
-				PreviewAudio audio = m_renderPreview(5.0);
+				PreviewAudio audio = m_renderPreview(5.0, m_project.previewStart);
 				require(
 					audio.channels == 2 && !audio.samples.empty() && audio.sampleRate > 0.0, "the preview is empty");
 				const double seconds = (static_cast<double>(audio.samples.size()) / 2.0) / audio.sampleRate;
@@ -568,6 +574,24 @@ namespace gnubase::engine
 				context.emit("transport.changed", context.call("transport.get"));
 				return Json{
 					{"sampleRate", m_preview->sampleRate}, {"channels", m_preview->channels}, {"seconds", seconds}};
+			});
+		addControl(engine,
+			{"project.setPreviewStart", 1,
+				"Sets where the project's preview starts (reference manual p. 132): at the project cursor, or at "
+				"position in samples. project.createPreview renders its 5 seconds from there instead of from a middle "
+				"section of the project. The start is saved with the project and counts as a change, as the project "
+				"file changes, but it is not an undo step. Returns the start.",
+				objectSchema({{"position", {{"type", "integer"}, {"minimum", 0}, {"maximum", time::g_maxPosition}}}}),
+				objectSchema({{"start", {{"type", "integer"}}}}, {"start"}), false},
+			[this](CommandContext& context)
+			{
+				if (context.parameters().contains("position"))
+					m_project.previewStart = context.parameters().at("position").get<time::Samples>();
+				else
+					m_project.previewStart = context.call("transport.get").at("position").get<time::Samples>();
+				++m_revision; // the project file changes
+				context.emit("transport.changed", context.call("transport.get"));
+				return Json{{"start", *m_project.previewStart}};
 			});
 		addControl(engine,
 			{"project.removePreview", 1,
@@ -584,15 +608,17 @@ namespace gnubase::engine
 		addControl(engine,
 			{"project.preview", 1,
 				"The project's preview and what plays: available says whether the open project has one (see "
-				"project.createPreview), playing whether a preview plays, and file the project file it came from "
-				"(null while none plays). playPreview and stopPreview announce the change with project.previewChanged.",
-				objectSchema({}), previewState, true},
-			[this](CommandContext&)
+				"project.createPreview), playing whether a preview plays, file the project file it came from (null "
+				"while none plays), and start where its 5 seconds start (see project.setPreviewStart), or null for a "
+				"middle section of the project. playPreview and stopPreview announce the change with "
+				"project.previewChanged.",
+				objectSchema({}), previewInfo, true},
+			[this, previewStart](CommandContext&)
 			{
 				const bool playing = m_previewPlayback.playing != nullptr && m_previewPlayback.playing();
 				const std::string file = m_previewPlayback.file != nullptr ? m_previewPlayback.file() : std::string();
 				return Json{{"available", m_preview.has_value()}, {"playing", playing},
-					{"file", playing && !file.empty() ? Json(file) : Json()}};
+					{"file", playing && !file.empty() ? Json(file) : Json()}, {"start", previewStart()}};
 			});
 		addControl(engine,
 			{"project.playPreview", 1,

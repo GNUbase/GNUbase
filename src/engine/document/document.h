@@ -2065,6 +2065,10 @@ namespace gnubase::engine
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
 
+		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
+		// of the project. A setting saved with the project, not part of undo.
+		std::optional<time::Samples> previewStart;
+
 		// Reserves the last signed integer for nextId; throws when Lua could no longer receive a positive id.
 		ObjectId newId();
 

@@ -881,7 +881,8 @@ TEST_CASE(
 			{"length", static_cast<int64_t>(toneFrames)}});
 
 	// The preview is five seconds of the main mix, from a middle section: the project is shorter, so from its start.
-	CHECK(run(client, "project.preview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
+	CHECK(run(client, "project.preview") ==
+		Json{{"available", false}, {"playing", false}, {"file", nullptr}, {"start", nullptr}});
 	const Json created = run(client, "project.createPreview");
 	CHECK(created.at("sampleRate") == 48000.0);
 	CHECK(created.at("channels") == 2);
@@ -908,7 +909,8 @@ TEST_CASE(
 	// The hub plays it without opening the project.
 	run(client, "project.new");
 	CHECK(run(client, "project.recent").at("projects").at(0).at("preview") == true);
-	CHECK(run(client, "project.preview") == Json{{"available", false}, {"playing", false}, {"file", nullptr}});
+	CHECK(run(client, "project.preview") ==
+		Json{{"available", false}, {"playing", false}, {"file", nullptr}, {"start", nullptr}});
 	const Json played = run(client, "project.playPreview", {{"file", utf8(file)}});
 	CHECK(played.at("playing") == true);
 	CHECK(played.at("seconds") == 5.0);
@@ -987,6 +989,72 @@ TEST_CASE("a project preview comes from a middle section of the project", "[inte
 	CHECK_THAT(capture(0, 1)[0], Catch::Matchers::WithinAbs(ramp(72000), 1e-6));
 	CHECK_THAT(capture(previewFrames - 1, 1)[0],
 		Catch::Matchers::WithinAbs(ramp(((projectFrames + previewFrames) / 2) - 1), 1e-6));
+}
+
+TEST_CASE("a project preview starts at the preview start, which the project keeps", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	constexpr size_t projectFrames = size_t{8} * 48000;
+	const auto ramp = [](size_t frame) { return static_cast<float>(frame + 1) / 65536.0f; };
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	for (size_t frame = 0; frame < projectFrames; ++frame)
+	{
+		audio.samples.push_back(ramp(frame));
+		audio.samples.push_back(ramp(frame));
+	}
+	test::writeWav(dir.path() / "ramp.wav", audio);
+	const ObjectId media =
+		run(client, "media.add", {{"path", utf8(dir.path() / "ramp.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", static_cast<int64_t>(projectFrames)}});
+	const fs::path file = dir.path() / "Song.dawproject";
+	run(client, "project.save", {{"path", utf8(file)}});
+	REQUIRE(!modified(client));
+	constexpr size_t previewFrames = size_t{5} * 48000;
+	const auto sampleAt = [&client](size_t start)
+	{
+		return run(client, "audio.capture", {{"channel", 0}, {"start", start}, {"frames", 1}})
+			.at("samples")
+			.at(0)
+			.get<float>();
+	};
+	CHECK(run(client, "project.preview").at("start") == nullptr);
+
+	// Set Preview Start to Cursor sets it to the project cursor, which counts as a change of the project.
+	run(client, "transport.locate", {{"position", 96000}});
+	CHECK(run(client, "project.setPreviewStart") == Json{{"start", 96000}});
+	CHECK(modified(client));
+	CHECK(run(client, "project.preview").at("start") == 96000);
+
+	// The preview's 5 seconds come from the preview start instead of from a middle section.
+	run(client, "project.createPreview");
+	CHECK_THAT(sampleAt(0), Catch::Matchers::WithinAbs(ramp(96000), 1e-6));
+
+	// The start is saved with the project file.
+	run(client, "project.save");
+	run(client, "project.new");
+	CHECK(run(client, "project.preview").at("start") == nullptr);
+	run(client, "project.load", {{"path", utf8(file)}});
+	CHECK(run(client, "project.preview").at("start") == 96000);
+	run(client, "project.createPreview");
+	CHECK_THAT(sampleAt(previewFrames), Catch::Matchers::WithinAbs(ramp(96000), 1e-6));
+
+	// A position sets it directly, for MCP and Lua.
+	CHECK(run(client, "project.setPreviewStart", {{"position", 144000}}) == Json{{"start", 144000}});
+	run(client, "project.createPreview");
+	CHECK_THAT(sampleAt(2 * previewFrames), Catch::Matchers::WithinAbs(ramp(144000), 1e-6));
 }
 
 TEST_CASE("a project preview is refused while recording and leaves the take running", "[integration]")
@@ -3426,6 +3494,92 @@ TEST_CASE("the start screen's Play Project Preview plays a project's preview wit
 	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("playing").get<bool>(); }));
 	click(app, "#start-screen button[result=cancel]");
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("playing").get<bool>(); }));
+}
+
+TEST_CASE("the Project menu's Project Preview items create, start, remove and toggle the setting", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call(
+		"audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	audio.samples.assign(size_t{3} * 48000 * 2, 0.5f);
+	test::writeWav(dir.path() / "tone.wav", audio);
+	const ObjectId media =
+		app.call("media.add", {{"path", utf8(dir.path() / "tone.wav")}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = app.call("clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	app.call("audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", static_cast<int64_t>(3 * 48000)}});
+
+	const auto open = [&app]
+	{
+		app.ui().click(std::nullopt, {"#menu-bar button[menu=project-menu]", 0, std::nullopt},
+			gnubase::ui::MouseButton::Left, 1, {});
+		app.ui().move(std::nullopt, {"#project-preview-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto close = [&app]
+	{
+		app.ui().key(std::nullopt, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const std::string create = "menuitem[command='project.preview.create']";
+	const std::string remove = "menuitem[command='project.preview.remove']";
+	const std::string toggle = "menuitem[command='project.preview.createWhenClosing']";
+	const auto checked = [&app](const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		REQUIRE(found.size() == 1);
+		return found[0].value("attributes", Json::object()).contains("checked");
+	};
+
+	CHECK(app.call("settings.get", {{"key", "project.createPreviewWhenClosing"}}).at("value") == false);
+	open();
+	CHECK(!disabled(app, create));
+	CHECK(disabled(app, remove)); // there is no preview yet
+	CHECK(!disabled(app, "menuitem[command='project.preview.setStart']"));
+	CHECK(!checked(toggle));
+	close();
+
+	// Set Preview Start to Cursor starts the preview at the project cursor.
+	app.call("transport.locate", {{"position", 48000}});
+	open();
+	click(app, "menuitem[command='project.preview.setStart']");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("start") == 48000; }));
+
+	// Create makes a preview, which Remove takes away again.
+	open();
+	click(app, create);
+	REQUIRE(app.waitUntil([&app] { return app.call("project.preview").at("available").get<bool>(); }));
+	open();
+	CHECK(!disabled(app, remove));
+	click(app, remove);
+	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("available").get<bool>(); }));
+
+	// Create when Closing Projects is a user setting, and Create is for projects that don't have it on.
+	open();
+	click(app, toggle);
+	REQUIRE(app.waitUntil([&app]
+		{ return app.call("settings.get", {{"key", "project.createPreviewWhenClosing"}}).at("value").get<bool>(); }));
+	open();
+	CHECK(checked(toggle));
+	CHECK(disabled(app, create));
+	close();
+	open();
+	click(app, toggle);
+	REQUIRE(app.waitUntil([&app]
+		{ return !app.call("settings.get", {{"key", "project.createPreviewWhenClosing"}}).at("value").get<bool>(); }));
+	open();
+	CHECK(!disabled(app, create));
+	CHECK(!checked(toggle));
 }
 
 TEST_CASE(
