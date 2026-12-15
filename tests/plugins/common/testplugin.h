@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gnubase::testplugins
@@ -105,6 +106,15 @@ namespace gnubase::testplugins
 
 	constexpr uint32_t g_channels = 2; // every test plugin has stereo ports
 
+	// A factory preset of a test plugin, as the CLAP preset discovery factory and the test format offer it.
+	struct Preset
+	{
+		const char* name = "";
+		const char* key = "";
+		const char* category = "";
+		bool factory = true;
+	};
+
 	class TestPlugin
 	{
 	public:
@@ -141,6 +151,9 @@ namespace gnubase::testplugins
 		// State as bytes. The default saves every parameter value; loading sets them through setParam.
 		virtual std::vector<uint8_t> saveState() const;
 		virtual bool loadState(const uint8_t* data, size_t size);
+		// Built-in presets: none unless a plugin defines them.
+		virtual std::vector<Preset> presets() const { return {}; }
+		virtual bool loadPreset(std::string_view /*key*/) { return false; }
 
 	protected:
 		// Renders frames [from, to) of the block.

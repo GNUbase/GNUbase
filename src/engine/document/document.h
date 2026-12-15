@@ -557,6 +557,13 @@ namespace gnubase::engine
 		FadeInterpolation interpolation = FadeInterpolation::Spline;
 		std::vector<FadePoint> outPoints; // the fade out's; for equal gain, mirroredPoints(points)
 		FadeInterpolation outInterpolation = FadeInterpolation::Spline;
+		// The splice points (reference manual pp. 390, 392), where each fade's curve is halfway: the middle handle of
+		// the fade in's curve, and of the fade out's, as a fraction of the fade's stretch from above 0 to below 1. The
+		// editor shows where they land in its crossfade area as the Overlap controls, and the distance between them as
+		// the Splice Point Offset. 0.5 for both at first: halfway, the middle of the overlap where the fades are that
+		// long, as a crossfade without splice points plays.
+		double splicePoint = 0.5;    // the fade in's
+		double outSplicePoint = 0.5; // the fade out's
 	};
 
 	inline constexpr double g_minAutoFadeLength = 1.0; // milliseconds
@@ -1004,12 +1011,14 @@ namespace gnubase::engine
 		Ramp,
 	};
 
-	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
-	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	// Whether events of the type can ramp: a control change, pitch bend, channel pressure, poly pressure, or a
+	// registered or assignable controller, which are continuous. A program change, SysEx, an articulation and meta
+	// events are discrete.
 	constexpr bool canCurve(ControllerType type)
 	{
 		return type == ControllerType::Control || type == ControllerType::PitchBend ||
-			type == ControllerType::ChannelPressure;
+			type == ControllerType::ChannelPressure || type == ControllerType::PolyPressure ||
+			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
 	struct Controller
@@ -2032,8 +2041,8 @@ namespace gnubase::engine
 	};
 
 	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global settings and individual controller
-	// settings, saved with the project, not part of undo. The merge modes are stored until playback combines part
-	// and track data.
+	// settings, saved with the project, not part of undo. Playback combines a controller's part and track data by
+	// the merge modes (rendersnapshot.cpp, mergeControllerAutomation).
 	struct CcAutomationSettings
 	{
 		CcRecordDestination recordDestinationOnConflict = CcRecordDestination::MidiPart;
@@ -2379,9 +2388,9 @@ namespace gnubase::engine
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
 	{
 		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength, a.points, a.interpolation,
-				   a.outPoints, a.outInterpolation) ==
+				   a.outPoints, a.outInterpolation, a.splicePoint, a.outSplicePoint) ==
 			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength, b.points, b.interpolation, b.outPoints,
-				b.outInterpolation);
+				b.outInterpolation, b.splicePoint, b.outSplicePoint);
 	}
 
 	inline bool operator==(const AutoFades& a, const AutoFades& b)
@@ -2505,8 +2514,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted);
+		return std::tie(
+				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

@@ -43,8 +43,8 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade);
 	Json toJson(const Crossfade& crossfade); // null without one
-	// A crossfade as toJson has it, none for null; unknown names and points that aren't valid throw
-	// std::invalid_argument.
+	// A crossfade as toJson has it, none for null; unknown names, points that aren't valid and splice points outside
+	// 0 to 1 throw std::invalid_argument.
 	Crossfade crossfadeFromJson(const Json& json);
 	Json toJson(const AutoFades& settings);
 	// An audio event's volume curve: [{position, volume, curve}], and back, unchecked.
@@ -113,6 +113,10 @@ namespace gnubase::engine
 	// (processors::parameterKey).
 	Json toJson(const midi::EffectRack& rack, bool sends);
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends);
+	// Standard base64 with padding, as a slot's state is stored in the project.
+	std::string toBase64(const std::vector<uint8_t>& bytes);
+	// The inverse of toBase64; nothing for text that isn't base64 with padding.
+	std::optional<std::vector<uint8_t>> fromBase64(const std::string& text);
 	Json toJson(const Slot& slot); // its state as base64
 	// A plugin slot as toJson(const Slot&) has it, and back, checked as the slot commands check it: throws
 	// std::invalid_argument for a slot they wouldn't make.

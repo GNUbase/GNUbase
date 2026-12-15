@@ -721,17 +721,21 @@ namespace gnubase::engine::settings
 					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
 					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
 					"crossfade.set takes them (equal gain "
-					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
-					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
-					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
-					"editor's As Default sets it.",
+					"mirrors the fade in's, equal power has none), and its splice points (splicePoint and "
+					"outSplicePoint, where the curves are halfway; the middle, 0.5, without), which new crossfades get "
+					"(event.crossfade, and crossfade.set without a mode, as audio quantize and closing gaps use it), "
+					"and its length in seconds, by which event.crossfade makes events overlap whose clips overlap; "
+					"the crossfade editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
 								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}, {"points", fadePoints},
 								{"interpolation", interpolation}, {"outPoints", fadePoints},
-								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}}}},
+								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}},
+								{"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
+								{"outSplicePoint",
+									{{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
@@ -1122,6 +1126,29 @@ namespace gnubase::engine::settings
 					"settings.set with its values.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				// The plugin manager window's settings (docs/features/plugin-manager.md, #117).
+				{"plugins.folders",
+					"Folders to scan for CLAP and VST3 plug-ins in addition to the standard folders and CLAP_PATH: "
+					"plugins.scan without paths scans them, and a scan runs at startup "
+					"(docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.hostingMode",
+					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
+					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
+					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor until #76 "
+					"decides "
+					"by benchmark.",
+					Json{
+						{"type", "string"}, {"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}},
+					"perVendor"},
+				{"plugins.hostingOverrides",
+					"Hosting modes of individual plugins, by plugin id, that differ from plugins.hostingMode "
+					"(pluginhost.setOverride): each shared, perVendor, perPlugin or perInstance. Restored when GNUbase "
+					"starts.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "string"},
+								{"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}}}},
+					Json::object()},
 				{"plugins.blocklist",
 					"The blocklist (reference manual pp. 1000, 1005-1006): the plug-ins that are installed but not "
 					"loaded, because they can lead to stability problems or even crash GNUbase, each with its id, "
@@ -1136,16 +1163,18 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.scanCache",
-					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, a "
-					"hash of what it holds, its format and its plugins. A scan of a file whose path, modification time "
-					"and hash are the same as the entry's skips the file's host process "
-					"(docs/features/plugin-manager.md).",
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, size "
+					"and a hash of what it holds, its format and its plugins. A scan of a file whose path, "
+					"modification "
+					"time and size are the same as the entry's skips hashing its contents and its host process; a new "
+					"or changed file is hashed and scanned (docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
 								{"properties",
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
-										{"modified", {{"type", "integer"}}}, {"hash", {{"type", "string"}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}}, {"hash", {{"type", "string"}}},
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},

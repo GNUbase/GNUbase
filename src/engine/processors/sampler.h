@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,25 @@ namespace gnubase::engine::processors
 	// something holds its sample, e.g. a sampler that plays it and sampler.normalize, and again once it changed. Not
 	// real-time safe; thread-safe.
 	std::shared_ptr<const Sample> sharedSample(const std::string& path);
+
+	// The sample time-stretched by ratio through the engine's offline stretcher (p. 718), the same input and settings
+	// giving the same output. Mono samples keep their right channel empty. Not real-time safe.
+	std::shared_ptr<const Sample> stretchedSample(const Sample& source, double ratio);
+
+	// Background time stretching for warped playback (#1122): the command thread asks for a stretch and goes on, and
+	// keeps playing the sample before until the command thread publishes the stretched one. The engine's WarpLoader
+	// runs it on a thread of its own (src/engine/audio/warploader.h); tests may implement it directly.
+	class WarpWorker
+	{
+	public:
+		virtual ~WarpWorker() = default;
+
+		// Command thread: asks for source stretched by ratio and returns at once. The same request is made once.
+		virtual void request(std::shared_ptr<const Sample> source, double ratio) = 0;
+		// Command thread: the finished stretch of source by ratio, null until it is ready. A source that the
+		// stretcher refuses comes back as it is.
+		virtual std::shared_ptr<const Sample> result(const Sample* source, double ratio) const = 0;
+	};
 
 	inline constexpr int g_samplerVoices = 128;
 
@@ -279,6 +299,10 @@ namespace gnubase::engine::processors
 			SliceMode,           // Equal, Grid, Manual (p. 720)
 			Grid,                // index into dsp::Delay::noteValues(), Grid mode's note value (p. 720)
 			SampleTempo,         // BPM, Grid mode's tempo of the sample (p. 714)
+			Warp,                // plays the sample time-stretched (p. 718)
+			WarpSync,            // Sync: the stretch follows the project tempo instead of Speed (p. 718)
+			WarpTempo,           // BPM, the sample's own tempo with Sync (p. 718)
+			WarpSpeed,           // %, the playback speed with Sync off (p. 718)
 		};
 
 		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.
@@ -326,10 +350,19 @@ namespace gnubase::engine::processors
 		// Command thread: the sample to play from the next block on. Voices that play keep their positions.
 		void setSample(std::shared_ptr<const Sample> sample);
 		void setSample(size_t /*slot*/, std::shared_ptr<const Sample> sample) override { setSample(std::move(sample)); }
+		// Command thread: where warped playback stretches its sample, off this thread (#1122). nullptr, the default,
+		// stretches on this thread, as tests that don't hold a stretch do.
+		void setWarpWorker(WarpWorker* worker) { m_warps = worker; }
+		// Command thread: publishes the stretched sample the worker finished for the next block, or requests the
+		// stretch still missing. The audio thread plays the sample before until then.
+		void publishWarpedSample();
+		// Command thread: the stretch this sampler waits for, or null when it plays what the warp settings ask.
+		std::optional<std::pair<const Sample*, double>> pendingWarp() const;
 		// Command thread: the envelopes' node values (those not given: their defaults), from the next block on. Like
 		// the drum machine's pads, the nodes have more parameters than a block's events can hold, so they come with
-		// the channel's values instead of parameter events, and aren't automatable.
-		void setModulationValues(const std::map<uint32_t, double>& values);
+		// the channel's values instead of parameter events, and aren't automatable. The warp settings come with them
+		// too, and tempo is the project tempo they sync to (p. 718). Off the audio thread: a new stretch renders here.
+		void setModulationValues(const std::map<uint32_t, double>& values, double tempo = 120.0);
 		void collect() override;
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -423,12 +456,39 @@ namespace gnubase::engine::processors
 		double lfoFrequency(int lfo, double bpm) const noexcept;
 		double lfoWave(int lfo, double phase) const noexcept;
 		void retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept;
+		// The stretch ratio the warp settings ask for (p. 718): the sample's tempo over the project's with Sync, else
+		// the inverse of Speed; 1 without Warp. Real-time safe.
+		static double warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept;
+		// The sample the audio thread plays: the source itself or its stretch, and the source it was made from, so
+		// that a new stretch of the same source keeps the voices' place in it.
+		struct PlayedSample
+		{
+			std::shared_ptr<const Sample> sample;
+			uint64_t sourceSerial = 0;
+			uint64_t generation = 0;
+		};
+		// Command thread: publishes the played sample the warp settings ask for, stretching it through the worker or
+		// else here, and keeps the one before until a worker's stretch is ready.
+		void publishPlayed();
+		void publishPlayedSample(std::shared_ptr<const Sample> played, double ratio);
 
-		rt::SnapshotPublisher<std::shared_ptr<const Sample>> m_sample;
+		rt::SnapshotPublisher<PlayedSample> m_sample;
+		std::shared_ptr<const Sample> m_source;          // the file's sample before warping
+		std::shared_ptr<const Sample> m_publishedSource; // the source the played sample was made from
+		double m_publishedRatio = 1.0;                   // the ratio it was stretched by, 1 when it plays as it is
+		double m_warpRatio = 1.0;                        // the ratio the warp settings ask for
+		bool m_published = false;
+		// Changes with the source, so a new stretch of the same one keeps the voices' place.
+		uint64_t m_sourceSerial = 0;
+		uint64_t m_generation = 0; // changes with every published played sample
+		WarpWorker* m_warps = nullptr;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr;      // what the block that runs plays: m_sample's, acquired once per block
 		const Modulations* m_current = nullptr; // likewise, for the slices' markers
 		TrimmedFrames m_trim;                   // its frames that Trim Sample leaves, likewise
+		uint64_t m_playingSourceSerial = 0;     // the source of what the block before played, audio thread only
+		uint64_t m_playingGeneration = 0;       // the generation it played, likewise
+		int64_t m_playingFrames = 0;            // the frames of that sample, likewise
 		double m_sampleRate = 48000.0;
 		std::array<double, g_samplerNodeBase> m_values{};
 		double m_bend = 0.0;  // -1 to 1

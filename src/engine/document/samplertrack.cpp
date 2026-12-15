@@ -10,6 +10,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
 #include "engine/dsp/delay.h"
+#include "engine/dsp/timestretch.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/sampler.h"
@@ -75,7 +76,7 @@ namespace gnubase::engine
 				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
 				for (const uint32_t id : std::initializer_list<uint32_t>{Sampler::RootKey, Sampler::LoopStart,
 						 Sampler::LoopEnd, Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start,
-						 Sampler::End, Sampler::SampleTempo, processors::g_samplerTrimStart,
+						 Sampler::End, Sampler::SampleTempo, Sampler::WarpTempo, processors::g_samplerTrimStart,
 						 processors::g_samplerTrimEnd, processors::g_samplerSliceMarkerCount})
 					settings.erase(id);
 				for (int marker = 0; marker < processors::g_samplerMaxSliceMarkers; ++marker)
@@ -101,6 +102,18 @@ namespace gnubase::engine
 		{
 			return processors::trimmedFrames(parameter(channel, processors::g_samplerTrimStart, 0.0),
 				parameter(channel, processors::g_samplerTrimEnd, 1.0), frames);
+		}
+
+		// The stretch ratio the sampler's warp settings ask for at tempo (p. 718): 1 without Warp, else the sample's
+		// tempo over the project's with Sync or the inverse of Speed, clamped to the stretcher's range.
+		double warpRatio(const Channel& channel, double tempo)
+		{
+			if (parameter(channel, Sampler::Warp, 0.0) < 0.5)
+				return 1.0;
+			const double ratio = parameter(channel, Sampler::WarpSync, 0.0) >= 0.5
+				? parameter(channel, Sampler::WarpTempo, 120.0) / std::max(tempo, 1e-9)
+				: 100.0 / std::max(parameter(channel, Sampler::WarpSpeed, 100.0), 1e-9);
+			return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
 		}
 
 		// Manual slicing's markers (p. 720), sorted, as shares of the sample.
@@ -545,6 +558,54 @@ namespace gnubase::engine
 			});
 
 		model.addEdit(engine,
+			{"sampler.warp", 1,
+				"Sets how the sampler of a sampler track warps its sample (reference manual p. 718): with warp it "
+				"plays the sample time-stretched, and with sync the stretch follows the project tempo (the speed is "
+				"100% at the sample's tempo), instead of speed, a percentage of the sample's own rate. tempo is the "
+				"sample's own tempo in BPM (10 to 300) that sync measures against, speed is 12.5 to 400%. The stretch "
+				"ratio is the sample's tempo over the project's with sync, else the inverse of speed, clamped to the "
+				"stretcher's range of 0.1 to 10. Emits channel.changed. Returns the track and its channel.",
+				objectSchema({{"track", integer}, {"warp", {{"type", "boolean"}}}, {"sync", {{"type", "boolean"}}},
+								 {"tempo", number}, {"speed", number}},
+					{"track"}),
+				resultSchema, false},
+			"Set sampler warp",
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
+				const bool warp = parameters.value("warp", false);
+				const bool sync = parameters.value("sync", false);
+				const double tempo = parameters.value("tempo", 120.0);
+				const double speed = parameters.value("speed", 100.0);
+				require(tempo >= 10.0 && tempo <= 300.0, "tempo must be 10 to 300 BPM");
+				require(speed >= 12.5 && speed <= 400.0, "speed must be 12.5 to 400%");
+				bool given = false;
+				if (parameters.contains("warp"))
+				{
+					channel.instrumentParameters[Sampler::Warp] = warp ? 1.0 : 0.0;
+					given = true;
+				}
+				if (parameters.contains("sync"))
+				{
+					channel.instrumentParameters[Sampler::WarpSync] = sync ? 1.0 : 0.0;
+					given = true;
+				}
+				if (parameters.contains("tempo"))
+				{
+					channel.instrumentParameters[Sampler::WarpTempo] = tempo;
+					given = true;
+				}
+				if (parameters.contains("speed"))
+				{
+					channel.instrumentParameters[Sampler::WarpSpeed] = speed;
+					given = true;
+				}
+				require(given, "give warp, sync, tempo or speed");
+				return result(project, channel, context);
+			});
+
+		model.addEdit(engine,
 			{"sampler.slicePhrase", 1,
 				"Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): a MIDI part that plays the slices of "
 				"a "
@@ -583,7 +644,10 @@ namespace gnubase::engine
 				// own rate.
 				const MediaFile& media = project.media.at(project.clips.at(channel.sample).media);
 				const processors::TrimmedFrames trim = trimmed(channel, media.length);
-				const double seconds = static_cast<double>(trim.frames) / media.sampleRate;
+				// A warped sample plays longer or shorter than its file, so its slices and the phrase at that tempo do
+				// too (p. 718).
+				const double seconds =
+					(static_cast<double>(trim.frames) / media.sampleRate) * warpRatio(channel, project.tempo.bpmAt(at));
 				const std::vector<double> markers = sliceMarkers(channel);
 				const auto& noteValues = dsp::Delay::noteValues();
 				const int grid = std::clamp(static_cast<int>(std::lround(parameter(channel, Sampler::Grid, 4.0))), 0,

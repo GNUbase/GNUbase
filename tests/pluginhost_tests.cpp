@@ -853,6 +853,42 @@ TEST_CASE("note ports, note names, render and the process mode pass through a ho
 	stall->deactivate();
 }
 
+TEST_CASE("presets pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	const std::unique_ptr<plugin::remote::RemotePlugin> blob = createRemote(manager, {"test:stateblob", "", "GNUbase"});
+	CHECK(plugin::extension<plugin::Presets>(*blob) == nullptr);
+
+	const auto check = [&]
+	{
+		auto* presets = plugin::extension<plugin::Presets>(*remote);
+		REQUIRE(presets != nullptr);
+		const std::vector<plugin::PresetInfo> list = presets->presets();
+		REQUIRE(list.size() == 3);
+		CHECK(list[0].name == "Unity");
+		CHECK(list[0].key == "unity");
+		CHECK(list[0].category == "Gain");
+		CHECK(list[0].location.empty());
+		CHECK(list[0].flags == plugin::PresetInfo::Factory);
+		CHECK(list[1].name == "Loud");
+		REQUIRE(presets->loadPreset(list[1]));
+		CHECK(valueOf(*remote, g_gain) == 6.0);
+		CHECK(savedValue(*remote, "test:gain", g_gain) == 6.0);
+		REQUIRE(presets->loadPreset(list[0]));
+		CHECK(valueOf(*remote, g_gain) == 0.0);
+	};
+
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+}
+
 TEST_CASE(
 	"a remote plugin's note port and note name rescans reach the engine, and the ports are read again", "[integration]")
 {
@@ -2431,6 +2467,46 @@ TEST_CASE("a host process exits when the engine dies, even while a plugin blocks
 
 	engine.kill();
 	CHECK(eventually([&] { return !platform::processExists(host); }));
+}
+
+TEST_CASE("the hosting mode and overrides are user settings restored at startup", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		Engine engine(audio::makeBackends(), dir.path());
+		Client client(engine);
+		const auto call = [&client](const std::string& command, Json parameters = Json::object())
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		};
+		CHECK(call("pluginhost.get").at("mode") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") == Json::object());
+
+		CHECK(call("pluginhost.setMode", {{"mode", "perInstance"}}).at("mode") == "perInstance");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perInstance");
+		CHECK(call("pluginhost.setOverride", {{"plugin", "clap:com.example.synth"}, {"mode", "shared"}})
+				  .at("overrides")
+				  .at("clap:com.example.synth") == "shared");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") ==
+			Json({{"clap:com.example.synth", "shared"}}));
+
+		// The setting itself changes the hosting mode too, as settings.set does for every setting.
+		call("settings.set", {{"key", "plugins.hostingMode"}, {"value", "perPlugin"}});
+		CHECK(call("pluginhost.get").at("mode") == "perPlugin");
+		CHECK(engine.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	}
+	Engine restarted(audio::makeBackends(), dir.path());
+	Client client(restarted);
+	const Result state = client.call("pluginhost.get");
+	REQUIRE(state.ok());
+	CHECK(state.value.at("mode") == "perPlugin");
+	CHECK(state.value.at("overrides") == Json({{"clap:com.example.synth", "shared"}}));
+	CHECK(restarted.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	CHECK(restarted.pluginHosts().overrides().at("clap:com.example.synth") == plugins::HostingMode::Shared);
 }
 
 TEST_CASE("the hosting mode is set through engine commands, and the moves are reported", "[integration]")

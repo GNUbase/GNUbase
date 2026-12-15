@@ -245,11 +245,12 @@ namespace gnubase::engine
 		// the user's); without one, they are kept in memory only, as in tests. With factorySettings (the safe start
 		// mode's Disable program preferences) the files of the active profile (settings::g_profileFiles) are left
 		// alone and their settings kept in memory, while the recent projects, templates and the like are in the folder
-		// as usual.
+		// as usual. With deactivated (--no-third-party-plugins, reference manual p. 1586), third-party plugins don't
+		// load and no plugin scan runs at startup.
 		explicit Engine(std::vector<std::unique_ptr<audio::Backend>> backends = audio::makeBackends(),
 			const std::filesystem::path& settingsDirectory = {},
 			std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends = gnubase::midi::makeBackends(),
-			bool factorySettings = false);
+			bool factorySettings = false, bool deactivated = false);
 		~Engine();
 		Engine(const Engine&) = delete;
 		Engine& operator=(const Engine&) = delete;
@@ -327,6 +328,11 @@ namespace gnubase::engine
 		// For tests: reads the samplers' samples asked for from now on with read instead of processors::sharedSample,
 		// e.g. to hold a read back (AudioEngine::setSampleReader). Any thread.
 		void setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read);
+		// For tests: stretches the samplers' warped samples asked for from now on with stretch instead of the offline
+		// stretcher, e.g. to hold a stretch back (AudioEngine::setWarpStretcher). Any thread.
+		void setWarpStretcher(
+			std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+				stretch);
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.
 		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }
