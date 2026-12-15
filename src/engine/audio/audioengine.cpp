@@ -629,14 +629,41 @@ namespace gnubase::engine
 		const audio::MidiBuffer midiIn;
 		audio::MidiBuffer midiOut(g_offlineMidi);
 		uint64_t position = m_device->position();
+		// Waits for the samplers' stretches as for their samples: a round of the offline wait, a render job checking
+		// for cancellation meanwhile (#1122).
+		const auto waitForStretches = [this]
+		{
+			const auto deadline = std::chrono::steady_clock::now() + m_offlineSampleWait.load();
+			for (;;)
+			{
+				if (m_renderJob != nullptr)
+					m_renderJob->checkCancelled();
+				const auto left =
+					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+				if (left <= std::chrono::milliseconds(0))
+					return;
+				const auto chunk = m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left;
+				if (m_warps.waitUntilStretched(chunk))
+					return;
+			}
+		};
 		// Every sampler plays its sample from the first block (#1180). A file whose read stalls fails the render
 		// after the last round instead of holding it for good (#1343).
 		// The error and the warnings name the files, so that a user knows where to look.
 		for (int round = 1;; ++round)
 		{
 			const std::set<std::string> waiting = waitForSamples(m_offlineSampleWait);
-			if (waiting.empty())
+			updateWarps();
+			if (waiting.empty() && !warpsPending())
 				break;
+			// The files are there while a stretch still runs (#1122): wait for it as for a read.
+			if (waiting.empty())
+			{
+				waitForStretches();
+				updateWarps();
+				if (!warpsPending())
+					break;
+			}
 			std::string files;
 			for (const std::string& file : waiting)
 			{
@@ -644,6 +671,8 @@ namespace gnubase::engine
 					files += ", ";
 				files += file;
 			}
+			if (files.empty())
+				files = "the warped samples";
 			if (round == g_offlineSampleRounds)
 				throw CommandError("the render gave up waiting for the samplers' samples to be read: " + files);
 			logging::warning("The render still waits for the samplers' samples to be read: {}", files);
@@ -1402,6 +1431,8 @@ namespace gnubase::engine
 		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
 		std::map<ObjectId, Instrument> instruments;
 		const bool replaced = snapshot.opened != m_opened; // another project
+		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
+		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
@@ -1538,9 +1569,14 @@ namespace gnubase::engine
 				}
 				instrument.samples = channel.samples;
 				if (auto* drums = dynamic_cast<processors::DrumMachine*>(instrument.player.get()))
+				{
 					drums->setPadValues(channel.instrumentParameters, automatedInstrumentParameters(channel));
+				}
 				else if (auto* sampler = dynamic_cast<processors::Sampler*>(instrument.player.get()))
-					sampler->setModulationValues(channel.instrumentParameters);
+				{
+					sampler->setWarpWorker(&m_warps);
+					sampler->setModulationValues(channel.instrumentParameters, tempo);
+				}
 				instrument.sources = from;
 				processor = instrument.channel;
 				// Its drum sounds on an output of their own leave for it before its instrument gets them.
@@ -1669,6 +1705,7 @@ namespace gnubase::engine
 		m_soundPorts = std::move(soundEvents);
 		m_opened = snapshot.opened;
 		updateSamples();
+		updateWarps();
 	}
 
 	std::set<std::string> AudioEngine::updateSamples()
@@ -1705,6 +1742,37 @@ namespace gnubase::engine
 	void AudioEngine::setSampleReader(SampleLoader::Read read)
 	{
 		m_sampleLoader.setRead(std::move(read));
+	}
+
+	void AudioEngine::updateWarps()
+	{
+		std::set<std::pair<const processors::Sample*, double>> wanted;
+		for (auto& entry : m_instruments)
+		{
+			auto* sampler = dynamic_cast<processors::Sampler*>(entry.second.player.get());
+			if (sampler == nullptr)
+				continue;
+			sampler->publishWarpedSample();
+			if (const auto pending = sampler->pendingWarp())
+				wanted.insert(*pending);
+		}
+		m_warps.keepOnly(wanted);
+	}
+
+	bool AudioEngine::warpsPending() const
+	{
+		return std::any_of(m_instruments.begin(), m_instruments.end(),
+			[](const auto& entry)
+			{
+				const auto* sampler = dynamic_cast<const processors::Sampler*>(entry.second.player.get());
+				return sampler != nullptr && sampler->pendingWarp().has_value();
+			});
+	}
+
+	void AudioEngine::postWarpUpdate()
+	{
+		if (m_engine != nullptr && !m_updatingWarps.exchange(true))
+			m_engine->post("audio.updateWarps");
 	}
 
 	std::set<std::string> AudioEngine::waitForSamples(std::chrono::milliseconds timeout)
@@ -3869,6 +3937,21 @@ namespace gnubase::engine
 				// Reset first: a file read meanwhile posts again.
 				m_updatingSamples = false;
 				updateSamples();
+				context.leaveOutOfLog();
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"audio.updateWarps", 1,
+				"Hands sampler tracks the time-stretched samples of warped playback that are ready. The engine "
+				"stretches a warped sample on a thread of its own when the warp settings or the project tempo change, "
+				"and runs this on its own once a stretch is done; until then the sampler plays the sample before. "
+				"Offline renders wait for the stretches. Left out of engine.commandLog.",
+				noParameters(), {{"type", "object"}}, false},
+			[this](CommandContext& context)
+			{
+				// Reset first: a stretch finished meanwhile posts again.
+				m_updatingWarps = false;
+				updateWarps();
 				context.leaveOutOfLog();
 				return Json::object();
 			});
