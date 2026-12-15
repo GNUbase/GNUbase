@@ -4896,7 +4896,9 @@ namespace gnubase::engine
 		pass.arrangerJumps = arrangerJumps;
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
+		{
 			punchOutLane(project, context, *lane, pass, transport);
+		}
 		else if (stamp != nullptr && stamp->playing && !transport.at("playing").get<bool>())
 		{
 			// A queued write that played but is applied after playback stopped belongs to the pass that stop ended:
