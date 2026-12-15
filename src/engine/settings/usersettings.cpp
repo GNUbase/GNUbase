@@ -1602,9 +1602,10 @@ namespace gnubase::engine::settings
 											{{"type", "number"}, {"minimum", 0}, {"maximum", 800}}}}}}}},
 					Json{{"name", 120},
 						{"controls",
-							{{"audio", 120}, {"instrument", 120}, {"midi", 120}, {"group", 120}, {"effect", 120},
-								{"folder", 120}, {"marker", 140}, {"ruler", 140}, {"tempo", 144}, {"signature", 120},
-								{"chord", 160}, {"arranger", 160}}}}},
+							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
+								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
+								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"arranger", 160}}}}},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "

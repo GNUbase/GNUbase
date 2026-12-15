@@ -135,14 +135,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and any client changes it with `settings.set`. A double click on the divider leaves it alone. A window too narrow for
   both takes the room from the track list once the event display is at its minimum.
 - **Name and controls widths** (p. 191). The user setting `ui.trackWidths` has the track name's width for every track
-  type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp, except
-  marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit on one line, and chord and arranger at
-  160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default for that type, in both the track list
-  and its settings dialog (#857), and the dialog takes the Ctrl-click default and the track list's fallbacks from
-  `settings.list`, so neither keeps a copy of the engine's value. The name and controls area are as wide as that, and
-  controls go onto more lines when they don't fit, as many as the track's height shows. In a row too narrow for both,
-  such as deep in folders or in a narrow track list, the name gives way; what still doesn't fit is hidden at the row's
-  right. The dialog keeps what the setting has that it doesn't know, such as another type's width from a later GNUbase.
+  type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp,
+  including the transpose track, except marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit
+  on one line, and chord and arranger at 160 dp ([arranger.md](arranger.md)). A missing width uses the setting's
+  default for that type, in both the track list and its settings dialog (#857), and the dialog takes the Ctrl-click
+  default and the track list's fallbacks from `settings.list`, so neither keeps a copy of the engine's value. The name
+  and controls area are as wide as that, and controls go onto more lines when they don't fit, as many as the track's
+  height shows. Until `settings.list` answers, the rows keep their style sheet widths instead of drawing at 0 dp. In a
+  row too narrow for both, such as deep in folders or in a narrow track list, the name gives way; what still doesn't
+  fit is hidden at the row's right. The dialog keeps what the setting has that it doesn't know, such as another type's
+  width from a later GNUbase.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
@@ -365,8 +367,9 @@ events refresh the choices, without adding project reads on level changes. The c
   width in `ui.layout`, from another client and `Docking::setSize`, a size too large for the window, a narrow window, a
   side zone squeezing the main zone, a larger UI scale and the dragged width after a restart; and the track name and
   each type's controls area width from the dialog, its limits, Ctrl-click to the default and Reset, from another client
-  and with defaults for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a
-  narrow controls area at any track list width, and the name giving way deep in folders and in a narrow track list;
+  and with defaults for what the setting leaves out, a transpose track's controls area at 120 dp and rows keeping their
+  widths before the defaults arrive, the setting's unknown keys kept, the controls on more lines in a narrow controls
+  area at any track list width, and the name giving way deep in folders and in a narrow track list;
   heights, folded folders and the selection not taken into a new project's tracks with the same ids, and heights and
   folded folders back after saving and loading the project; sending only the changes; Ctrl setting every track's height,
   also inside folded folders; a drag that ends where it started, also after another client gave the track another height

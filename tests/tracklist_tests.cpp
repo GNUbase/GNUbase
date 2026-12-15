@@ -1928,10 +1928,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	const uint64_t tempo = tracks.add({{"type", "tempo"}});
 	const uint64_t marker = tracks.add({{"type", "marker"}});
 	const uint64_t chord = tracks.add({{"type", "chord"}});
-	tracks.rows(3);
+	const uint64_t transpose = tracks.add({{"type", "transpose"}});
+	tracks.rows(4);
 	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
 	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 140);
 	CHECK(tracks.box(row(chord) + " .track-controls").at("width") == 160);
+	CHECK(tracks.box(row(transpose) + " .track-controls").at("width") == 120);
 	const Json controls = elements(tracks.app, row(tempo) + " .track-controls > [control]");
 	REQUIRE(controls.size() == 3);
 	std::set<int> tops;
@@ -1961,6 +1963,37 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.app.call(
 		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 90}, {"controls", {{"tempo", 0}}}}}});
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.box(row(tempo) + " .track-controls").at("width") == 0; }));
+}
+
+TEST_CASE("track rows keep their widths until the track width defaults arrive", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app({1000, 500});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.setDpRatio(1.0F);
+	const uint64_t audio = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	// settings.list answers after project.get, so the rows are built while its request waits.
+	const auto held = std::make_shared<bool>(false);
+	app.engine().setCommandRanHook(
+		[&holds, held](const std::string& command)
+		{
+			if (command == "settings.list" && !*held)
+			{
+				*held = true;
+				holds.hold();
+			}
+		});
+	app.appUi().showProject();
+	REQUIRE(holds.waitEntered(1));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list listitem").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, row(audio) + " .track-name").at(0).at("box").at("width").get<int>() > 0);
+	CHECK(elements(app, row(audio) + " .track-controls").at(0).at("box").at("width").get<int>() > 0);
+	holds.release(1);
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(audio) + " .track-name").at(0).at("box").at("width") == 120; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, row(audio) + " .track-controls").at(0).at("box").at("width") == 120);
 }
 
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")

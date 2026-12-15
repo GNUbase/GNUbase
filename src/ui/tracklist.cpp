@@ -1002,6 +1002,7 @@ namespace gnubase::ui
 					if (setting.at("key") == "ui.trackWidths")
 					{
 						m_defaultWidths = setting.at("default");
+						m_defaultWidthsKnown = true;
 						loadWidths(setting.at("value"));
 						break;
 					}
@@ -1471,12 +1472,16 @@ namespace gnubase::ui
 					label->SetInnerRML(text);
 			}
 			// The widths of the name and the controls area (reference manual p. 191), which are user data.
-			setWidth(label, nameWidth);
-			setWidth(element->QuerySelector(".track-name-field"), nameWidth);
+			if (m_defaultWidthsKnown)
+			{
+				setWidth(label, nameWidth);
+				setWidth(element->QuerySelector(".track-name-field"), nameWidth);
+			}
 			Rml::Element* controls = element->QuerySelector(".track-controls");
 			if (controls == nullptr)
 				continue;
-			setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type, 0.0)));
+			if (m_defaultWidthsKnown)
+				setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type, 0.0)));
 			const std::vector<std::string> shown = controlsOf(row);
 			std::string rml;
 			for (const std::string& control : shown)

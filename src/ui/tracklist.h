@@ -332,14 +332,16 @@ namespace gnubase::ui
 		std::vector<Row> m_tracks; // every track in the project's order
 		std::map<uint64_t, size_t> m_index;
 		std::set<uint64_t> m_folded;
-		std::set<uint64_t> m_filtered;                         // what the track visibility hides (#166)
-		engine::Json m_controls = engine::Json::object();      // ui.trackControls
-		engine::Json m_widths = engine::Json::object();        // ui.trackWidths
-		engine::Json m_defaultWidths = engine::Json::object(); // ui.trackWidths defaults by type
-		std::string m_tempoType = "auto";                      // editing.tempoType
-		engine::Json m_devices = engine::Json::object();       // midi.devices, for Programs
-		bool m_devicesKnown = false;                           // settings.changed came before settings.get's answer
-		engine::Json m_processors = engine::Json::object();    // processor.list by id, for instruments' Programs
+		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
+		engine::Json m_controls = engine::Json::object(); // ui.trackControls
+		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
+		// ui.trackWidths defaults by type, from settings.list; until they arrive the rows keep their style sheet widths
+		engine::Json m_defaultWidths = engine::Json::object();
+		bool m_defaultWidthsKnown = false;
+		std::string m_tempoType = "auto";                   // editing.tempoType
+		engine::Json m_devices = engine::Json::object();    // midi.devices, for Programs
+		bool m_devicesKnown = false;                        // settings.changed came before settings.get's answer
+		engine::Json m_processors = engine::Json::object(); // processor.list by id, for instruments' Programs
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;
