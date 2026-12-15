@@ -4600,17 +4600,32 @@ namespace gnubase::engine
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
 			const int node = graph.find(bus->id);
 			require(node >= 0 && graph.outputChannels(node) >= 2, "the main mix has no stereo output");
-			render(total,
+			const uint32_t latency = graph.pathLatency(node);
+			uint32_t skip = latency;
+			uint64_t remaining = total;
+			render(total + latency,
 				[&](uint32_t frames)
 				{
-					const float* left = graph.audio(node)[0];
-					const float* right = graph.audio(node)[1];
-					for (uint32_t i = 0; i < frames; ++i)
+					uint32_t begin = 0;
+					if (skip > 0)
+					{
+						begin = std::min(skip, frames);
+						skip -= begin;
+					}
+					if (begin >= frames)
+						return;
+					const auto count = static_cast<uint32_t>(std::min<uint64_t>(frames - begin, remaining));
+					if (count == 0)
+						return;
+					remaining -= count;
+					const float* left = graph.audio(node)[0] + begin;
+					const float* right = graph.audio(node)[1] + begin;
+					for (uint32_t i = 0; i < count; ++i)
 					{
 						preview.samples[((renderedFrames + i) * 2) + 0] = left[i];
 						preview.samples[((renderedFrames + i) * 2) + 1] = right[i];
 					}
-					renderedFrames += frames;
+					renderedFrames += count;
 				});
 		}
 		catch (...)
