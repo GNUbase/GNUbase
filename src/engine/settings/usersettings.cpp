@@ -701,17 +701,21 @@ namespace gnubase::engine::settings
 					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
 					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
 					"crossfade.set takes them (equal gain "
-					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
-					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
-					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
-					"editor's As Default sets it.",
+					"mirrors the fade in's, equal power has none), and its splice points (splicePoint and "
+					"outSplicePoint, where the curves are halfway; the middle, 0.5, without), which new crossfades get "
+					"(event.crossfade, and crossfade.set without a mode, as audio quantize and closing gaps use it), "
+					"and its length in seconds, by which event.crossfade makes events overlap whose clips overlap; "
+					"the crossfade editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
 								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}, {"points", fadePoints},
 								{"interpolation", interpolation}, {"outPoints", fadePoints},
-								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}}}},
+								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}},
+								{"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
+								{"outSplicePoint",
+									{{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
