@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -2905,4 +2906,46 @@ TEST_CASE("a plugin's side-chain input is delay-compensated in process and throu
 	rt::WorkerPool remotePool(8);
 	const std::vector<float> remoteEight = render(true, &remotePool);
 	CHECK(remoteEight == remoteOne);
+}
+
+TEST_CASE("the plugin host benchmark runs every hosting mode at every block size", "[integration]")
+{
+#ifdef GNUBASE_BENCH
+	const test::TempDir dir;
+	const std::filesystem::path json = dir.path() / "bench.json";
+	const std::filesystem::path error = dir.path() / "bench-stderr.txt";
+	platform::ChildProcess bench = platform::ChildProcess::start(
+		GNUBASE_BENCH, {"--quick", "--case", "pluginHosts", "--json", json.u8string()}, error);
+	const std::optional<int> code = bench.wait(std::chrono::seconds(120));
+	if (!code || *code != 0)
+	{
+		std::ifstream stream(error);
+		INFO(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
+	}
+	REQUIRE(code.has_value());
+	REQUIRE(*code == 0);
+	Json results;
+	std::ifstream(json) >> results;
+	const Json& runs = results.at("cases").at("pluginHosts");
+	REQUIRE(runs.is_array());
+	CHECK(runs.size() == 12);
+	const std::map<std::string, size_t> processes{
+		{"shared", 1}, {"perVendor", 4}, {"perPlugin", 1}, {"perInstance", 8}};
+	std::set<std::pair<std::string, int>> seen;
+	for (const Json& run : runs)
+	{
+		const std::string mode = run.at("mode").get<std::string>();
+		const int blockSize = run.at("blockSize").get<int>();
+		CHECK(processes.count(mode) == 1);
+		CHECK((blockSize == 32 || blockSize == 64 || blockSize == 128));
+		CHECK(run.at("instances").get<int>() == 8);
+		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
+		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
+		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		seen.emplace(mode, blockSize);
+	}
+	CHECK(seen.size() == 12);
+#else
+	SUCCEED();
+#endif
 }
