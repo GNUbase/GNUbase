@@ -1388,7 +1388,8 @@ namespace gnubase::engine::settings
 					macrosSchema(), Json::array()},
 				{"ui.layout",
 					"The layout of the windows with zones: under windows, by window (project, editorWindow), its zones "
-					"(left, right, lower) with whether each is visible, its size in dp, the order of its tabs, the "
+					"(channel, left, right, lower) with whether each is visible, its size in dp, the order of its "
+					"tabs, the "
 					"tabs hidden and the active one, and its strips (menuBar, toolbar, infoLine, overviewLine, "
 					"statusLine, transportBar) with whether each is shown, and where a movable one is: docked at the "
 					"window's top or bottom, or floating in a window of its own with that window's bounds and monitor, "

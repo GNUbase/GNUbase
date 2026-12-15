@@ -464,6 +464,55 @@ TEST_CASE("the lower zone has its tabs at its bottom, with Close Lower Zone to t
 	CHECK(savedLayout(app).at("windows").at("project").at("zones").at("lower").at("visible") == false);
 }
 
+TEST_CASE("a Close button in a zone with tabs at the top sits in its tab row", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Mod+Alt+R");
+	REQUIRE(shown(app, "#right-zone"));
+	Rml::ElementDocument* document = nullptr;
+	for (int i = 0; i < app.main().context().GetNumDocuments(); ++i)
+		if (Rml::ElementDocument* each = app.main().context().GetDocument(i);
+			each != nullptr && each->GetElementById("right-zone") != nullptr)
+			document = each;
+	REQUIRE(document != nullptr);
+	Rml::Element* close = document->GetElementById("right-zone")->AppendChild(document->CreateElement("button"));
+	close->SetId("right-close");
+	close->SetClass("zone-close", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json zone = element(app, "#right-zone").at("box");
+	const Json tabs = element(app, "#right-zone tabs").at("box");
+	const Json button = element(app, "#right-close").at("box");
+	CHECK(button.at("y").get<int>() >= zone.at("y").get<int>());
+	CHECK(button.at("y").get<int>() + button.at("height").get<int>() <=
+		tabs.at("y").get<int>() + tabs.at("height").get<int>());
+}
+
+TEST_CASE("side zones shrink toward their minimums in a narrow window", "[ui]")
+{
+	test::UiApp app({800, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("project", "channel", true);
+	docking.setVisible("project", "left", true);
+	docking.setVisible("project", "right", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown(app, "#channel-zone"));
+	CHECK(shown(app, "#left-zone"));
+	CHECK(shown(app, "#right-zone"));
+	CHECK(boxOf(app, "#channel-zone", "width") >= 120);
+	CHECK(boxOf(app, "#channel-zone", "width") < 200);
+	CHECK(boxOf(app, "#left-zone", "width") >= 120);
+	CHECK(boxOf(app, "#left-zone", "width") < 240);
+	CHECK(boxOf(app, "#right-zone", "width") >= 120);
+	CHECK(boxOf(app, "#right-zone", "width") < 240);
+	CHECK(boxOf(app, "#main-zone", "width") >= 200);
+	CHECK(boxOf(app, "#right-zone", "x") + boxOf(app, "#right-zone", "width") <=
+		boxOf(app, ".zones", "x") + boxOf(app, ".zones", "width"));
+}
+
 TEST_CASE("tab groups move, hide and step through their tabs and remember the active one", "[ui]")
 {
 	test::UiApp app({1000, 700});

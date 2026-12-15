@@ -189,8 +189,9 @@ only come after `attach`.
 Dragging a zone's splitter sizes the zone, between its `min-width` or `min-height` and what leaves the flexible
 elements of its row or column, such as the column with the main zone, their minimums: zones have at least 120 by 80 dp,
 the column with the main zone 200 dp wide (base.rcss). So the Channel zone takes its room from the main zone, not from
-the left zone next to it, whether that shows or not. The size is saved when
-the drag ends. A double click on a splitter collapses its zone; showing the zone again restores its size.
+the left zone next to it, whether that shows or not. When the window is too narrow for every zone, the side zones shrink
+toward those minimums before the window's content is pushed out. The size is saved when the drag ends. A double click on
+a splitter collapses its zone; showing the zone again restores its size.
 
 A splitter also sizes a resizable element inside a zone, which isn't a zone itself: the project window's track list,
 whose divider sits between it and the event display in the main zone ([track-list.md](track-list.md)). Its size goes
@@ -411,3 +412,8 @@ owner's zones alone. `tests/mixerwindow_tests.cpp` checks the real floating mixe
 presets, new strips, live reload, redocking and the F3 window's independent layout. These mouse tests run at 1024x600
 and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation. Section
 documents discover definitions once before applying the shared layout; the apply loop does not repeat discovery.
+
+`tests/docking_tests.cpp` also checks a setup pane beside the arranged element and a setup pane added later getting
+their buttons in the user's order and checked, a container or setup pane with an empty set name being ignored, a Close
+button in a zone with tabs at the top sitting in its tab row, side zones shrinking toward their minimums in a narrow
+window, and the app's panel commands and pool command results raising a floating panel's window.
