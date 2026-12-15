@@ -87,16 +87,17 @@ the step in use from the settings, the snap settings and the primary time format
   rate, quantize settings, the zoom's note value and the frame rate) and the target (the position, where it was, the
   magnets, the cursor and how near they attract). The musical grids answer in ticks, so a part snapped to a bar starts
   exactly on it across tempo changes; the others in samples. `snap.position` runs it on the project, with every other
-  event's edges and snap points and every marker as magnets; the event display runs it on what it shows while the
-  mouse drags, so the preview and the result agree. `EventDisplay::snapped` takes more magnets: the arranger track's
-  lane adds the other arranger events' edges, so that arranger events snap to each other with `events` (p. 404,
-  [arranger.md](arranger.md)).
+  event's edges and snap points as magnets, and the event display runs it on what it shows while the mouse drags, so
+  that the preview and the result agree. Both take events and parts only from the tracks the project window shows:
+  events on tracks hidden by `trackVisibility.set`, and on tracks inside folded folders (`trackLayout.set`), don't
+  attract in either. `EventDisplay::snapped` takes more magnets: the arranger track's lane adds the other arranger
+  events' edges, so that arranger events snap to each other with `events` (p. 404, [arranger.md](arranger.md)).
 - **Markers attract from every marker track** (#415, p. 106: markers are events on the marker tracks, and other
   tracks' events attract too), the active one's or not: a marker's position, and a cycle marker's end too. Both
-  `snap.position` and the event display take them from the project, the display from the same `project.get` answer
-  as its events, converted to samples as the engine does, so a script or MCP client snapping a position gets what a
-  drag does. Which marker track is active doesn't matter to snapping, nor whether the event display draws marker lines
-  for it (`ui.markerLines`).
+  `snap.position` and the event display take them from the project, the display from the same `project.get` answer as
+  its events: `project.get` gives each marker its `positionSamples` and `endSamples` (`marker.list` does too), so
+  neither converts them and a script or MCP client snapping a position gets what a drag does. Which marker track is
+  active doesn't matter to snapping, nor whether the event display draws marker lines for it (`ui.markerLines`).
 - **Snap points** (p. 105) are points in an audio event's clip (`AudioEvent::snapPoint`, clip frames), so they stay with
   the audio when the event is resized or split; a snap point outside the event counts as none. `event.setSnapPoint`
   sets them at a position, by default the project cursor (Snap Point to Cursor). Moving an audio event snaps its snap
@@ -219,13 +220,14 @@ shuffling forwards, backwards, to the end and to the front, its errors and a loc
   kept strictly inside a part whose start a file at another sample rate rounds a crossing onto.
 - `tests/eventediting_tests.cpp` (fake window system, real engine): with snap on, a drag, a resize and an Alt click land
   on bars, shuffle swaps two parts, events, a position marker and the cursor attract, a position marker and a cycle
-  marker's end on a linear marker track that isn't active attract a drag where `snap.position` puts it, a snap point set
-  at the cursor snaps to a bar, grid relative moves a beat, nudges move a beat and a bar, and with snap off a drag
-  doesn't snap; with the ruler in seconds a drag snaps to 100 ms, back in bars and beats to a bar, and the ruler follows
-  the format of `snap.set`; a new ruler format kept at every step while a `snap.changed` or a `project.get` answer from
-  before it comes in, and after several switches in a row; grid lines for bars, beats across a tempo change, 100 ms
-  and none for single samples zoomed out, behind the events, and a snap point line that goes when a resize puts the
-  snap point outside the event.
+  marker's end on a linear marker track that isn't active attract a drag where `snap.position` puts it, a musical
+  marker after a tempo change attracts a drag where `snap.position` puts it, an event on a track in a folded folder
+  attracts neither a drag nor `snap.position`, a snap point set at the cursor snaps to a bar, grid relative moves a
+  beat, nudges move a beat and a bar, and with snap off a drag doesn't snap; with the ruler in seconds a drag snaps to
+  100 ms, back in bars and beats to a bar, and the ruler follows the format of `snap.set`; a new ruler format kept at
+  every step while a `snap.changed` or a `project.get` answer from before it comes in, and after several switches in a
+  row; grid lines for bars, beats across a tempo change, 100 ms and none for single samples zoomed out, behind the
+  events, and a snap point line that goes when a resize puts the snap point outside the event.
 - `tests/uiapp_tests.cpp`: the toolbar's snap and zero crossing buttons and J, the snap type menu checked and shown on
   its button, the grid type menu with the grid types of each ruler format, and back in a format the grid type chosen
   there shown and checked; the menu's items the engine's `gridTypes` for every format, and a grid type picked while

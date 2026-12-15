@@ -245,23 +245,16 @@ namespace gnubase::ui
 
 	// What attracts with snap to events besides the events (reference manual p. 106: markers are events on the marker
 	// tracks): every marker track's markers, the active one's or not, as in snap.position. Each marker's position, and
-	// a cycle marker's end, in project samples as the engine converts them, from the same project.get answer as the
-	// events, so that they never come from different revisions.
+	// a cycle marker's end, in project samples as project.get gives them, from the same answer as the events, so that
+	// they never come from different revisions and the display doesn't convert them itself.
 	void EventDisplay::readMarkerMagnets(const Json& project)
 	{
 		m_markers.clear();
-		std::map<uint64_t, time::TimeBase> bases; // each track's
-		for (const Json& track : project.at("tracks"))
-			bases[track.at("id").get<uint64_t>()] =
-				track.at("timeBase") == "linear" ? time::TimeBase::Linear : time::TimeBase::Musical;
 		for (const Json& marker : project.at("markers"))
 		{
-			const time::TimeBase base = bases[marker.at("track").get<uint64_t>()];
-			const auto magnet = [this, base](const Json& position)
-			{ return time::toSamples({base, position.get<int64_t>()}, m_time.tempo, m_time.sampleRate); };
-			m_markers.push_back(magnet(marker.at("position")));
-			if (!marker.at("end").is_null()) // position markers have no end
-				m_markers.push_back(magnet(marker.at("end")));
+			m_markers.push_back(marker.at("positionSamples").get<time::Samples>());
+			if (!marker.at("endSamples").is_null()) // position markers have no end
+				m_markers.push_back(marker.at("endSamples").get<time::Samples>());
 		}
 	}
 
