@@ -338,7 +338,9 @@ namespace gnubase::engine
 				{
 					const char c = text[i + j];
 					if (c == '=' && i + 4 == text.size() && j >= 2)
+					{
 						values[j] = -1;
+					}
 					else
 					{
 						const size_t found = g_base64Chars.find(c);
@@ -435,7 +437,8 @@ namespace gnubase::engine
 			require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
 			std::ifstream input(file, std::ios::binary);
 			require(input.good(), "cannot read plugin preset " + name);
-			return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+			std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+			return bytes;
 		}
 
 		Json pluginParametersJson(const std::vector<plugins::PluginParameter>& parameters)
@@ -632,7 +635,7 @@ namespace gnubase::engine
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				Slot& slot = findSlot(m_project, parameters);
+				const Slot& slot = findSlot(m_project, parameters);
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::string source = parameters.value("source", std::string());
 				const bool userSource = source == "user" ||
@@ -647,7 +650,7 @@ namespace gnubase::engine
 						[slotId, name, file, loadState](JobContext& job)
 						{
 							const std::vector<uint8_t> bytes = readPresetFile(file, name);
-							plugins::SlotInstances::PresetResult result =
+							const plugins::SlotInstances::PresetResult result =
 								loadState(slotId, bytes, plugin::StateContext::Preset).get();
 							if (!result.ok)
 								throw std::runtime_error("the plugin cannot load the preset " + name);
@@ -683,7 +686,7 @@ namespace gnubase::engine
 				return engine.startJob("plugin.loadPreset",
 					[slotId, chosen, loadPreset](JobContext& job)
 					{
-						plugins::SlotInstances::PresetResult result = loadPreset(slotId, chosen).get();
+						const plugins::SlotInstances::PresetResult result = loadPreset(slotId, chosen).get();
 						if (!result.ok)
 							throw std::runtime_error("the plugin cannot load the preset " + chosen.name);
 						return job.command("plugin.presetApplied",

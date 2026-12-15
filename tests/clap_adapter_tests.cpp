@@ -911,7 +911,7 @@ namespace
 			return true;
 		}
 
-		void presetProviderDestroy(const clap_preset_discovery_provider_t*)
+		void presetProviderDestroy(const clap_preset_discovery_provider_t* /*provider*/)
 		{
 		}
 
@@ -933,23 +933,23 @@ namespace
 			return true;
 		}
 
-		const void* presetProviderExtension(const clap_preset_discovery_provider_t*, const char*)
+		const void* presetProviderExtension(const clap_preset_discovery_provider_t* /*provider*/, const char* /*id*/)
 		{
 			return nullptr;
 		}
 
-		uint32_t presetFactoryCount(const clap_preset_discovery_factory_t*)
+		uint32_t presetFactoryCount(const clap_preset_discovery_factory_t* /*factory*/)
 		{
 			return 1;
 		}
 
 		const clap_preset_discovery_provider_descriptor_t* presetFactoryDescriptor(
-			const clap_preset_discovery_factory_t*, uint32_t index)
+			const clap_preset_discovery_factory_t* /*factory*/, uint32_t index)
 		{
 			return index == 0 ? &g_presetProviderDescriptor : nullptr;
 		}
 
-		const clap_preset_discovery_provider_t* presetFactoryCreate(const clap_preset_discovery_factory_t*,
+		const clap_preset_discovery_provider_t* presetFactoryCreate(const clap_preset_discovery_factory_t* /*factory*/,
 			const clap_preset_discovery_indexer_t* indexer, const char* providerId)
 		{
 			if (indexer == nullptr || providerId == nullptr ||
@@ -1541,7 +1541,8 @@ TEST_CASE("a CLAP plugin's preset discovery finds preset files and loads them by
 	struct ResetDirectory
 	{
 		~ResetDirectory() { recorder::g_presetDirectory.clear(); }
-	} resetDirectory;
+	};
+	const ResetDirectory resetDirectory;
 
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
 	RecordingHost host;
