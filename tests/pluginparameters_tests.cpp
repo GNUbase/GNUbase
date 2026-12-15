@@ -611,7 +611,7 @@ TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right lo
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));
 }
 
-TEST_CASE("a queued plugin change judged by its own stamp is written after a stop", "[integration]")
+TEST_CASE("a queued plugin change judged by its own stamp is written after a stop, and ends its pass", "[integration]")
 {
 	Engine engine;
 	Client client(engine);
@@ -622,6 +622,9 @@ TEST_CASE("a queued plugin change judged by its own stamp is written after a sto
 							  .at("lane")
 							  .at("id")
 							  .get<ObjectId>();
+	// A point past the change: an open pass that ran on would replace it.
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 20000}, {"value", 5.0}, {"shape", "linear"}}}}});
 	// The transport stands; the change says it played at sample 50, as a change queued before a stop does.
 	const Json result = run(client, "automation.pluginChanges",
 		{{"slot", setup.slot}, {"parameter", g_bellGain},
@@ -633,6 +636,10 @@ TEST_CASE("a queued plugin change judged by its own stamp is written after a sto
 	const Json* written = pointAt(points, 50);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(2.0, 1e-9));
+	// The change ended its pass where it played: the point after it survives, where an open pass would have replaced
+	// everything from its punch in on (the next playback's write would have continued it, #70).
+	REQUIRE(pointAt(points, 20000) != nullptr);
+	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
 }
 
 TEST_CASE("the engine doesn't send a plugin back the value the plugin reported", "[integration]")
