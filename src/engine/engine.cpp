@@ -173,8 +173,8 @@ namespace gnubase::engine
 		m_jobs = std::make_unique<Jobs>(*this);
 		m_jobs->registerCommands(*this);
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
-		const HostingSettings hosting = readHostingSettings(*m_settings);
-		m_plugins->restoreHosting(hosting.mode, hosting.overrides);
+		HostingSettings hosting = readHostingSettings(*m_settings);
+		m_plugins->restoreHosting(hosting.mode, std::move(hosting.overrides));
 		m_pluginManager = std::make_unique<plugins::PluginManager>(*this, *m_settings, *m_plugins);
 		m_pluginManager->registerCommands(*this);
 		m_plugins->onRepeatedFailure([this](CommandContext& context, const plugins::PluginFailure& failure)
@@ -381,7 +381,7 @@ namespace gnubase::engine
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
 		m_audio->setMeterRms(static_cast<int>(m_settings->get(settings::g_meterRmsResolution)),
 			m_settings->get(settings::g_meterRmsAes17));
-		const HostingSettings hosting = readHostingSettings(*m_settings);
+		HostingSettings hosting = readHostingSettings(*m_settings);
 		if (hosting.mode != m_plugins->mode() || hosting.overrides != m_plugins->overrides())
 			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}

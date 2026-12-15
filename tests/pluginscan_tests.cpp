@@ -73,11 +73,11 @@ namespace
 
 	// Starts a scan and returns what plugins.scanned reports when it is done: plugins.scan returns at once, and the
 	// scan runs on the plugin job thread.
-	Json scanAndWait(Client& client, Json parameters, std::function<bool(const Json&)> match = {})
+	Json scanAndWait(Client& client, Json parameters, const std::function<bool(const Json&)>& match = {})
 	{
 		const Json started = run(client, "plugins.scan", std::move(parameters));
 		CHECK(started.at("started") == true);
-		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned", std::move(match));
+		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned", match);
 		INFO("plugins.scanned did not arrive");
 		REQUIRE(scanned.has_value());
 		return scanned.value_or(Json::object());

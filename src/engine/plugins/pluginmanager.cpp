@@ -455,8 +455,8 @@ namespace gnubase::engine::plugins
 		}
 		else if (os == files::Os::MacOs)
 		{
-			folders.push_back(std::filesystem::path("/Library/Audio/Plug-Ins/CLAP"));
-			folders.push_back(std::filesystem::path("/Library/Audio/Plug-Ins/VST3"));
+			folders.emplace_back("/Library/Audio/Plug-Ins/CLAP");
+			folders.emplace_back("/Library/Audio/Plug-Ins/VST3");
 			if (const std::optional<std::filesystem::path> home = variable("HOME"))
 			{
 				folders.push_back(*home / "Library/Audio/Plug-Ins/CLAP");
@@ -465,10 +465,10 @@ namespace gnubase::engine::plugins
 		}
 		else
 		{
-			folders.push_back(std::filesystem::path("/usr/lib/clap"));
-			folders.push_back(std::filesystem::path("/usr/local/lib/clap"));
-			folders.push_back(std::filesystem::path("/usr/lib/vst3"));
-			folders.push_back(std::filesystem::path("/usr/local/lib/vst3"));
+			folders.emplace_back("/usr/lib/clap");
+			folders.emplace_back("/usr/local/lib/clap");
+			folders.emplace_back("/usr/lib/vst3");
+			folders.emplace_back("/usr/local/lib/vst3");
 			if (const std::optional<std::filesystem::path> home = variable("HOME"))
 			{
 				folders.push_back(*home / ".clap");
