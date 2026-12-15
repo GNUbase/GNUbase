@@ -320,20 +320,30 @@ namespace gnubase::engine
 			{"mixer.updateSnapshot", 1,
 				"Update Selected Snapshot (reference manual p. 451): the snapshot saves " + what +
 					" again, as they are now, keeping its name and notes. Emits mixer.snapshots.changed; returns the "
-					"snapshot.",
+					"snapshot. Settings the snapshot already has change nothing: no event, and the project doesn't "
+					"count "
+					"as modified.",
 				numberOnly, snapshotSchema, false},
 			"Update Mixer Snapshot",
 			[](Project& project, CommandContext& context)
 			{
 				const size_t index = snapshotIndex(project, context.parameters());
-				project.mixerSnapshots[index].channels = capture(project);
+				std::vector<SnapshotChannel> channels = capture(project);
+				// The snapshot the settings already have changes nothing (#1258).
+				if (channels == project.mixerSnapshots[index].channels)
+				{
+					context.markUnchanged();
+					return snapshotJson(project, index);
+				}
+				project.mixerSnapshots[index].channels = std::move(channels);
 				return announce(project, index, context);
 			});
 
 		model.addEdit(engine,
 			{"mixer.setSnapshot", 1,
 				"Renames a mixer snapshot or changes its notes (reference manual pp. 451, 453); what isn't given "
-				"stays. Emits mixer.snapshots.changed; returns the snapshot.",
+				"stays. Emits mixer.snapshots.changed; returns the snapshot. The name and notes the snapshot has "
+				"already change nothing: no event, and the project doesn't count as modified.",
 				{{"type", "object"},
 					{"properties", {{"snapshot", numberSchema}, {"name", textSchema}, {"notes", textSchema}}},
 					{"required", {"snapshot"}}, {"additionalProperties", false}},
@@ -344,9 +354,17 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const size_t index = snapshotIndex(project, parameters);
 				MixerSnapshot& snapshot = project.mixerSnapshots[index];
-				snapshot.name = parameters.value("name", snapshot.name);
-				require(!snapshot.name.empty(), "a snapshot needs a name");
-				snapshot.notes = parameters.value("notes", snapshot.notes);
+				const std::string name = parameters.value("name", snapshot.name);
+				require(!name.empty(), "a snapshot needs a name");
+				const std::string notes = parameters.value("notes", snapshot.notes);
+				// The name and notes it has change nothing (#1258).
+				if (name == snapshot.name && notes == snapshot.notes)
+				{
+					context.markUnchanged();
+					return snapshotJson(project, index);
+				}
+				snapshot.name = name;
+				snapshot.notes = notes;
 				return announce(project, index, context);
 			});
 

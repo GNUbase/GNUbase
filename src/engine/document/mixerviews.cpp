@@ -62,16 +62,42 @@ namespace gnubase::engine
 			return a.hidden == b.hidden && a.hiddenTypes == b.hiddenTypes;
 		}
 
-		// The mixer's view changed: the lower zone's and the synced window's tracks follow (#166), mixer.changed.
-		// When the tracks hide channels again in this mixer (#906), that is part of this change, not one of its own.
-		Json announce(Project& project, const std::string& mixer, CommandContext& context)
+		// The lower zone's and the synced window's tracks follow the mixer's view (#166). When the tracks hide
+		// channels again in this mixer (#906), that is part of this change, not one of its own.
+		void followMixerView(Project& project, const std::string& mixer, CommandContext& context)
 		{
 			const auto history = project.mixerHistory[mixer];
 			followMixer(project, mixer, context);
 			project.mixerHistory[mixer] = history;
+		}
+
+		// The mixer's view changed: followMixerView and mixer.changed.
+		Json announce(Project& project, const std::string& mixer, CommandContext& context)
+		{
+			followMixerView(project, mixer, context);
 			Json result = viewJson(project, mixer);
 			context.emit("mixer.changed", result);
 			return result;
+		}
+
+		// Whether a mixer's other views differ from before, so that a change of the acting mixer is told apart from
+		// the one it caused others by syncing.
+		bool othersChanged(
+			const Project& project, const std::map<std::string, MixerView>& before, const std::string& skip)
+		{
+			const size_t nowCount = project.mixers.size() - (project.mixers.count(skip) != 0 ? 1 : 0);
+			const size_t beforeCount = before.size() - (before.count(skip) != 0 ? 1 : 0);
+			if (nowCount != beforeCount)
+				return true;
+			for (const auto& [name, view] : project.mixers)
+			{
+				if (name == skip)
+					continue;
+				const auto old = before.find(name);
+				if (old == before.end() || !(old->second == view))
+					return true;
+			}
+			return false;
 		}
 
 		// What linked mixer windows share (reference manual p. 462): what they hide, their filter and the fader
@@ -123,6 +149,8 @@ namespace gnubase::engine
 		Json showOnly(
 			Project& project, const std::string& mixer, const std::set<ObjectId>& shown, CommandContext& context)
 		{
+			const std::map<std::string, MixerView> mixersBefore = project.mixers;
+			const Json visibilityBefore = toJson(project.trackVisibility);
 			MixerView& view = project.mixers[mixer];
 			const MixerView before = view;
 			view.hidden.clear();
@@ -133,9 +161,18 @@ namespace gnubase::engine
 				if (shown.count(id) == 0)
 					view.hidden.push_back(id);
 			std::sort(view.hidden.begin(), view.hidden.end());
-			Json result = announce(project, mixer, context);
-			if (!sameView(before, view))
+			followMixerView(project, mixer, context);
+			Json result = viewJson(project, mixer);
+			// The channels the mixer shows already change nothing (#1258).
+			if (project.mixers[mixer] == before && !othersChanged(project, mixersBefore, mixer) &&
+				toJson(project.trackVisibility) == visibilityBefore)
+			{
+				context.markUnchanged();
+				return result;
+			}
+			if (!sameView(before, project.mixers[mixer]))
 				recordMixerView(project, mixer, before);
+			context.emit("mixer.changed", result);
 			broadcastShared(project, mixer, context);
 			return result;
 		}
@@ -224,8 +261,13 @@ namespace gnubase::engine
 			return [redo](Project& project, CommandContext& context)
 			{
 				const std::string mixer = context.parameters().at("mixer").get<std::string>();
-				if ((redo ? project.mixerHistory[mixer].second : project.mixerHistory[mixer].first).empty())
+				const auto history = project.mixerHistory.find(mixer);
+				if (history == project.mixerHistory.end() ||
+					(redo ? history->second.second : history->second.first).empty())
+				{
+					context.markUnchanged(); // nothing to undo or redo (#1258)
 					return viewJson(project, mixer);
+				}
 				// Linked windows act as one chain: their histories step along with the acting window's, and every
 				// linked window then shows what it shows, so that an undo or redo can't split them.
 				std::vector<std::string> mixers{mixer};
@@ -391,7 +433,8 @@ namespace gnubase::engine
 			{"mixer.set", 1,
 				"Changes what a mixer hides, its zoom and its Zones tab's locks; what isn't given stays. " + viewText +
 					" Each mixer has its own; they are settings, not undo steps, saved with the project. Emits "
-					"mixer.changed with the mixer's view.",
+					"mixer.changed with the mixer's view. A view the mixer has already changes nothing: no event, and "
+					"the project doesn't count as modified.",
 				{{"type", "object"}, {"properties", viewProperties}, {"required", {"mixer"}},
 					{"additionalProperties", false}},
 				viewSchema, false},
@@ -400,6 +443,8 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				const std::string mixer = parameters.at("mixer").get<std::string>();
+				const std::map<std::string, MixerView> mixersBefore = project.mixers;
+				const Json visibilityBefore = toJson(project.trackVisibility);
 				MixerView& view = project.mixers[mixer];
 				const MixerView before = view;
 				if (parameters.contains("hidden"))
@@ -471,10 +516,19 @@ namespace gnubase::engine
 						project.mixerHistory[mixer] = project.mixerHistory[leader];
 					}
 				}
-				Json result = announce(project, mixer, context);
-				if (!sameView(before, view) && (!linking || shares))
+				followMixerView(project, mixer, context);
+				Json result = viewJson(project, mixer);
+				// The view the mixer has already changes nothing, which would count the project as modified (#1258).
+				if (project.mixers[mixer] == before && !othersChanged(project, mixersBefore, mixer) &&
+					toJson(project.trackVisibility) == visibilityBefore)
+				{
+					context.markUnchanged();
+					return result;
+				}
+				if (!sameView(before, project.mixers[mixer]) && (!linking || shares))
 					recordMixerView(project, mixer, before);
-				if (view.linked && (shares || linking))
+				context.emit("mixer.changed", result);
+				if (project.mixers[mixer].linked && (shares || linking))
 					broadcastShared(project, mixer, context);
 				return result;
 			});
@@ -483,7 +537,8 @@ namespace gnubase::engine
 				{redo ? "mixer.redoVisibility" : "mixer.undoVisibility", 1,
 					redo ? "Redo Visibility Change (reference manual p. 457): the mixer's view goes forward to the one "
 						   "mixer.undoVisibility last went back from, until a new visibility change. Returns the view, "
-						   "unchanged when there is none, and emits mixer.changed when it changes."
+						   "unchanged when there is none, and emits mixer.changed when it changes. With nothing to "
+						   "undo or redo, the project doesn't count as modified and no event goes out."
 						 : "Undo Visibility Change (reference manual p. 457): the mixer's view goes back to the one "
 						   "before its last visibility change (mixer.set changing hidden or hiddenTypes, "
 						   "mixer.showTracksWithData or mixer.showConnected changing hidden, or the track list "
@@ -501,7 +556,8 @@ namespace gnubase::engine
 				"the "
 				"tracks with events or parts, and hides the others and the busses. range: all (default), cursor (the "
 				"events or parts at the project cursor) or locators (those between the left and right locators). A "
-				"visibility change as mixer.set makes one; emits mixer.changed with the mixer's view.",
+				"visibility change as mixer.set makes one; emits mixer.changed with the mixer's view. A view the mixer "
+				"has already changes nothing: no event, and the project doesn't count as modified.",
 				{{"type", "object"},
 					{"properties",
 						{{"mixer", mixerSchema},

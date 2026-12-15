@@ -114,10 +114,9 @@ namespace gnubase::engine
 			if (const auto maximum = schema.find("exclusiveMaximum");
 				maximum != schema.end() && !(number < maximum->get<double>()))
 				return name + " must be less than " + maximum->dump();
-			// An infinity can satisfy a one-sided range, but bounded numbers must still be finite (#1228).
-			if (!std::isfinite(number) &&
-				(schema.contains("minimum") || schema.contains("maximum") || schema.contains("exclusiveMinimum") ||
-					schema.contains("exclusiveMaximum")))
+			// An infinity can satisfy a one-sided range, and naively an unbounded one none: every number must be finite
+			// (#1228, #1258).
+			if (!std::isfinite(number))
 				return name + " must be a finite number";
 		}
 		if (value.is_array())

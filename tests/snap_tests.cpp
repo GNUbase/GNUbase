@@ -1085,3 +1085,49 @@ TEST_CASE(
 		f.call("snap.zeroCrossings", {{"positions", {48201}}, {"tracks", {audioTrack}}}).at("positions").at(0);
 	CHECK(moved == 48002);
 }
+
+// #1258: a set that gives the project the snap settings it has changes nothing: no event, no revision, no history.
+TEST_CASE("snap.set with the settings the project has changes nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "snap.changed")
+				++changes;
+		});
+	f.track("midi"); // an undo step
+	const Json set = {{"on", true}, {"type", "events"}, {"format", "seconds"}, {"grid", "10ms"}, {"zeroCrossing", true},
+		{"clickPatternEmphasis", true}};
+	const Json result = f.call("snap.set", set);
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int count = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		count = changes;
+	}
+
+	CHECK(f.call("snap.set", set) == result);
+	CHECK(f.call("snap.set", {{"on", true}}) == result);
+	CHECK(f.call("snap.set", {{"grid", "10ms"}}) == result);
+	CHECK(f.call("snap.set", Json::object()) == result);
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// A change still advances the revision and announces it.
+	f.call("snap.set", {{"on", false}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count + 1);
+	}
+}

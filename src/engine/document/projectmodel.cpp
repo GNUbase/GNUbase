@@ -5388,10 +5388,14 @@ namespace gnubase::engine
 					if (context.projectOpened())
 						return result; // the handler opened a new project, which published and cleared the history
 					if (context.unchanged())
+					{
+						m_project = std::move(before);
 						return result;
+					}
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
+					followTrackLayout(m_project, context, before);
 					if (!m_trackRenders.empty())
 					{
 						change = difference(before, m_project);
@@ -5657,6 +5661,7 @@ namespace gnubase::engine
 	{
 		const ObjectId activeBefore = project.activeMarkerTrack;
 		Json results = Json::array();
+		bool allUnchanged = true;
 		const Json& commands = context.parameters().at("commands");
 		for (size_t i = 0; i < commands.size(); ++i)
 		{
@@ -5695,7 +5700,10 @@ namespace gnubase::engine
 			{
 				throw CommandError(prefix + error.what());
 			}
+			allUnchanged = allUnchanged && inner.unchanged();
 		}
+		if (allUnchanged)
+			context.markUnchanged(); // a transaction of only no-op commands changes nothing
 		announceFinalMarkerTrack(project, activeBefore, context);
 		return {{"results", results}};
 	}

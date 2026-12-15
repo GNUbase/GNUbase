@@ -594,14 +594,23 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"snap.set", 1,
 				"Changes the project's snap settings; what isn't given stays. " + settingsText +
-					" Settings are not undo steps; they are saved with the project. Emits snap.changed.",
+					" Settings are not undo steps; they are saved with the project. Emits snap.changed. The "
+					"settings the project has already change nothing: no event, and the project doesn't count as "
+					"modified.",
 				{{"type", "object"}, {"properties", settingsProperties}, {"additionalProperties", false}},
 				settingsSchema, false},
 			"Change snap settings",
 			[](Project& project, CommandContext& context)
 			{
+				const SnapSettings before = project.snap;
 				project.snap = snapSettingsFrom(context.parameters(), project.snap);
 				Json result = toJson(project.snap);
+				// The settings the project has change nothing, which would count the project as modified (#1258).
+				if (project.snap == before)
+				{
+					context.markUnchanged();
+					return result;
+				}
 				context.emit("snap.changed", result);
 				return result;
 			});

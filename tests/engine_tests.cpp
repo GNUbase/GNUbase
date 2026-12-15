@@ -522,7 +522,7 @@ TEST_CASE("a NaN is outside every minimum and maximum", "[unit]")
 		"scale must be at least 0.5");
 	CHECK(validate(nan, Json::parse(R"({"type": "number", "minimum": 0.5})"), "scale") == "scale must be at least 0.5");
 	CHECK(validate(nan, Json::parse(R"({"type": "number", "maximum": 4})"), "scale") == "scale must be at most 4");
-	CHECK(validate(nan, Json::parse(R"({"type": "number"})"), "scale").empty()); // no bounds, nothing to break
+	CHECK(validate(nan, Json::parse(R"({"type": "number"})"), "scale") == "scale must be a finite number");
 	for (const double number : {nan, std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()})
 		for (const char* bound : {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"})
 			CHECK(!validate(number, {{"type", "number"}, {bound, 0}}).empty());
@@ -553,8 +553,8 @@ TEST_CASE("infinities report the bound on their side or require a finite number"
 		CHECK(validate(infinity, schema, "scale") == message);
 		CHECK(validate(-infinity, schema, "scale") == "scale must be a finite number");
 	}
-	CHECK(validate(infinity, {{"type", "number"}}, "scale").empty());
-	CHECK(validate(-infinity, {{"type", "number"}}, "scale").empty());
+	CHECK(validate(infinity, {{"type", "number"}}, "scale") == "scale must be a finite number");
+	CHECK(validate(-infinity, {{"type", "number"}}, "scale") == "scale must be a finite number");
 }
 
 TEST_CASE("schema references describe every enforced bound", "[unit]")

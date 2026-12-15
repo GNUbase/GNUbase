@@ -9,10 +9,12 @@ points, shuffle and snap to zero crossing, and the nudge grid of its own that th
 
 ## Settings
 
-The project keeps its snap settings (`Project::snap`): on or off, the snap type, the time format the grid follows,
-a grid type for each time format, snap to zero crossing and grid line emphasis from the click pattern. Like the
-quantize settings they are not undo steps; they are saved in the DAWproject extension entry, and `project.get` has
-them as `snap`. Snap starts off, with the grid on bars. `snap.get` reads them, `snap.set` changes what it is given and emits `snap.changed`.
+The project keeps its snap settings (`Project::snap`): on or off, the snap type, the time format the grid follows, a
+grid type for each time format, snap to zero crossing and grid line emphasis from the click pattern. Like the quantize
+settings they are not undo steps; they are saved in the DAWproject extension entry, and `project.get` has them as
+`snap`. Snap starts off, with the grid on bars. `snap.get` reads them, `snap.set` changes what it is given and emits
+`snap.changed`. A set that gives them the settings the project has changes nothing: no event, and the project's revision
+stays (#1258).
 
 The grid types depend on the time format (#413, pp. 105, 107-109): `format` is the project window's ruler format
 (`barsBeats`, `seconds`, `timecode`, `samples`, `userFrames`), `grids` keeps the grid type chosen for each, by default
@@ -45,12 +47,13 @@ the project start. The sample grids count from the project start, as the samples
 
 ## Nudge grid
 
-The nudge buttons and the nudge key commands move and resize events by a step of the nudge grid, which is a snap grid
-of its own (#2206, reference manual pp. 62, 258, 267); the mouse keeps the snap grid, so a project can snap to bars with
+The nudge buttons and the nudge key commands move and resize events by a step of the nudge grid, which is a snap grid of
+its own (#2206, reference manual pp. 62, 258, 267); the mouse keeps the snap grid, so a project can snap to bars with
 the mouse while the nudges move to a time position (pp. 258-259). The project keeps the nudge grid beside its snap
 settings (`Project::nudge`, `src/engine/document/nudge.h`): like them it isn't an undo step, it is saved in the
 DAWproject extension entry, and `project.get` has it as `nudge`. `nudge.get` reads it, `nudge.set` changes what it is
-given and emits `nudge.changed`. It starts linked to the snap grid.
+given and emits `nudge.changed`. A set that gives it the settings the project has changes nothing: no event, and the
+project's revision stays (#1258). It starts linked to the snap grid.
 
 `linkToGrid`, on by default, makes the nudge grid the snap grid's: its time format and, with it, its step. With
 `linkToPrimaryTimeFormat`, the nudge grid follows the primary time format, the project setup's (`project.set
@@ -188,35 +191,36 @@ Not yet: the editors' own grids, and a user frame rate setting (fps (User) is 30
 
 ## Checks
 
-- `tests/nudge_tests.cpp`: the nudge grid's settings at their defaults, Link to Grid; Link to Primary Time Format
-  taking Link to Grid's place and back, the link in use deactivated leaving it its own, and the one that isn't in use
-  staying as it is; its own format, the step of each format and a format with its step in one command, a command that
-  fails changing nothing; the format and the step the settings resolve to with each of the three sources; the settings
-  saved with the project, loaded again and not undone, and the ones a file may hold that this build can't nudge by,
-  left out.
+- `tests/nudge_tests.cpp`: the nudge grid's settings at their defaults, Link to Grid; Link to Primary Time Format taking
+  Link to Grid's place and back, the link in use deactivated leaving it its own, and the one that isn't in use staying
+  as it is; its own format, the step of each format and a format with its step in one command, a command that fails
+  changing nothing; a set given the settings it has changing nothing, leaving the revision, the history and the events
+  alone; the format and the step the settings resolve to with each of the three sources; the settings saved with the
+  project, loaded again and not undone, and the ones a file may hold that this build can't nudge by, left out.
 - `tests/snap_tests.cpp`: bar and beat lines across tempo and signature changes, the quantize grid with triplets across
   a tempo change, adapt to zoom, every linear grid and the user's frame rate, grid steps; every snap type and their
   combinations, magnets and the cursor only within range, grid relative in bars across a tempo change, in beats and on a
   linear grid, and from a bar's own sample at a tempo whose bars lie between samples; `snap.get` and `snap.set` saved
-  with the project and not undone; `snap.position` with event edges, markers (also of a marker track that isn't active),
+  with the project and not undone, and a set given the settings it has changing nothing, leaving the revision, the
+  history and the events alone; `snap.position` with event edges, markers (also of a marker track that isn't active),
   snap points, the cursor, the zoom's note value, the frame rate and grid relative; a grid type per time format,
   switching formats, grid types of another format refused or choosing their format, and settings from before #413; each
   format's grid types (`gridTypes`) exactly those `hasGrid` accepts; a newer build's grids entries kept, written back
   when saved and replaced by another grid type chosen here, not by `snap.set` with what `snap.get` returned, and a
   `grid` read when the format's entry is unusable; damaged entries left out; the frame grids at the project's frame
   rate, with pull-down, and user frames at 30 fps; a new project time format switching the snap format, also on undo and
-  redo, and a format set after it staying; snap points set and refused;
-shuffling forwards, backwards, to the end and to the front, its errors and a locked neighbour, audio events on a musical
-  track across a tempo change, the middle decision at the length where an event goes, and a row of an audio part and
-  audio events whose end moves across a tempo change, overlapping a locked event; splitting and resizing at zero
-  crossings of a real file, not when sizing moves the contents or the file is missing; a split near an event's start
-  still splits it, and one just outside an event leaves it alone; `snap.zeroCrossings` inside an event, outside it and
-  on tracks without audio, and following the event in front, not a muted one, nor one outside its part or in a muted
-  part; with `editing.treatMutedAudioLikeDeleted` off, a muted event in front keeps the event behind it from moving a
-  position, which goes to the next track's event, and bounds where that event plays; a position moving only to where
-  that event plays, not past its part's end, under an event in front of it, nor between two such events; of the two
-  overlapping pieces of a split event the one playback plays in front, in the overlap and just before it; a position
-  kept strictly inside a part whose start a file at another sample rate rounds a crossing onto.
+  redo, and a format set after it staying; snap points set and refused; shuffling forwards, backwards, to the end and to
+  the front, its errors and a locked neighbour, audio events on a musical track across a tempo change, the middle
+  decision at the length where an event goes, and a row of an audio part and audio events whose end moves across a tempo
+  change, overlapping a locked event; splitting and resizing at zero crossings of a real file, not when sizing moves the
+  contents or the file is missing; a split near an event's start still splits it, and one just outside an event leaves
+  it alone; `snap.zeroCrossings` inside an event, outside it and on tracks without audio, and following the event in
+  front, not a muted one, nor one outside its part or in a muted part; with `editing.treatMutedAudioLikeDeleted` off, a
+  muted event in front keeps the event behind it from moving a position, which goes to the next track's event, and
+  bounds where that event plays; a position moving only to where that event plays, not past its part's end, under an
+  event in front of it, nor between two such events; of the two overlapping pieces of a split event the one playback
+  plays in front, in the overlap and just before it; a position kept strictly inside a part whose start a file at
+  another sample rate rounds a crossing onto.
 - `tests/eventediting_tests.cpp` (fake window system, real engine): with snap on, a drag, a resize and an Alt click land
   on bars, shuffle swaps two parts, events, a position marker and the cursor attract, a position marker and a cycle
   marker's end on a linear marker track that isn't active attract a drag where `snap.position` puts it, a snap point set
