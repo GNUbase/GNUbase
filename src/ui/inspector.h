@@ -172,6 +172,9 @@ namespace gnubase::ui
 		// The open Click Pattern Editor takes the event's accents again, or closes when the event went or changed its
 		// signature.
 		void syncSignaturePattern();
+		// A double-clicked bar or signature of a time signature event (pp. 183-184): signature.set moves the event or
+		// changes its signature, keeping its click pattern. The first event stays at the first bar.
+		void changeSignatureEvent(Rml::Element& control, const std::string& name, const std::string& value);
 		// The pointer over a step of the Current Arranger Chain list: a drag with Alt (Opt) copies the steps
 		// (reference manual p. 410), not on a step's buttons, where a press runs a command. The style sheets choose
 		// the pointer by the element's pointer attribute, which this names (docs/features/pointers.md).
@@ -336,6 +339,7 @@ namespace gnubase::ui
 		engine::metronome::MetronomeSettings m_metronome;
 		Subscription m_metronomeChanged;
 		ClickPatternEditor m_clickEditor{m_binding};
+		std::string m_signatureRows; // the Signature Track section's rows, rebuilt only when they change
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

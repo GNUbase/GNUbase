@@ -322,9 +322,12 @@ no editor is displayed in the lower zone.
   [mixer-window.md](mixer-window.md)) shows the same notes.
 - **Signature Track** (pp. 163, 183, 321, [signature-track.md](signature-track.md)): on the signature track, a
   section that lists every time signature event with its bar, its signature and the click pattern it clicks, its own
-  or else the project's for its signature, else the default one. A double click on a pattern opens the Click Pattern
-  Editor on that event, whose edits give it a pattern of its own, one undo step each. The section is unavailable on
-  the other tracks.
+  or else the project's for its signature, else the default one. A double click on a bar moves the event
+  (`signature.set` `to`, bar numbers from 1; the first event's bar field is disabled) and on a signature changes it
+  (`signature.set` `numerator` and `denominator`), one undo step each and keeping the event's click pattern; invalid
+  text and edits the engine refuses show the event's values again. A double click on a pattern opens the Click
+  Pattern Editor on that event, whose edits give it a pattern of its own, one undo step each. The section is
+  unavailable on the other tracks.
 - **Set up Sections** (p. 167): a right click on an empty area of the inspector (not on a control, the inserts or the
   notepad, which have an empty `contextmenu`) opens the setup pane `#inspector-setup`, which the
   docking system fills with a toggle per section: it shows and hides sections, and dragging one onto another reorders
@@ -342,18 +345,18 @@ The info line's other fields (offset, fades, snap point; audio events' global tr
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
 sections (chords, articulations, equalizer, fader, cue sends, remote controls), send panners and their link to the
 channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track inspector's list of the
-tracks inside, the editor tab and the tempo and marker track inspectors, the signature inspector's Bar and Sign
-editing, Expand Sections Exclusively, and the Channel zone's channel strip (#107). Record and monitor on instrument and
-MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the inspector in a window of its own, where
-`#inspector-setup`, which is in the project window's document, doesn't open, waits for #517.
+tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the
+Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks (pp. 173–176) wait for #97. Set
+up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project window's
+document, doesn't open, waits for #517.
 
 ## Checks
 
 - `tests/document_tests.cpp`: notes on audio and MIDI channels, with undo, and a value that isn't text refused.
 - `tests/dawproject_tests.cpp`: notes saved and loaded, also from `project.xml` alone.
-- `tests/signaturetrack_ui_tests.cpp` covers the Signature Track section's rows and patterns and the info line's
-  Sign., Bar and Pattern fields, each opening the Click Pattern Editor on the event's own pattern in one undo step
-  and closing on deselecting the event.
+- `tests/signaturetrack_ui_tests.cpp` covers the Signature Track section's rows, patterns, bar and signature editing
+  and the info line's Sign., Bar and Pattern fields, each opening the Click Pattern Editor on the event's own pattern
+  in one undo step and closing on deselecting the event.
 - `tests/inspector_tests.cpp` drives the app's project window with `ui::Automation`: the info line of one and of two
   selected parts, start, length (relative and with Ctrl+Enter absolute, also with the first part's own value, after
   which an edit taken by leaving the field is relative again) and end edits with undo, name, mute and lock for every

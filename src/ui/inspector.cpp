@@ -8,6 +8,7 @@
 #include "platform/text.h"
 #include "ui/cursors.h"
 #include "ui/midipatches.h"
+#include "ui/signaturetrack.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -26,6 +27,7 @@
 #include <array>
 #include <bitset>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -704,6 +706,23 @@ namespace gnubase::ui
 		{
 			return owner + "channel " + channel.dump() + " " + name;
 		}
+
+		// A bar number as the Signature Track Inspector shows it, from 1; nothing for text that isn't one.
+		std::optional<int64_t> parseBarNumber(const std::string& text)
+		{
+			const auto space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+			const auto first = std::find_if_not(text.begin(), text.end(), space);
+			const auto last = std::find_if_not(text.rbegin(), text.rend(), space).base();
+			if (first == text.end() || first >= last)
+				return std::nullopt;
+			const char* const begin = text.data() + (first - text.begin());
+			const char* const end = text.data() + (last - text.begin());
+			int64_t value = 0;
+			const auto [parsed, error] = std::from_chars(begin, end, value);
+			if (error != std::errc() || parsed != end || value < 1)
+				return std::nullopt;
+			return value;
+		}
 	}
 
 	Inspector::Inspector(EngineBinding& binding, Rml::Element& root, std::function<void(uint64_t track)> editChannel,
@@ -1361,15 +1380,17 @@ namespace gnubase::ui
 				accents =
 					engine::metronome::patternFor(m_metronome, time::TimeSignature{numerator, denominator}).accents;
 			rows += R"(<div class="inspector-row signature-event-row" signature-bar=")" + std::to_string(bar) + R"(">)";
-			rows += R"(<span class="inspector-label signature-event-bar">)" + std::to_string(bar + 1) + "</span>";
-			rows += R"(<span class="signature-event-name">)" + std::to_string(numerator) + "/" +
-				std::to_string(denominator) + "</span>";
+			rows += R"(<textdisplay class="inspector-label signature-event-bar" control="signatureEventBar" value=")" +
+				std::to_string(bar + 1) + R"(")" + (bar == 0 ? " disabled" : "") + "/>";
+			rows += R"(<textdisplay class="signature-event-name" control="signatureEventSignature" value=")" +
+				std::to_string(numerator) + "/" + std::to_string(denominator) + R"("/>)";
 			rows += R"(<button class="signature-event-pattern" title="Click Pattern">)" + clickPatternText(accents) +
 				"</button></div>";
 		}
-		if (Rml::Element* list = m_root->QuerySelector(".inspector-signature-events"))
+		if (m_signatureRows != rows)
 		{
-			if (list->GetInnerRML() != rows)
+			m_signatureRows = rows;
+			if (Rml::Element* list = m_root->QuerySelector(".inspector-signature-events"))
 				list->SetInnerRML(rows);
 		}
 		syncSignaturePattern();
@@ -1414,6 +1435,53 @@ namespace gnubase::ui
 			return;
 		}
 		m_clickEditor.close();
+	}
+
+	void Inspector::changeSignatureEvent(Rml::Element& control, const std::string& name, const std::string& value)
+	{
+		// The event a bar or signature was typed for (pp. 183-184), as the row still names it.
+		const Rml::Element* row = control.Closest(".signature-event-row");
+		if (row == nullptr || m_project == nullptr)
+			return;
+		const int64_t bar = row->GetAttribute<int64_t>("signature-bar", -1);
+		int numerator = 4;
+		int denominator = 4;
+		bool found = false;
+		for (const Json& each : m_project->value("signatures", Json::array()))
+			if (each.value("bar", int64_t{0}) == bar)
+			{
+				numerator = each.value("numerator", 4);
+				denominator = each.value("denominator", 4);
+				found = true;
+				break;
+			}
+		if (!found)
+			return;
+		Json event = {{"bar", bar}};
+		if (name == "signatureEventSignature")
+		{
+			const std::optional<std::pair<int, int>> signature = parseSignature(value);
+			// Text that isn't a signature and the one it is already change nothing and add no undo step.
+			if (!signature || (signature->first == numerator && signature->second == denominator))
+			{
+				m_stale = true;
+				return;
+			}
+			event["numerator"] = signature->first;
+			event["denominator"] = signature->second;
+		}
+		else
+		{
+			// Bar numbers show from 1; the first event stays at the first bar.
+			const std::optional<int64_t> shown = parseBarNumber(value);
+			if (bar == 0 || !shown || *shown - 1 == bar)
+			{
+				m_stale = true;
+				return;
+			}
+			event["to"] = *shown - 1;
+		}
+		m_binding.send("signature.set", {{"events", Json::array({std::move(event)})}}, whenRefused());
 	}
 
 	void Inspector::changeStep(Rml::Element& control, const std::string& name, const std::string& value)
@@ -3880,6 +3948,11 @@ namespace gnubase::ui
 		if (name == "arrangerRepeats" || name == "arrangerMode")
 		{
 			changeStep(control, name, event.GetParameter<Rml::String>("value", ""));
+			return;
+		}
+		if (name == "signatureEventBar" || name == "signatureEventSignature")
+		{
+			changeSignatureEvent(control, name, event.GetParameter<Rml::String>("value", ""));
 			return;
 		}
 		if (name == "editInPlace")
