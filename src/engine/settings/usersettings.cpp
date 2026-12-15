@@ -671,7 +671,7 @@ namespace gnubase::engine::settings
 					engine.modifySetting(context, key,
 						[indexOf, &removed, &renamed](const Json& value)
 						{
-							Json presets = value.is_array() ? value : Json::array();
+							const Json presets = value.is_array() ? value : Json::array();
 							const auto isRemoved = [&removed](const std::string& presetName)
 							{ return std::find(removed.begin(), removed.end(), presetName) != removed.end(); };
 							// Every renamed preset is there, and its new name is free among the presets that stay.
