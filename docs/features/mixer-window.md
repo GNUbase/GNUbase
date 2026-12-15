@@ -126,9 +126,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
   `writeAutomation` as `.checked`, `.writing` while a pass runs on one of the track's lanes as `automation.writing`
   announces, and `.writing-plugin` too while all of those lanes are plugin parameters; the themes color enabled in the
   record color, writing in the mute's color and plugin-only writing inverted (p. 871). A click while it writes punches
-  out (`automation.punchOut` of the track, leaving write on, pp. 872, 885); otherwise it switches `writeAutomation`,
-  turning reading on for the track's lanes when enabling it (p. 871), in one undo step when lanes change. Busses have no
-  R or W ([automation.md](automation.md)).
+  out (`automation.punchOut` of the track, leaving write on, pp. 872, 885); otherwise it sends `track.set` to switch
+  `writeAutomation`, which turns reading on for the track's existing lanes when enabling it (p. 871) in the same undo
+  step. Busses have no R or W ([automation.md](automation.md)).
 - **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
   (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
   Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options

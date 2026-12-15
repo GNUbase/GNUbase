@@ -166,29 +166,30 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of those lanes are plugin
   parameters; the themes show enabled in the record color, writing in the mute's and plugin parameters' writing
   inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track, which leaves it
-  enabled, pp. 872, 885; enabling it turns reading on for the track's lanes, p. 871; [automation.md](automation.md)),
-  `timeBase` (musical or linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a
-  drop-down list of Any and 1 to 16 that sends `channel.set` `midiChannel` as the inspector's does
-  ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113), a chooser of instruments, visible connected MIDI
-  output ports and installed devices ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's
-  program selector ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No
-  Program and the programs of the track's instrument by name, as `processor.list` lists them, which
-  `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit
-  In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it
-  is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration`
-  (Channel Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on
-  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
-  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes
-  from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
-  toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
-  a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
-  quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
-  exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
-  (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
-  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track:
-  selecting the track on a click on Solo is a preference (p. 1600, Select Channel/Track on Solo, not yet). Folders show
-  Group Editing (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else;
-  the signature track shows Lock (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
+  enabled, pp. 872, 885; `track.set` turns reading on for the track's existing lanes when enabling it, p. 871, in the
+  same undo step; [automation.md](automation.md)), `timeBase` (musical or linear, `.checked` when linear) and on MIDI
+  tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1 to 16 that sends `channel.set`
+  `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113), a chooser of
+  instruments, visible connected MIDI output ports and installed devices ([midi-output.md](midi-output.md)), `program`
+  (Programs, p. 195), the inspector's program selector ([midi-devices.md](midi-devices.md)), on instrument tracks
+  `program` (Programs, p. 194) with No Program and the programs of the track's instrument by name, as `processor.list`
+  lists them, which `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI and instrument tracks
+  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is
+  `.checked` once it is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks
+  `channelConfiguration` (Channel Configuration, p. 209), which shows the channel's count and sends
+  `channel.switchMonoStereo`, disabled on formats other than mono and stereo
+  ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one
+  transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows
+  and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for
+  the project read after the command (#1852): the rows keep the button as clicked until a read handed on after the
+  command's answer is in, so a read from before it doesn't take the click back, and a second quick click switches back.
+  That read shows what the engine made of it, such as the other channels' solo after an exclusive solo; a refused
+  command, which no read follows, shows the engine's state again at once. Another project (`project.reset`) drops the
+  clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so
+  that the frame that shows it doesn't also lay out the inspector for another track: selecting the track on a click on
+  Solo is a preference (p. 1600, Select Channel/Track on Solo, not yet). Folders show Group Editing (`groupEditing`,
+  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
+  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
   (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,

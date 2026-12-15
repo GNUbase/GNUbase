@@ -4040,31 +4040,14 @@ namespace gnubase::ui
 						}
 					}
 					// Write Automation (reference manual pp. 870-872): a click while a pass runs punches it out;
-					// otherwise W switches the track's write enable and turns reading on for its lanes (p. 871).
+					// otherwise W switches the track's write enable, which turns reading on for its lanes (p. 871).
 					else if (control == "write" && channel->track != 0)
 					{
 						if (controlElement->IsClassSet("writing"))
-						{
 							m_binding.send("automation.punchOut", {{"track", channel->track}});
-						}
-						else if (channel->writeAutomation)
-						{
-							m_binding.send("track.set", {{"track", channel->track}, {"writeAutomation", false}});
-						}
 						else
-						{
-							Json commands = Json::array({Json{{"command", "track.set"},
-								{"parameters", {{"track", channel->track}, {"writeAutomation", true}}}}});
-							for (const Json& lane : m_project.value("automation", Json::array()))
-								if (lane.value("track", uint64_t{0}) == channel->track && !lane.value("read", false))
-									commands.push_back({{"command", "automationLane.set"},
-										{"parameters", {{"lane", lane.at("id")}, {"read", true}}}});
-							if (commands.size() == 1)
-								m_binding.send("track.set", {{"track", channel->track}, {"writeAutomation", true}});
-							else
-								m_binding.send("history.transaction",
-									{{"description", "Write Automation"}, {"commands", std::move(commands)}});
-						}
+							m_binding.send("track.set",
+								{{"track", channel->track}, {"writeAutomation", !channel->writeAutomation}});
 					}
 					// Channel Configuration (reference manual p. 209) switches the channel between mono and
 					// stereo; the button is disabled where it can't.

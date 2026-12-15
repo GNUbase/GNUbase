@@ -2581,33 +2581,16 @@ namespace gnubase::ui
 		if (name == "write")
 		{
 			// While it writes, a click is the punch out, and the track stays write-enabled (reference manual pp.
-			// 872, 885).
+			// 872, 885). Otherwise W switches the track's write enable, which turns reading on for its lanes when
+			// enabling it (p. 871).
 			if (button.IsClassSet("writing"))
 			{
 				m_binding.send("automation.punchOut", {{"track", row.id}});
 				return;
 			}
 			const bool write = !on;
-			// Enabling W turns reading on for the track's lanes (reference manual p. 871).
-			Json commands = Json::array();
-			if (write)
-				for (const Json& lane : project.at("automation"))
-					if (lane.at("track") == row.id && lane.at("read") == false)
-						commands.push_back({{"command", "automationLane.set"},
-							{"parameters", {{"lane", lane.at("id")}, {"read", true}}}});
-			if (commands.empty())
-			{
-				m_binding.send(
-					"track.set", {{"track", row.id}, {"writeAutomation", write}}, clicked(button, row.id, name, write));
-			}
-			else
-			{
-				Json all = Json::array(
-					{Json{{"command", "track.set"}, {"parameters", {{"track", row.id}, {"writeAutomation", write}}}}});
-				for (Json& command : commands)
-					all.push_back(std::move(command));
-				transaction("Write Automation", std::move(all), clicked(button, row.id, name, write));
-			}
+			m_binding.send(
+				"track.set", {{"track", row.id}, {"writeAutomation", write}}, clicked(button, row.id, name, write));
 			return;
 		}
 		if (name == "tempoTrack")

@@ -2954,7 +2954,7 @@ TEST_CASE("Write Automation enables reading for the track's existing lanes", "[u
 				app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("read") == true;
 		}));
 	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, read).at(0), "checked"); }));
-	CHECK(app.call("history.get").at("steps").back().at("action") == "Write Automation");
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Change track");
 	app.call("history.undo");
 	REQUIRE(app.waitUntil(
 		[&]

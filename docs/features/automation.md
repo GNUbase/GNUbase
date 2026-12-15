@@ -72,21 +72,21 @@ instrument.
   with `released` let go of the lanes of their sections' parameters. A track's `writeAutomation` (`track.set`, its W,
   saved with the project; pp. 870-871) makes every parameter of its channel write as a lane's `write` does, and a
   parameter without a lane gets one, reading, at its first write while playback runs (no volume lane in trim mode, which
-  changes only existing curves); turning it off punches out the passes of the track's lanes that don't write themselves.
-  The lane's own `write` stays as it was, so turning it off while the track writes punches nothing out.
-  `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with `write` is the write
-  status a W button shows: off, enabled, or writing; the event `automation.writing` announces the list whenever it
-  changes, so that the track list's and mixer's W buttons follow it ([track-list.md](track-list.md),
-  [mixer-window.md](mixer-window.md)). Enabling the track's W or a lane's `write` in the UI turns reading on for the
-  track's existing lanes (reference manual p. 871). The pass starts where the control is first touched, replaces the
-  lane's points from there on as it writes them ("if you draw over existing events, a new curve is created", p. 872),
-  and brings back the points past its end. It ends at a punch out: the control released in touch mode (`channel.set` and
-  `parameter.set` say the control was released with `released`, the mouse button up; in latch and cross-over mode a
-  release doesn't end the pass, it only lets go of the control), `automation.punchOut` (Write clicked while automation
-  is written), write turned off or the lane's `suspendWrite` set (`automationLane.set`), playback stopped (every
-  transport command ends the running passes when it leaves the transport stopped), or in cross-over mode when a written
-  value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the reading: the
-  lane doesn't play while it is set, whatever `read` says.
+  changes only existing curves); turning it on turns reading on for the track's existing lanes (p. 871) in the same undo
+  step, passing it on to linked channels' lanes as `automationLane.set` does, and turning it off punches out the passes
+  of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off while the
+  track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now,
+  which with `write` is the write status a W button shows: off, enabled, or writing; the event `automation.writing`
+  announces the list whenever it changes, so that the track list's and mixer's W buttons follow it
+  ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)). The pass starts where the control is first
+  touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
+  created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch mode
+  (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch and
+  cross-over mode a release doesn't end the pass, it only lets go of the control), `automation.punchOut` (Write clicked
+  while automation is written), write turned off or the lane's `suspendWrite` set (`automationLane.set`), playback
+  stopped (every transport command ends the running passes when it leaves the transport stopped), or in cross-over mode
+  when a written value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the
+  reading: the lane doesn't play while it is set, whatever `read` says.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing
   (to a position or target) punch the running passes out where playback was, not where it went; so does a stop, also
@@ -230,12 +230,13 @@ automation track data on playback, and Save As Default and Load Default for its 
   reopened keeping the stop's place, and a call that writes nothing leaving the project unchanged.
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
-  taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
-  write; `channel.set`'s eq and strip keys writing only the section
-  parameters they change, into write-enabled lanes or, on a write-enabled track, a new lane with a step for a switch,
-  and `released` with the eq key punching out only the eq's lanes in touch mode, and the pre, eq and strip keys released
-  on a track without their lanes keeping a held fader's pass; a lane removed while it writes (`automationLane.remove`,
-  `track.remove`) taking its pass with it, and a project reset ending the announced passes.
+  taking the lanes away, the flag saved with the project, enabling it turning its existing lanes to read (and linked
+  tracks' lanes) in the same undo step, `automation.writing` announcing each change of the lanes that write;
+  `channel.set`'s eq and strip keys writing only the section parameters they change, into write-enabled lanes or, on a
+  write-enabled track, a new lane with a step for a switch, and `released` with the eq key punching out only the eq's
+  lanes in touch mode, and the pre, eq and strip keys released on a track without their lanes keeping a held fader's
+  pass; a lane removed while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a project
+  reset ending the announced passes.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at
