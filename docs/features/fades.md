@@ -32,12 +32,15 @@ curve is halfway, the curve's middle handle, as a fraction from above 0 to below
 fade in, `outSplicePoint` for the fade out). Both are 0.5, the middle, at first. `crossfade.set` takes them like the
 rest of the crossfade, keeps them when it isn't given them, and requires them between 0 and 1; `project.get` and
 `gnubase.json` write them only where they aren't 0.5, and the default crossfade (`editing.defaultCrossfade`) and the
-crossfade presets can keep them too. Playback stretches the two halves of the curve from its splice point to the fade's
-ends (`GainRamp::splice`), so a fade with it at the middle plays straight, and mirrored curves with the same splice
-point still add up to 1; different splice points make the crossfade asymmetric. Auto crossfades have none: their curves
-are mirror images over the same stretch, halfway in the middle. The reference's Overlap controls position the splice
-points in the crossfade area, and its Splice Point Offset is the distance between them (p. 392); its editor shows them
-with the advanced display, which is not here yet (see below).
+crossfade presets can keep them too. Equal gain and equal power give the fade out the fade in's splice point, as its
+curve already follows the fade in's, so their gains (or squares) add up to 1 with it off the middle too; only a custom
+crossfade has two, and `crossfade.set` refuses a differing `outSplicePoint` in the other modes. Playback stretches the
+two halves of the curve from its splice point to the fade's ends (`GainRamp::splice`), so a fade with it at the middle
+plays straight, and mirrored curves with the same splice point still add up to 1; different splice points make a custom
+crossfade asymmetric. Auto crossfades have none: their curves are mirror images over the same stretch, halfway in the
+middle. The reference's Overlap controls position the splice points in the crossfade area, and its Splice Point Offset
+is the distance between them (p. 392); its editor shows them with the advanced display, which is not here yet (see
+below).
 
 ## The Fades menu's commands
 
@@ -93,6 +96,8 @@ Fade presets and crossfade presets belong to the user, not to the project: each 
 points, `crossfade.remove`, the default crossfade, auto fades, `range.fades`, `event.crossfade`, `event.removeFades`,
 `crossfade.nudge` and the preset libraries, in unit tests and in offline renders through the dummy device, sample by
 sample and for several block sizes. Its crossfade splice point tests check what `crossfade.set` keeps, validates, undoes
-and saves with the project, and render equal and different splice points for fades over the whole overlap and shorter
-ones, with mirrored curves still adding up to 1. `tests/fades_ui_tests.cpp` drives the fade dialog, the crossfade
-editor, the auto fades dialog and their As Default buttons through the automation API.
+and saves with the project, that equal gain and equal power give the fade out the fade in's and refuse a different one,
+and render equal and different splice points for fades over the whole overlap and shorter ones, with mirrored curves
+still adding up to 1 and equal gain and equal power with a splice point off the middle. `tests/fades_ui_tests.cpp`
+drives the fade dialog, the crossfade editor, the auto fades dialog and their As Default buttons through the automation
+API.
