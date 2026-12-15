@@ -7,9 +7,7 @@ IPC, as `docs/architecture.md` ("Plugin hosting and IPC") describes. There is no
 
 How plugins are grouped into host processes is a user setting, `plugins.hostingMode`: `shared` puts every plugin in
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
-instances, and `perInstance` gives every instance its own. The default is `perVendor`, which keeps one vendor's
-crash away from the others with few processes; the benchmark below records the numbers a later decision on the
-default can use.
+instances, and `perInstance` gives every instance its own. The default is `perVendor` until #76 decides by benchmark.
 A plugin can have a mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to
 isolate an unstable plugin. Both settings are restored when GNUbase starts, before any plugin loads.
 

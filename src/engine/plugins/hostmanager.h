@@ -50,8 +50,8 @@ namespace gnubase::engine::plugins
 	inline constexpr const char* g_hostingModeSetting = "plugins.hostingMode";
 	inline constexpr const char* g_hostingOverridesSetting = "plugins.hostingOverrides";
 
-	// Default (#76): one process per vendor, so a crash takes down one vendor's plugins only, while the number of
-	// processes stays small. The pluginHosts benchmark found no per-block overhead that favors another mode.
+	// Until the IPC budget benchmark (#76) decides: one process per vendor, so a crash takes down one vendor's plugins
+	// only, while the number of processes stays small.
 	inline constexpr HostingMode g_defaultHostingMode = HostingMode::PerVendor;
 
 	// What the engine knows of a plugin before it is created: its id, its file and its vendor (from the plugin scan,

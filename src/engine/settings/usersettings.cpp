@@ -1114,7 +1114,9 @@ namespace gnubase::engine::settings
 				{"plugins.hostingMode",
 					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
 					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
-					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor.",
+					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor until #76 "
+					"decides "
+					"by benchmark.",
 					Json{
 						{"type", "string"}, {"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}},
 					"perVendor"},
