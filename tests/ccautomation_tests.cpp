@@ -16,12 +16,14 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -179,9 +181,99 @@ namespace
 		double m_value = 0.0;
 	};
 
-	// Offline render of controller 1: the lane steps 0.25, 0.75, 0.5, 0.9 at 0, 4000, 8000, 11000; the part ranges
-	// 2000 to 10000 and has controller 1 at 0.75 from 3000 and 0.25 from 6000. Returns the rendered left channel.
-	std::vector<float> renderMerge(Client& client, Engine& engine, const Json& settings)
+	// An instrument that blocks the audio thread when it plays controller 1 while armed, so that a locate command can
+	// run while a block from before it is still processing.
+	struct InputGate
+	{
+		std::atomic<bool> armed{false};
+		std::atomic<bool> entered{false};
+		std::atomic<bool> release{false};
+		std::atomic<int> blocks{0};
+	};
+
+	class GateInstrument final : public gnubase::plugin::Plugin, public gnubase::plugin::AudioPorts
+	{
+	public:
+		explicit GateInstrument(InputGate* gate) : m_gate(gate) {}
+		const gnubase::plugin::Descriptor& descriptor() const override
+		{
+			static const gnubase::plugin::Descriptor descriptor{
+				"test:inputGate", "test", "org.gnubase.test.inputgate", "Input gate", "GNUbase", "1", {"instrument"}};
+			return descriptor;
+		}
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			m_gate->blocks.fetch_add(1, std::memory_order_release);
+			bool controller = false;
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+			{
+				if (event.space != gnubase::plugin::g_coreEventSpace || event.type != gnubase::plugin::EventType::Midi)
+					continue;
+				const uint32_t word = event.data[0];
+				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U)
+					controller = true;
+			}
+			if (controller && m_gate->armed.load(std::memory_order_acquire))
+			{
+				m_gate->entered.store(true, std::memory_order_release);
+				while (!m_gate->release.load(std::memory_order_acquire))
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			if (process.audioOutputCount < 1 || process.audioOutputs[0].channelCount < 1)
+				return gnubase::plugin::ProcessStatus::Error;
+			for (uint32_t c = 0; c < process.audioOutputs[0].channelCount; ++c)
+				for (uint32_t i = 0; i < process.frames; ++i)
+					process.audioOutputs[0].channels[c][i] = 0.0f;
+			process.audioOutputs[0].constantMask = 0;
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		uint32_t audioPortCount(bool input) const override { return input ? 0U : 1U; }
+		bool audioPortInfo(bool input, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (input || index != 0)
+				return false;
+			info = gnubase::plugin::AudioPortInfo{};
+			info.name = "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::AudioPorts>(this, id);
+		}
+
+	private:
+		InputGate* m_gate;
+	};
+
+	void registerGateInstrument(Engine& engine, InputGate* gate)
+	{
+		engine.setRenderPluginFactory([gate](const std::string& /*plugin*/, uint32_t /*channels*/,
+										  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+			{ return std::make_unique<GateInstrument>(gate); });
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:inputGate";
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test.inputgate";
+		descriptor.name = "Input gate";
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		engine.pluginManager().noteLoaded({"test:inputGate", "", "GNUbase"}, descriptor);
+	}
+
+	// Offline render of controller 1: the lane steps 0.25, 0.75, 0.5, 0.9 at 0, 4000, 8000, 11000 (ramps with
+	// ramp); the part ranges 2000 to 10000 and has controller 1 at 0.75 from 3000 and 0.25 from 6000. Returns the
+	// rendered left channel.
+	std::vector<float> renderMerge(Client& client, Engine& engine, const Json& settings, bool ramp)
 	{
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
@@ -203,13 +295,14 @@ namespace
 				.at("lane")
 				.at("id")
 				.get<ObjectId>();
+		const std::string shape = ramp ? "linear" : "step";
 		run(client, "automationPoint.add",
 			{{"lane", lane},
 				{"points",
-					{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
-						{{"position", 4000}, {"value", 0.75}, {"shape", "step"}},
-						{{"position", 8000}, {"value", 0.5}, {"shape", "step"}},
-						{{"position", 11000}, {"value", 0.9}, {"shape", "step"}}}}});
+					{{{"position", 0}, {"value", 0.25}, {"shape", shape}},
+						{{"position", 4000}, {"value", 0.75}, {"shape", shape}},
+						{{"position", 8000}, {"value", 0.5}, {"shape", shape}},
+						{{"position", 11000}, {"value", 0.9}, {"shape", shape}}}}});
 		run(client, "ccAutomation.set", settings);
 		run(client, "audio.updatePlugins");
 		engine.pluginHosts().run([] {}).get();
@@ -468,49 +561,76 @@ TEST_CASE("controller input after a locate isn't blocked as a held control", "[i
 	CHECK(written);
 }
 
-TEST_CASE("controller input from before an arranger jump is dropped when it arrives after it", "[integration]")
+TEST_CASE("controller input queued before a locate doesn't erase points when it arrives after it", "[integration]")
 {
-	Setup setup(true);
-	Client& client = setup.client;
+	InputGate gate;
+	Engine engine;
+	Client client{engine};
+	registerGateInstrument(engine, &gate);
+	struct ReleaseGate
+	{
+		InputGate& gate;
+		~ReleaseGate()
+		{
+			gate.armed.store(false, std::memory_order_release);
+			gate.release.store(true, std::memory_order_release);
+		}
+	} releaseGate{gate};
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:inputGate"}, {"recordEnable", true}});
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
 	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
-	// The lane has a point past the queued input, which a pass opened at the old position would erase.
+	// A point past the queued input, which a pass opened at the old position would erase.
 	const ObjectId lane =
-		run(client, "automationLane.add", {{"track", setup.track}, {"target", {{"type", "controller"}, {"number", 1}}}})
+		run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "controller"}, {"number", 1}}}})
 			.at("lane")
 			.at("id")
 			.get<ObjectId>();
 	run(client, "automationPoint.add",
-		{{"lane", lane}, {"points", {{{"position", 5000}, {"value", 0.5}, {"shape", "step"}}}}});
-	// An arranger chain whose first step turns to a second one at sample 1000 without a locate command.
-	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
-	const ObjectId a =
-		run(client, "arranger.add", {{"position", 0}, {"end", 1000}}).at("event").at("id").get<ObjectId>();
-	const ObjectId b =
-		run(client, "arranger.add", {{"position", 10000}, {"end", 14000}}).at("event").at("id").get<ObjectId>();
-	run(client, "arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
-	run(client, "arranger.setMode", {{"mode", true}, {"jumpMode", "none"}});
+		{{"lane", lane}, {"points", {{{"position", 40000}, {"value", 0.5}, {"shape", "step"}}}}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	run(client, "audio.start");
 	run(client, "transport.record");
-	setup.inject({message(500, {0xB0, 1, 127})});
-	run(client, "audio.render", {{"frames", 1200}});
-	REQUIRE(run(client, "transport.get").at("arrangerJumps").get<uint64_t>() == 1);
-	// The input was queued in the first chain step; writing it now, after the jump, must not erase the point past it.
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	bool playing = false;
+	while (!playing && std::chrono::steady_clock::now() < deadline)
+	{
+		const Json transport = run(client, "transport.get");
+		playing = transport.at("playing").get<bool>() && transport.at("position").get<int64_t>() > 0;
+		if (!playing)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(playing);
+	// Arm the gate and inject a controller event; the audio thread blocks in the block that plays it, before it
+	// queues the controller input.
+	gate.armed.store(true, std::memory_order_release);
+	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 1, 127}}}}}});
+	while (!gate.entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	REQUIRE(gate.entered.load(std::memory_order_acquire));
+	const int blocked = gate.blocks.load(std::memory_order_acquire);
+	// Locate while the old block is still processing: it sends the locate before the input is queued.
+	run(client, "transport.locate", {{"position", 30000}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
+	gate.release.store(true, std::memory_order_release);
+	while (gate.blocks.load(std::memory_order_acquire) <= blocked && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	REQUIRE(gate.blocks.load(std::memory_order_acquire) > blocked);
+	// Writing the input now, after the locate, must not erase the lane's point past its old position.
 	run(client, "automation.writeInput");
 	run(client, "transport.stop");
-	run(client, "audio.render", {{"frames", 640}});
-	const Json listed = run(client, "automationLane.list", {{"track", setup.track}}).at("lanes");
-	bool atOld = false;
-	bool kept = false;
-	for (const Json& each : listed)
-		if (each.at("id") == lane)
-			for (const Json& point : each.at("points"))
-			{
-				if (point.at("position") == 500)
-					atOld = true;
-				if (point.at("position") == 5000)
-					kept = std::abs(point.at("value").get<double>() - 0.5) < 1e-9;
-			}
-	CHECK(!atOld);
-	CHECK(kept);
+	run(client, "audio.stop");
+	const Json points = run(client, "automationLane.list", {{"track", track}}).at("lanes")[0].at("points");
+	INFO(points.dump());
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].at("position") == 40000);
+	CHECK(std::abs(points[0].at("value").get<double>() - 0.5) < 1e-9);
 }
 
 TEST_CASE("controller input from just before a stop is written before the automation pass punches out", "[integration]")
@@ -604,12 +724,12 @@ TEST_CASE("changing the record destination mid-take sends a controller to only o
 
 TEST_CASE("CC automation merge modes combine part and lane data on playback", "[integration]")
 {
-	const auto check = [](const Json& settings, const char* golden)
+	const auto check = [](const Json& settings, const char* golden, bool ramp = false)
 	{
 		Engine engine;
 		Client client{engine};
 		registerControllerLevel(engine);
-		const std::vector<float> samples = renderMerge(client, engine, settings);
+		const std::vector<float> samples = renderMerge(client, engine, settings, ramp);
 		REQUIRE(!samples.empty());
 		CHECK(std::any_of(samples.begin(), samples.end(), [](float sample) { return sample != 0.0f; }));
 		gnubase::test::Audio audio;
@@ -634,12 +754,12 @@ TEST_CASE("CC automation merge modes combine part and lane data on playback", "[
 	}
 	SECTION("Modulation")
 	{
-		check({{"globalMergeMode", "modulation"}}, "cc-merge-modulation");
+		check({{"globalMergeMode", "modulation"}}, "cc-merge-modulation", true);
 	}
 	SECTION("an individual controller setting overrides the global merge mode")
 	{
 		check({{"globalMergeMode", "average"}, {"controllers", {{{"controller", 1}, {"mergeMode", "modulation"}}}}},
-			"cc-merge-modulation");
+			"cc-merge-modulation", true);
 	}
 }
 

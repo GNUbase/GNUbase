@@ -1060,6 +1060,53 @@ namespace gnubase::engine
 			}
 		};
 
+		MergeOutput mergeOutputFor(
+			const MergeLaneSegment& segment, const std::optional<double>& part, CcAutomationMergeMode mode)
+		{
+			MergeOutput output;
+			if (segment.gap)
+			{
+				if (part)
+				{
+					output.usesLane = false;
+					output.constant = *part;
+				}
+				else
+				{
+					output.gap = true;
+				}
+				return output;
+			}
+			switch (mode)
+			{
+			case CcAutomationMergeMode::Replace1PartRange:
+			case CcAutomationMergeMode::Replace2LastValueContinues:
+				if (part)
+				{
+					output.usesLane = false;
+					output.constant = *part;
+				}
+				break;
+			case CcAutomationMergeMode::Average:
+				if (part)
+				{
+					output.scale = 0.5;
+					output.offset = 0.5 * *part;
+				}
+				break;
+			case CcAutomationMergeMode::Modulation:
+				if (part)
+				{
+					output.scale = 2.0 * *part;
+					output.offset = 0.0;
+				}
+				break;
+			case CcAutomationMergeMode::UseGlobalSettings:
+				break;
+			}
+			return output;
+		}
+
 		// Merges a controller's MIDI part data and automation lane into combined lane points, per the merge mode.
 		Points mergeControlledPoints(
 			const Points& lanePoints, const std::vector<MergePartCurve>& parts, CcAutomationMergeMode mode)
@@ -1067,6 +1114,16 @@ namespace gnubase::engine
 			std::vector<int64_t> breaks;
 			for (const RenderAutomationPoint& point : lanePoints)
 				breaks.push_back(point.position);
+			// A curve plays as straight pieces on the 64-sample grid counted from the point it starts at. Break it on
+			// that grid, so the merged points keep its shape and clamping between points is seen.
+			for (size_t i = 0; i + 1 < lanePoints.size(); ++i)
+			{
+				if (lanePoints[i].shape != AutomationShape::Curve)
+					continue;
+				for (int64_t at = lanePoints[i].position + g_automationInterval; at < lanePoints[i + 1].position;
+					at += g_automationInterval)
+					breaks.push_back(at);
+			}
 			for (const MergePartCurve& part : parts)
 			{
 				breaks.push_back(part.start);
@@ -1076,6 +1133,45 @@ namespace gnubase::engine
 			}
 			std::sort(breaks.begin(), breaks.end());
 			breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+			// Where a scaled lane segment crosses 0 or 1 between two breaks, break there too: the clamp is flat past
+			// it, which endpoints clamped alone would miss.
+			std::vector<int64_t> crossings;
+			for (size_t i = 0; i + 1 < breaks.size(); ++i)
+			{
+				const int64_t a = breaks[i];
+				const int64_t b = breaks[i + 1];
+				const MergeLaneSegment segment = mergeLaneSegmentAt(lanePoints, a);
+				if (b <= a || segment.gap || segment.beforeFirst || !segment.hasNext ||
+					segment.active.shape == AutomationShape::Step)
+					continue;
+				const std::optional<double> part = mergePartValue(parts, mode, a);
+				const MergeOutput output = mergeOutputFor(segment, part, mode);
+				if (output.gap || !output.usesLane)
+					continue;
+				const double laneA = segment.valueAt(a);
+				const double laneB = segment.valueAt(b);
+				const double ua = (output.scale * laneA) + output.offset;
+				const double ub = (output.scale * laneB) + output.offset;
+				const double span = ub - ua;
+				if (std::abs(span) < 1e-12)
+					continue;
+				for (const double bound : {0.0, 1.0})
+				{
+					if ((ua - bound) * (ub - bound) >= 0.0)
+						continue;
+					const double at = static_cast<double>(a) +
+						((static_cast<double>(b) - static_cast<double>(a)) * (bound - ua) / span);
+					const int64_t crossing = static_cast<int64_t>(std::llround(at));
+					if (crossing > a && crossing < b)
+						crossings.push_back(crossing);
+				}
+			}
+			if (!crossings.empty())
+			{
+				breaks.insert(breaks.end(), crossings.begin(), crossings.end());
+				std::sort(breaks.begin(), breaks.end());
+				breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+			}
 
 			Points merged;
 			MergeOutput previous;
@@ -1086,59 +1182,16 @@ namespace gnubase::engine
 			{
 				const MergeLaneSegment segment = mergeLaneSegmentAt(lanePoints, at);
 				const std::optional<double> part = mergePartValue(parts, mode, at);
-				MergeOutput output;
-				if (segment.gap)
-				{
-					if (part)
-					{
-						output.usesLane = false;
-						output.constant = *part;
-					}
-					else
-					{
-						output.gap = true;
-					}
-				}
-				else
-				{
-					switch (mode)
-					{
-					case CcAutomationMergeMode::Replace1PartRange:
-					case CcAutomationMergeMode::Replace2LastValueContinues:
-						if (part)
-						{
-							output.usesLane = false;
-							output.constant = *part;
-						}
-						break;
-					case CcAutomationMergeMode::Average:
-						if (part)
-						{
-							output.scale = 0.5;
-							output.offset = 0.5 * *part;
-						}
-						break;
-					case CcAutomationMergeMode::Modulation:
-						if (part)
-						{
-							output.scale = 2.0 * *part;
-							output.offset = 0.0;
-						}
-						break;
-					case CcAutomationMergeMode::UseGlobalSettings:
-						break;
-					}
-				}
+				const MergeOutput output = mergeOutputFor(segment, part, mode);
 				const double value = output.eval(segment.value);
 				AutomationShape shape = AutomationShape::Step;
-				double curve = 0.0;
 				if (!output.gap && output.usesLane)
 				{
 					shape = segment.gap || segment.beforeFirst ? AutomationShape::Step : segment.active.shape;
 					if (!segment.hasNext)
 						shape = AutomationShape::Step;
 					if (shape == AutomationShape::Curve)
-						curve = segment.active.curve;
+						shape = AutomationShape::Linear; // broken into straight pieces on the grid above
 				}
 				if (havePrevious && !previous.gap && previous.usesLane && previousShape != AutomationShape::Step)
 				{
@@ -1146,7 +1199,7 @@ namespace gnubase::engine
 					if (output.gap || std::abs(left - value) > 1e-9)
 						merged.push_back({at, left, AutomationShape::Step, 0.0, false});
 				}
-				merged.push_back({at, output.gap ? 0.0 : value, shape, curve, output.gap});
+				merged.push_back({at, output.gap ? 0.0 : value, shape, 0.0, output.gap});
 				previous = output;
 				previousSegment = segment;
 				previousShape = shape;
