@@ -51,8 +51,9 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   frames would be, so a first click that opens a field leaves the second to the field. RmlUi's clock stands still for
   them, so they are one double click however long those frames take in a slow build or on a busy machine; elements that
   time double clicks of their own (the marker, signature and transposition tracks) do so on that clock too. A clock that
-  a test froze stays frozen. A drag presses at the start, moves in eight steps and releases at the end, so RmlUi sends
-  `dragstart`, `drag` and `dragdrop`. A press and a release can also come on their own (`Automation::press` and
+  a test froze stays frozen. A drag presses at the start, moves RmlUi's clock on by a second only while the button is
+  held (so presses that become drags after a delay do, and RmlUi's timers don't run on early afterwards), moves in eight
+  steps and releases at the end, so RmlUi sends `dragstart`, `drag` and `dragdrop`. A press and a release can also come on their own (`Automation::press` and
   `release`, `ui_click`'s `action` `down` and `up`): the button stays down in between, while moves and other calls run,
   e.g. a settings change halfway through a drag, and time passes as it does between the calls. The window remembers
   which buttons are held in it (`Window::heldButtons`), for the MCP tools and Lua alike, and `ui_windows` lists them, so

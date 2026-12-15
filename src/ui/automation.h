@@ -89,8 +89,8 @@ namespace gnubase::ui
 
 		// Presses the left button at from, moves to to in steps and releases it there, holding the modifiers. RmlUi's
 		// clock (ui/rmlui.h) moves on by a second between the press and the first step, as if the button were held
-		// that long, so that presses that become drags only after a delay do. Returns the element under the mouse at
-		// the end.
+		// that long, so that presses that become drags only after a delay do; the move lasts only for the drag, so
+		// that RmlUi's timers don't run on early afterwards. Returns the element under the mouse at the end.
 		engine::Json drag(std::optional<WindowId> window, const Target& from, const Target& to,
 			const std::vector<std::string>& modifiers = {});
 

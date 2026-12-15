@@ -287,6 +287,36 @@ namespace gnubase::ui
 			return context;
 		}
 
+		// Moves RmlUi's clock on by seconds only while it exists, for the hold of a drag: the drag delay sees the time
+		// pass, while RmlUi's timers find the clock where it was after the drag.
+		class AdvancedClock
+		{
+		public:
+			explicit AdvancedClock(double seconds) : m_seconds(seconds)
+			{
+				if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
+				{
+					m_clock = clock;
+					clock->advance(seconds);
+				}
+			}
+
+			AdvancedClock(const AdvancedClock&) = delete;
+			AdvancedClock& operator=(const AdvancedClock&) = delete;
+			AdvancedClock(AdvancedClock&&) = delete;
+			AdvancedClock& operator=(AdvancedClock&&) = delete;
+
+			~AdvancedClock()
+			{
+				if (m_clock != nullptr)
+					m_clock->advance(-m_seconds);
+			}
+
+		private:
+			ui::SystemInterface* m_clock = nullptr;
+			double m_seconds = 0.0;
+		};
+
 		// While it exists RmlUi's clock stands still, unless it stands still already: the presses of a double click
 		// are within its double click time however long the frames between them take in a slow build or on a busy
 		// machine.
@@ -452,8 +482,7 @@ namespace gnubase::ui
 		const int state = modifierState(modifiers);
 		context.ProcessMouseMove(start.x, start.y, state);
 		context.ProcessMouseButtonDown(0, state);
-		if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
-			clock->advance(g_dragHold);
+		const AdvancedClock held(g_dragHold);
 		for (int step = 1; step <= g_dragSteps; ++step)
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);
