@@ -5,6 +5,8 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/drummachine.h"
@@ -926,8 +928,8 @@ namespace gnubase::engine
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
 		const uint64_t generation = ++m_generation;
-		attachMidi(snapshot, desc, generation);
 		attachSlots(snapshot, desc);
+		attachMidi(snapshot, desc, generation);
 		attachStrips(snapshot, desc, going);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
@@ -1183,15 +1185,32 @@ namespace gnubase::engine
 			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
+	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory()
+	{
+		if (m_engine == nullptr)
+			return {};
+		Engine* engine = m_engine;
+		return [engine](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
+			const plugins::PluginRef ref{plugin, std::string(), std::string()};
+			return engine->pluginHosts().loadHere(known.value_or(ref), &host);
+		};
+	}
+
 	void AudioEngine::attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
 	{
 		if (!m_slots)
 			return;
 		std::vector<plugins::SlotInstances::Wanted> wanted;
 		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.instrumentSlot)
+				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
 			for (const RenderSlot& slot : channel.slots)
 				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
 				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
@@ -1369,7 +1388,14 @@ namespace gnubase::engine
 				const std::set<ObjectId>& from = sources[channel.id];
 				Instrument instrument;
 				const auto old = m_instruments.find(channel.id);
-				if (old != m_instruments.end() && old->second.id == channel.instrument)
+				// A plugin instrument runs in a slot of its own (#73); it is made again when the slot's processor comes
+				// or goes, e.g. while the plugin is loading or after it failed.
+				std::shared_ptr<graph::Processor> pluginProcessor;
+				if (channel.instrumentSlot && m_slots)
+					pluginProcessor = m_slots->processor(channel.instrumentSlot->id);
+				const bool samePlaying =
+					old == m_instruments.end() || !channel.instrumentSlot || old->second.playing == pluginProcessor;
+				if (old != m_instruments.end() && old->second.id == channel.instrument && samePlaying)
 				{
 					instrument = old->second;
 					instrument.sends.clear(); // those that stay come back below
@@ -1384,13 +1410,17 @@ namespace gnubase::engine
 				{
 					// Unknown ids play nothing; projects are checked when they load (projectFromJson).
 					instrument.id = channel.instrument;
-					std::shared_ptr<graph::Processor> played;
-					if (channel.instrument == "sampler")
-						played = instrument.player = std::make_shared<processors::Sampler>();
-					else if (channel.instrument == "drumMachine")
-						played = instrument.player = std::make_shared<processors::DrumMachine>();
-					else if (processors::isInstrument(channel.instrument))
-						played = processors::createBuiltin(channel.instrument);
+					std::shared_ptr<graph::Processor> played = pluginProcessor;
+					if (!channel.instrumentSlot)
+					{
+						if (channel.instrument == "sampler")
+							played = instrument.player = std::make_shared<processors::Sampler>();
+						else if (channel.instrument == "drumMachine")
+							played = instrument.player = std::make_shared<processors::DrumMachine>();
+						else if (processors::isInstrument(channel.instrument))
+							played = processors::createBuiltin(channel.instrument);
+					}
+					instrument.playing = played;
 					instrument.channel =
 						std::make_shared<InstrumentChannel>(sequencer, std::move(played), ++m_instrumentSerial);
 				}
@@ -3315,7 +3345,8 @@ namespace gnubase::engine
 						"audio.updatePlugins", Json::object(), [this](const Result&) { m_updatingPlugins = false; });
 			},
 			[this](uint64_t generation)
-			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; });
+			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; },
+			plugins::SlotInstances::Factory{}, remoteFactory());
 		// A failed command's events go nowhere: if it closed the device or opened it again before it failed, clients
 		// still learn the status it left.
 		const auto announcingFailure = [this](const std::function<void()>& change)

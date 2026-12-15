@@ -282,8 +282,8 @@ controls, which currently set static values. The automation engine, its write mo
 this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instrument selection and native editors are waiting on M05 plugin core (#64–#76, #282, #283) and are outside
-the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
-API.
+the first-release delegation. The current engine accepts built-in instruments and instrument plugin ids in
+`channel.set` (#73), and built-in effects in the slot API.
 
 Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
 Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted

@@ -258,11 +258,14 @@ namespace gnubase::engine
 		// graph.
 		RenderTarget inputMix;
 		RenderTarget output;
-		std::string instrument;                          // instrument tracks: a built-in instrument's id, or empty
+		std::string instrument; // instrument tracks: a built-in instrument's id or a plugin id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults
-		double volume = 1.0;                             // the fader's static value, a linear gain
-		double pan = 0.0;                                // the static pan, -1 to 1
-		Panner panner = Panner::None;                    // by its format and its destination's
+		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
+		// id; none for a built-in instrument.
+		std::optional<RenderSlot> instrumentSlot;
+		double volume = 1.0;          // the fader's static value, a linear gain
+		double pan = 0.0;             // the static pan, -1 to 1
+		Panner panner = Panner::None; // by its format and its destination's
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;
