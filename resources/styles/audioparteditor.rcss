@@ -56,6 +56,7 @@
 	right: 0;
 	top: 0;
 	bottom: 0;
+	drag: drag;
 }
 
 .ape-ruler-format
@@ -115,6 +116,11 @@
 .audio-part-editor[tool=mute] .ape-display
 {
 	cursor: tool-mute;
+}
+
+.audio-part-editor[tool=zoom] .ape-display
+{
+	cursor: tool-zoom;
 }
 
 .audio-part-editor[tool=play] .ape-display, .audio-part-editor[tool=scrub] .ape-display
