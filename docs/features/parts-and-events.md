@@ -182,8 +182,9 @@ while the mouse keeps the snap grid (p. 258).
 - **Drag delay** (p. 256). A press on events moves them only once it is held for the Drag Delay, the user setting
   `editing.dragDelay` in milliseconds (default 200, 0 to 1000; 0 moves them at once), so that a click doesn't move them
   by accident; a drag released sooner does nothing. The display reads the setting when it starts and follows
-  `settings.changed`. `ui::Automation::drag`, and so MCP's `ui_drag` and the UI tests, holds the button long enough: it
-  moves RmlUi's clock on by a second between the press and the first step, only for the drag.
+  `settings.changed`. `ui::Automation::drag`, and so MCP's `ui_drag` and the UI tests, holds the button long enough for
+  that: when the drag starts on an event it moves RmlUi's clock on by a second between the press and the first step, and
+  leaves the clock there, so a drag never sets it back and a click right after isn't taken for a double click.
 - **Restricted drags.** With the Constraint Direction tool modifier held while dragging (default Ctrl or Cmd; the user
   setting `ui.toolModifiers` action `dragDrop.constraintDirection`), a move or copy goes across, keeping its tracks, or
   up and down, keeping its time, whichever way the mouse went further. The modifier held at the press counts too: a
@@ -260,7 +261,8 @@ Not yet: the info line (#89, which `event.get` feeds).
   Crossing; a MIDI part's note drawn where the release puts it, in both modes; a drag whose release the display didn't
   see, and one whose pressed event went, ending without their preview. With the engine held, a second release before the
   first one's project reaches the display, and the project that lands a release coming in during the next drag with
-  another client's move in it, which asks that drag's preview again.
+  another client's move in it, which asks that drag's preview again. A click on the same event right after a scripted
+  drag is a single click.
 - `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge and
   Backspace; Left and Right selecting parts, Up and Down stepping the tracks and selecting their first parts, also
   across a track without parts, only the track with no part selected, and changing nothing at the first or last track;

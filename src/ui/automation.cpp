@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/automation.h"
 
+#include "ui/canvas.h"
 #include "ui/keycommands.h"
 #include "ui/rmlui.h"
 
@@ -287,35 +288,23 @@ namespace gnubase::ui
 			return context;
 		}
 
-		// Moves RmlUi's clock on by seconds only while it exists, for the hold of a drag: the drag delay sees the time
-		// pass, while RmlUi's timers find the clock where it was after the drag.
-		class AdvancedClock
+		// Whether the point is over an event in an event display: a drag there waits for the event display's drag
+		// delay, so Automation::drag moves RmlUi's clock on by the hold before it moves the mouse.
+		bool startsOnEvent(Window& window, Rml::Context& context, Point point)
 		{
-		public:
-			explicit AdvancedClock(double seconds) : m_seconds(seconds)
-			{
-				if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
-				{
-					m_clock = clock;
-					clock->advance(seconds);
-				}
-			}
-
-			AdvancedClock(const AdvancedClock&) = delete;
-			AdvancedClock& operator=(const AdvancedClock&) = delete;
-			AdvancedClock(AdvancedClock&&) = delete;
-			AdvancedClock& operator=(AdvancedClock&&) = delete;
-
-			~AdvancedClock()
-			{
-				if (m_clock != nullptr)
-					m_clock->advance(-m_seconds);
-			}
-
-		private:
-			ui::SystemInterface* m_clock = nullptr;
-			double m_seconds = 0.0;
-		};
+			Rml::Element* element =
+				context.GetElementAtPoint({static_cast<float>(point.x), static_cast<float>(point.y)});
+			while (element != nullptr && !element->IsClassSet("event-display"))
+				element = element->GetParentNode();
+			if (element == nullptr)
+				return false;
+			auto* lanes = dynamic_cast<EventLanes*>(element->QuerySelector("event-lanes.events"));
+			if (lanes == nullptr)
+				return false;
+			const float ratio = window.dpRatio();
+			return lanes->eventAt((static_cast<float>(point.x) - lanes->GetAbsoluteLeft()) / ratio,
+				(static_cast<float>(point.y) - lanes->GetAbsoluteTop()) / ratio);
+		}
 
 		// While it exists RmlUi's clock stands still, unless it stands still already: the presses of a double click
 		// are within its double click time however long the frames between them take in a slow build or on a busy
@@ -480,9 +469,14 @@ namespace gnubase::ui
 		// Scrolling the end into view can move the start, e.g. within one list: where it is now, if still in view.
 		const Point start = targetPoint(shown, from, false);
 		const int state = modifierState(modifiers);
+		const bool delayed = startsOnEvent(shown, context, start);
 		context.ProcessMouseMove(start.x, start.y, state);
 		context.ProcessMouseButtonDown(0, state);
-		const AdvancedClock held(g_dragHold);
+		if (delayed)
+		{
+			if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
+				clock->advance(g_dragHold);
+		}
 		for (int step = 1; step <= g_dragSteps; ++step)
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);

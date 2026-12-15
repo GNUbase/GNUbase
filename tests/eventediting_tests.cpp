@@ -2022,9 +2022,6 @@ TEST_CASE("with Horizontal Zooming Only off, the zoom tool's rectangle zooms the
 	CHECK(f.display.undoZoom());
 	f.call("settings.set", {{"key", "ui.zoomToolHorizontalOnly"}, {"value", false}});
 	f.step();
-	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
-	REQUIRE(clock != nullptr);
-	clock->advance(1.0); // no double click with the press before
 	// From 1 to 3 seconds, and from 40 to 120 dp down: those 80 dp fill the lanes' height, in one zoom step.
 	f.drag(100, 40, 300, 120);
 	const double height = f.document.QuerySelector("event-lanes.events")->GetClientHeight();
@@ -2631,9 +2628,6 @@ TEST_CASE("with the Audio Segment Editing modifier, the range tool encompasses a
 	CHECK(range().start == 100800);
 	CHECK(range().end == 120000);
 	// Without the modifier, a click there is a range of no length, as before.
-	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
-	REQUIRE(clock != nullptr);
-	clock->advance(1.0); // no double click with the drag's press at the same place
 	f.click(220, 20);
 	CHECK(range().start == 105600);
 	CHECK(range().end == 105600);
@@ -3026,7 +3020,6 @@ TEST_CASE("the drag delay is the editing.dragDelay setting", "[unit]")
 	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
 	f.call("history.undo");
 	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 2 * g_quarter; }));
-	clock->advance(1.0);
 
 	// 400 ms: the drag waits for that long on RmlUi's clock.
 	f.call("settings.set", {{"key", "editing.dragDelay"}, {"value", 400}});
@@ -3048,6 +3041,19 @@ TEST_CASE("the drag delay is the editing.dragDelay setting", "[unit]")
 	context.ProcessMouseButtonUp(0, 0);
 	f.step();
 	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
+}
+
+TEST_CASE("a click on an event right after a scripted drag is a single click", "[unit]")
+{
+	Fixture f;
+	uint64_t opened = 0;
+	f.display.onOpenEditor([&opened](uint64_t id) { opened = id; });
+	// The drag starts on the part, so RmlUi's clock moves on for the drag delay and stays there: the click at the
+	// same point is a click of its own, not a double click that opens the part's editor.
+	f.drag(150, 60, 150, 60);
+	f.click(150, 60);
+	CHECK(opened == 0);
+	CHECK(f.parts().size() == 1);
 }
 
 TEST_CASE("the Constraint Direction tool modifier restricts drags", "[unit]")

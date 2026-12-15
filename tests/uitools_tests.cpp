@@ -373,7 +373,7 @@ TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on ano
 	CHECK(dropped.at("element").at("id") == "target");
 	CHECK(recorder.events.at("dragdrop").at("target") == "target");
 
-	// The clock hold lasts only for the drag: after it, the clock stands where it did, also after more drags.
+	// A drag that doesn't start on an event leaves the clock where it was, also after more drags.
 	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
 	REQUIRE(clock != nullptr);
 	clock->freeze(true);
