@@ -3,7 +3,11 @@
 The click that follows the project's tempo and time signatures, pickup bars included, and the bars it counts in before a recording starts (#101, reference manual pp. 319-329). The code is in `src/engine/metronome`.
 
 ## Settings
-- The settings belong to the project: they are saved with it (the `metronome` object of GNUbase's extra DAWproject entry) but changing them is no undo step. `metronome.get` returns them, `metronome.set` changes the fields it is given and leaves the others, `metronome.setPattern` sets or removes the click pattern of one time signature. Each change emits `metronome.changed` with all settings.
+- The settings belong to the project: they are saved with it (the `metronome` object of GNUbase's extra DAWproject
+  entry) but changing them is no undo step. `metronome.get` returns them, `metronome.set` changes the fields it is given
+  and leaves the others, `metronome.setPattern` sets or removes the click pattern of one time signature. Each change
+  emits `metronome.changed` with all settings; a set that gives the settings the project has already changes nothing: no
+  event, and the project doesn't count as modified.
 - **The metronome switch** is the transport bar's (`transport.set` `metronome`, key C): it turns the click on. `whilePlaying` and `whileRecording` say when the click sounds then, segment by segment, so it follows punching in and out at the exact sample. A mixdown leaves the switch off.
 - **Audio click** (`audio`): played through one or more output busses (`outputs`, the main mix if empty or if the chosen busses are gone) at `level` dB. The sounds are `beeps` (frequency and level per accent) or `samples` (an audio file and level per accent). A sample that can't be read plays its accent's beep instead; `metronome.set` rejects a new sample path that can't be read. Samples are decoded to mono, cut at 10 seconds and converted to the device's sample rate on the command thread, and decoded again at the next change to the project or the device after the file changed. Only the files and the rate the settings play stay decoded (`SoundLibrary::keepOnly`).
 - **MIDI click** (`midi`): a note per accent (`notes`, with velocity) on MIDI `channel` 1–16, sent to the instrument
@@ -232,23 +236,24 @@ output aliases and hidden/input ports, port/instrument/disconnected destinations
 instrument, validation across both pages, preserved precision, remote accent edits and Cancel. Audition tests cover
 Start, Stop, live edits, sample picking and invalid drafts, unchanged project and transport settings, closing through
 OK, Cancel and a new project, and the absence of full project reads during level edits. `tests/metronome_tests.cpp`
-covers the engine's settings, persistence, the signature-change audio golden, deterministic clicks, count-ins, MIDI
-destinations, audio outputs, sample sounds, pickup bars and playback/recording options. It also checks destination 0
-through the command registry and Lua, draft audition with a stopped or playing transport, replacement and restoration of
-normal and count-in clicks, the cursor's tempo and signature, deterministic timing across block sizes and differing
-sample rates, preserved project and transport state, invalid drafts, project and device replacement, draft samples and
-outputs, and MIDI routing and note release. Mixdown tests check that audition stays out of exports and keeps running.
-`tests/midioutput_tests.cpp` checks draft ports and releasing only owned notes on rerouting and Stop.
-`tests/rtcheck_tests.cpp` checks audition, draft updates and restoration without allocations or locks on the audio
-thread. Preset tests cover four-accent normalization, protected factory sounds, value and file validation, replacement
-and deletion, unchanged project/history/transport state, restart and concurrent saves, retained unreadable entries,
-draft loading and edits back to original values, Cancel, escaped names, preserved MIDI settings and live audition.
-Pattern library tests cover signature groups, accent and count validation, replacing and renaming presets, editable
-factory patterns, deletion, unchanged project/history/transport state, restart, concurrent saves and retained unreadable
-entries. Click Patterns UI tests cover count and accent edits, mute, escaped preset names, loading, saving through
-Cancel, signature creation, renaming and deletion, invalid drafts, drafts across signatures, live audition and
-preserving remote edits to other signatures. Transport pattern tests run at 1024x600 and 1024x684, checking cursor
-following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
+covers a metronome.set or metronome.setPattern with the settings the project has already leaving the revision, the
+history and the events alone, the engine's settings, persistence, the signature-change audio golden, deterministic
+clicks, count-ins, MIDI destinations, audio outputs, sample sounds, pickup bars and playback/recording options. It also
+checks destination 0 through the command registry and Lua, draft audition with a stopped or playing transport,
+replacement and restoration of normal and count-in clicks, the cursor's tempo and signature, deterministic timing across
+block sizes and differing sample rates, preserved project and transport state, invalid drafts, project and device
+replacement, draft samples and outputs, and MIDI routing and note release. Mixdown tests check that audition stays out
+of exports and keeps running. `tests/midioutput_tests.cpp` checks draft ports and releasing only owned notes on
+rerouting and Stop. `tests/rtcheck_tests.cpp` checks audition, draft updates and restoration without allocations or
+locks on the audio thread. Preset tests cover four-accent normalization, protected factory sounds, value and file
+validation, replacement and deletion, unchanged project/history/transport state, restart and concurrent saves, retained
+unreadable entries, draft loading and edits back to original values, Cancel, escaped names, preserved MIDI settings and
+live audition. Pattern library tests cover signature groups, accent and count validation, replacing and renaming
+presets, editable factory patterns, deletion, unchanged project/history/transport state, restart, concurrent saves and
+retained unreadable entries. Click Patterns UI tests cover count and accent edits, mute, escaped preset names, loading,
+saving through Cancel, signature creation, renaming and deletion, invalid drafts, drafts across signatures, live
+audition and preserving remote edits to other signatures. Transport pattern tests run at 1024x600 and 1024x684, checking
+cursor following, count/accent/mute edits that change engine state, invalid counts, saved and loaded presets, preserved
 sounds/history/transport, project replacement and the panel editor. Optional-section centring is checked with Click
 Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
 
