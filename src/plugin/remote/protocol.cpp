@@ -260,7 +260,7 @@ namespace gnubase::plugin::remote
 				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
 				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
 				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), TrackInfoListener::extensionId()})
+				 ContextMenu::extensionId(), RemoteControls::extensionId(), TrackInfoListener::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -510,6 +510,47 @@ namespace gnubase::plugin::remote
 		preset.category = reader.string();
 		preset.flags = reader.u32();
 		return reader.ok();
+	}
+
+	void write(Writer& writer, const std::vector<RemoteControlsPage>& pages)
+	{
+		writer.u32(static_cast<uint32_t>(pages.size()));
+		for (const RemoteControlsPage& page : pages)
+		{
+			writer.string(page.section);
+			writer.string(page.name);
+			writer.u32(page.pageId);
+			writer.u8(page.forPreset ? 1 : 0);
+			for (const uint32_t param : page.params)
+				writer.u32(param);
+		}
+	}
+
+	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages)
+	{
+		const uint32_t count =
+			reader.count(2 * sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint8_t) + (8 * sizeof(uint32_t)));
+		if (count > g_maxRemoteControlsPages)
+		{
+			pages.clear();
+			return false;
+		}
+		pages.resize(count);
+		for (RemoteControlsPage& page : pages)
+		{
+			page.section = reader.string();
+			page.name = reader.string();
+			page.pageId = reader.u32();
+			page.forPreset = reader.u8() != 0;
+			for (uint32_t& param : page.params)
+				param = reader.u32();
+		}
+		if (!reader.ok())
+		{
+			pages.clear();
+			return false;
+		}
+		return true;
 	}
 
 	void write(Writer& writer, const EventList& events)
