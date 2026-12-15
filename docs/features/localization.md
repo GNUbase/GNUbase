@@ -77,7 +77,8 @@ migrated. The rest of the UI follows in later slices of #52.
   mode through UI automation at 1024 by 600, before and after Reload and with an empty script list. The audit rejects
   untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked user data; negative
   tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
-  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file and pool dialog in
-  pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and drop-down options with
-  the same checks (`tests/testutils/pseudoaudit.h`). Existing font tests remain in `tests/fonts_tests.cpp`, and console
-  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file, pool and CC
+  Automation Setup dialog in pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips
+  and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The CC Automation Setup dialog takes
+  its title, labels, buttons and drop-down options from `ccAutomation.*`. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

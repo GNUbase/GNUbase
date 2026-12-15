@@ -154,6 +154,54 @@ TEST_CASE("CC Automation Setup settings have their defaults and are changed with
 		ContainsSubstring("controller"));
 }
 
+TEST_CASE("CC Automation Setup settings can be saved as defaults and loaded into a project", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Json custom = nullptr;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client{engine};
+		const Json factory = run(client, "ccAutomation.get");
+		CHECK(factory.at("recordDestinationOnConflict") == "midiPart");
+		CHECK(factory.at("globalMergeMode") == "replace1PartRange");
+		CHECK(factory.at("controllers").empty());
+
+		// Without a saved default, Load Default gives the factory settings.
+		run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+		CHECK(run(client, "ccAutomation.loadDefault") == factory);
+		CHECK(run(client, "ccAutomation.get") == factory);
+
+		run(client, "ccAutomation.set",
+			{{"recordDestinationOnConflict", "automationTrack"}, {"globalMergeMode", "average"},
+				{"controllers",
+					{{{"controller", 11}, {"recordDestination", "midiPart"}, {"mergeMode", "modulation"}},
+						{{"controller", 64}, {"recordDestination", "automationTrack"},
+							{"mergeMode", "useGlobalSettings"}}}}});
+		custom = run(client, "ccAutomation.get");
+		CHECK(run(client, "ccAutomation.saveDefault") == custom);
+		CHECK(run(client, "ccAutomation.get") == custom);
+		CHECK(run(client, "history.get").at("steps").empty());
+
+		run(client, "ccAutomation.set",
+			{{"recordDestinationOnConflict", "midiPart"}, {"globalMergeMode", "modulation"},
+				{"controllers", Json::array()}});
+		CHECK(run(client, "ccAutomation.loadDefault") == custom);
+		CHECK(run(client, "ccAutomation.get") == custom);
+		CHECK(run(client, "history.get").at("steps").empty());
+		run(client, "project.new");
+		CHECK(run(client, "ccAutomation.get") == custom);
+		CHECK(run(client, "settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value") == custom);
+	}
+	{
+		// The default is a user setting: the next start has it too.
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client{engine};
+		CHECK(run(client, "settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value") == custom);
+		run(client, "project.new");
+		CHECK(run(client, "ccAutomation.get") == custom);
+	}
+}
+
 TEST_CASE("CC Automation Setup settings round-trip through the project file", "[integration]")
 {
 	Engine engine;

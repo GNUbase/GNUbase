@@ -6091,6 +6091,8 @@ namespace gnubase::engine
 				if (const Json colors = context.call("settings.get", {{"key", "editing.defaultColors"}}).at("value");
 					!colors.empty())
 					project.colors = colorsFromJson(colors);
+				project.ccAutomation = ccAutomationSettingsFrom(
+					context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value"));
 				for (const BusDirection direction : {BusDirection::Input, BusDirection::Output})
 				{
 					const Json presets = userPresets(direction, context);
@@ -7622,6 +7624,37 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				CcAutomationSettings next = ccAutomationSettingsFrom(context.parameters(), m_project.ccAutomation);
+				Json result = toJson(next);
+				if (result != toJson(m_project.ccAutomation))
+				{
+					m_project.ccAutomation = std::move(next);
+					publish();
+					context.emit("ccAutomation.changed", result);
+				}
+				return result;
+			});
+		addControl(engine,
+			{"ccAutomation.saveDefault", 1,
+				"Saves the project's current CC Automation Setup settings as the defaults that new empty projects "
+				"get (the user setting editing.defaultCcAutomation). Not part of undo; the project stays as it is. "
+				"Returns the saved settings.",
+				objectSchema({}), ccResult, false},
+			[this](CommandContext& context)
+			{
+				const Json saved = toJson(m_project.ccAutomation);
+				context.call("settings.set", {{"key", "editing.defaultCcAutomation"}, {"value", saved}});
+				return saved;
+			});
+		addControl(engine,
+			{"ccAutomation.loadDefault", 1,
+				"Gives the project the default CC Automation Setup settings (the user setting "
+				"editing.defaultCcAutomation, or the factory settings while none was saved). Not part of undo; a "
+				"change emits ccAutomation.changed with the settings. Returns the project's settings.",
+				objectSchema({}), ccResult, false},
+			[this](CommandContext& context)
+			{
+				const Json value = context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value");
+				CcAutomationSettings next = ccAutomationSettingsFrom(value);
 				Json result = toJson(next);
 				if (result != toJson(m_project.ccAutomation))
 				{

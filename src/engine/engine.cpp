@@ -298,6 +298,7 @@ namespace gnubase::engine
 		const auto hasDefault = [&busPresets](const char* direction)
 		{ return busPresets.value(direction, Json::object()).contains("Default"); };
 		if (!m_settings->value("editing.defaultColors").empty() || hasDefault("input") || hasDefault("output") ||
+			m_settings->value("editing.defaultCcAutomation") != toJson(CcAutomationSettings{}) ||
 			metronome::hasPatternDefaults(m_settingsDirectory))
 			post("project.new");
 		m_thread = std::thread([this] { run(); });

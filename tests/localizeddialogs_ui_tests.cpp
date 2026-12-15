@@ -124,6 +124,27 @@ namespace
 	}
 }
 
+TEST_CASE("the CC Automation Setup dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "midi.ccAutomationSetup");
+	const ui::WindowId window = audit(app, "cc-automation-setup");
+	click(app, window, "#cc-automation-add");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json rows = app.ui().dom(window, "#cc-automation-controllers tr.controller-row", 0).at("elements");
+			return rows.size() == 1;
+		}));
+	const Json elements = app.ui().dom(window, "#cc-automation-setup-dialog", 32).at("elements");
+	REQUIRE(elements.size() == 1);
+	INFO(elements.dump());
+	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#cc-automation-setup-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "cc-automation-setup"); }));
+}
+
 TEST_CASE("the tempo, signature, bar and track dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
