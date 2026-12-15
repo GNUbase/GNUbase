@@ -341,8 +341,9 @@ TEST_CASE("plugin preset discovery runs once per plugin for many instances, in t
 	control->changed.notify_all();
 	const auto changed = gnubase::test::waitForEvent(client, "plugin.presetsChanged",
 		[](const Json& data) { return data.value("plugin", std::string()) == "builtin:eq"; });
-	REQUIRE(changed.has_value());
-	CHECK(changed.value().at("plugin") == "builtin:eq");
+	const Json discoveryEvent = changed.value_or(Json());
+	REQUIRE(discoveryEvent.is_object());
+	CHECK(discoveryEvent.at("plugin") == "builtin:eq");
 	const Json ready = run(client, "plugin.presets", {{"slot", firstSlot}});
 	CHECK(ready.at("pending") == false);
 	REQUIRE(ready.at("presets").size() == 4);
