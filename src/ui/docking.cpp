@@ -476,11 +476,10 @@ namespace gnubase::ui
 
 	std::vector<Rml::Element*> Docking::elementsWith(Rml::Element& root, const char* name, const std::string& value)
 	{
-		const std::vector<Rml::Element*> all = elementsWith(root, name);
-		std::vector<Rml::Element*> result;
-		for (std::size_t i = 0; i < all.size(); ++i)
-			if (attribute(*all[i], name) == value)
-				result.push_back(all[i]);
+		std::vector<Rml::Element*> result = elementsWith(root, name);
+		result.erase(std::remove_if(result.begin(), result.end(),
+						 [name, &value](const Rml::Element* element) { return attribute(*element, name) != value; }),
+			result.end());
 		return result;
 	}
 
