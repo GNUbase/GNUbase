@@ -106,6 +106,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md)
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
+        .mixer-automation              R and W (button[control=read], [control=write], docs/features/automation.md)
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
       .mixer-latency[section=latency]  Channel Latency (audio channels), hidden by default: .mixer-latency-value, the total in ms,
         and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
@@ -118,6 +119,16 @@ control's last step answered, its strip shows the engine's value; a refused one 
   until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
   (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
   [busses.md](busses.md)).
+- **Read and Write Automation** (pp. 870–871, #122): the strip of a channel of a track has R and W (`.mixer-automation
+  button[control=read]` and `[control=write]`, icons `track-read-automation.svg` and `track-write-automation.svg`). R
+  shows `.checked` while every automation lane of the track reads, is disabled without lanes, and a click sends
+  `automationLane.set` for each lane, reading or not reading them all in one undo step. W shows `track.set`'s
+  `writeAutomation` as `.checked`, `.writing` while a pass runs on one of the track's lanes as `automation.writing`
+  announces, and `.writing-plugin` too while all of those lanes are plugin parameters; the themes color enabled in the
+  record color, writing in the mute's color and plugin-only writing inverted (p. 871). A click while it writes punches
+  out (`automation.punchOut` of the track, leaving write on, pp. 872, 885); otherwise it switches `writeAutomation`,
+  turning reading on for the track's lanes when enabling it (p. 871), in one undo step when lanes change. Busses have no
+  R or W ([automation.md](automation.md)).
 - **Freeze Channel** (pp. 220, 991–993): the strip of an audio or instrument track has F beside its name
   (`.mixer-top button[control=freeze]`), lit (`.checked`) while the track plays its freeze file. A click opens the
   Freeze Channel Options dialog for the strip's track in the mixer's own window, or the Unfreeze Channel Options
@@ -323,6 +334,10 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
+- `tests/mixerwindow_tests.cpp`: the mixer's R and W buttons on a track's strip, and none on busses: R switches every
+  lane's read flag in one undo step and is disabled without lanes; W switches the track's write enable, turns reading on
+  for existing lanes, shows enabled and writing, punches out on a click while writing, shows plugin-only writing
+  inverted, and follows another client's changes (#122).
 - `tests/mixerwindow_tests.cpp` drives the app with `ui::Automation`: the Zones tab in a window's left zone locks a
   channel to the left or right of the fader section, where its strip stays out of the scrolling and shown while
   hidden, and takes the lock off again; the History tab lists the mixer parameter changes with the line between the
