@@ -249,11 +249,23 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	ui::EngineBinding& binding = tracks.app.appUi().binding();
 	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
 	const uint64_t other = tracks.add({{"type", "audio"}, {"name", "Bass"}});
-	tracks.rows(2);
+	const uint64_t tempo = tracks.add({{"type", "tempo"}});
+	const uint64_t transpose = tracks.add({{"type", "transpose"}, {"timeBase", "linear"}});
+	const uint64_t chord = tracks.add({{"type", "chord"}});
+	tracks.rows(5);
 	const Json audioChannel = tracks.channel(audio).at("id");
 	const Json otherChannel = tracks.channel(other).at("id");
 	const auto checked = [&tracks](uint64_t track, const char* control, const char* state = "checked")
 	{ return hasClass(elements(tracks.app, row(track) + " button." + control).at(0), state); };
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			return elements(tracks.app, row(tempo) + " button.tempoTrack").size() == 1 &&
+				elements(tracks.app, row(transpose) + " button.transposeMute").size() == 1 &&
+				elements(tracks.app, row(transpose) + " button.timeBase").size() == 1 &&
+				elements(tracks.app, row(chord) + " button.chordMute").size() == 1;
+		}));
+	REQUIRE(tracks.app.waitUntil([&] { return checked(transpose, "timeBase"); }));
 	// The audio track's automation shown, a volume lane with a point, with its own Read on.
 	const Json lane =
 		tracks.app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}}).at("lane").at("id");
@@ -308,6 +320,23 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(binding.waiting("channel.set") == 5);
 	tracks.click(laneRead);
 	CHECK(!laneReads());
+	// Track Read Automation sends one history.transaction; Switch Time Base on a linear track sends musical; and
+	// the project-wide switches of the tempo, transpose and chord tracks send their commands.
+	tracks.click(row(audio) + " button.read");
+	CHECK(!checked(audio, "read"));
+	tracks.click(row(transpose) + " button.timeBase");
+	CHECK(!checked(transpose, "timeBase"));
+	tracks.click(row(tempo) + " button.tempoTrack");
+	CHECK(checked(tempo, "tempoTrack"));
+	tracks.click(row(transpose) + " button.transposeMute");
+	CHECK(checked(transpose, "transposeMute"));
+	tracks.click(row(chord) + " button.chordMute");
+	CHECK(checked(chord, "chordMute"));
+	CHECK(binding.waiting("history.transaction") == 1);
+	CHECK(binding.waiting("track.set") == 1);
+	CHECK(binding.waiting("project.set") == 1);
+	CHECK(binding.waiting("transpose.setTrack") == 1);
+	CHECK(binding.waiting("chord.setTrack") == 1);
 	// The clicks left the track selection as it was: the buttons work on their own rows.
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{audio});
 
@@ -322,6 +351,11 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(checked(other, "solo", "defeated"));
 	CHECK(!checked(other, "mute"));
 	CHECK(!laneReads());
+	CHECK(!checked(audio, "read"));
+	CHECK(!checked(transpose, "timeBase"));
+	CHECK(checked(tempo, "tempoTrack"));
+	CHECK(checked(transpose, "transposeMute"));
+	CHECK(checked(chord, "chordMute"));
 
 	// The engine takes them, and the reads after them agree.
 	holds.release(2);
@@ -329,7 +363,10 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 		[&]
 		{
 			return binding.waiting("channel.set") == 0 && binding.waiting("project.get") == 0 &&
-				shown(audioChannel).at("mute") == true && shown(otherChannel).at("soloDefeat") == true;
+				binding.waiting("history.transaction") == 0 && binding.waiting("track.set") == 0 &&
+				binding.waiting("project.set") == 0 && binding.waiting("transpose.setTrack") == 0 &&
+				binding.waiting("chord.setTrack") == 0 && shown(audioChannel).at("mute") == true &&
+				shown(otherChannel).at("soloDefeat") == true;
 		}));
 	const Json audioNow = tracks.channel(audio);
 	const Json otherNow = tracks.channel(other);
@@ -337,10 +374,19 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(audioNow.at("solo") == true);
 	CHECK(otherNow.at("soloDefeat") == true);
 	CHECK(otherNow.at("mute") == false);
+	CHECK(tracks.track(transpose).at("timeBase") == "musical");
+	CHECK(tracks.app.call("project.get").at("tempoTrackActive") == true);
+	CHECK(tracks.app.call("transpose.get").at("mute") == true);
+	CHECK(tracks.app.call("chord.get").at("mute") == true);
 	CHECK(checked(audio, "mute"));
 	CHECK(checked(audio, "solo"));
 	CHECK(checked(other, "solo", "defeated"));
 	CHECK(!checked(other, "mute"));
+	CHECK(!checked(audio, "read"));
+	CHECK(!checked(transpose, "timeBase"));
+	CHECK(checked(tempo, "tempoTrack"));
+	CHECK(checked(transpose, "transposeMute"));
+	CHECK(checked(chord, "chordMute"));
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("automationLane.set") == 0; }));
 	CHECK(tracks.app.call("automationLane.list", {{"track", audio}}).at("lanes")[0].at("read") == false);
 	CHECK(!laneReads());
@@ -393,11 +439,15 @@ TEST_CASE("the track list's buttons end with what the engine made of the click",
 	{ return hasClass(elements(tracks.app, row(track) + " button." + control).at(0), "checked"); };
 	REQUIRE(tracks.app.waitUntil([&] { return checked(other, "solo"); }));
 
-	// Exclusive solo (Ctrl): the clicked button shows at once, the other channel's solo goes off with the engine.
+	// Exclusive solo (Ctrl): the clicked button shows at once, the other channel's solo goes off with the engine, and
+	// the click leaves the track selection as it was.
+	tracks.click(row(audio) + " .track-name");
+	REQUIRE(tracks.list.selection() == std::vector<uint64_t>{audio});
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
 	tracks.click(row(audio) + " button.solo", {"ctrl"});
 	CHECK(checked(audio, "solo"));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{audio});
 	holds.release(1);
 	REQUIRE(tracks.app.waitUntil([&] { return !checked(other, "solo"); }));
 	CHECK(checked(audio, "solo"));
@@ -433,6 +483,82 @@ TEST_CASE("the track list's buttons end with what the engine made of the click",
 	CHECK(shownMute());
 	CHECK(binding.waiting("project.get") == 0);
 	CHECK(tracks.channel(synth).at("recordEnable") == false);
+}
+
+// #1880: another project drops the clicks the track list still holds for the old project's tracks.
+TEST_CASE("the track list drops pending clicks when another project opens", "[ui]")
+{
+	test::CommandHolds holds;
+	Tracks tracks;
+	const test::ReleaseHolds releaseHolds{holds};
+	tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(tracks.app.engine(), "holder");
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
+	tracks.rows(1);
+	ui::EngineBinding& binding = tracks.app.appUi().binding();
+	const auto checked = [&tracks, audio]
+	{ return hasClass(elements(tracks.app, row(audio) + " button.mute").at(0), "checked"); };
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(audio) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+
+	// The engine is held while a new project and a setting change queue, then a second hold: the clicks queue behind
+	// it, still out when the UI processes project.reset and the setting change that shows the rows' state.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("project.new");
+	holder.send("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+	holder.send("test.hold");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	CHECK(checked());
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!checked()); // the new project dropped the old project's pending click
+	holds.release(2);
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.rows(0);
+}
+
+// #1880: a refused command keeps a later click of the same switch that is still out.
+TEST_CASE("a refused track list click keeps a later click still out", "[ui]")
+{
+	test::CommandHolds holds;
+	Tracks tracks;
+	const test::ReleaseHolds releaseHolds{holds};
+	tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(tracks.app.engine(), "holder");
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
+	tracks.rows(1);
+	ui::EngineBinding& binding = tracks.app.appUi().binding();
+	const auto checked = [&tracks, audio]
+	{ return hasClass(elements(tracks.app, row(audio) + " button.mute").at(0), "checked"); };
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(audio) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+
+	// The engine is held while the track is removed and a second hold: the first click's command runs on the removed
+	// track and is refused, while two later clicks wait behind the second hold.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("track.remove", {{"track", audio}});
+	tracks.click(row(audio) + " button.mute");
+	holder.send("test.hold");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	CHECK(checked());
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked()); // the later click stayed shown though the first command was refused
+	holds.release(2);
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.rows(0);
 }
 
 TEST_CASE("tracks are selected with clicks and the arrow keys, renamed with a double click and moved by a drag", "[ui]")
