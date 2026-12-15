@@ -2922,8 +2922,7 @@ TEST_CASE("the plugin host benchmark runs every hosting mode at every block size
 		std::ifstream stream(error);
 		INFO(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
 	}
-	REQUIRE(code.has_value());
-	REQUIRE(code.value() == 0);
+	REQUIRE(code.value_or(-1) == 0);
 	Json results;
 	std::ifstream(json) >> results;
 	const Json& runs = results.at("cases").at("pluginHosts");
