@@ -1254,9 +1254,12 @@ namespace gnubase::ui
 			if (loaded.size() < 2)
 				return;
 			const auto current = std::find(loaded.begin(), loaded.end(), m_globalFocus);
-			int index = current == loaded.end() ? (button->GetId() == "instrument-focus-next" ? -1 : 0)
-												: static_cast<int>(current - loaded.begin());
-			index += button->GetId() == "instrument-focus-next" ? 1 : -1;
+			const bool next = button->GetId() == "instrument-focus-next";
+			int index = current == loaded.end() ? (next ? -1 : 0) : static_cast<int>(current - loaded.begin());
+			if (next)
+				++index;
+			else
+				--index;
 			index = (index + static_cast<int>(loaded.size())) % static_cast<int>(loaded.size());
 			setGlobalFocus(loaded.at(static_cast<size_t>(index)));
 			return;

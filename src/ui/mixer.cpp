@@ -1958,7 +1958,7 @@ namespace gnubase::ui
 			m_faderSection->QuerySelectorAll(sections, ".mixer-quick-controls");
 		for (Rml::Element* section : sections)
 			section->SetClass("combined", m_quickControlsView == QuickControlsView::Combined);
-		if (Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
+		if (const Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
 			strips->GetContext()->RequestNextUpdate(0);
 	}
 
