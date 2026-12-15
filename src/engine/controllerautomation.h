@@ -24,6 +24,7 @@ namespace gnubase::engine
 		// arranger turn jumped from, as a queued write's punch out needs them (-1 if neither happened).
 		uint64_t lap = 0;
 		uint64_t arrangerJumps = 0;
+		uint64_t locates = 0;
 		int64_t lapFrom = -1;
 		int64_t arrangerJumpFrom = -1;
 	};

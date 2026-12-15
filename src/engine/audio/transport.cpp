@@ -537,8 +537,8 @@ namespace gnubase::engine
 			if (m_stopAt >= 0)
 				until(m_stopAt);
 			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
-				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_lapFrom,
-				m_arrangerJumpFrom.load(std::memory_order_relaxed)};
+				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_locate,
+				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed)};
 			m_lapAt = -1;
 			m_block.recording = m_block.recording || m_recording;
 			offset += length;
@@ -605,7 +605,7 @@ namespace gnubase::engine
 		if (transport.segmentCount > 0 && !m_playing) // a pass starts: the one before stopped at m_played
 		{
 			m_stops[m_lap.pass % m_stops.size()] = {m_lap.pass, m_played, m_lap.lap, m_lap.right};
-			m_lap = {m_lap.lap, m_lap.pass + 1, -1, -1, m_played, m_lap.lap, m_lap.right, false};
+			m_lap = {m_lap.lap, m_lap.pass + 1, -1, -1, m_played, m_lap.lap, m_lap.right, m_lap.locates, false};
 		}
 		m_playing = transport.segmentCount > 0;
 		m_lap.cycle = transport.cycle;
@@ -616,9 +616,12 @@ namespace gnubase::engine
 			// the same numbering, also after the device was opened again.
 			if (segment.lap) // the locators it jumped between, as they were (#2096)
 				m_lap = {segment.cycleLaps, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
-					m_lap.stoppedRight, m_lap.cycle};
+					m_lap.stoppedRight, segment.locates, m_lap.cycle};
 			else
+			{
 				m_lap.lap = segment.cycleLaps;
+				m_lap.locates = segment.locates;
+			}
 			m_played = segment.position + segment.frames;
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{

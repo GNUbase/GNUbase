@@ -118,13 +118,14 @@ namespace gnubase::engine
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
 				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
-				"arrangerJumps": {"type": "integer"}, "arrangerJumpFrom": {"type": "integer"},
+				"locates": {"type": "integer"}, "arrangerJumps": {"type": "integer"},
+				"arrangerJumpFrom": {"type": "integer"},
 				"arranger": {"type": "object", "properties": {"step": {"type": "integer"},
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "preRoll", "preRollAmount", "postRoll", "postRollAmount",
 				"metronome", "audioRecordMode", "midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting",
-				"laps", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
+				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -560,8 +561,9 @@ namespace gnubase::engine
 					kind = "end";
 				changes.push_back({{"kind", kind}, {"value", each.value}, {"position", each.stamp.position},
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
-					{"arrangerJumps", each.stamp.arrangerJumps}, {"lapFrom", each.stamp.lapFrom},
-					{"arrangerJumpFrom", each.stamp.arrangerJumpFrom}, {"gesture", each.gesture}});
+					{"arrangerJumps", each.stamp.arrangerJumps}, {"locates", each.stamp.locates},
+					{"lapFrom", each.stamp.lapFrom}, {"arrangerJumpFrom", each.stamp.arrangerJumpFrom},
+					{"gesture", each.gesture}});
 			}
 			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(
@@ -2599,6 +2601,7 @@ namespace gnubase::engine
 				const PlayedLap played = m_played.lapAt(frame);
 				message.lap = played.lap;
 				message.arrangerJumps = arrangerJumps;
+				message.locates = played.locates;
 				message.lapFrom = played.right;
 				message.arrangerJumpFrom = arrangerJumpFrom;
 				// Full: the newest messages are dropped, as midi.capture drops what doesn't fit.
@@ -4304,6 +4307,7 @@ namespace gnubase::engine
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
+			{"locates", m_transport.locates()},
 			{"arrangerJumps", m_transport.arrangerJumps()}, // the arranger turns while playing, counted on the same way
 			{"arrangerJumpFrom", m_transport.arrangerJumpFrom()}, // where the last turn jumped from, -1 before one
 			{"arranger", arrangerStatus()}};
@@ -4928,8 +4932,10 @@ namespace gnubase::engine
 				"waits for where it starts, the end of the pre-roll or the punch in at the left locator; meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
-				"has reached the right locator (reference manual p. 885). arrangerJumps: how often the arranger chain "
-				"turned while playing so far, counted on the same way, with arrangerJumpFrom, where the last turn "
+				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "
+				"counted on as a queued write's stale stamp is compared with it. arrangerJumps: how often the arranger "
+				"chain turned while playing so far, counted on the same way, with arrangerJumpFrom, where the last "
+				"turn "
 				"jumped from: a write pass that sees it change punches out where playback was (p. 894).",
 				noParameters(), transportSchema(), true},
 			[this](CommandContext&) { return transportStatus(); });

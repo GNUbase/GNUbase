@@ -578,6 +578,9 @@ namespace gnubase::engine
 		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
 		// the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Whether a queued write's stamp is from before a locate or arranger jump the transport has since made:
+		// such a write is dropped before it opens or extends a pass (#2541).
+		static bool isStaleStamp(const TransportStamp& stamp, const Json& transport);
 		// Writes one parameter change as a point of its lane's write pass, starting the pass if none runs; punches out
 		// if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of since its last write
 		// punches out where playback was first (reference manual p. 885), and then, as a lane a locate punched out, the

@@ -16,6 +16,7 @@ namespace gnubase::engine
 		int64_t position = -1;         // project samples of the frame; -1 while not playing
 		uint64_t lap = 0;              // transport.get's laps at the frame
 		uint64_t arrangerJumps = 0;    // transport.get's arrangerJumps at the frame
+		uint64_t locates = 0;          // transport.get's locates at the frame
 		int64_t lapFrom = -1;          // the right locator of the lap the frame played in, -1 before a lap
 		int64_t arrangerJumpFrom = -1; // where the last arranger turn before the frame jumped from, -1 before one
 	};

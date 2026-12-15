@@ -642,6 +642,36 @@ TEST_CASE("a queued plugin change judged by its own stamp is written after a sto
 	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
 }
 
+TEST_CASE("a queued plugin change from before a locate doesn't erase points at its old position", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	// A point past the stale change: an open pass started at the old position would erase it.
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 20000}, {"value", 5.0}, {"shape", "linear"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "transport.locate", {{"position", 30000}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
+	// A change queued before the locate, delivered after it: it must not open a pass at sample 50.
+	run(client, "automation.pluginChanges",
+		{{"slot", setup.slot}, {"parameter", g_bellGain},
+			{"changes",
+				{{{"kind", "value"}, {"value", 2.0}, {"position", 50}, {"playing", true}, {"lap", 0},
+					{"arrangerJumps", 0}, {"locates", 0}, {"lapFrom", -1}, {"arrangerJumpFrom", -1}}}}});
+	const Json points = lanePoints(client, setup.track, lane);
+	CHECK(pointAt(points, 50) == nullptr);
+	REQUIRE(pointAt(points, 20000) != nullptr);
+	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+}
+
 TEST_CASE("the engine doesn't send a plugin back the value the plugin reported", "[integration]")
 {
 	Engine engine;

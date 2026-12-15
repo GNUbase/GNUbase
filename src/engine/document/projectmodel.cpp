@@ -4596,6 +4596,7 @@ namespace gnubase::engine
 			stamp.position = input.position;
 			stamp.lap = input.lap;
 			stamp.arrangerJumps = input.arrangerJumps;
+			stamp.locates = input.locates;
 			stamp.lapFrom = input.lapFrom;
 			stamp.arrangerJumpFrom = input.arrangerJumpFrom;
 			write.held = false; // controller input has no release, so a jump ends its pass instead of blocking it
@@ -4654,8 +4655,13 @@ namespace gnubase::engine
 			stamp.position = change.value("position", int64_t{-1});
 			stamp.lap = change.value("lap", uint64_t{0});
 			stamp.arrangerJumps = change.value("arrangerJumps", uint64_t{0});
+			stamp.locates = change.value("locates", uint64_t{0});
 			stamp.lapFrom = change.value("lapFrom", int64_t{-1});
 			stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
+			// A change queued before a jump that reaches the writer after it belongs to the playback before the jump:
+			// writing it would open a pass at its old position and erase the lane's points there (#2541).
+			if (isStaleStamp(stamp, transport))
+				continue;
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
@@ -4757,6 +4763,12 @@ namespace gnubase::engine
 		}
 	}
 
+	bool ProjectModel::isStaleStamp(const TransportStamp& stamp, const Json& transport)
+	{
+		return stamp.locates < transport.value("locates", uint64_t{0}) ||
+			stamp.arrangerJumps < transport.value("arrangerJumps", uint64_t{0});
+	}
+
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
@@ -4764,6 +4776,8 @@ namespace gnubase::engine
 		const Track& track = project.trackById.at(trackId);
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
+		if (stamp != nullptr && isStaleStamp(*stamp, transport))
+			return false; // from before a locate or jump, delivered after it: don't open or extend a pass (#2541)
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
@@ -7532,24 +7546,26 @@ namespace gnubase::engine
 					context.markUnchanged();
 				return Json::object();
 			});
-		const Json pluginChange = objectSchema(
-			{{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
-				{"position", {{"type", "integer"}}}, {"playing", booleanSchema}, {"lap", {{"type", "integer"}}},
-				{"arrangerJumps", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
-				{"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
-			{"kind", "value", "position"});
+		const Json pluginChange =
+			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
+							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
+							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
+							 {"locates", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
+							 {"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
+				{"kind", "value", "position"});
 		addEdit(
 			engine,
 			{"automation.pluginChanges", 1,
 				"The changes a plugin in a slot made itself in its editor, between ParamGestureBegin and "
-				"ParamGestureEnd, with the project position in samples of each, the cycle lap and arranger turns "
-				"playback had at its frame, and whether it played. The engine posts it; a change on a write-enabled "
-				"lane is written as its write pass's point there, sample-accurately, judged by that stamp and not by a "
-				"later transport state, and a gesture's end releases the lane (touch automation, reference manual "
-				"pp. 870-872). A change to a parameter the document doesn't list, such as a read-only meter or a "
-				"hidden "
-				"one, is skipped and the result says so. The document's values of the slot's parameters follow the "
-				"plugin's.",
+				"ParamGestureEnd, with the project position in samples of each, the cycle lap, arranger turns and "
+				"locates playback had at its frame, and whether it played. The engine posts it; a change on a "
+				"write-enabled lane is written as its write pass's point there, sample-accurately, judged by that "
+				"stamp and not by a later transport state, and a gesture's end releases the lane (touch automation, "
+				"reference manual pp. 870-872). A change whose locates or arrangerJumps is older than the transport's "
+				"now was queued before a jump and is dropped rather than open a pass at its old position (#2541). A "
+				"change to a parameter the document doesn't list, such as a read-only meter or a hidden one, is "
+				"skipped "
+				"and the result says so. The document's values of the slot's parameters follow the plugin's.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),

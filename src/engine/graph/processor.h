@@ -25,6 +25,7 @@ namespace gnubase::engine::graph
 		// What a write needs to be judged where it happened (#70, #2502): the transport's counters at the segment's
 		// first frame, and where a cycle lap or arranger turn left playback.
 		uint64_t arrangerJumps = 0;
+		uint64_t locates = 0;
 		int64_t lapFrom = -1;
 		int64_t arrangerJumpFrom = -1;
 	};

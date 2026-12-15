@@ -341,6 +341,51 @@ TEST_CASE("controller input after a locate isn't blocked as a held control", "[i
 	CHECK(written);
 }
 
+TEST_CASE("controller input from before an arranger jump is dropped when it arrives after it", "[integration]")
+{
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	// The lane has a point past the queued input, which a pass opened at the old position would erase.
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", setup.track}, {"target", {{"type", "controller"}, {"number", 1}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 5000}, {"value", 0.5}, {"shape", "step"}}}}});
+	// An arranger chain whose first step turns to a second one at sample 1000 without a locate command.
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const ObjectId a =
+		run(client, "arranger.add", {{"position", 0}, {"end", 1000}}).at("event").at("id").get<ObjectId>();
+	const ObjectId b =
+		run(client, "arranger.add", {{"position", 10000}, {"end", 14000}}).at("event").at("id").get<ObjectId>();
+	run(client, "arranger.setChain", {{"steps", {{{"event", a}}, {{"event", b}}}}});
+	run(client, "arranger.setMode", {{"mode", true}, {"jumpMode", "none"}});
+	run(client, "transport.record");
+	setup.inject({message(500, {0xB0, 1, 127})});
+	run(client, "audio.render", {{"frames", 1200}});
+	REQUIRE(run(client, "transport.get").at("arrangerJumps").get<uint64_t>() == 1);
+	// The input was queued in the first chain step; writing it now, after the jump, must not erase the point past it.
+	run(client, "automation.writeInput");
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	const Json listed = run(client, "automationLane.list", {{"track", setup.track}}).at("lanes");
+	bool atOld = false;
+	bool kept = false;
+	for (const Json& each : listed)
+		if (each.at("id") == lane)
+			for (const Json& point : each.at("points"))
+			{
+				if (point.at("position") == 500)
+					atOld = true;
+				if (point.at("position") == 5000)
+					kept = std::abs(point.at("value").get<double>() - 0.5) < 1e-9;
+			}
+	CHECK(!atOld);
+	CHECK(kept);
+}
+
 TEST_CASE("controller input from just before a stop is written before the automation pass punches out", "[integration]")
 {
 	Setup setup(true);
