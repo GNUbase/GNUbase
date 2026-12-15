@@ -123,11 +123,12 @@ than it, leaves that selection as it is.
   status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
-  Samples or fps (User). The info line shows and reads that format too (p. 69). Each editor chooses its own format;
-  unrelated project changes keep it. A change of the primary time format applies to both editors, also by Ctrl/Cmd and a
-  choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the labels from the project's tempo,
-  signatures, start time, bar offset, sample rate and frame rates. Its time axis stays aligned with the lanes beside
-  their scrollbar and after a window resize. These display choices add no undo steps.
+  Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
+  setting `transport.userFramesPerSecond` (30 fps by default), which the editor follows as it changes. Each editor
+  chooses its own format; unrelated project changes keep it. A change of the primary time format applies to both
+  editors, also by Ctrl/Cmd and a choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the
+  labels from the project's tempo, signatures, start time, bar offset, sample rate and frame rates. Its time axis stays
+  aligned with the lanes beside their scrollbar and after a window resize. These display choices add no undo steps.
 - **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
   Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
   with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
@@ -229,9 +230,10 @@ press's time in the clip don't follow the warp yet (#1293).
 - `tests/audioparteditor_ui_tests.cpp` also checks the ruler's range after an event leaves its part, undo and a move of
   the part; alignment beside a scrollbar, after a window resize and when the scrollbar goes; following the primary
   format, choosing each independent format and retaining it across unrelated project answers; showing and reading
-  info-line times in the chosen format, with relative edits of several events and undo; a right click on the ruler and
-  Ctrl/Cmd choosing the primary format; hiding and showing the info line, retaining selection and updating hidden
-  fields; independent info-line visibility and ruler formats in the editor window and the lower zone.
+  info-line times in the chosen format, with relative edits of several events and undo, and user frames at the user
+  frame rate setting; a right click on the ruler and Ctrl/Cmd choosing the primary format; hiding and showing the info
+  line, retaining selection and updating hidden fields; independent info-line visibility and ruler formats in the editor
+  window and the lower zone.
 
 - `tests/audioparteditor_ui_tests.cpp` also checks revealing the six nudge buttons, disabling them without an editable
   selection, each button with snap off and undo, independent sample steps, settings changed through the engine, both

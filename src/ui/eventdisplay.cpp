@@ -56,8 +56,6 @@ namespace gnubase::ui
 		constexpr double g_dragZoomDistance = 40.0;    // dp dragged in the ruler to zoom by a factor of 2
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
 
-		constexpr const char* g_userFramesKey = "transport.userFramesPerSecond"; // the fps (User) frame rate
-
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
 		constexpr std::array<const char*, 13> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
 			"ui.highlightSelectedEventBorders", "ui.eventOpacity", "ui.smallestTrackHeightForData",
@@ -302,7 +300,8 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					showPresets();
 				}
-				if (const auto rate = values.find(g_userFramesKey); rate != values.end() && rate->is_number_integer())
+				if (const auto rate = values.find(g_userFramesPerSecondKey);
+					rate != values.end() && rate->is_number_integer())
 					followUserFrames(rate->get<int>());
 				if (const auto mode = values.find("ui.folderData"); mode != values.end())
 					setFolderMode(mode->get<std::string>());
@@ -371,7 +370,7 @@ namespace gnubase::ui
 					showPresets();
 				}
 			});
-		m_binding.send("settings.get", {{"key", g_userFramesKey}},
+		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
 			[this, alive](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok() && !m_userFramesKnown &&
@@ -1771,6 +1770,19 @@ namespace gnubase::ui
 		showSnap(); // the grid types are the format's
 	}
 
+	void EventDisplay::requestPresets()
+	{
+		m_binding.send("settings.get", {{"key", "ui.zoomPresets"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_presets = result.value.at("value");
+				m_presetsKnown = true;
+				showPresets();
+			});
+	}
+
 	void EventDisplay::followUserFrames(int framesPerSecond)
 	{
 		const int rate = std::max(1, framesPerSecond);
@@ -1780,6 +1792,8 @@ namespace gnubase::ui
 		m_time.userFramesPerSecond = rate;
 		showRuler();
 		showGrid();
+		for (const std::function<void()>& listener : m_viewListeners)
+			listener();
 	}
 
 	void EventDisplay::setCrossHair(bool shown)

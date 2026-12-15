@@ -516,8 +516,9 @@ namespace gnubase::ui
 		}
 		else if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
 		{
-			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. Each change
-			// goes to the engine as its own command, so presets another GNUbase process changed meanwhile stay.
+			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
+			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing,
+			// re-reads the presets and says why.
 			Json presets = Json::array();
 			std::vector<std::string> removed;
 			std::vector<std::pair<std::string, std::string>> renamed;
@@ -543,13 +544,25 @@ namespace gnubase::ui
 				}
 				presets.push_back(std::move(preset));
 			}
+			if (removed.empty() && renamed.empty())
+				return;
 			m_presets = std::move(presets);
 			m_presetsKnown = true;
-			for (const std::string& presetName : removed)
-				m_binding.send("zoom.removePreset", {{"name", presetName}});
-			for (const auto& [from, to] : renamed)
-				m_binding.send("zoom.renamePreset", {{"name", from}, {"newName", to}});
 			showPresets();
+			Json removeJson = Json::array();
+			for (const std::string& presetName : removed)
+				removeJson.push_back(presetName);
+			Json renameJson = Json::object();
+			for (const auto& [from, to] : renamed)
+				renameJson[from] = to;
+			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					requestPresets();
+				});
 		}
 	}
 

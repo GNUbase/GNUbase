@@ -698,6 +698,7 @@ namespace gnubase::ui
 		void takeSnap(const engine::Json& settings); // from snap.changed or project.get
 		void followSnapFormat();                     // the ruler shows the snap settings' format
 		void showPresets();
+		void requestPresets();
 		void showAutoScroll();
 		void showSnap();
 		void showNudge();

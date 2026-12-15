@@ -220,14 +220,14 @@ keys, so Delete deletes the notes, not the project window's selected events.
   editor's ruler time format (`editor.set timeFormat`, pp. 1132, 1199: `project` follows the project's primary time
   format, else one of the five formats), the pitch as a name such as C3 (typing a number works too), velocities 0-127,
   the channel 1-16 and the Articulations, the attributes of the track's articulation map that the note has, names
-  separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every selected note by as
-  much as the first one's changes; a start before a note's part's start moves them only as far as that. The channel
-  and the attributes are set for all. With a controller event of a lane selected last, the info line shows that
-  event's Type (the lane's name), Start position in the ruler's format, Value in the same units the list editor shows
+  separated by commas ([articulation-maps.md](articulation-maps.md)). A value typed moves every selected note by as much
+  as the first one's changes; a start before a note's part's start moves them only as far as that. The channel and the
+  attributes are set for all. With a controller event of a lane selected last, the info line shows that event's Type
+  (the lane's name), Start position in the ruler's format, Value in the same units the list editor shows
   (`controllerValueMidi1`, `pitchBendValueMidi1` and `parameterValueMidi1` of ui/controllerlanes.h: MIDI 1.0's 0-127,
   -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type (Step or Ramp, pp. 1159,
   1181); its fields show only. Which was selected last decides which fields show: the line's class is `controllers`
-  then.
+  then. Fps (User) shows and reads at `transport.userFramesPerSecond`, following changes to the setting.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
@@ -347,3 +347,6 @@ Start, Range End and Range Length (p. 1199).
   event shown and played by Acoustic Feedback at the pitch it lands on, before and after the release; the drum editor,
   which keeps the view's setting, without the toggle and with the notes on their own rows; the toolbar's sections of
   the key editor and the drum editor in the editor window.
+
+- `tests/keyeditor_ui_tests.cpp` also checks the info line showing user frames at `transport.userFramesPerSecond`,
+  both the default 30 and 24 fps.

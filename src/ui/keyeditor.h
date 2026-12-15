@@ -557,6 +557,8 @@ namespace gnubase::ui
 		bool m_linesKept = false;           // an update laid the notes' lines out with those ticks (refitLines)
 		bool m_toolboxOnRightClick = false; // ui.toolboxOnRightClick
 		bool m_toolboxKnown = false;        // changed since it was asked for
+		int m_userFramesPerSecond = 30;     // transport.userFramesPerSecond
+		bool m_userFramesKnown = false;     // changed since it was asked for
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};

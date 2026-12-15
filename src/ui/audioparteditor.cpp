@@ -130,7 +130,13 @@ namespace gnubase::ui
 	}
 
 	AudioPartEditor::AudioPartEditor(EngineBinding& binding, Rml::Element& root, std::string view)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view))
+		: m_binding(binding), m_userFrames(binding,
+								  [this](int)
+								  {
+									  if (!m_view.empty())
+										  render();
+								  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("sizing", m_sizingMode);
@@ -317,7 +323,7 @@ namespace gnubase::ui
 			m_selection.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::map<uint64_t, bool> linear;
 		std::map<uint64_t, std::string> colors;
 		for (const Json& track : m_project.at("tracks"))
@@ -541,7 +547,7 @@ namespace gnubase::ui
 		setInner(root->QuerySelector(".editor-parts"), partsRml());
 		Rml::ElementList shown;
 		root->QuerySelectorAll(shown, ".editor-part");
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		for (Rml::Element* element : shown)
 			for (const Json& part : m_project.value("audioParts", Json::array()))
 				if (part.at("id") == idAttribute(*element, "part"))
@@ -732,7 +738,7 @@ namespace gnubase::ui
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		const TimeFormat format = rulerFormat();
 		const std::map<std::string, std::string> texts = {{"start", formatTime(format, first.start, time)},
 			{"end", formatTime(format, first.end, time)},
@@ -941,7 +947,7 @@ namespace gnubase::ui
 	{
 		if (!m_root || !m_resizePreview.contains("audioEvents"))
 			return;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::vector<EventWaveforms::Event> waves = m_waves;
 		Rml::ElementList elements;
 		m_root->QuerySelectorAll(elements, ".ape-event");
@@ -1146,7 +1152,7 @@ namespace gnubase::ui
 				ids.push_back(each->id);
 		if (ids.empty())
 			return;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		engine::SnapGrid grid;
 		grid.tempo = time.tempo;
 		grid.signatures = time.signatures;
@@ -1190,7 +1196,7 @@ namespace gnubase::ui
 		if (ruler == nullptr || display == nullptr || timeline == nullptr)
 			return;
 		const std::string format = timeFormatName(rulerFormat());
-		ruler->setScale(rulerScale(rulerFormat(), projectTime(m_project)));
+		ruler->setScale(rulerScale(rulerFormat(), projectTime(m_project, m_userFrames.framesPerSecond())));
 		ruler->SetAttribute("format", format);
 		ruler->SetAttribute("start", Rml::CreateString("%.17g", m_from));
 		ruler->SetAttribute("end", Rml::CreateString("%.17g", m_to));
@@ -1273,7 +1279,7 @@ namespace gnubase::ui
 	{
 		if (!m_project.value("snap", Json::object()).value("on", false))
 			return seconds;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		const std::string grid = m_project.value("quantize", Json::object()).value("grid", std::string("1/16"));
 		const auto step =
 			static_cast<double>(engine::midi::noteValueFromString(grid).value_or(engine::midi::NoteValue{}).ticks());
@@ -1291,7 +1297,7 @@ namespace gnubase::ui
 
 	int64_t AudioPartEditor::samples(double seconds) const
 	{
-		return std::llround(seconds * projectTime(m_project).sampleRate);
+		return std::llround(seconds * projectTime(m_project, m_userFrames.framesPerSecond()).sampleRate);
 	}
 
 	void AudioPartEditor::select(std::vector<uint64_t> events)
@@ -1326,7 +1332,7 @@ namespace gnubase::ui
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		const TimeFormat format = rulerFormat();
 		Json ids = Json::array();
 		for (const Event* each : events)

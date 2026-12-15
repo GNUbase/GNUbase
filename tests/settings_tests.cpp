@@ -907,6 +907,62 @@ TEST_CASE("zoom preset commands change one of ui.zoomPresets at a time", "[unit]
 	CHECK(!call("zoom.removePreset", {{"name", "Overview"}}).ok());
 }
 
+TEST_CASE("zoom presets are organized together, all or nothing", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto presets = [&client]
+	{ return client.call("settings.get", {{"key", "ui.zoomPresets"}}).value.at("value"); };
+	const auto call = [&client](const std::string& command, Json parameters)
+	{ return client.call(command, std::move(parameters)); };
+	const auto drain = [&client]
+	{
+		while (client.poll().has_value())
+		{
+		}
+	};
+	const Json a = {{"name", "A"}, {"seconds", 1.0}};
+	const Json b = {{"name", "B"}, {"seconds", 2.0}};
+	const Json c = {{"name", "C"}, {"seconds", 3.0}};
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+
+	// Swapping two names applies at once, though the file has both names; each preset keeps its seconds.
+	const Json bFirst = {{"name", "B"}, {"seconds", 1.0}};
+	const Json aSecond = {{"name", "A"}, {"seconds", 2.0}};
+	REQUIRE(call("zoom.applyPresets", {{"remove", Json::array()}, {"rename", Json{{"A", "B"}, {"B", "A"}}}}).ok());
+	CHECK(nextEvent(client).data == Json{{"values", {{"ui.zoomPresets", Json::array({bFirst, aSecond, c})}}}});
+	CHECK(presets() == Json::array({bFirst, aSecond, c}));
+
+	// A chain A -> B, B -> C works too.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b})}}).ok());
+	drain();
+	REQUIRE(call("zoom.applyPresets", {{"remove", Json::array()}, {"rename", Json{{"A", "B"}, {"B", "C"}}}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({{{"name", "B"}, {"seconds", 1.0}}, {{"name", "C"}, {"seconds", 2.0}}}));
+
+	// A removal frees the name for a rename.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+	REQUIRE(call("zoom.applyPresets", {{"remove", {"B"}}, {"rename", {{"A", "B"}}}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({bFirst, c}));
+
+	// A rename onto a preset that stays, one of a missing preset and an empty new name fail and change nothing.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+	const gnubase::engine::Result collision = call("zoom.applyPresets", {{"rename", {{"A", "C"}}}});
+	CHECK(!collision.ok());
+	CHECK_THAT(collision.error, ContainsSubstring("a zoom preset C exists"));
+	CHECK(presets() == Json::array({a, b, c}));
+	CHECK(!call("zoom.applyPresets", {{"rename", {{"Missing", "Other"}}}}).ok());
+	CHECK(!call("zoom.applyPresets", {{"rename", {{"A", ""}}}}).ok());
+	CHECK(presets() == Json::array({a, b, c}));
+	CHECK(!client.poll().has_value()); // a refused command emits no settings.changed
+}
+
 TEST_CASE("two GNUbase processes change zoom presets and keep each other's", "[integration]")
 {
 	using gnubase::engine::Client;

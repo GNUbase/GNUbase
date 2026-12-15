@@ -170,7 +170,14 @@ namespace gnubase::ui
 	}
 
 	SampleEditor::SampleEditor(EngineBinding& binding, Rml::Element& root)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_closeEvent(g_dialogCloseEvent)
+		: m_binding(binding), m_userFrames(binding,
+								  [this](int rate)
+								  {
+									  m_time.userFramesPerSecond = rate;
+									  if (m_project.contains("audioEvents"))
+										  render();
+								  }),
+		  m_root(root.GetObserverPtr()), m_closeEvent(g_dialogCloseEvent)
 	{
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
@@ -483,7 +490,7 @@ namespace gnubase::ui
 				if (result.ok())
 				{
 					m_project = result.value;
-					m_time = projectTime(m_project);
+					m_time = projectTime(m_project, m_userFrames.framesPerSecond());
 					requestView(); // the view has the event's new section, or that it is gone
 				}
 				if (std::exchange(m_stale, false))

@@ -15,7 +15,9 @@
 #include <exception>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -529,6 +531,7 @@ namespace gnubase::engine::settings
 		void registerZoomPresetCommands(Engine& engine, Store& store)
 		{
 			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
+			const Json newName = {{"type", "string"}, {"description", "The preset's new name."}};
 			const Json seconds = {{"type", "number"}, {"minimum", 0}, {"description", "The seconds the view shows."}};
 			const Json noResult = {{"type", "object"}};
 			const std::string key = "ui.zoomPresets";
@@ -624,6 +627,88 @@ namespace gnubase::engine::settings
 							}
 							require(wasListed, "no zoom preset " + presetName);
 							return value;
+						});
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"zoom.applyPresets", 1,
+					"Organizes the event display's horizontal zoom presets (the user setting ui.zoomPresets): removes "
+					"the presets named in remove and renames those in rename, old name to new name, together and "
+					"all or nothing. A swap or a chain of renames applies at once. Changes the setting from the "
+					"settings file, so presets another GNUbase process saved stay; a refusal changes nothing.",
+					{{"type", "object"},
+						{"properties",
+							{{"remove",
+								 {{"type", "array"}, {"items", name},
+									 {"description", "The names of the presets to remove."}}},
+								{"rename",
+									{{"type", "object"}, {"additionalProperties", newName},
+										{"description",
+											"The presets to rename: each old name, with its new name as the "
+											"value."}}}}},
+						{"additionalProperties", false}},
+					noResult, false},
+				[&engine, indexOf, key](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const Json removeValues = parameters.value("remove", Json::array());
+					const Json renameValues = parameters.value("rename", Json::object());
+					std::vector<std::string> removed;
+					for (const Json& item : removeValues)
+					{
+						const auto presetName = item.get<std::string>();
+						require(!presetName.empty(), "a removed preset's name must not be empty");
+						removed.push_back(presetName);
+					}
+					std::map<std::string, std::string> renamed;
+					for (const auto& [from, to] : renameValues.items())
+					{
+						require(!from.empty(), "a renamed preset's name must not be empty");
+						require(to.is_string() && !to.get<std::string>().empty(),
+							"a renamed preset's new name must not be empty");
+						renamed[from] = to.get<std::string>();
+					}
+					engine.modifySetting(context, key,
+						[indexOf, &removed, &renamed](const Json& value)
+						{
+							Json presets = value.is_array() ? value : Json::array();
+							const auto isRemoved = [&removed](const std::string& presetName)
+							{ return std::find(removed.begin(), removed.end(), presetName) != removed.end(); };
+							// Every renamed preset is there, and its new name is free among the presets that stay.
+							std::set<std::string> targets;
+							for (const auto& [from, to] : renamed)
+							{
+								require(!isRemoved(from), "cannot rename and remove zoom preset " + from);
+								require(indexOf(presets, from) < presets.size(), "no zoom preset " + from);
+								if (to == from)
+									continue;
+								require(targets.insert(to).second, "a zoom preset " + to + " exists");
+								for (const Json& preset : presets)
+								{
+									if (!preset.is_object() || preset.value("name", Json()) != Json(to))
+										continue;
+									const auto other = preset.at("name").get<std::string>();
+									require(isRemoved(other) || renamed.find(other) != renamed.end(),
+										"a zoom preset " + to + " exists");
+								}
+							}
+							Json result = Json::array();
+							for (const Json& preset : presets)
+							{
+								if (!preset.is_object() || !preset.contains("name") || !preset.at("name").is_string())
+								{
+									result.push_back(preset);
+									continue;
+								}
+								const std::string oldName = preset.at("name").get<std::string>();
+								if (isRemoved(oldName))
+									continue;
+								Json updated = preset;
+								if (const auto found = renamed.find(oldName); found != renamed.end())
+									updated["name"] = found->second;
+								result.push_back(std::move(updated));
+							}
+							return result;
 						});
 					return Json::object();
 				});
@@ -1392,8 +1477,8 @@ namespace gnubase::engine::settings
 					"auto"},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
-					"frames per second from 1 to 1000, 30 by default. The event display, the transport's time displays "
-					"and snap.position read it.",
+					"frames per second from 1 to 1000, 30 by default. The event display, the editors and their info "
+					"lines, the markers window, the transport's time displays and snap.position read it.",
 					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}, 30, true},
 				{"ui.eventColors",
 					"The colors of the MIDI editors' Event Colors schemes, which their setup dialogs set (reference "
@@ -1815,7 +1900,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.zoomPresets",
 					"The horizontal zoom presets of the event display, for every project: each a name and the "
-					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset).",
+					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
+					"zoom.applyPresets).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},

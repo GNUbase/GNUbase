@@ -259,6 +259,7 @@ namespace gnubase::ui
 		void eraseSelected();
 
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		std::string m_tool = "objectSelection";

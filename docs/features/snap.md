@@ -38,11 +38,11 @@ types are always the ruler's format's (pp. 105, 109); snapping is the same with 
 
 The frame grids have the project's frame rate (project setup, `project.set {frameRate}`, #78), with its pull-down;
 `userFrames` has the user's, the user setting `transport.userFramesPerSecond` (30 fps by default, 1 to 1000, reference
-manual pp. 69-70, 1616), in the event display, the transport's time displays and `snap.position` alike. The seconds and
-frame grids count from the project's start time (`project.set {startTime}`), as the ruler's seconds and timecode marks
-do (`SnapGrid::startTime`, #537): with a start time that isn't a whole frame, the frame lines stay on the ruler's
-frames, and the first line is the first one after the project start. The sample grids count from the project start, as
-the samples ruler does.
+manual pp. 69-70, 1616), in the event display, the editors, info lines, markers window, transport's time displays and
+`snap.position` alike. The seconds and frame grids count from the project's start time (`project.set {startTime}`), as
+the ruler's seconds and timecode marks do (`SnapGrid::startTime`, #537): with a start time that isn't a whole frame, the
+frame lines stay on the ruler's frames, and the first line is the first one after the project start. The sample grids
+count from the project start, as the samples ruler does.
 
 ## Nudge grid
 
