@@ -3039,7 +3039,7 @@ TEST_CASE("the audio part editor's ruler shows the display's stretch, which the 
 	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101). The click is on a whole pixel: where
 	// it is in the width.
 	const double three =
-		((static_cast<double>(displayTarget(0.75).point->x) - displayBox.at("x").get<double>()) / width);
+		((static_cast<double>(pointOf(displayTarget(0.75)).x) - displayBox.at("x").get<double>()) / width);
 	const double afterZoom = three;
 	f.tool("zoom");
 	f.click(displayTarget(0.75));
@@ -3124,7 +3124,7 @@ TEST_CASE(
 		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
 	};
 	const double three =
-		((static_cast<double>(displayTarget(0.75).point->x) - displayBox.at("x").get<double>()) / width);
+		((static_cast<double>(pointOf(displayTarget(0.75)).x) - displayBox.at("x").get<double>()) / width);
 
 	// The zoom tool zooms in by 2 around the click, which stays at three quarters of the width, as far as a sixteenth
 	// note (an eighth of a second at 120 BPM); a further click there leaves the stretch where it is.

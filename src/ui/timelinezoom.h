@@ -47,7 +47,7 @@ namespace gnubase::ui
 		// stretch changed.
 		bool showRange(double at, double fraction, double length)
 		{
-			const double whole = static_cast<double>(m_baseTo - m_baseFrom);
+			const auto whole = static_cast<double>(m_baseTo - m_baseFrom);
 			const double minimum = std::min(static_cast<double>(m_minLength), whole);
 			m_viewLength = rounded(std::clamp(length, minimum, whole));
 			m_viewStart = rounded(at - (fraction * static_cast<double>(m_viewLength)));

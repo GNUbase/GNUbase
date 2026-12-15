@@ -562,10 +562,10 @@ namespace gnubase::ui
 		if (root == nullptr)
 			return;
 		placeParts();
-		if (Rml::Element* laneList = root->QuerySelector(".ape-lanes"))
+		if (const Rml::Element* laneList = root->QuerySelector(".ape-lanes"))
 			for (int lane = 0; lane < laneList->GetNumChildren(); ++lane)
 				place(*laneList->GetChild(lane), m_zoom.from(), m_zoom.to(), lane);
-		if (Rml::Element* events = root->QuerySelector(".ape-events"))
+		if (const Rml::Element* events = root->QuerySelector(".ape-events"))
 			for (int i = 0; i < events->GetNumChildren(); ++i)
 				if (const Event* found = eventOf(events->GetChild(i)))
 					place(*events->GetChild(i), found->shownStart, found->shownEnd, found->lane);
@@ -609,7 +609,7 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_root.get();
 		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
-		Rml::Element* ruler = root != nullptr ? root->QuerySelector(".ape-ruler") : nullptr;
+		const Rml::Element* ruler = root != nullptr ? root->QuerySelector(".ape-ruler") : nullptr;
 		const Rml::Element* target = event.GetTargetElement();
 		const bool overDisplay = display != nullptr && inside(target, display);
 		const bool overRuler = ruler != nullptr && inside(target, ruler);
