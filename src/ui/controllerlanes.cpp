@@ -157,8 +157,8 @@ namespace gnubase::ui
 
 		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
 		// headers' presses and menus are the lanes' too.
-		constexpr std::array<Rml::EventId, 6> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Blur, Rml::EventId::Drag};
+		constexpr std::array<Rml::EventId, 7> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown, Rml::EventId::Blur, Rml::EventId::Drag};
 
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
@@ -320,6 +320,12 @@ namespace gnubase::ui
 	{
 		return engine::midi::scaleDown(
 			static_cast<uint32_t>(std::llround(value * engine::g_maxControllerValue)), 32, 14);
+	}
+
+	bool controllerTypeCanCurve(const std::string& type)
+	{
+		return type == "controller" || type == "pitchBend" || type == "channelPressure" || type == "polyPressure" ||
+			type == "registered" || type == "assignable";
 	}
 
 	ControllerLanes::ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view)
@@ -784,20 +790,28 @@ namespace gnubase::ui
 						++next;
 				if (next < events.size())
 					events[i].end = events[next].start;
-				// A ramp goes from the last event that plays before it (pp. 1181-1182).
-				if (events[i].ramp)
+				// A ramp goes from the last event that plays before it (pp. 1181-1182); a curve-capable event after
+				// another has the handle between them that double-clicking changes its curve type with.
+				if (!events[i].muted && controllerTypeCanCurve(lane.type))
 				{
 					size_t previous = i;
 					while (previous > 0 && events[previous - 1].muted)
 						--previous;
-					if (previous == 0)
+					if (previous > 0 && events[previous - 1].start < events[i].start)
 					{
-						events[i].ramp = false;
+						events[i].curveHandle = true;
+						events[i].curveFrom = events[previous - 1].start;
+						events[i].curveFromValue = events[previous - 1].value;
 					}
-					else
+					if (events[i].ramp)
 					{
-						events[i].rampFrom = events[previous - 1].start;
-						events[i].rampValue = events[previous - 1].value;
+						if (!events[i].curveHandle)
+							events[i].ramp = false;
+						else
+						{
+							events[i].rampFrom = events[i].curveFrom;
+							events[i].rampValue = events[i].curveFromValue;
+						}
 					}
 				}
 			}
@@ -936,6 +950,12 @@ namespace gnubase::ui
 				if (item.ramp)
 					rml += std::string(R"(<div class="controller-ramp)") + (item.selected ? " selected" : "") +
 						(item.editable ? "" : " inactive") + R"(" controller=")" + std::to_string(item.id) + R"("/>)";
+			// The handles between two controller events that double-clicking changes the curve type of (p. 1181).
+			for (const Item& item : m_items.back())
+				if (item.curveHandle)
+					rml += std::string(R"(<div class="controller-curve-handle" curve-handle="1" part=")") +
+						std::to_string(item.part) + R"(" controller=")" + std::to_string(item.id) + R"(" curve=")" +
+						(item.ramp ? "ramp" : "step") + R"("/>)";
 			// The selection rectangle a drag on the lane draws, and the controller event editor that opens over it
 			// (p. 1187), with its smart controls' handles: the upper left corner tilts or, with Alt (Opt), compresses
 			// the left part, the upper right corner the right part, the middle of the upper border scales vertically,
@@ -1214,6 +1234,26 @@ namespace gnubase::ui
 					line->SetProperty("transform", "rotate(" + std::to_string(angle) + "deg)");
 				}
 			}
+			// The handles between two controller events (p. 1181), after the ramp lines: halfway between the events in
+			// time and value.
+			if (area != nullptr)
+			{
+				const int ramps = static_cast<int>(
+					std::count_if(m_items[i].begin(), m_items[i].end(), [](const Item& item) { return item.ramp; }));
+				int child = gridSkip + static_cast<int>(m_items[i].size()) + ramps;
+				for (const Item& item : m_items[i])
+				{
+					if (!item.curveHandle)
+						continue;
+					Rml::Element* handle = area->GetChild(child++);
+					if (handle == nullptr)
+						break;
+					const double left = (at(item.curveFrom) + at(item.start)) * 50.0;
+					const double value = (item.curveFromValue + item.value) / 2.0;
+					handle->SetProperty(Rml::PropertyId::Left, percent(left));
+					handle->SetProperty(Rml::PropertyId::Bottom, percent(std::clamp(value, 0.0, 1.0) * 100.0));
+				}
+			}
 			// The selection rectangle being dragged and the controller event editor, where they are on this lane.
 			const auto place = [&at](Rml::Element* element, const Rectangle& rect, const char* shownClass)
 			{
@@ -1470,6 +1510,20 @@ namespace gnubase::ui
 			}
 			break;
 		}
+		case Rml::EventId::Dblclick:
+			if (const Rml::Element* handle = withAttribute(target, "curve-handle", m_root.get()))
+			{
+				// The handle between two controller events toggles the later one's curve type (p. 1181).
+				const uint64_t part = idAttribute(*handle, "part");
+				const uint64_t controller = idAttribute(*handle, "controller");
+				const std::string curve = attribute(*handle, "curve") == "ramp" ? "step" : "ramp";
+				edit("Change controllers",
+					Json::array({{{"command", "controller.set"},
+						{"parameters",
+							{{"part", part},
+								{"controllers", Json::array({{{"id", controller}, {"curve", curve}}})}}}}}));
+			}
+			break;
 		case Rml::EventId::Mousemove:
 			drag(event);
 			break;
@@ -1905,6 +1959,9 @@ namespace gnubase::ui
 			m_gesture = Gesture::Divider;
 			return;
 		}
+		// A press on a curve handle changes nothing; its double click toggles the curve type (p. 1181).
+		if (withAttribute(event.GetTargetElement(), "curve-handle", m_root.get()) != nullptr)
+			return;
 		const std::optional<size_t> lane = laneAt(event.GetTargetElement());
 		if (!lane)
 			return;

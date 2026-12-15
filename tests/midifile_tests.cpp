@@ -695,6 +695,80 @@ TEST_CASE("MIDI file export interpolates ramps between controller events", "[uni
 	}
 }
 
+TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter controllers", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: poly pressure at 0-127 and registered and assignable controllers
+	// at their 14-bit data entry, every sixteenth note.
+	Project project = midiProject();
+	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
+	Controller pressure;
+	pressure.id = 1;
+	pressure.position = 0;
+	pressure.type = ControllerType::PolyPressure;
+	pressure.number = 60;
+	pressure.value = midi::controllerFromMidi1(0);
+	Controller pressureTo = pressure;
+	pressureTo.id = 2;
+	pressureTo.position = g_quarter;
+	pressureTo.value = midi::controllerFromMidi1(127);
+	pressureTo.curve = ControllerCurve::Ramp;
+	Controller rpn;
+	rpn.id = 3;
+	rpn.position = 2 * g_quarter;
+	rpn.type = ControllerType::Registered;
+	rpn.number = 0;
+	rpn.value = midi::controllerFromMidi1(0);
+	Controller rpnTo = rpn;
+	rpnTo.id = 4;
+	rpnTo.position = 3 * g_quarter;
+	rpnTo.value = midi::controllerFromMidi1(127);
+	rpnTo.curve = ControllerCurve::Ramp;
+	Controller nrpn;
+	nrpn.id = 5;
+	nrpn.position = 4 * g_quarter;
+	nrpn.type = ControllerType::Assignable;
+	nrpn.number = 5;
+	nrpn.value = midi::controllerFromMidi1(0);
+	Controller nrpnTo = nrpn;
+	nrpnTo.id = 6;
+	nrpnTo.position = 5 * g_quarter;
+	nrpnTo.value = midi::controllerFromMidi1(127);
+	nrpnTo.curve = ControllerCurve::Ramp;
+	part.controllers = {{pressure.id, pressure}, {pressureTo.id, pressureTo}, {rpn.id, rpn}, {rpnTo.id, rpnTo},
+		{nrpn.id, nrpn}, {nrpnTo.id, nrpnTo}};
+
+	const midifile::Import imported =
+		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
+	std::vector<std::pair<Ticks, int>> pressureRamp;
+	std::vector<std::pair<Ticks, int>> rpnRamp;
+	std::vector<std::pair<Ticks, int>> nrpnRamp;
+	for (const midifile::ImportedTrack& track : imported.tracks)
+		for (const Controller& controller : track.controllers)
+		{
+			if (controller.type == ControllerType::PolyPressure && controller.number == 60)
+				pressureRamp.emplace_back(controller.position, midi::controllerToMidi1(controller.value));
+			if (controller.type == ControllerType::Registered && controller.number == 0)
+				rpnRamp.emplace_back(controller.position, midi::scaleDown(controller.value, 32, 14));
+			if (controller.type == ControllerType::Assignable && controller.number == 5)
+				nrpnRamp.emplace_back(controller.position, midi::scaleDown(controller.value, 32, 14));
+		}
+	const auto check = [](std::vector<std::pair<Ticks, int>>& ramp, Ticks from, int last)
+	{
+		std::sort(ramp.begin(), ramp.end());
+		REQUIRE(ramp.size() == 5);
+		CHECK(ramp.front() == std::pair<Ticks, int>{from, 0});
+		CHECK(ramp.back() == std::pair<Ticks, int>{from + g_quarter, last});
+		for (size_t i = 1; i < ramp.size(); ++i)
+		{
+			CHECK(ramp[i].first == from + static_cast<Ticks>(i) * (g_quarter / 4));
+			CHECK(ramp[i].second > ramp[i - 1].second);
+		}
+	};
+	check(pressureRamp, 0, 127);
+	check(rpnRamp, 2 * g_quarter, 16383);
+	check(nrpnRamp, 4 * g_quarter, 16383);
+}
+
 TEST_CASE("MIDI file import places signatures at bars and keeps tempo in range", "[unit]")
 {
 	const Bytes track = join({{0x00, 0xFF, 0x58, 0x04, 0x06, 0x03, 0x24, 0x08}, // 6/8

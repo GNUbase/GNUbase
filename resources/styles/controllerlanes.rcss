@@ -137,6 +137,27 @@ menuitem.has-events > svg.lane-events
 	pointer-events: none;
 }
 
+/* The handle between two controller events that double-clicking changes the curve type of (#737, reference manual
+   p. 1181): code places it halfway between the events, in percent of the area, and it shows while the mouse is over
+   it; the themes color it. */
+.controller-curve-handle
+{
+	position: absolute;
+	z-index: 1;
+	width: 10dp;
+	height: 10dp;
+	margin-left: -5dp;
+	margin-bottom: -5dp;
+	border-width: 1dp;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.controller-curve-handle:hover
+{
+	opacity: 1;
+}
+
 .controller-bar
 {
 	width: 3dp;

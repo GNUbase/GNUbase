@@ -480,6 +480,7 @@ namespace gnubase::ui
 		// rather than the selected notes, told by which of the view's selections changed last.
 		bool m_infoControllers = false;
 		bool m_infoSeen = false;
+		bool m_infoShowing = false; // renderInfo sets the fields, not the user changing them
 		engine::Json m_infoLastNotes = engine::Json::array();
 		engine::Json m_infoLastControllers = engine::Json::array();
 		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
