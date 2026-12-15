@@ -2037,7 +2037,7 @@ namespace gnubase::engine
 						if (lane.track != track.id || lane.read)
 							continue;
 						lane.read = true;
-						Json changed = {{"lane", toJson(lane)}};
+						const Json changed = {{"lane", toJson(lane)}};
 						passReadWriteOn(project, lane, true, context);
 						context.emit("automationLane.changed", changed);
 					}
