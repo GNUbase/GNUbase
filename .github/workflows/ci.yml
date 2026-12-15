@@ -555,7 +555,7 @@ jobs:
           path: |
             .ccache
             .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}
+          key: ccache-clang-tidy-${{ github.sha }}-${{ github.run_attempt }}
 
   format:
     runs-on: ubuntu-24.04
