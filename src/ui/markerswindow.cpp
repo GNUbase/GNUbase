@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The markers window (ui/markers.h): the active marker track's markers in a table, to locate, edit, add and remove.
 #include "ui/markers.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -63,14 +64,6 @@ namespace gnubase::ui
 			while (element != nullptr && element->GetTagName() != tag)
 				element = element->GetParentNode();
 			return element;
-		}
-
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
 		}
 
 		// The marker id of the row the element is in, 0 outside a row.

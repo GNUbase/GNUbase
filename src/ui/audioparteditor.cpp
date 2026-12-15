@@ -5,6 +5,7 @@
 #include "platform/log.h"
 #include "ui/colormenu.h"
 #include "ui/timeformat.h"
+#include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -79,14 +80,6 @@ namespace gnubase::ui
 				if (element->HasAttribute(name))
 					return element;
 			return nullptr;
-		}
-
-		bool inside(const Rml::Element* element, const Rml::Element* area)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == area)
-					return true;
-			return false;
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
