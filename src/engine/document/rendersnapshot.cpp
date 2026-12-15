@@ -939,7 +939,10 @@ namespace gnubase::engine
 			if (from.shape == AutomationShape::Step)
 				return from.value;
 			if (from.shape == AutomationShape::Linear)
-				return from.value + (to.value - from.value) * (static_cast<double>(position - from.position) / span);
+			{
+				const double fraction = static_cast<double>(position - from.position) / span;
+				return from.value + ((to.value - from.value) * fraction);
+			}
 			const int64_t start =
 				from.position + (((position - from.position) / g_automationInterval) * g_automationInterval);
 			const int64_t end = std::min<int64_t>(start + g_automationInterval, to.position);
