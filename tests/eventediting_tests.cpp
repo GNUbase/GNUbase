@@ -2022,6 +2022,9 @@ TEST_CASE("with Horizontal Zooming Only off, the zoom tool's rectangle zooms the
 	CHECK(f.display.undoZoom());
 	f.call("settings.set", {{"key", "ui.zoomToolHorizontalOnly"}, {"value", false}});
 	f.step();
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->advance(1.0); // no double click with the press before
 	// From 1 to 3 seconds, and from 40 to 120 dp down: those 80 dp fill the lanes' height, in one zoom step.
 	f.drag(100, 40, 300, 120);
 	const double height = f.document.QuerySelector("event-lanes.events")->GetClientHeight();
@@ -2628,6 +2631,9 @@ TEST_CASE("with the Audio Segment Editing modifier, the range tool encompasses a
 	CHECK(range().start == 100800);
 	CHECK(range().end == 120000);
 	// Without the modifier, a click there is a range of no length, as before.
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->advance(1.0); // no double click with the drag's press at the same place
 	f.click(220, 20);
 	CHECK(range().start == 105600);
 	CHECK(range().end == 105600);
@@ -2978,6 +2984,103 @@ TEST_CASE("a selection on several tracks moves and copies onto other tracks of t
 	std::sort(copies.begin(), copies.end());
 	REQUIRE(f.waitUntil([&f, &copies] { return f.display.selection() == copies; }));
 	CHECK(undo() == before + 3);
+}
+
+TEST_CASE("the drag delay is the editing.dragDelay setting", "[unit]")
+{
+	Fixture f;
+	Rml::Context& context = f.window.context();
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	REQUIRE(lanes != nullptr);
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const auto move = [&context, lanes](double x, double y)
+	{
+		context.ProcessMouseMove(
+			static_cast<int>(lanes->GetAbsoluteLeft() + x), static_cast<int>(lanes->GetAbsoluteTop() + y), 0);
+	};
+	const auto previewStart = [&f]
+	{
+		const auto& events = f.lanes("selected-events")[1].events;
+		return events.empty() ? 0.0 : events.at(0).start;
+	};
+	const auto reset = [&f]
+	{
+		f.display.select({f.part});
+		f.step();
+	};
+
+	// 0 ms: the drag starts at once, without RmlUi's clock advancing.
+	f.call("settings.set", {{"key", "editing.dragDelay"}, {"value", 0}});
+	f.step();
+	reset();
+	move(150, 60);
+	context.ProcessMouseButtonDown(0, 0);
+	move(250, 60);
+	f.step();
+	CHECK(previewStart() > 1.5);
+	context.ProcessMouseButtonUp(0, 0);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 2 * g_quarter; }));
+	clock->advance(1.0);
+
+	// 400 ms: the drag waits for that long on RmlUi's clock.
+	f.call("settings.set", {{"key", "editing.dragDelay"}, {"value", 400}});
+	f.step();
+	reset();
+	move(150, 60);
+	context.ProcessMouseButtonDown(0, 0);
+	move(250, 60);
+	f.step();
+	CHECK(std::abs(previewStart() - 1.0) < 1e-9);
+	clock->advance(0.3);
+	move(251, 60);
+	f.step();
+	CHECK(std::abs(previewStart() - 1.0) < 1e-9);
+	clock->advance(0.15);
+	move(250, 60);
+	f.step();
+	CHECK(previewStart() > 1.5);
+	context.ProcessMouseButtonUp(0, 0);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
+}
+
+TEST_CASE("the Constraint Direction tool modifier restricts drags", "[unit]")
+{
+	Fixture f;
+	const Json from = f.parts()[0].at("track");
+	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3; }));
+
+	// With the setting changed to Shift, Ctrl no longer restricts: the drag goes across and down to the track below.
+	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"dragDrop.constraintDirection", "shift"}}}});
+	f.step();
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 250, 100, {"ctrl"});
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 4 * g_quarter; }));
+	CHECK(f.parts()[0].at("track") == below.at("id"));
+
+	// Shift now restricts: mostly across, the drag stays on its track even though the mouse ends a track higher.
+	f.display.select({f.part});
+	f.step();
+	f.drag(250, 100, 350, 60, {"shift"});
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 6 * g_quarter; }));
+	CHECK(f.parts()[0].at("track") == below.at("id"));
+
+	// Empty turns the restriction off: Ctrl and mostly across moves onto the other track too.
+	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"dragDrop.constraintDirection", ""}}}});
+	f.step();
+	f.display.select({f.part});
+	f.step();
+	f.drag(350, 100, 450, 60, {"ctrl"});
+	REQUIRE(f.waitUntil([&f, &from] { return f.parts()[0].at("track") == from; }));
+	CHECK(f.parts()[0].at("position") == 8 * g_quarter);
 }
 
 TEST_CASE("the arrow keys' commands select the event before or after on its track", "[unit]")

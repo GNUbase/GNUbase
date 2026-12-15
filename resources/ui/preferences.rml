@@ -272,6 +272,7 @@
 		-- The tool modifiers' categories and actions (p. 1601); an action this list lacks shows its name. The names
 		-- are plain text: the page escapes them, and the question that asks before it takes another action's keys too.
 		local modifierActions = {
+			["dragDrop.constraintDirection"] = {"Drag & Drop", "Constraint Direction"},
 			["dragDrop.copy"] = {"Drag & Drop", "Copy"},
 			["dragDrop.sharedCopy"] = {"Drag & Drop", "Shared Copy"},
 			["erase.deleteLaterEvents"] = {"Erase Tool", "Delete later events"},
@@ -300,7 +301,8 @@
 					{"followTimeFormat", "Follow Transport Main Display"}}},
 				{key = "editing.rangeToolSplitsPartlySelectedEvents", label = "Range Tool Splits Partly Selected Events"},
 				{key = "ui.upDownSelectsTracksOnly",
-					label = "Use Up/Down Navigation Commands for Selecting Tracks only"}}},
+					label = "Use Up/Down Navigation Commands for Selecting Tracks only"},
+				{key = "editing.dragDelay", label = "Drag Delay", unit = "ms"}}},
 			{id = "editing-audio", parent = "Editing", name = "Audio", items = {
 				{key = "editing.treatMutedAudioLikeDeleted", label = "Treat Muted Audio Events like Deleted"},
 				{key = "editing.wheelEventVolumeAndFades", label = "Use Mouse Wheel for Event Volume and Fades"},

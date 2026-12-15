@@ -761,7 +761,8 @@ namespace gnubase::ui
 		void narrowToPressed();
 		// Whether the keys are exactly the tool modifier of Copy or Shared Copy.
 		bool copyKeys(const std::string& keys) const;
-		// Whether the keys held restrict a drag of events: Ctrl (Cmd), unless they are a copy's tool modifier.
+		// Whether the keys held restrict a drag of events: the Constraint Direction tool modifier, unless they are a
+		// copy's tool modifier.
 		bool restricts(Rml::Event& event) const;
 		void areaUp(Rml::Event& event);
 		// A drag dx and dy dp from the press, across or up and down only when restricted.
@@ -1022,6 +1023,10 @@ namespace gnubase::ui
 		// Whether the pressed modifiers, or the keys, are the ones the user setting ui.toolModifiers gives the action.
 		bool modifiers(const char* action) const { return modifiers(action, m_pressed); }
 		bool modifiers(const char* action, const std::string& keys) const;
+		// Whether all the keys of the action's tool modifier are held, with any more.
+		bool holdsModifier(const char* action, const std::string& keys) const;
+		// The keys without the keys of the action's tool modifier.
+		std::string withoutModifier(const char* action, const std::string& keys) const;
 		// What a press at x and y dp in the event lanes does with the tool, unless the object selection tool takes it.
 		bool toolDown(double x, double y);
 		void toolMove(double x, double y);
@@ -1356,6 +1361,8 @@ namespace gnubase::ui
 		bool m_wheelVolumeKnown = false;
 		bool m_rangeSplits = false; // editing.rangeToolSplitsPartlySelectedEvents
 		bool m_rangeSplitsKnown = false;
+		double m_dragDelay = 0.2; // seconds: editing.dragDelay, in milliseconds
+		bool m_dragDelayKnown = false;
 		std::optional<std::pair<double, double>> m_mouse; // over the lanes, in dp, while the mouse is there
 		std::string m_held;           // the modifier keys held, as modifiersOf joins them, for the pointer
 		std::set<int> m_modifierKeys; // the modifier keys seen going down and not up (Rml::Input::KeyIdentifier)

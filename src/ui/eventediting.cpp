@@ -40,9 +40,6 @@ namespace gnubase::ui
 
 		constexpr double g_edge = 6.0;          // dp at an event's left and right edge that resize it
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
-		// Seconds a press on events is held before a drag moves them (reference manual p. 256), until the
-		// preferences have the setting.
-		constexpr double g_dragDelay = 0.2;
 		constexpr double g_magnet = 8.0;        // dp from which events, markers and the cursor attract
 		constexpr double g_minGridWidth = 12.0; // dp: adapt to zoom's finest note value is at least this wide
 		// Lanes this high repeat events by dragging (reference manual p. 271: at least two rows): twice a track's
@@ -101,12 +98,37 @@ namespace gnubase::ui
 				held(event, "ctrl_key") || held(event, "meta_key"), held(event, "alt_key"), held(event, "shift_key"));
 		}
 
-		// The modifiers without ctrl.
-		std::string withoutCtrl(const std::string& keys)
+		// The modifiers a tool modifier or the keys held name: ctrl, alt and shift.
+		std::array<bool, 3> modifierFlags(const std::string& keys)
 		{
-			if (keys == "ctrl")
-				return {};
-			return keys.rfind("ctrl+", 0) == 0 ? keys.substr(5) : keys;
+			std::array<bool, 3> flags{};
+			size_t start = 0;
+			while (start < keys.size())
+			{
+				const size_t end = keys.find('+', start);
+				const std::string_view token =
+					std::string_view(keys).substr(start, end == std::string::npos ? std::string::npos : end - start);
+				if (token == "ctrl")
+					flags[0] = true;
+				else if (token == "alt")
+					flags[1] = true;
+				else if (token == "shift")
+					flags[2] = true;
+				if (end == std::string::npos)
+					break;
+				start = end + 1;
+			}
+			return flags;
+		}
+
+		// The modifiers without those a tool modifier names.
+		std::string withoutKeys(const std::string& keys, const std::string& removed)
+		{
+			std::array<bool, 3> flags = modifierFlags(keys);
+			const std::array<bool, 3> drop = modifierFlags(removed);
+			for (size_t i = 0; i < flags.size(); ++i)
+				flags[i] = flags[i] && !drop[i];
+			return joinedKeys(flags[0], flags[1], flags[2]);
 		}
 
 		// RmlUi's clock, in seconds.
@@ -1250,7 +1272,8 @@ namespace gnubase::ui
 		// Snapping at an edge) act on it, whatever keys they are set to; so does a copy's with Ctrl, a restricted
 		// copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press becomes a drag (#474).
 		const bool clickModifier = modifiers("select.setCursorPosition") || modifiers("select.splitEvent");
-		const bool toolModifier = clickModifier || copyKeys(m_pressed) || copyKeys(withoutCtrl(m_pressed)) ||
+		const bool toolModifier = clickModifier || copyKeys(m_pressed) ||
+			copyKeys(withoutModifier("dragDrop.constraintDirection", m_pressed)) ||
 			((atStart || atEnd) && modifiers("sizeObjects.disableSnapping"));
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
 		if (!add && !toolModifier && (fadeDown(*shown, x, y) || volumeDown(*shown, x, y)))
@@ -1316,7 +1339,7 @@ namespace gnubase::ui
 			if (lane && m_range && m_range->start <= at && at < m_range->end &&
 				std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[*lane]) !=
 					m_range->tracks.end() &&
-				(copyKeys(keys) || copyKeys(withoutCtrl(keys))))
+				(copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys))))
 				return "copy";
 		}
 		if (tool != Tool::ObjectSelection)
@@ -1331,14 +1354,15 @@ namespace gnubase::ui
 		const int edge = edgeAt(*shown, x);
 		const bool add = keys.find("ctrl") != std::string::npos || keys.find("shift") != std::string::npos;
 		const bool toolModifier = modifiers("select.setCursorPosition", keys) || split || copyKeys(keys) ||
-			copyKeys(withoutCtrl(keys)) || (edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
+			copyKeys(withoutModifier("dragDrop.constraintDirection", keys)) ||
+			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
 		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
 		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
-		if (copyKeys(keys) || copyKeys(withoutCtrl(keys)))
+		if (copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys)))
 			return "copy";
 		// A click with the tool modifier Split Event splits the event there (reference manual p. 268).
 		return split ? toolName(Tool::Split) : toolName(tool);
@@ -1433,7 +1457,7 @@ namespace gnubase::ui
 			return;
 		}
 		// The drag delay (reference manual p. 256): events move once the press is held that long.
-		if (!m_dragStarted && now() - m_pressTime < g_dragDelay)
+		if (!m_dragStarted && now() - m_pressTime < m_dragDelay)
 			return;
 		m_dragStarted = true;
 		narrowToPressed();
@@ -1568,7 +1592,7 @@ namespace gnubase::ui
 		if (drag != Drag::Events && drag != Drag::ResizeStart && drag != Drag::ResizeEnd)
 			return;
 		const bool moved = std::exchange(m_dragMoved, false);
-		const bool started = std::exchange(m_dragStarted, false) || now() - m_pressTime >= g_dragDelay;
+		const bool started = std::exchange(m_dragStarted, false) || now() - m_pressTime >= m_dragDelay;
 		const bool toggles = std::exchange(m_dragToggles, false);
 		// A drag released after the drag delay with no move since: it moves the pressed event, as areaMove would.
 		if (drag == Drag::Events && moved && started)
@@ -1656,7 +1680,7 @@ namespace gnubase::ui
 			return;
 		const bool constrained = restricts(event);
 		if (constrained)
-			m_pressed = withoutCtrl(m_pressed);
+			m_pressed = withoutModifier("dragDrop.constraintDirection", m_pressed);
 		const std::pair<double, double> shift = restricted(dx, dy, constrained);
 		const int lanes = laneShift(shift.second);
 		const bool shared = modifiers("dragDrop.sharedCopy");
@@ -1823,10 +1847,38 @@ namespace gnubase::ui
 			});
 	}
 
-	// Ctrl (Cmd) restricts a drag of events, unless the keys held are a copy's tool modifier.
+	bool EventDisplay::holdsModifier(const char* action, const std::string& keys) const
+	{
+		const auto found = m_toolModifiers.find(action);
+		if (found == m_toolModifiers.end() || found->second.empty())
+			return false;
+		const std::array<bool, 3> held = modifierFlags(keys);
+		const std::array<bool, 3> wanted = modifierFlags(found->second);
+		bool any = false;
+		for (size_t i = 0; i < held.size(); ++i)
+			if (wanted[i])
+			{
+				if (!held[i])
+					return false;
+				any = true;
+			}
+		return any;
+	}
+
+	std::string EventDisplay::withoutModifier(const char* action, const std::string& keys) const
+	{
+		const auto found = m_toolModifiers.find(action);
+		if (found == m_toolModifiers.end() || found->second.empty())
+			return keys;
+		return withoutKeys(keys, found->second);
+	}
+
+	// The Constraint Direction tool modifier restricts a drag of events, unless the keys held are a copy's tool
+	// modifier.
 	bool EventDisplay::restricts(Rml::Event& event) const
 	{
-		return (held(event, "ctrl_key") || held(event, "meta_key")) && !copyKeys(modifiersOf(event));
+		const std::string keys = modifiersOf(event);
+		return holdsModifier("dragDrop.constraintDirection", keys) && !copyKeys(keys);
 	}
 
 	void EventDisplay::moveSelection(Json shift, int lanes, bool copy, bool shared)
