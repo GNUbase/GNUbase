@@ -36,16 +36,18 @@
 		end
 	</script>
 </head>
-<body onshow="AddRackInstrument.load(document)">
+<body onshow="AddRackInstrument.load(document)" data-i18n-document-title="rack.addTitle">
 	<dialog id="add-rack-instrument-dialog">
-		<div class="dialog-titlebar">Add Rack Instrument</div>
-		<div class="rack-field"><label for="rack-instrument">Instrument</label><select id="rack-instrument"/></div>
-		<div class="rack-field"><label for="rack-name">Name</label><input type="text" id="rack-name"/></div>
+		<div class="dialog-titlebar" data-i18n="rack.addTitle"/>
+		<div class="rack-field"><label for="rack-instrument" data-i18n="rack.instrument"/>
+			<select id="rack-instrument" data-i18n-user=""/></div>
+		<div class="rack-field"><label for="rack-name" data-i18n="common.name"/><input type="text" id="rack-name"/></div>
 		<div class="rack-field"><input type="checkbox" id="rack-create-midi" checked/>
-			<label for="rack-create-midi">Create MIDI Track</label></div>
+			<label for="rack-create-midi" data-i18n="rack.createMidiTrack"/></div>
 		<div id="rack-create-message"/>
-		<div class="rack-buttons"><button result="cancel">Cancel</button>
-			<button id="rack-create" class="primary" onclick="AddRackInstrument.create(document)">Create</button></div>
+		<div class="rack-buttons"><button result="cancel" data-i18n="common.cancel"/>
+			<button id="rack-create" class="primary" onclick="AddRackInstrument.create(document)"
+				data-i18n="common.create"/></div>
 	</dialog>
 </body>
 </rml>

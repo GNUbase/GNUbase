@@ -84,10 +84,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   strip settings, and compares it with the live render, before freezing and after unfreezing.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
-  whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). Freezing turns their monitor and record
-  enable buttons off in the same step, `channel.set` refuses to turn them on or to route a MIDI track with them on to a
-  frozen instrument track, the channels of their link groups or VCA faders don't pass them on to them, and a project
-  file that has them on loads with them off.
+  whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). The track list and the inspector disable
+  their monitor and record enable buttons, freezing turns them off in the same step, `channel.set` refuses to turn
+  them on or to route a MIDI track with them on to a frozen instrument track, the channels of their link groups or
+  VCA faders don't pass them on to them, and a project file that has them on loads with them off.
 - **`track.unfreeze`** plays the events, instrument and slots again; the freeze files stay, so freezing and
   unfreezing can be undone. The monitor and record enable buttons stay off. `deleteFiles` (Delete Freeze Files,
   p. 993) deletes the files, but not while the unfreeze can be undone. Each file waits for the undo step of its own

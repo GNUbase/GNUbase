@@ -7,6 +7,7 @@
 #include "ui/enginebinding.h"
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -204,7 +205,6 @@ namespace gnubase::ui
 		// The event display's zoom and scroll (#719): shows a stretch length long within the parts' range and at least
 		// a sixteenth note, with the ticks at the fraction of its width, and keeps it as the parts change. The length
 		// clamps first, so that the ticks stay in place also where it does.
-		void fitView();
 		void showRange(double ticks, double fraction, double length);
 		// Places the events in the stretch shown, and sets the ruler to it: all that a zoom or scroll changes.
 		void placeEvents();
@@ -286,16 +286,11 @@ namespace gnubase::ui
 		std::vector<Part> m_parts;
 		std::vector<Row> m_rows;
 		std::set<std::pair<uint64_t, uint64_t>> m_selection; // notes and controller events: ids are unique
-		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
-		int64_t m_from = 0;      // the event display's time axis, project ticks: what it shows
-		int64_t m_to = 1;
-		int64_t m_partsFrom = 0; // the range of the editor's parts
-		int64_t m_partsTo = 1;
-		int64_t m_viewStart = 0; // the zoom and scroll: from where, and how long, 0 for the parts' whole range
-		int64_t m_viewLength = 0;
-		int64_t m_zoomLength = 0; // what the event display showed at the press of a drag in the ruler
-		std::string m_rowsRml;    // the rows' elements as last set
-		bool m_ctrl = false;      // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
+		int m_selectionsOut = 0;      // select()'s editor.set commands not answered yet: show() keeps m_selection then
+		TimelineZoom<int64_t> m_zoom; // the event display's time axis, project ticks: what it shows
+		int64_t m_zoomLength = 0;     // what the event display showed at the press of a drag in the ruler
+		std::string m_rowsRml;        // the rows' elements as last set
+		bool m_ctrl = false; // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
 
 		Gesture m_gesture = Gesture::None;
 		std::optional<Row> m_pressed;

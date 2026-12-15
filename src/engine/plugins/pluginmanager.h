@@ -77,6 +77,8 @@ namespace gnubase::engine::plugins
 		// A known plugin as the host manager makes it, by id, with the file and vendor it knows; none if it doesn't
 		// know the plugin. Any thread.
 		std::optional<PluginRef> ref(const std::string& id) const;
+		// The plugin file's contents hash from the scan, or empty if none; any thread.
+		std::string fileHash(const std::string& id) const;
 
 		// Whether a known plugin is an instrument, by its descriptor's kind; false for an unknown id, an effect or a
 		// note effect. Command thread.
@@ -93,6 +95,7 @@ namespace gnubase::engine::plugins
 		{
 			plugin::Descriptor descriptor;
 			std::string path;
+			std::string hash;
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;

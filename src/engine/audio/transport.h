@@ -172,6 +172,9 @@ namespace gnubase::engine
 		// audio thread counts a jump before it publishes the cursor after it: read after position(), it is at least
 		// as new.
 		uint64_t laps() const { return m_laps.load(std::memory_order_acquire); }
+		// Command thread: how many locates were sent so far (transport.locate, an arranger jump at once), as
+		// transport.get reports them.
+		uint64_t locates() const { return m_locates; }
 		// Any thread: how often the arranger chain turned while playing so far, counted on the same way; and where
 		// the last turn jumped from, so a write pass can punch out where playback was (reference manual p. 894).
 		uint64_t arrangerJumps() const { return m_arrangerJumps.load(std::memory_order_acquire); }
@@ -304,6 +307,7 @@ namespace gnubase::engine
 		time::Samples stopped = -1; // where the pass before this one stopped, or -1
 		uint64_t stoppedLap = 0;    // the lap it stopped in, which a cycle jump after its last input began
 		time::Samples stoppedRight = -1; // and where that jump came from, or -1
+		uint64_t locates = 0;            // Transport::locates() applied when its segment played
 		bool cycle = false;              // it played in cycle mode (graph::TransportBlock::cycle)
 	};
 

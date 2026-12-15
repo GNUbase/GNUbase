@@ -2062,8 +2062,8 @@ namespace gnubase::engine
 	};
 
 	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global settings and individual controller
-	// settings, saved with the project, not part of undo. The merge modes are stored until playback combines part
-	// and track data.
+	// settings, saved with the project, not part of undo. Playback combines a controller's part and track data by
+	// the merge modes (rendersnapshot.cpp, mergeControllerAutomation).
 	struct CcAutomationSettings
 	{
 		CcRecordDestination recordDestinationOnConflict = CcRecordDestination::MidiPart;

@@ -256,11 +256,11 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id :
-			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
-				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
-				Latency::extensionId(), Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(),
-				Voices::extensionId(), ContextMenu::extensionId(), TrackInfoListener::extensionId()})
+		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
+				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
+				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
+				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
+				 ContextMenu::extensionId(), TrackInfoListener::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -490,6 +490,25 @@ namespace gnubase::plugin::remote
 		info.color = reader.u32();
 		info.channelCount = reader.u32();
 		info.bus = reader.u8() != 0;
+		return reader.ok();
+	}
+
+	void write(Writer& writer, const PresetInfo& preset)
+	{
+		writer.string(preset.name);
+		writer.string(preset.location);
+		writer.string(preset.key);
+		writer.string(preset.category);
+		writer.u32(preset.flags);
+	}
+
+	bool read(Reader& reader, PresetInfo& preset)
+	{
+		preset.name = reader.string();
+		preset.location = reader.string();
+		preset.key = reader.string();
+		preset.category = reader.string();
+		preset.flags = reader.u32();
 		return reader.ok();
 	}
 
