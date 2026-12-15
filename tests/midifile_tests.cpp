@@ -701,6 +701,8 @@ TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter co
 	// at their 14-bit data entry, every sixteenth note.
 	Project project = midiProject();
 	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
+	part.notes[7] = Note{7, 0, 2 * g_quarter, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
+		0.0, -1, false, {}, {}, {}};
 	Controller pressure;
 	pressure.id = 1;
 	pressure.position = 0;
@@ -767,6 +769,31 @@ TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter co
 	check(pressureRamp, 0, 127);
 	check(rpnRamp, 2 * g_quarter, 16383);
 	check(nrpnRamp, 4 * g_quarter, 16383);
+}
+
+TEST_CASE("MIDI file export leaves poly pressure ramp values in the gap between notes of its pitch out", "[unit]")
+{
+	// #2550: a poly pressure ramp is written only while a note of its pitch plays.
+	Project project = midiProject();
+	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
+	part.notes[1] = Note{1, 0, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity, {}, 1.0,
+		0.0, -1, false, {}, {}, {}};
+	part.notes[2] = Note{2, 2 * g_quarter, g_quarter / 2, 60, midi::velocityFromMidi1(100), 0, g_defaultReleaseVelocity,
+		{}, 1.0, 0.0, -1, false, {}, {}, {}};
+	Controller from{3, 0, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(0), 0, {}, {}};
+	Controller to{4, 2 * g_quarter + g_quarter / 4, ControllerType::PolyPressure, 60, midi::controllerFromMidi1(127), 0,
+		{}, {}, false, ControllerCurve::Ramp};
+	part.controllers = {{from.id, from}, {to.id, to}};
+	const midifile::Import imported =
+		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
+	std::vector<Ticks> positions;
+	for (const midifile::ImportedTrack& track : imported.tracks)
+		for (const Controller& controller : track.controllers)
+			if (controller.type == ControllerType::PolyPressure && controller.number == 60)
+				positions.push_back(controller.position);
+	std::sort(positions.begin(), positions.end());
+	// The notes run 0 to g_quarter / 2 and 2 * g_quarter to 5 * g_quarter / 2; the ramp is every sixteenth note.
+	CHECK(positions == std::vector<Ticks>{0, g_quarter / 4, 2 * g_quarter, 2 * g_quarter + g_quarter / 4});
 }
 
 TEST_CASE("MIDI file import places signatures at bars and keeps tempo in range", "[unit]")

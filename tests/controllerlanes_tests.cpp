@@ -955,6 +955,9 @@ TEST_CASE("poly pressure and registered and assignable controllers ramp between 
 	// #737, reference manual pp. 1181-1182: ramps interpolate at MIDI 1.0's resolution, which is 0-127 for poly
 	// pressure and 14 bits for the data entry of registered and assignable controllers.
 	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", 0}, {"length", 2 * g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}});
 	f.call("controller.add",
 		{{"part", f.part},
 			{"controllers",
@@ -1018,6 +1021,39 @@ TEST_CASE("poly pressure and registered and assignable controllers ramp between 
 	CHECK(nrpnMsb.back().second == 127);
 	CHECK(nrpnMsb.back().first == 72000);
 	CHECK(nrpnMsb.front().second < nrpnMsb.back().second);
+}
+
+TEST_CASE("a poly pressure ramp sends nothing in the gap between notes of its pitch", "[unit]")
+{
+	// #2550: a poly pressure ramp only sends values while a note of its pitch plays.
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", g_quarter / 2}, {"length", g_quarter / 2}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
+					{{"position", 3 * g_quarter / 4}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
+						{"curve", "ramp"}}}}});
+	std::vector<engine::RenderController> pressure;
+	for (const engine::RenderController& controller : f.renderedControllers())
+		if (controller.type == engine::ControllerType::PolyPressure && controller.number == 64)
+			pressure.push_back(controller);
+	std::stable_sort(pressure.begin(), pressure.end(),
+		[](const engine::RenderController& a, const engine::RenderController& b) { return a.position < b.position; });
+	// A quarter is 24000 samples at 120 BPM and 48 kHz: the notes run 0-6000 and 12000-24000, the ramp 0-18000.
+	REQUIRE(pressure.size() > 2);
+	CHECK(pressure.front().position == 0);
+	CHECK(pressure.back().position == 18000);
+	for (const engine::RenderController& controller : pressure)
+		CHECK(!(controller.position > 6000 && controller.position < 12000));
+	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)
+		{ return controller.position > 0 && controller.position < 6000; }));
+	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)
+		{ return controller.position > 12000 && controller.position < 18000; }));
 }
 
 TEST_CASE("controller events drawn with controller.line play back", "[integration]")
