@@ -557,7 +557,7 @@ namespace gnubase::engine::settings
 				{"properties",
 					{{"recordDestinationOnConflict", ccDestination},
 						{"globalMergeMode", {{"type", "string"}, {"enum", Json(ccGlobalMergeModeNames())}}},
-						{"controllers", {{"type", "array"}, {"items", ccController}}}}},
+						{"controllers", {{"type", "array"}, {"items", ccController}, {"uniqueBy", "controller"}}}}},
 				{"required", Json::array({"recordDestinationOnConflict", "globalMergeMode", "controllers"})},
 				{"additionalProperties", false}};
 			Format result;

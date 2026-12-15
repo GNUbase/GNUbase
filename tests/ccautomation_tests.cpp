@@ -4,6 +4,7 @@
 // record destination on conflict. The audio thread queues the input lock-free for the command thread.
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/settings/usersettings.h"
 #include "platform/audio/device.h"
 #include "testutils/testutils.h"
 
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <utility>
@@ -157,6 +159,44 @@ TEST_CASE("CC Automation Setup settings have their defaults and are changed with
 		{{"controller", 2}, {"recordDestination", "automationTrack"}, {"mergeMode", "modulation"}}};
 	CHECK_THAT(reject(client, "ccAutomation.set", {{"controllers", duplicates}}), ContainsSubstring("controller 2"));
 	CHECK(run(client, "ccAutomation.get") == changed);
+}
+
+TEST_CASE("editing.defaultCcAutomation refuses a controller listed twice", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const Json before = run(client, "settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value");
+	const Json duplicates = {{{"controller", 7}, {"recordDestination", "midiPart"}, {"mergeMode", "average"}},
+		{{"controller", 7}, {"recordDestination", "automationTrack"}, {"mergeMode", "modulation"}}};
+	CHECK_THAT(reject(client, "settings.set",
+				   {{"key", "editing.defaultCcAutomation"},
+					   {"value",
+						   {{"recordDestinationOnConflict", "midiPart"}, {"globalMergeMode", "replace1PartRange"},
+							   {"controllers", duplicates}}}}),
+		ContainsSubstring("controller 7"));
+	CHECK(run(client, "settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value") == before);
+}
+
+TEST_CASE(
+	"project.new falls back to the factory CC automation settings when the saved default is invalid", "[integration]")
+{
+	// Edited by hand, or from a build with a format this one doesn't know.
+	const gnubase::test::TempDir dir;
+	const Json duplicates = {{{"controller", 7}, {"recordDestination", "midiPart"}, {"mergeMode", "average"}},
+		{{"controller", 7}, {"recordDestination", "automationTrack"}, {"mergeMode", "modulation"}}};
+	std::ofstream(dir.path() / "settings.json") << Json{{"version", gnubase::engine::settings::userFormat().version},
+		{"values",
+			{{"editing.defaultCcAutomation",
+				{{"recordDestinationOnConflict", "midiPart"}, {"globalMergeMode", "replace1PartRange"},
+					{"controllers", duplicates}}}}}}.dump();
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client{engine};
+	const Json factory = run(client, "ccAutomation.get");
+	CHECK(factory.at("recordDestinationOnConflict") == "midiPart");
+	CHECK(factory.at("globalMergeMode") == "replace1PartRange");
+	CHECK(factory.at("controllers").empty());
+	run(client, "project.new");
+	CHECK(run(client, "ccAutomation.get") == factory);
 }
 
 TEST_CASE("CC Automation Setup settings can be saved as defaults and loaded into a project", "[integration]")
