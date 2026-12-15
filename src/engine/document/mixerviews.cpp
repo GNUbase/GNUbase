@@ -89,15 +89,14 @@ namespace gnubase::engine
 			const size_t beforeCount = before.size() - (before.count(skip) != 0 ? 1 : 0);
 			if (nowCount != beforeCount)
 				return true;
-			for (const auto& [name, view] : project.mixers)
-			{
-				if (name == skip)
-					continue;
-				const auto old = before.find(name);
-				if (old == before.end() || !(old->second == view))
-					return true;
-			}
-			return false;
+			return std::any_of(project.mixers.begin(), project.mixers.end(),
+				[&before, &skip](const auto& entry)
+				{
+					if (entry.first == skip)
+						return false;
+					const auto old = before.find(entry.first);
+					return old == before.end() || !(old->second == entry.second);
+				});
 		}
 
 		// What linked mixer windows share (reference manual p. 462): what they hide, their filter and the fader
