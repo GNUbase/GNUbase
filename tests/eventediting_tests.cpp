@@ -2844,6 +2844,41 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	CHECK(f.audioEvents().size() == 1);
 }
 
+TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it can land on", "[unit]")
+{
+	Fixture f;
+	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3; }));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+
+	// Mostly down onto the MIDI track below: a copy at the same time, selected.
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 160, 100, {"ctrl", "alt"});
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
+	CHECK(f.parts()[1].at("track") == below.at("id"));
+	CHECK(f.parts()[1].at("position") == 2 * g_quarter);
+	REQUIRE(f.waitUntil([&f] { return f.display.selection().size() == 1 && f.display.selection()[0] != f.part; }));
+	CHECK(steps() == before + 1);
+
+	// Mostly down but staying on its own track: nothing, not a copy on top of the original.
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 152, 65, {"ctrl", "alt"});
+	f.step();
+	CHECK(f.parts().size() == 2);
+	CHECK(steps() == before + 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	// Mostly up onto the audio track: its type doesn't fit, so nothing.
+	f.drag(150, 60, 152, 20, {"ctrl", "alt"});
+	f.step();
+	CHECK(f.parts().size() == 2);
+	CHECK(steps() == before + 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+}
+
 TEST_CASE("a press becomes a move of events only after the drag delay", "[unit]")
 {
 	Fixture f;

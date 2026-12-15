@@ -1663,8 +1663,9 @@ namespace gnubase::ui
 		const bool copy = shared || modifiers("dragDrop.copy");
 		if (constrained && shift.first == 0.0)
 		{
-			// Up or down only: onto other tracks at the same time, or nowhere.
-			if (lanes != 0 || copy)
+			// Up or down only: onto other tracks at the same time, or nowhere. A copy that stays on its track, or
+			// points at a track of its type's wrong kind, makes no copy on top of the original.
+			if (lanes != 0)
 				moveSelection({{"delta", 0}}, lanes, copy, shared);
 			return;
 		}
