@@ -3,6 +3,7 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/document/channelformat.h"
+#include "platform/log.h"
 #include "platform/text.h"
 #include "ui/docking.h"
 #include "ui/metercolors.h"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iomanip>
+#include <iterator>
 #include <locale>
 #include <optional>
 #include <sstream>
@@ -873,7 +875,8 @@ namespace gnubase::ui
 					// The History tab and the toolbar's Undo and Redo (reference manual pp. 443-444, 450).
 					if (reset)
 					{
-						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
+						m_sendSource.reset();    // a new project may reuse the same channel ids and rows
+						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
 						requestHistory();
 					}
@@ -901,6 +904,7 @@ namespace gnubase::ui
 									before.value("format", Json()) != channel->value("format", Json());
 								const uint64_t id = channel->at("id").get<uint64_t>();
 								channels.insert(id);
+								m_projectRead = m_binding.handed();
 								showChannel(id);
 							}
 							else if (const Json* bus = takeBus(m_project, each))
@@ -911,6 +915,7 @@ namespace gnubase::ui
 									[id](const MixerChannel& c) { return c.id == id; });
 								if (shown != m_channels.end())
 									shown->volume = bus->value("volume", 0.0);
+								m_projectRead = m_binding.handed();
 								showChannel(id);
 							}
 						}
@@ -1378,6 +1383,7 @@ namespace gnubase::ui
 				{
 					m_project = result.value;
 					m_channels = mixerChannels(m_project);
+					m_projectRead = m_binding.handed();
 					show();
 				}
 				if (std::exchange(m_stale, false))
@@ -1566,6 +1572,7 @@ namespace gnubase::ui
 			m_shownSides = sides;
 			buildStrips(shown);
 		}
+		settleClicks();
 		for (const MixerChannel* channel : shown)
 			updateStrip(*m_stripOf.at(channel->id), *channel);
 		// A channel that went leaves the selection and the locks; the strips show which are selected.
@@ -1639,6 +1646,7 @@ namespace gnubase::ui
 	{
 		// What depends on one channel's JSON: its strip, the Deactivate All buttons and Go to Output; the other strips
 		// take only names and types from it, which are the tracks' (mixerChannels).
+		settleClicks();
 		const auto strip = m_stripOf.find(id);
 		const auto channel = std::find_if(
 			m_channels.begin(), m_channels.end(), [id](const MixerChannel& each) { return each.id == id; });
@@ -1649,6 +1657,57 @@ namespace gnubase::ui
 			showSettingsToolbar();
 		if (const Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
 			strips->GetContext()->RequestNextUpdate(0);
+	}
+
+	void Mixer::settleClicks()
+	{
+		for (auto click = m_pendingClicks.begin(); click != m_pendingClicks.end();)
+			click = pendingClick(click->first.first, click->first.second) == nullptr ? m_pendingClicks.erase(click)
+																					 : std::next(click);
+	}
+
+	std::function<void(const engine::Result&)> Mixer::showClick(
+		Rml::Element& button, uint64_t channel, const std::string& control, bool checked, bool defeated)
+	{
+		button.SetClass("checked", checked);
+		if (control == "solo")
+			button.SetClass("defeated", defeated);
+		PendingClick& pending = m_pendingClicks[{channel, control}];
+		++pending.out;
+		pending.checked = checked;
+		pending.defeated = defeated;
+		return [this, alive = std::weak_ptr<bool>(m_alive), key = std::make_pair(channel, control)](
+				   const engine::Result& result)
+		{
+			if (alive.expired())
+				return;
+			const auto found = m_pendingClicks.find(key); // gone if another project came meanwhile
+			if (found != m_pendingClicks.end())
+			{
+				// The engine answers in the order the commands came, so a project read or channel change handed on
+				// after this answer has what the engine made of the click (pendingClick()).
+				--found->second.out;
+				found->second.answered = m_binding.handed();
+			}
+			if (result.ok())
+				return;
+			logging::warning("The mixer's {} on channel {} failed: {}", key.second, key.first, result.error);
+			// A refused command changed nothing, so no read follows it: the engine's state again, or what a later click
+			// of the same switch sent.
+			if (found != m_pendingClicks.end() && found->second.out <= 0)
+				m_pendingClicks.erase(found);
+			showChannel(key.first);
+		};
+	}
+
+	const Mixer::PendingClick* Mixer::pendingClick(uint64_t channel, const std::string& control) const
+	{
+		const auto found = m_pendingClicks.find({channel, control});
+		if (found == m_pendingClicks.end())
+			return nullptr;
+		if (found->second.out <= 0 && m_projectRead > found->second.answered)
+			return nullptr;
+		return &found->second;
 	}
 
 	const MixerChannel* Mixer::channelOfTrack(uint64_t track) const
@@ -2341,9 +2400,26 @@ namespace gnubase::ui
 			if (!typing && notes->GetValue() != json.value("notes", std::string()))
 				notes->SetValue(json.value("notes", std::string()));
 		}
+		const auto showButton = [this, &strip, &json, &channel](const char* name)
+		{
+			Rml::Element* button = strip.QuerySelector(std::string("button[control=") + name + "]");
+			if (button == nullptr)
+				return;
+			const std::string control = name;
+			bool checked = json.at(control).get<bool>();
+			bool defeated = json.at("soloDefeat").get<bool>();
+			if (control == "mute" || control == "solo")
+				if (const PendingClick* pending = pendingClick(channel.id, control))
+				{
+					checked = pending->checked;
+					defeated = pending->defeated;
+				}
+			button->SetClass("checked", checked);
+			if (control == "solo")
+				button->SetClass("defeated", defeated);
+		};
 		for (const char* control : {"mute", "solo", "listen"})
-			if (Rml::Element* button = strip.QuerySelector(std::string("button[control=") + control + "]"))
-				button->SetClass("checked", json.at(control).get<bool>());
+			showButton(control);
 		// Channel Configuration (reference manual p. 209): the channel's count, and only a mono or stereo
 		// channel switches.
 		if (Rml::Element* button = strip.QuerySelector("button[control=channelConfiguration]"))
@@ -2368,8 +2444,6 @@ namespace gnubase::ui
 		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
 		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
 			button->SetClass("checked", channel.frozen);
-		if (Rml::Element* solo = strip.QuerySelector("button[control=solo]"))
-			solo->SetClass("defeated", json.at("soloDefeat").get<bool>());
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass(
 			"no-panner", channel.channel != nullptr && json.at("format") != "none" && !hasPanner(m_project, json));
@@ -3947,15 +4021,41 @@ namespace gnubase::ui
 					}
 					else
 					{
-						// Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold switch solo
-						// defeat (p. 466).
-						Json parameters = control == "solo"
-							? soloClick(*channel->channel, held(event, "ctrl_key") || held(event, "meta_key"),
-								  held(event, "alt_key") || m_soloHold.held(*target))
-							: Json{{control, !channel->channel->at(control).get<bool>()}};
+						// Mute and Solo go from what their buttons show and show the click at once, as the track list's
+						// do (#1880). Solo: Ctrl-click (Cmd on macOS) solos exclusively, Alt-click and click and hold
+						// switch solo defeat (p. 466).
+						const bool toggle = control == "mute" || control == "solo";
+						Json parameters;
+						bool checked = false;
+						bool defeated = false;
+						if (toggle)
+						{
+							const bool on = target->IsClassSet("checked");
+							if (control == "solo")
+							{
+								const bool nowDefeated = target->IsClassSet("defeated");
+								parameters = soloClick({{"solo", on}, {"soloDefeat", nowDefeated}},
+									held(event, "ctrl_key") || held(event, "meta_key"),
+									held(event, "alt_key") || m_soloHold.held(*target));
+								checked = parameters.value("solo", on);
+								defeated = parameters.value("soloDefeat", nowDefeated);
+							}
+							else
+							{
+								checked = !on;
+								parameters = {{control, checked}};
+							}
+						}
+						else
+						{
+							parameters = {{control, !channel->channel->at(control).get<bool>()}};
+						}
 						parameters["channel"] = channel->id;
 						applyLinkModes(parameters);
-						m_binding.send("channel.set", std::move(parameters));
+						std::function<void(const engine::Result&)> done;
+						if (toggle)
+							done = showClick(*target, channel->id, control, checked, defeated);
+						m_binding.send("channel.set", std::move(parameters), std::move(done));
 					}
 				}
 			}
