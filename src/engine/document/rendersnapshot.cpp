@@ -1161,6 +1161,12 @@ namespace gnubase::engine
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
+			if (render.recordEnable && track.writeAutomation &&
+				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
+				for (size_t controller = 0; controller < 128; ++controller)
+					render.controllersToAutomation.set(controller,
+						project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
+							CcRecordDestination::AutomationTrack);
 			render.listen = channel.listen;
 			render.midiThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				channel.midiInput == "all" && (channel.monitor || channel.recordEnable);

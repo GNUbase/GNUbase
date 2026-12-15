@@ -65,6 +65,21 @@ namespace gnubase::engine
 	Json toJson(const AutomationSettings& settings);
 	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings = {});
 
+	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global and individual controller settings.
+	// The names are as ccAutomation.get and ccAutomation.set take them. Unknown names throw std::invalid_argument.
+	const char* ccRecordDestinationName(CcRecordDestination destination);
+	std::optional<CcRecordDestination> ccRecordDestinationFromName(const std::string& name);
+	const char* ccMergeModeName(CcAutomationMergeMode mode);
+	std::optional<CcAutomationMergeMode> ccMergeModeFromName(const std::string& name);
+	// The names the schemas offer: the global merge mode among the concrete modes, an individual one with
+	// UseGlobalSettings too.
+	std::vector<std::string> ccGlobalMergeModeNames();
+	std::vector<std::string> ccControllerMergeModeNames();
+	Json toJson(const CcAutomationSettings& settings);
+	// Changes those the JSON has with a valid value and leaves the rest as they are; a controllers array replaces the
+	// individual settings it has. Unknown names and out-of-range values throw std::invalid_argument.
+	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings = {});
+
 	// The project setup's settings, which project.get has at its top level. projectSetupFromJson changes those the
 	// JSON has, and throws std::invalid_argument for unknown names, values out of range and a record file type and
 	// bit depth that recording can't write together.

@@ -4299,6 +4299,7 @@ namespace gnubase::engine
 			{"automationPoint.remove", "Remove automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
+			{"automation.writeInput", "Write controller automation"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -4528,6 +4529,33 @@ namespace gnubase::engine
 						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
 	}
 
+	bool ProjectModel::writeControllerAutomation(Project& project, CommandContext& context, const Json& transport)
+	{
+		if (!m_controllerAutomationInput)
+			return false;
+		const std::vector<ControllerAutomationInput> inputs = m_controllerAutomationInput();
+		bool wrote = false;
+		for (const ControllerAutomationInput& input : inputs)
+		{
+			const auto track = project.trackById.find(input.track);
+			if (track == project.trackById.end() || !track->second.writeAutomation ||
+				project.ccAutomation.recordDestination(input.controller) != CcRecordDestination::AutomationTrack)
+				continue;
+			AutomationTarget target;
+			target.type = AutomationTargetType::Controller;
+			target.number = input.controller;
+			target.channel = input.channel;
+			AutomationWrite write;
+			write.position = time::Samples{input.position};
+			write.lap = input.lap;
+			write.arrangerJumps = input.arrangerJumps;
+			write.held = false;
+			wrote =
+				writeAutomationPoint(project, context, track->first, target, input.value, transport, write) || wrote;
+		}
+		return wrote;
+	}
+
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
@@ -4602,8 +4630,14 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
+	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport)
+	{
+		return writeAutomationPoint(project, context, trackId, target, value, transport, AutomationWrite{});
+	}
+
+	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
+		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
 		const Track& track = project.trackById.at(trackId);
@@ -4621,14 +4655,18 @@ namespace gnubase::engine
 			context.emit("automationLane.added", {{"lane", toJson(*lane)}});
 		}
 		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
-			return;
-		const int64_t at = cursorInBase(project, track, transport);
+			return false;
+		const int64_t at = write.position
+			? time::rebase({time::TimeBase::Linear, *write.position}, track.timeBase, project.tempo, project.sampleRate)
+				  .value
+			: cursorInBase(project, track, transport);
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
 		// control is still held writes nothing more until the control is released (p. 894); with it, or with the
-		// control released before the jump, this write starts a pass where playback went.
-		const auto laps = transport.at("laps").get<uint64_t>();
-		const auto arrangerJumps = transport.at("arrangerJumps").get<uint64_t>();
+		// control released before the jump, this write starts a pass where playback went. A queued write carries the
+		// lap and the arranger turns of when playback played it: a later state mustn't judge it.
+		const auto laps = write.lap.value_or(transport.at("laps").get<uint64_t>());
+		const auto arrangerJumps = write.arrangerJumps.value_or(transport.at("arrangerJumps").get<uint64_t>());
 		if (const auto running = m_automationPasses.find(lane->id); playing && running != m_automationPasses.end() &&
 			running->second.active && (running->second.lap != laps || running->second.arrangerJumps != arrangerJumps))
 		{
@@ -4637,27 +4675,28 @@ namespace gnubase::engine
 			if (!project.automationSettings.continueOnTransportJump && held)
 			{
 				m_automationPasses[lane->id].blocked = true;
-				return;
+				return true; // the punch out changed the lane
 			}
 		}
 		AutomationPass& pass = m_automationPasses[lane->id];
 		if (pass.blocked)
-			return;
+			return false;
 		if (!playing)
 		{
 			// Playback stopped: a running pass punches out (reference manual p. 885).
-			if (pass.active)
-				punchOutLane(project, context, *lane, pass, transport);
-			return;
+			if (!pass.active)
+				return false;
+			punchOutLane(project, context, *lane, pass, transport);
+			return true;
 		}
-		pass.held = true; // this write is a touch: the control is held
+		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
 			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
 		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
 		if (trims && !original)
-			return;
+			return false;
 		if (!pass.active)
 		{
 			// The pass starts where the control is first touched: the lane's points from there on are replaced as
@@ -4729,6 +4768,7 @@ namespace gnubase::engine
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 			punchOutLane(project, context, *lane, pass, transport);
+		return true;
 	}
 
 	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
@@ -5014,8 +5054,6 @@ namespace gnubase::engine
 	void ProjectModel::transportCommandRan(
 		CommandContext& context, const std::string& command, const Json& before, const Json& transport)
 	{
-		if (m_automationPasses.empty())
-			return;
 		const bool stopped = !transport.at("playing").get<bool>();
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
@@ -5024,12 +5062,17 @@ namespace gnubase::engine
 			(command == "transport.locate" || arrangerJump) && before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
+		// Controller input that playback played before the stop or jump may still wait on the audio thread: write it
+		// before the passes punch out, so the take keeps it.
+		const Project old = m_project;
+		const bool wrote = writeControllerAutomation(m_project, context, before);
+		if (m_automationPasses.empty())
+			return; // nothing ran, and a write always starts a pass
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
 		// cursor went (the start position with returnToStart, the locate's target; reference manual p. 885). The
 		// points join this transport command's undo step.
 		Json where = transport;
 		where["position"] = before.at("position");
-		const Project old = m_project;
 		std::vector<ObjectId> ended;
 		if (stopped)
 		{
@@ -5053,7 +5096,7 @@ namespace gnubase::engine
 					if (passHeld)
 						m_automationPasses[id].blocked = true;
 		}
-		if (!ended.empty())
+		if (!ended.empty() || wrote)
 		{
 			record("Punch out automation write", old, std::nullopt, context);
 			publish();
@@ -7251,6 +7294,73 @@ namespace gnubase::engine
 				if (frozen.empty())
 					context.markUnchanged(); // nothing to freeze: no modified project without an undo step
 				return Json{{"lanes", std::move(frozen)}};
+			});
+
+		// MIDI controller input written while a track records and writes automation (#2502, reference manual p. 1184):
+		// the audio thread queued it, and this writes it onto the controllers' automation tracks.
+		add(engine,
+			{"automation.writeInput", 1,
+				"Writes the MIDI controller input that record-enabled MIDI and instrument tracks that write automation "
+				"received since the last call onto the controllers' automation tracks, at the positions playback "
+				"played "
+				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
+				"thread queues it while the transport records, and the engine posts this command when it does; clients "
+				"need not call it. Controllers whose destination is the MIDI part are recorded there instead. One undo "
+				"step per call, and none when the queue was empty.",
+				objectSchema({}), noResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				if (!writeControllerAutomation(project, context))
+					context.markUnchanged(); // nothing written: no modified project without an undo step
+				return Json::object();
+			});
+
+		// The CC Automation Setup dialog (reference manual pp. 1184-1185). Its settings are saved with the project, not
+		// part of undo. The merge modes are stored; playback doesn't combine part and track data by them yet.
+		const Json ccDestination = enumSchema({"midiPart", "automationTrack"});
+		const Json ccControllerItem = objectSchema(
+			{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+				{"recordDestination", ccDestination}, {"mergeMode", enumSchema(ccControllerMergeModeNames())}},
+			{"controller"});
+		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
+			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())}, {"controllers", arraySchema(ccControllerItem)}};
+		const Json ccResult = objectSchema( //
+			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
+				{"controllers",
+					arraySchema(objectSchema(
+						{{"controller", {{"type", "integer"}}}, {"recordDestination", {{"type", "string"}}},
+							{"mergeMode", {{"type", "string"}}}},
+						{"controller", "recordDestination", "mergeMode"}))}},
+			{"recordDestinationOnConflict", "globalMergeMode", "controllers"});
+		addControl(engine,
+			{"ccAutomation.get", 1,
+				"The CC Automation Setup dialog's settings (reference manual pp. 1183-1185), saved with the project: "
+				"recordDestinationOnConflict (midiPart, the default, or automationTrack) is where MIDI controller data "
+				"goes that a track receives while it records and writes automation; globalMergeMode is how a "
+				"controller's part and automation track data combine on playback (replace1PartRange, the default, "
+				"replace2LastValueContinues, average or modulation); controllers lists the individual controller "
+				"settings, each with its controller number (0-127), recordDestination and mergeMode (useGlobalSettings "
+				"or one of the global modes). The merge modes are stored until playback combines the data.",
+				objectSchema({}), ccResult, true},
+			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
+		CommandInfo ccSetInfo{"ccAutomation.set", 1,
+			"Changes the CC Automation Setup settings (see ccAutomation.get): what is given changes, the rest stays. A "
+			"controllers array replaces the individual controller settings; each item with its controller number, "
+			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings). The settings are saved "
+			"with the project, not part of undo; a change emits ccAutomation.changed with the settings.",
+			objectSchema(ccProperties), ccResult, false};
+		engine.registerCommand(std::move(ccSetInfo),
+			[this](CommandContext& context)
+			{
+				CcAutomationSettings next = ccAutomationSettingsFrom(context.parameters(), m_project.ccAutomation);
+				Json result = toJson(next);
+				if (result != toJson(m_project.ccAutomation))
+				{
+					m_project.ccAutomation = std::move(next);
+					publish();
+					context.emit("ccAutomation.changed", result);
+				}
+				return result;
 			});
 	}
 

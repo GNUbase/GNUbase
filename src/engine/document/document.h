@@ -1977,6 +1977,63 @@ namespace gnubase::engine
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
 	};
 
+	// Where MIDI controller data that a record-enabled track receives while it writes automation goes (reference
+	// manual p. 1184): into its MIDI part or onto an automation track of the controller.
+	enum class CcRecordDestination : uint8_t
+	{
+		MidiPart,
+		AutomationTrack,
+	};
+
+	// How a controller's automation track and its MIDI part data combine on playback (reference manual p. 1185).
+	// UseGlobalSettings is only an individual controller's: it takes the global mode.
+	enum class CcAutomationMergeMode : uint8_t
+	{
+		UseGlobalSettings,
+		Replace1PartRange,
+		Replace2LastValueContinues,
+		Average,
+		Modulation,
+	};
+
+	// One controller's own destination and merge mode (reference manual p. 1184).
+	struct CcAutomationController
+	{
+		CcRecordDestination recordDestination = CcRecordDestination::MidiPart;
+		CcAutomationMergeMode mergeMode = CcAutomationMergeMode::UseGlobalSettings;
+
+		bool operator==(const CcAutomationController& other) const
+		{
+			return recordDestination == other.recordDestination && mergeMode == other.mergeMode;
+		}
+	};
+
+	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global settings and individual controller
+	// settings, saved with the project, not part of undo. The merge modes are stored until playback combines part
+	// and track data.
+	struct CcAutomationSettings
+	{
+		CcRecordDestination recordDestinationOnConflict = CcRecordDestination::MidiPart;
+		CcAutomationMergeMode globalMergeMode = CcAutomationMergeMode::Replace1PartRange;
+		std::map<uint8_t, CcAutomationController> controllers; // individual settings, by controller number 0-127
+
+		// Where a controller's data goes while a track records and writes automation: its own setting, or the global
+		// one.
+		CcRecordDestination recordDestination(uint8_t controller) const
+		{
+			const auto found = controllers.find(controller);
+			return found != controllers.end() ? found->second.recordDestination : recordDestinationOnConflict;
+		}
+		// The merge mode that applies to a controller: its own unless that says UseGlobalSettings.
+		CcAutomationMergeMode mergeMode(uint8_t controller) const
+		{
+			const auto found = controllers.find(controller);
+			if (found == controllers.end() || found->second.mergeMode == CcAutomationMergeMode::UseGlobalSettings)
+				return globalMergeMode;
+			return found->second.mergeMode;
+		}
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2033,6 +2090,7 @@ namespace gnubase::engine
 		// the project, not part of undo.
 		bool virginTerritory = false;
 		AutomationSettings automationSettings; // the automation panel's Settings page
+		CcAutomationSettings ccAutomation;     // the CC Automation Setup dialog (MIDI > CC Automation Setup)
 		// A track preset's (track.savePreset keep): which of their MIDI channel and patch (program and bank) its MIDI
 		// tracks keep, "channel" or "patch", the other left at its default, which loading the preset leaves as the
 		// track has it (reference manual p. 238); empty: both, and in projects.

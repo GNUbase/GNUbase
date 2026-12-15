@@ -14,6 +14,7 @@
 #include "engine/audio/sequencer.h"
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
+#include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
@@ -199,6 +200,12 @@ namespace gnubase::engine
 		// record mode (docs/features/recording.md).
 		void setRecordSetup(std::function<RecordSetup()> setup) { m_describeRecording = std::move(setup); }
 
+		// Command thread: the controller data that record-enabled tracks that write automation received from their
+		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
+		// lock-free, and the cue thread asks the command thread to write it onto the automation tracks
+		// (automation.writeInput).
+		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
+
 		// Audio thread.
 		void process(const audio::DeviceBlock& block) noexcept override;
 
@@ -306,6 +313,14 @@ namespace gnubase::engine
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
+			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
+			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
+			struct ControllerInput
+			{
+				ObjectId track = 0;
+				std::bitset<128> controllers;
+			};
+			std::vector<ControllerInput> controllerInput;
 			MidiTap::Instruments instruments;                       // for midi.capture
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
@@ -541,6 +556,10 @@ namespace gnubase::engine
 		bool stereoMainMix() const;
 		// Audio thread: the device's input where recording places it (audio.captureInput).
 		void captureInput(const audio::DeviceBlock& block) noexcept;
+		// Audio thread: queues the controllers that record-enabled tracks that write automation received from their
+		// MIDI input (automation.writeInput, reference manual p. 1184).
+		void captureControllerAutomation(
+			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
@@ -747,6 +766,10 @@ namespace gnubase::engine
 		std::array<midi::PadSnap, ChordPadKeys::g_maxPlayers> m_padSnap;
 		std::array<midi::PadPattern, ChordPadKeys::g_maxPlayers> m_padPattern; // the pattern player mode's, by player
 		MidiTap m_tap;                                                         // midi.inject and midi.capture
+		// Controller data from MIDI input on the audio thread for the command thread to write onto automation tracks,
+		// and whether some waits (the cue thread posts automation.writeInput).
+		rt::SpscQueue<ControllerAutomationInput> m_controllerInput{4096};
+		std::atomic<bool> m_controllerInputPending{false};
 
 		// Changed only while the device is stopped.
 		enum class Limit : uint8_t
