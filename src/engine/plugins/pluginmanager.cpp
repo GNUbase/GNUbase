@@ -907,12 +907,13 @@ namespace gnubase::engine::plugins
 		const Json cache = m_store.value(g_scanCacheKey);
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
-		std::function<void()> job = [this, pending, engine, executable, paths = std::move(paths), timeout, useCache,
+		std::atomic<bool>* stop = &m_scanStopping;
+		std::function<void()> job = [stop, pending, engine, executable, paths = std::move(paths), timeout, useCache,
 										cache, reportEmpty, folders = std::move(folders)]
 		{
 			PendingScans::Outcome outcome =
-				PendingScans::scan(executable, paths, folders, timeout, useCache, cache, &m_scanStopping);
-			if (m_scanStopping.load(std::memory_order_acquire))
+				PendingScans::scan(executable, paths, folders, timeout, useCache, cache, stop);
+			if (stop->load(std::memory_order_acquire))
 				return;
 			if (outcome.files.empty() && !reportEmpty)
 				return;

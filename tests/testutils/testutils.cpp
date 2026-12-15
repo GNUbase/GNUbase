@@ -41,7 +41,7 @@ namespace
 	// plugins.folders and the caller names, not what the user has installed.
 	struct IsolatedPluginFolders
 	{
-		IsolatedPluginFolders()
+		IsolatedPluginFolders() noexcept
 		{
 #ifdef _WIN32
 			_putenv_s(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1");
