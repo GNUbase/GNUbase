@@ -55,7 +55,7 @@ namespace gnubase::engine::plugins
 
 		plugin::WindowApi editorWindowApi()
 		{
-#if defined(_WIN32)
+#ifdef _WIN32
 			return plugin::WindowApi::Win32;
 #elif defined(__APPLE__)
 			return plugin::WindowApi::Cocoa;
