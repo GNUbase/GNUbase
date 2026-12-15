@@ -71,6 +71,19 @@ namespace
 	{
 		return "#cc-automation-controllers select." + field + "[controller=\"" + std::to_string(controller) + "\"]";
 	}
+
+	std::string attribute(test::UiApp& app, const std::string& selector, const std::string& name)
+	{
+		const Json found = elements(app, selector);
+		REQUIRE(found.size() == 1);
+		return found[0].value("attributes", Json::object()).value(name, std::string());
+	}
+
+	std::string message(test::UiApp& app)
+	{
+		const Json found = elements(app, "#cc-automation-message");
+		return found.empty() ? std::string() : found[0].value("text", std::string());
+	}
 }
 
 TEST_CASE("MIDI > CC Automation Setup edits the CC automation settings", "[ui]")
@@ -121,6 +134,16 @@ TEST_CASE("MIDI > CC Automation Setup edits the CC automation settings", "[ui]")
 	// A second individual setting is removed by Remove Individual Setting; the first stays.
 	click(app, "#cc-automation-add");
 	REQUIRE(app.waitUntil([&] { return app.call("ccAutomation.get").at("controllers").size() == 2; }));
+	// Choosing a controller that already has an individual setting is refused with a message, and the rows stay.
+	REQUIRE(app.waitUntil([&] { return shown(app, cell(0, "controller")); }));
+	choose(app, cell(0, "controller"), 1);
+	REQUIRE(app.waitUntil([&] { return !message(app).empty(); }));
+	CHECK(message(app).find("already has an individual setting") != std::string::npos);
+	CHECK(value(app, cell(0, "controller")) == "0");
+	const Json both = app.call("ccAutomation.get").at("controllers");
+	REQUIRE(both.size() == 2);
+	CHECK(both[0].at("controller") == 0);
+	CHECK(both[1].at("controller") == 1);
 	click(app, "#cc-automation-remove");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -151,4 +174,98 @@ TEST_CASE("MIDI > CC Automation Setup edits the CC automation settings", "[ui]")
 	// A new project gets the saved defaults.
 	app.call("project.new");
 	CHECK(app.call("ccAutomation.get") == custom);
+}
+
+TEST_CASE("the CC Automation Setup dialog follows changes made elsewhere", "[ui]")
+{
+	test::UiApp app{{1024, 720}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	click(app, "#menu-bar button[menu=midi-menu]");
+	click(app, "menuitem[command=\"midi.ccAutomationSetup\"]");
+	REQUIRE(app.waitUntil([&] { return shown(app, "#cc-automation-setup-dialog"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return value(app, "#cc-automation-destination") == "midiPart"; }));
+
+	// Settings changed through the engine API while the dialog is open show in it.
+	app.call("ccAutomation.set",
+		{{"recordDestinationOnConflict", "automationTrack"}, {"globalMergeMode", "modulation"},
+			{"controllers",
+				{{{"controller", 7}, {"recordDestination", "automationTrack"}, {"mergeMode", "average"}}}}});
+	REQUIRE(app.waitUntil([&] { return value(app, "#cc-automation-destination") == "automationTrack"; }));
+	CHECK(value(app, "#cc-automation-merge-mode") == "modulation");
+	REQUIRE(app.waitUntil([&] { return shown(app, cell(7, "merge-mode")); }));
+	CHECK(value(app, cell(7, "destination")) == "automationTrack");
+	CHECK(value(app, cell(7, "merge-mode")) == "average");
+
+	// Add Individual Setting selects the row it adds; a change elsewhere that keeps the row keeps its selection.
+	click(app, "#cc-automation-add");
+	REQUIRE(app.waitUntil([&] { return shown(app, cell(0, "controller")); }));
+	CHECK(attribute(app, "#cc-automation-controllers", "value") == "0");
+	app.call("ccAutomation.set", {{"globalMergeMode", "replace2LastValueContinues"}});
+	REQUIRE(app.waitUntil([&] { return value(app, "#cc-automation-merge-mode") == "replace2LastValueContinues"; }));
+	CHECK(attribute(app, "#cc-automation-controllers", "value") == "0");
+
+	// A change in the dialog keeps what changed elsewhere.
+	choose(app, "#cc-automation-destination", -1);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("ccAutomation.get").at("recordDestinationOnConflict") == "midiPart"; }));
+	const Json current = app.call("ccAutomation.get");
+	CHECK(current.at("globalMergeMode") == "replace2LastValueContinues");
+	REQUIRE(current.at("controllers").size() == 2);
+	CHECK(controller(current, 0).at("mergeMode") == "useGlobalSettings");
+	CHECK(controller(current, 7).at("recordDestination") == "automationTrack");
+	CHECK(controller(current, 7).at("mergeMode") == "average");
+
+	click(app, "#cc-automation-close");
+	REQUIRE(app.waitUntil([&] { return !shown(app, "#cc-automation-setup-dialog"); }));
+}
+
+TEST_CASE("the CC Automation Setup dialog follows a project that opens", "[ui]")
+{
+	test::UiApp app{{1024, 720}};
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	const test::TempDir dir;
+
+	// A saved project with its own settings.
+	const Json saved = {{"recordDestinationOnConflict", "automationTrack"}, {"globalMergeMode", "modulation"},
+		{"controllers", {{{"controller", 11}, {"recordDestination", "midiPart"}, {"mergeMode", "average"}}}}};
+	app.call("ccAutomation.set", saved);
+	const std::string path = (dir.path() / "cc.dawproject").u8string();
+	app.call("project.save", {{"path", path}});
+
+	// The open project has other settings; the dialog shows them.
+	app.call("project.new");
+	app.call("ccAutomation.set",
+		{{"recordDestinationOnConflict", "midiPart"}, {"globalMergeMode", "replace1PartRange"},
+			{"controllers",
+				{{{"controller", 7}, {"recordDestination", "automationTrack"}, {"mergeMode", "average"}}}}});
+	click(app, "#menu-bar button[menu=midi-menu]");
+	click(app, "menuitem[command=\"midi.ccAutomationSetup\"]");
+	REQUIRE(app.waitUntil([&] { return shown(app, "#cc-automation-setup-dialog"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return shown(app, cell(7, "controller")); }));
+
+	// Opening the saved project replaces the project; the dialog shows its settings, not the old ones.
+	app.call("project.load", {{"path", path}});
+	REQUIRE(app.waitUntil([&] { return value(app, "#cc-automation-merge-mode") == "modulation"; }));
+	CHECK(value(app, "#cc-automation-destination") == "automationTrack");
+	REQUIRE(app.waitUntil([&] { return shown(app, cell(11, "controller")); }));
+	CHECK(value(app, cell(11, "destination")) == "midiPart");
+	CHECK(value(app, cell(11, "merge-mode")) == "average");
+	CHECK(elements(app, cell(7, "controller")).empty());
+
+	// A change in the dialog after the project opened keeps the opened project's settings.
+	choose(app, "#cc-automation-destination", -1);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("ccAutomation.get").at("recordDestinationOnConflict") == "midiPart"; }));
+	const Json current = app.call("ccAutomation.get");
+	CHECK(current.at("globalMergeMode") == "modulation");
+	REQUIRE(current.at("controllers").size() == 1);
+	CHECK(controller(current, 11).at("recordDestination") == "midiPart");
+	CHECK(controller(current, 11).at("mergeMode") == "average");
+
+	click(app, "#cc-automation-close");
+	REQUIRE(app.waitUntil([&] { return !shown(app, "#cc-automation-setup-dialog"); }));
 }

@@ -4,7 +4,8 @@
      part and automation track data combine on playback. app::AppUi opens it (MIDI > CC Automation Setup, the UI command
      midi.ccAutomationSetup). Its Lua reads the settings with ccAutomation.get and sends every change with
      ccAutomation.set; Save As Default and Load Default run ccAutomation.saveDefault and ccAutomation.loadDefault. The
-     settings are saved with the project. -->
+     settings are saved with the project. While open it follows ccAutomation.changed and project.reset, and it
+     unsubscribes when it closes, so changes made elsewhere and a project that opens show without being overwritten. -->
 <rml>
 <head>
 	<title>CC Automation Setup</title>
@@ -103,6 +104,9 @@
 
 		local state = {recordDestinationOnConflict = "midiPart", globalMergeMode = "replace1PartRange", controllers = {}}
 		local selected = nil -- the controller whose row the list has selected
+		local busy = false -- a command of the dialog's own runs: its change event isn't followed
+		-- While the document loads and show() writes the controls, they announce changes that aren't the user's.
+		local filling = true
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -162,6 +166,8 @@
 		end
 
 		local function show(document)
+			local wasFilling = filling
+			filling = true
 			document:GetElementById("cc-automation-destination"):SetAttribute("value", state.recordDestinationOnConflict)
 			document:GetElementById("cc-automation-merge-mode"):SetAttribute("value", state.globalMergeMode)
 			local rows = {}
@@ -188,10 +194,13 @@
 				add:RemoveAttribute("disabled")
 			end
 			refreshRemove(document)
+			filling = wasFilling
 		end
 
 		local function apply(document, next)
+			busy = true
 			local ok, result = pcall(gnubase.ccAutomation.set, next)
+			busy = false
 			if not ok then
 				message(document, tostring(result))
 				return false
@@ -201,7 +210,43 @@
 			return true
 		end
 
+		-- A change from elsewhere (MCP, Lua, Load Default, another dialog or a project that opens) shows, keeping the
+		-- selection while its controller is still there.
+		local function follow(event)
+			local document = dialog.document
+			if document == nil or busy then
+				return
+			end
+			local next = nil
+			if event.name == "ccAutomation.changed" and type(event.data) == "table" then
+				next = copy(event.data)
+			else
+				local ok, result = pcall(gnubase.ccAutomation.get, {})
+				if not ok then
+					message(document, tostring(result))
+					return
+				end
+				next = result
+			end
+			state = next
+			if selected ~= nil and find(selected) == nil then
+				selected = nil
+			end
+			message(document, "")
+			show(document)
+		end
+
+		local events = {"ccAutomation.changed", "project.reset"}
+
 		function dialog.load(document)
+			filling = true
+			dialog.document = document
+			if not dialog.subscribed then
+				dialog.subscribed = true
+				for _, name in ipairs(events) do
+					gnubase.on(name, follow)
+				end
+			end
 			local ok, result = pcall(gnubase.ccAutomation.get, {})
 			if ok then
 				state = result
@@ -210,9 +255,22 @@
 			end
 			selected = nil
 			show(document)
+			filling = false
+		end
+
+		-- The handlers go with the document: the next one that opens loads this script again.
+		function dialog.close()
+			dialog.document = nil
+			for _, name in ipairs(events) do
+				gnubase.off(name, follow)
+			end
+			dialog.subscribed = false
 		end
 
 		function dialog.changeGlobal(document, event)
+			if filling then
+				return
+			end
 			local element = event.target_element
 			local key = element:GetAttribute("key")
 			local next = copy(state)
@@ -223,7 +281,7 @@
 		end
 
 		function dialog.select(document, event)
-			if event.target_element.id ~= "cc-automation-controllers" then
+			if filling or event.target_element.id ~= "cc-automation-controllers" then
 				return
 			end
 			local value = document:GetElementById("cc-automation-controllers"):GetAttribute("value")
@@ -232,6 +290,9 @@
 		end
 
 		function dialog.changeRow(document, event)
+			if filling then
+				return
+			end
 			local element = event.target_element
 			local number = tonumber(element:GetAttribute("controller"))
 			local key = element:GetAttribute("key")
@@ -337,7 +398,9 @@
 		end
 
 		function dialog.loadDefault(document)
+			busy = true
 			local ok, result = pcall(gnubase.ccAutomation.loadDefault, {})
+			busy = false
 			if not ok then
 				message(document, tostring(result))
 				return
@@ -349,7 +412,8 @@
 		end
 	</script>
 </head>
-<body onshow="CcAutomationSetup.load(document)" data-i18n-document-title="ccAutomation.title">
+<body onshow="CcAutomationSetup.load(document)" onunload="CcAutomationSetup.close()"
+	data-i18n-document-title="ccAutomation.title">
 	<dialog id="cc-automation-setup-dialog">
 		<div class="dialog-titlebar" data-i18n="ccAutomation.title"/>
 		<div class="section" data-i18n="ccAutomation.globalSettings"/>
