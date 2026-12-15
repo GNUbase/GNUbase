@@ -66,8 +66,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   the end of its last event or note (on an instrument track or return also those of the MIDI tracks that play it through
   their output or a MIDI send) at `inserts`, with a tail of up to 30 s by default, into a 32-bit float WAV file named
   after the track in the `Freeze` folder next to the project file (p. 220), or for a project without a file in the
-  folder its recordings go to. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and
-  length, saved in the project's GNUbase entry. One undo step.
+  folder its recordings go to. The file skips the latency of the path it replaces (the slots and pre section up to
+  `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
+  freezing. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the
+  project's GNUbase entry. One undo step.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders a track instrument or rack
   return at `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its
   pre section and plugin slots on the file, with their automation, so they stay editable and the track null-tests
@@ -76,9 +78,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   event, with the media file and event ids of its channel and track, instead of its events, parts and instrument,
   without its plugin slots, its pre section (both only if the file holds them) and auto fades, and without the
   automation of its instrument, MIDI and what the file holds. Its strip's other sections, fader, pan, mute and sends
-  play as before, with their automation (p. 220: level, panning, EQ and sends can still be changed). So it null-tests
-  against the live render: the test renders a project with a frozen audio track and an instrument track, each with an
-  insert and strip settings, and compares it with the live render, before freezing and after unfreezing.
+  play as before, with their automation (p. 220: level, panning, EQ and sends can still be changed). Because its file
+  skipped the slots' latency, the frozen track null-tests against the live render, sample-aligned, also with plugin
+  latency (#71): the test renders a project with a frozen audio track and an instrument track, each with an insert and
+  strip settings, and compares it with the live render, before freezing and after unfreezing.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
   whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). Freezing turns their monitor and record
@@ -180,6 +183,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   (`editing.rangeToolSplitsPartlySelectedEvents` when the render starts): on, the events and parts are cut at the
   range's edges and what lies in it is muted (`range.set`); off, every one the range reaches into is muted whole
   (`range.set` with `whole`). Both tested, with their undo.
+- Every rendered file skips the latency of its path up to the render point (`source`, `inserts`, `strip`, `panner` or
+  the output bus), so the new event lines up with the source on the project timeline (#71, #760): the files null-test
+  against the live render with a latency-reporting plugin at each point and mode (`tests/delaycompensation_tests.cpp`).
 - The new event holds the global transposition it was rendered with (#1368, [transpose.md](transpose.md)), and gets
   the root key and Global Transpose that a recorded event gets (p. 420): without transpose events the project root
   key, if it has one, and Follow, so that changing the project root key afterwards shifts it by the step from the old
@@ -249,11 +255,13 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
 - Inserts and strip settings of the output busses, which have only a fader so far: + Master FX renders them once they
   have them.
 - Freezing external instruments and effects.
-- Plugin delay compensation (#71): a freeze file rendered at `inserts` holds its slots' latency, so once latency is
-  compensated it has to play earlier by the latency of the slots it replaces.
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.
 
 ## Tests
+
+`tests/delaycompensation_tests.cpp` checks that mixdown exports, render point taps, render in place and freeze
+files skip their path's plugin latency and limiter look-ahead, with the latency reporter plugin, sample-aligned with
+the reference and with the unfrozen render.
 
 `tests/renderinplace_tests.cpp` checks the rendered audio, source options, freeze persistence, unfreeze and undo. Its
 background-job tests hold jobs at progress while another client edits: protected edits and transactions are refused,

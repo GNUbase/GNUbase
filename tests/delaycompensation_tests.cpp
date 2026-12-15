@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Delay compensation across the processing graph (#71, reference manual p. 994): a plugin's latency on one path delays
-// the other paths into the node they merge at, so the main mix sums them sample-aligned, and the output is the same
-// for any number of processing threads.
+// Delay compensation across the processing graph and in renders (#71, #760, reference manual p. 994): a plugin's
+// latency on one path delays the other paths into the node they merge at, so the main mix sums them sample-aligned
+// and the output is the same for any number of processing threads; mixdown exports, render in place and freeze skip
+// the latency of their paths so their files line up with the project timeline.
+#include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "engine/processors/builtinplugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -290,5 +294,218 @@ TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency
 		check(rebuilt, origin, changedLatency, start);
 		frame += block;
 	}
+}
+
+namespace
+{
+	constexpr uint32_t g_testLatency = 64; // test:latency's default, in samples at 48 kHz
+	constexpr int64_t g_eventStart = 1000;
+	constexpr int64_t g_eventLength = 6000;
+
+	Json with(Json base, const Json& extra)
+	{
+		base.update(extra);
+		return base;
+	}
+
+	Json runRender(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		if (result.value.contains("job"))
+		{
+			const Json job = gnubase::test::waitForJob(client, result.value.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			return job.at("result");
+		}
+		return result.value;
+	}
+
+	void checkSame(const std::vector<float>& actual, const std::vector<float>& expected)
+	{
+		REQUIRE(actual.size() == expected.size());
+		for (size_t i = 0; i < actual.size(); ++i)
+			if (std::abs(actual[i] - expected[i]) > 1e-6f)
+			{
+				UNSCOPED_INFO("sample " << i << " is " << actual[i] << " instead of " << expected[i]);
+				FAIL("rendered audio is not aligned");
+			}
+	}
+
+	struct RenderSession
+	{
+		RenderSession()
+		{
+			engine.setRenderPluginFactory(
+				[](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+				{
+					if (plugin == "test:latency")
+						return testformat::createTestPlugin(plugin, host);
+					return processors::BuiltinFactory(channels).create(plugin, host);
+				});
+			plugin::Descriptor descriptor;
+			descriptor.id = "test:latency";
+			descriptor.format = "test";
+			descriptor.formatId = "org.gnubase.test.latency";
+			descriptor.name = "GNUbase Test Latency";
+			descriptor.vendor = "GNUbase";
+			descriptor.version = "1";
+			descriptor.features = {"audio-effect"};
+			engine.pluginManager().noteLoaded({"test:latency", "", "GNUbase"}, descriptor);
+			run(client, "audio.setDevice",
+				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+			gnubase::test::Audio audio;
+			audio.channels = 2;
+			for (int64_t frame = 0; frame < g_eventLength; ++frame)
+				for (int c = 0; c < 2; ++c)
+					audio.samples.push_back((c == 0 ? 1.0f : -0.5f) * static_cast<float>(frame + 1) / 8192.0f);
+			const std::filesystem::path file = dir.path() / "ramp.wav";
+			gnubase::test::writeWav(file, audio);
+			const Json added = run(client, "media.add", {{"path", file.u8string()}});
+			clip = run(client, "clip.add", {{"media", added.at("media").at("id")}}).at("clip").at("id").get<ObjectId>();
+			run(client, "project.save", {{"path", (dir.path() / "project.dawproject").u8string()}});
+		}
+
+		struct Track
+		{
+			ObjectId track = 0;
+			ObjectId channel = 0;
+		};
+
+		Track addTrack(const std::string& name)
+		{
+			const Json added =
+				run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}, {"name", name}});
+			const Track track{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+			run(client, "audioEvent.add", {{"track", track.track}, {"clip", clip}, {"position", g_eventStart}});
+			return track;
+		}
+
+		// Puts test:latency in a slot of channel, as plugin.insert takes built-ins only: saves, changes the slot's
+		// plugin in the project's GNUbase entry, loads it back and waits until it plays.
+		ObjectId addLatency(ObjectId channel)
+		{
+			const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}})
+									  .at("slot")
+									  .at("id")
+									  .get<ObjectId>();
+			const std::string saved = (dir.path() / "latency-source.dawproject").u8string();
+			run(client, "project.save", {{"path", saved}, {"embedMedia", false}});
+			std::map<std::string, std::string> entries = gnubase::test::readZip(saved);
+			Json extension = Json::parse(entries.at("gnubase.json"));
+			for (Json& item : extension.at("project").at("slots"))
+				if (item.at("id") == slot)
+					item["plugin"] = "test:latency";
+			entries["gnubase.json"] = extension.dump();
+			const std::string loaded = (dir.path() / "latency.dawproject").u8string();
+			gnubase::test::writeZip(loaded, entries);
+			run(client, "project.load", {{"path", loaded}});
+			gnubase::test::waitForPlugin(client, slot);
+			return slot;
+		}
+
+		std::vector<float> exported(Json parameters, const char* name)
+		{
+			parameters["folder"] = dir.path().u8string();
+			parameters["name"] = name;
+			parameters["sampleFormat"] = "float32";
+			parameters["conflicts"] = "overwrite";
+			const Json result = runRender(client, "mixdown.export", std::move(parameters));
+			const std::unique_ptr<AudioFileReader> reader =
+				AudioFileReader::open(result.at("files").at(0).at("path").get<std::string>());
+			const AudioFileInfo info = reader->info();
+			std::vector<float> samples(static_cast<size_t>(info.frames * info.channels));
+			REQUIRE(reader->read(samples.data(), static_cast<size_t>(info.frames)) == static_cast<size_t>(info.frames));
+			return samples;
+		}
+
+		Engine engine;
+		Client client{engine};
+		gnubase::test::TempDir dir;
+		ObjectId clip = 0;
+	};
+
+	std::vector<float> ramp(int64_t frames, float gain = 1.0f)
+	{
+		std::vector<float> samples;
+		for (int64_t frame = 0; frame < frames; ++frame)
+			for (int c = 0; c < 2; ++c)
+				samples.push_back(gain * (c == 0 ? 1.0f : -0.5f) * static_cast<float>(frame + 1) / 8192.0f);
+		return samples;
+	}
+}
+
+TEST_CASE("mixdown exports skip the plugin latency of their paths", "[integration]")
+{
+	RenderSession project;
+	const RenderSession::Track a = project.addTrack("A");
+	const RenderSession::Track b = project.addTrack("B");
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 4000}};
+	const std::vector<float> referenceMix = project.exported(range, "referenceMix");
+	const std::vector<float> referenceA = project.exported(with(range, {{"channels", {a.channel}}}), "referenceA");
+	const std::vector<float> referenceB = project.exported(with(range, {{"channels", {b.channel}}}), "referenceB");
+	checkSame(referenceMix, ramp(4000, 2.0f));
+	checkSame(referenceA, ramp(4000));
+
+	project.addLatency(a.channel);
+	const Json latency = run(project.client, "channel.latency", {{"channels", {a.channel}}});
+	CHECK(latency.at("channels").at(0).at("total") == g_testLatency);
+	const std::vector<float> mix = project.exported(range, "latencyMix");
+	checkSame(mix, referenceMix);
+	checkSame(project.exported(with(range, {{"channels", {a.channel}}}), "latencyA"), referenceA);
+	checkSame(project.exported(with(range, {{"channels", {b.channel}}}), "latencyB"), referenceB);
+}
+
+TEST_CASE("render points skip the latency of their path", "[integration]")
+{
+	RenderSession project;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addLatency(a.channel);
+	// The strip's limiter adds its look-ahead after the inserts, so the inserts tap must skip only the plugin's
+	// latency and the later taps the limiter's too. The limiter is transparent for the ramp below its ceiling.
+	run(project.client, "channel.set",
+		{{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 2000}};
+	const std::vector<float> expected = ramp(2000);
+	for (const char* point : {"source", "inserts", "strip", "panner", "output"})
+	{
+		CAPTURE(point);
+		const std::vector<float> actual = project.exported(
+			with(range, {{"channels", {a.channel}}, {"point", point}}), (std::string("point-") + point).c_str());
+		checkSame(actual, expected);
+	}
+}
+
+TEST_CASE("render in place lines up with the source when plugins report latency", "[integration]")
+{
+	RenderSession project;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	project.addLatency(a.channel);
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 4000}};
+	const std::vector<float> before = project.exported(range, "before");
+	runRender(project.client, "track.renderInPlace", {{"tracks", {a.track}}, {"tail", 0}, {"sourceTracks", "remove"}});
+	checkSame(project.exported(range, "after"), before);
+}
+
+TEST_CASE("freezing a track with plugin latency keeps the mix aligned", "[integration]")
+{
+	RenderSession project;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	project.addLatency(a.channel);
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 4000}};
+	const std::vector<float> before = project.exported(range, "before");
+	runRender(project.client, "track.freeze", {{"tracks", {a.track}}, {"tail", 0}});
+	// The freeze file starts at the project's start and skips the slots' latency, so it is as long as the events.
+	int64_t length = 0;
+	const Json state = run(project.client, "project.get");
+	for (const Json& track : state.at("tracks"))
+		if (track.at("id") == a.track)
+			length = track.at("frozen").at("length").get<int64_t>();
+	CHECK(length == g_eventStart + g_eventLength);
+	checkSame(project.exported(range, "after"), before);
 }
 #endif

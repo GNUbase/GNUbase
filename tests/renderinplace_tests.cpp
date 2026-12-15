@@ -1854,12 +1854,11 @@ namespace
 	}
 }
 
-TEST_CASE("a render from a point starts its compensated paths from silence, not from what played last", "[integration]")
+TEST_CASE("a render from a point starts with fresh effects and skips its path's latency", "[integration]")
 {
 	// A track plays into the main mix directly and into an effect channel that delays, so the main mix's direct path
 	// is delayed by the effect's latency. A render after playback must begin from an empty line, not the tail that
-	// playback left in the live one.
-	constexpr uint32_t latency = 48; // the limiter's 1 ms look-ahead at 48 kHz
+	// playback left in the live one, and skip the path's latency to start at the range's first frame.
 	Session project;
 	const Session::Track audio = project.addTrack("Ramp");
 	const ObjectId effect =
@@ -1879,11 +1878,14 @@ TEST_CASE("a render from a point starts its compensated paths from silence, not 
 		{{"folder", project.folder.path().u8string()}, {"name", "afterPlayback"}, {"start", 1000}, {"end", 3000},
 			{"sampleFormat", "float32"}});
 	const std::vector<float> rendered = samplesOf(result.at("files").at(0).at("path").get<std::string>());
-	REQUIRE(rendered.size() >= 2 * latency);
-	for (uint32_t frame = 0; frame < latency; ++frame)
+	REQUIRE(rendered.size() == 4000);
+	for (size_t frame = 0; frame < 2000; ++frame)
 		for (size_t channel = 0; channel < 2; ++channel)
-			CHECK(rendered[(static_cast<size_t>(frame) * 2) + channel] == 0.0f);
-	CHECK(peakOf(rendered) > 0.0f);
+		{
+			const float expected = 2.0f * (channel == 0 ? 1.0f : -0.5f) * static_cast<float>(frame + 1) / 8192.0f;
+			CAPTURE(frame, channel, rendered[(frame * 2) + channel], expected);
+			CHECK(std::abs(rendered[(frame * 2) + channel] - expected) < 1e-6f);
+		}
 }
 
 TEST_CASE("render in place refuses what it can't render", "[integration]")
