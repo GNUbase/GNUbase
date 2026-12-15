@@ -1330,7 +1330,8 @@ TEST_CASE("a channel's bank select LSB is chased for a track only its mute butto
 		expected.push_back({16, Type::Controller, 0, 32, 1, {}});
 		expected.push_back({16, Type::Program, 0, 4, 0, {}});
 	}
-	CHECK(chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Muted) == expected);
+	const std::vector<Heard> chased = chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Muted);
+	CHECK(chased == expected);
 }
 
 TEST_CASE("a routed MIDI track heard again chases into its strip alone, in that block at its start", "[unit]")
