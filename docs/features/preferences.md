@@ -28,56 +28,60 @@ presets to preferences and clients can tell them from the settings that have a p
   none. Running it while the dialog is open brings it to the front.
 - **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
-  drop-down list or a number field, from its setting's schema, labelled as in the manual: - Editing: Display Warning
-  before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type (`editing.defaultTimeBase`),
-  Range Tool Splits Partly Selected Events (`editing.rangeToolSplitsPartlySelectedEvents`,
-  [range-editing.md](range-editing.md)), Use Up/Down Navigation Commands for Selecting Tracks only
-  (`ui.upDownSelectsTracksOnly`), Drag Delay (`editing.dragDelay`, [parts-and-events.md](parts-and-events.md)). Audio:
-  Treat Muted Audio Events like Deleted (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse
-  Wheel for Event Volume and Fades (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable
-  Automatic Hitpoint Detection (`editing.automaticHitpointDetection`, [hitpoints.md](hitpoints.md)), On Import Audio
-  Files (`editing.onImportAudio`) and its settings, Copy Files to Project Folder, Convert to Project Sample Rate, Split
-  Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)). MIDI: Legato Overlap
-  (`editing.legatoOverlap`), Legato Mode: Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool Modifiers:
-  each action's modifier keys (`ui.toolModifiers`, over the defaults that `ui::EventDisplay::defaultToolModifiers` has;
-  the dialog keeps only those that differ), chosen from a list or, as in the reference (p. 1574), by holding the keys
-  and clicking the action's Assign (Ctrl or Cmd, Alt, Shift). Either way, when another action of the same tool already
-  has those keys, the dialog asks first (p. 1602), naming the tool, that action and the keys; Replace gives them to the
-  action and leaves the other without any, and Cancel changes nothing (a list puts itself back). Tools: Show Toolbox on
-  Right-Click (`ui.toolboxOnRightClick`), Show Notification when Switching Tool Mode with Key Command
-  (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal Zooming Only (`ui.zoomToolHorizontalOnly`,
-  [tools.md](tools.md)). - Editors: Use Drum Editor when Drum Map is assigned (`editing.useDrumEditor`,
-  [drum-editor.md](drum-editor.md)), Double-click opens Editor in a Window/in Lower Zone
-  (`editing.doubleClickOpensEditorIn`, [midi-editors.md](midi-editors.md)). - Event Display: Show Event Names
-  (`ui.showEventNames`), Hide Truncated Event Names (`ui.hideTruncatedEventNames`), Highlight Borders of Selected Events
-  (`ui.highlightSelectedEventBorders`), Event Opacity (`ui.eventOpacity`), Smallest Track Height to Show Data and to
-  Show Name (`ui.smallestTrackHeightForData`, `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)).
-  Audio: Append Clip Name to Event Name (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders:
-  Show Data on Folder Tracks (`ui.folderData`), Apply Color of Folder Track Automatically (`editing.applyFolderColor`).
-  MIDI: Part Data Mode (`ui.partDataMode`), Show Controllers (`ui.showControllers`), Note Brightness
-  (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
-  (`ui.markerLines`). - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`).
+  drop-down list or a number field, from its setting's schema, labelled as in the manual:
+  - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
+    (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
+    (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Drag Delay (`editing.dragDelay`,
+    [parts-and-events.md](parts-and-events.md)). Audio: Treat Muted Audio Events like Deleted
+    (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades
+    (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection
+    (`editing.automaticHitpointDetection`, [hitpoints.md](hitpoints.md)), On Import Audio Files
+    (`editing.onImportAudio`) and its settings, Copy Files to Project Folder, Convert to Project Sample Rate, Split
+    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)). MIDI: Legato Overlap
+    (`editing.legatoOverlap`), Legato Mode: Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool
+    Modifiers: each action's modifier keys (`ui.toolModifiers`, over the defaults that
+    `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only those that differ), chosen from a list or, as in
+    the reference (p. 1574), by holding the keys and clicking the action's Assign (Ctrl or Cmd, Alt, Shift). Either way,
+    when another action of the same tool already has those keys, the dialog asks first (p. 1602), naming the tool, that
+    action and the keys; Replace gives them to the action and leaves the other without any, and Cancel changes nothing
+    (a list puts itself back). Tools: Show Toolbox on Right-Click (`ui.toolboxOnRightClick`), Show Notification when
+    Switching Tool Mode with Key Command (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal
+    Zooming Only (`ui.zoomToolHorizontalOnly`, [tools.md](tools.md)).
+  - Editors: Use Drum Editor when Drum Map is assigned (`editing.useDrumEditor`, [drum-editor.md](drum-editor.md)),
+    Double-click opens Editor in a Window/in Lower Zone (`editing.doubleClickOpensEditorIn`,
+    [midi-editors.md](midi-editors.md)).
+  - Event Display: Show Event Names (`ui.showEventNames`), Hide Truncated Event Names (`ui.hideTruncatedEventNames`),
+    Highlight Borders of Selected Events (`ui.highlightSelectedEventBorders`), Event Opacity (`ui.eventOpacity`),
+    Smallest Track Height to Show Data and to Show Name (`ui.smallestTrackHeightForData`,
+    `ui.smallestTrackHeightForName`; [event-display.md](event-display.md)). Audio: Append Clip Name to Event Name
+    (`ui.appendClipName`), Waveform Brightness (`ui.waveformBrightness`). Folders: Show Data on Folder Tracks
+    (`ui.folderData`), Apply Color of Folder Track Automatically (`editing.applyFolderColor`). MIDI: Part Data Mode
+    (`ui.partDataMode`), Show Controllers (`ui.showControllers`), Note Brightness (`ui.noteBrightness`), Controller
+    Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines (`ui.markerLines`).
+  - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
-  (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
-  instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels and
-  the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import Options
-  (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences. - Metering:
-  Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
-  [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page edits
-  as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors ([metering.md](metering.md),
-  pp. 467-468 and 1614). The colors new handles take (`meter.colorHandleColors`) are no preference: nothing in the
-  dialog edits them. - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the
-  post-roll, playback goes on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`),
-  and the Broadcast Wave strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI:
-  Snap MIDI Parts to Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events
-  (`midi.snapPartsToBars`, `midi.recordCatchRange`, `midi.retrospectiveEvents`). - User Interface: Application Scaling
-  (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with the names they carry
-  ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode (`editing.autoTrackColor`), and
-  Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer Channels, Color Strength and Show
-  Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`, `ui.colorStrength`,
-  `ui.showSelectedChannelColor`, [colors.md](colors.md)). - Audio, the reference's page of the audio system's
-  preferences (p. 1622): Mute Pre-Send when Mute (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`),
-  Auto Monitoring (`audio.autoMonitoring`).
+    (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
+    instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
+    and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Import
+    Options (`midi.import*`, [file-import.md](file-import.md)); its Export Options wait for the export preferences.
+  - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),
+    [mixer-window.md](mixer-window.md). Appearance, the scales' color handles (`meter.colorHandles`), which the page
+    edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors
+    ([metering.md](metering.md), pp. 467-468 and 1614). The colors new handles take (`meter.colorHandleColors`) are no
+    preference: nothing in the dialog edits them.
+  - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback goes
+    on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
+    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
+    Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
+    `midi.recordCatchRange`, `midi.retrospectiveEvents`).
+  - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
+    the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
+    (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer
+    Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
+    `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
+  - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
+    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Auto Monitoring (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
   the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
   display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the
