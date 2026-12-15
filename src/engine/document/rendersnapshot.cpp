@@ -1161,7 +1161,7 @@ namespace gnubase::engine
 						continue;
 					const double at = static_cast<double>(a) +
 						((static_cast<double>(b) - static_cast<double>(a)) * (bound - ua) / span);
-					const int64_t crossing = static_cast<int64_t>(std::llround(at));
+					const auto crossing = static_cast<int64_t>(std::llround(at));
 					if (crossing > a && crossing < b)
 						crossings.push_back(crossing);
 				}

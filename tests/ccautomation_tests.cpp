@@ -575,7 +575,8 @@ TEST_CASE("controller input queued before a locate doesn't erase points when it 
 			gate.armed.store(false, std::memory_order_release);
 			gate.release.store(true, std::memory_order_release);
 		}
-	} releaseGate{gate};
+	};
+	const ReleaseGate releaseGate{gate};
 	run(client, "audio.setDevice",
 		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
 	const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
