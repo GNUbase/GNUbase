@@ -245,11 +245,12 @@ namespace gnubase::engine
 		// the user's); without one, they are kept in memory only, as in tests. With factorySettings (the safe start
 		// mode's Disable program preferences) the files of the active profile (settings::g_profileFiles) are left
 		// alone and their settings kept in memory, while the recent projects, templates and the like are in the folder
-		// as usual.
+		// as usual. With deactivated (--no-third-party-plugins, reference manual p. 1586), third-party plugins don't
+		// load and no plugin scan runs at startup.
 		explicit Engine(std::vector<std::unique_ptr<audio::Backend>> backends = audio::makeBackends(),
 			const std::filesystem::path& settingsDirectory = {},
 			std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends = gnubase::midi::makeBackends(),
-			bool factorySettings = false);
+			bool factorySettings = false, bool deactivated = false);
 		~Engine();
 		Engine(const Engine&) = delete;
 		Engine& operator=(const Engine&) = delete;

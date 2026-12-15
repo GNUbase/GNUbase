@@ -2433,6 +2433,46 @@ TEST_CASE("a host process exits when the engine dies, even while a plugin blocks
 	CHECK(eventually([&] { return !platform::processExists(host); }));
 }
 
+TEST_CASE("the hosting mode and overrides are user settings restored at startup", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		Engine engine(audio::makeBackends(), dir.path());
+		Client client(engine);
+		const auto call = [&client](const std::string& command, Json parameters = Json::object())
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		};
+		CHECK(call("pluginhost.get").at("mode") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") == Json::object());
+
+		CHECK(call("pluginhost.setMode", {{"mode", "perInstance"}}).at("mode") == "perInstance");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perInstance");
+		CHECK(call("pluginhost.setOverride", {{"plugin", "clap:com.example.synth"}, {"mode", "shared"}})
+				  .at("overrides")
+				  .at("clap:com.example.synth") == "shared");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") ==
+			Json({{"clap:com.example.synth", "shared"}}));
+
+		// The setting itself changes the hosting mode too, as settings.set does for every setting.
+		call("settings.set", {{"key", "plugins.hostingMode"}, {"value", "perPlugin"}});
+		CHECK(call("pluginhost.get").at("mode") == "perPlugin");
+		CHECK(engine.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	}
+	Engine restarted(audio::makeBackends(), dir.path());
+	Client client(restarted);
+	const Result state = client.call("pluginhost.get");
+	REQUIRE(state.ok());
+	CHECK(state.value.at("mode") == "perPlugin");
+	CHECK(state.value.at("overrides") == Json({{"clap:com.example.synth", "shared"}}));
+	CHECK(restarted.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	CHECK(restarted.pluginHosts().overrides().at("clap:com.example.synth") == plugins::HostingMode::Shared);
+}
+
 TEST_CASE("the hosting mode is set through engine commands, and the moves are reported", "[integration]")
 {
 	Engine engine;
