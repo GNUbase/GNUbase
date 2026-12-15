@@ -637,6 +637,131 @@ namespace gnubase::engine
 		return settings;
 	}
 
+	namespace
+	{
+		struct CcRecordDestinationName
+		{
+			const char* name;
+			CcRecordDestination destination;
+		};
+
+		constexpr std::array<CcRecordDestinationName, 2> g_ccRecordDestinationNames = {
+			{{"midiPart", CcRecordDestination::MidiPart}, {"automationTrack", CcRecordDestination::AutomationTrack}}};
+
+		struct CcMergeModeName
+		{
+			const char* name;
+			CcAutomationMergeMode mode;
+		};
+
+		constexpr std::array<CcMergeModeName, 5> g_ccMergeModeNames = {
+			{{"useGlobalSettings", CcAutomationMergeMode::UseGlobalSettings},
+				{"replace1PartRange", CcAutomationMergeMode::Replace1PartRange},
+				{"replace2LastValueContinues", CcAutomationMergeMode::Replace2LastValueContinues},
+				{"average", CcAutomationMergeMode::Average}, {"modulation", CcAutomationMergeMode::Modulation}}};
+	}
+
+	const char* ccRecordDestinationName(CcRecordDestination destination)
+	{
+		return destination == CcRecordDestination::AutomationTrack ? "automationTrack" : "midiPart";
+	}
+
+	std::optional<CcRecordDestination> ccRecordDestinationFromName(const std::string& name)
+	{
+		for (const CcRecordDestinationName& entry : g_ccRecordDestinationNames)
+			if (name == entry.name)
+				return entry.destination;
+		return std::nullopt;
+	}
+
+	const char* ccMergeModeName(CcAutomationMergeMode mode)
+	{
+		for (const CcMergeModeName& entry : g_ccMergeModeNames)
+			if (entry.mode == mode)
+				return entry.name;
+		return "replace1PartRange";
+	}
+
+	std::optional<CcAutomationMergeMode> ccMergeModeFromName(const std::string& name)
+	{
+		for (const CcMergeModeName& entry : g_ccMergeModeNames)
+			if (name == entry.name)
+				return entry.mode;
+		return std::nullopt;
+	}
+
+	std::vector<std::string> ccGlobalMergeModeNames()
+	{
+		return {"replace1PartRange", "replace2LastValueContinues", "average", "modulation"};
+	}
+
+	std::vector<std::string> ccControllerMergeModeNames()
+	{
+		return {"useGlobalSettings", "replace1PartRange", "replace2LastValueContinues", "average", "modulation"};
+	}
+
+	Json toJson(const CcAutomationSettings& settings)
+	{
+		Json controllers = Json::array();
+		for (const auto& [number, controller] : settings.controllers)
+			controllers.push_back(
+				{{"controller", number}, {"recordDestination", ccRecordDestinationName(controller.recordDestination)},
+					{"mergeMode", ccMergeModeName(controller.mergeMode)}});
+		return {{"recordDestinationOnConflict", ccRecordDestinationName(settings.recordDestinationOnConflict)},
+			{"globalMergeMode", ccMergeModeName(settings.globalMergeMode)}, {"controllers", std::move(controllers)}};
+	}
+
+	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings)
+	{
+		if (!json.is_object())
+			return settings;
+		if (const auto found = json.find("recordDestinationOnConflict"); found != json.end() && found->is_string())
+		{
+			if (const auto destination = ccRecordDestinationFromName(found->get<std::string>()))
+				settings.recordDestinationOnConflict = *destination;
+			else
+				throw std::invalid_argument("unknown record destination " + found->get<std::string>());
+		}
+		if (const auto found = json.find("globalMergeMode"); found != json.end() && found->is_string())
+		{
+			const auto mode = ccMergeModeFromName(found->get<std::string>());
+			if (!mode || *mode == CcAutomationMergeMode::UseGlobalSettings)
+				throw std::invalid_argument("unknown global merge mode " + found->get<std::string>());
+			settings.globalMergeMode = *mode;
+		}
+		if (const auto found = json.find("controllers"); found != json.end())
+		{
+			if (!found->is_array())
+				throw std::invalid_argument("controllers must be an array");
+			settings.controllers.clear();
+			for (const Json& item : *found)
+			{
+				if (!item.is_object() || !item.contains("controller"))
+					throw std::invalid_argument("an individual controller setting needs a controller");
+				const auto number = item.at("controller").get<int>();
+				if (number < 0 || number > 127)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				CcAutomationController controller;
+				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
+				{
+					const auto destination = ccRecordDestinationFromName(value->get<std::string>());
+					if (!destination)
+						throw std::invalid_argument("unknown record destination " + value->get<std::string>());
+					controller.recordDestination = *destination;
+				}
+				if (const auto value = item.find("mergeMode"); value != item.end() && value->is_string())
+				{
+					const auto mode = ccMergeModeFromName(value->get<std::string>());
+					if (!mode)
+						throw std::invalid_argument("unknown merge mode " + value->get<std::string>());
+					controller.mergeMode = *mode;
+				}
+				settings.controllers[static_cast<uint8_t>(number)] = controller;
+			}
+		}
+		return settings;
+	}
+
 	Json toJson(const ProjectSetup& setup)
 	{
 		return {{"recordFileType", setup.recordFileType}, {"recordBitDepth", setup.recordBitDepth},
@@ -1598,9 +1723,10 @@ namespace gnubase::engine
 			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
 			{"patterns", toJsonArray(project.patterns)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
 			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
-			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
-			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
-			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
+			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
+			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
+			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -2938,9 +3064,11 @@ namespace gnubase::engine
 			if (track != project.trackById.end() && track->second.type == TrackType::Midi)
 				channel.midiPort = item.value("midiPort", std::string());
 			// An instrument this build doesn't have, e.g. in a file from a newer one, or one on a track that doesn't
-			// play instruments: the channel plays none.
-			if (!processors::isInstrument(channel.instrument) || track == project.trackById.end() ||
-				!hostsInstrument(track->second.type))
+			// play instruments: the channel plays none. A plugin instrument id is kept as it is, though (#73): the
+			// engine hosts it in a slot of its own, and an id whose plugin it can't make ends as a failed slot, which
+			// isn't retried until the instrument changes.
+			if ((!processors::isInstrument(channel.instrument) && !isPluginId(channel.instrument)) ||
+				track == project.trackById.end() || !hostsInstrument(track->second.type))
 				channel.instrument.clear();
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(
@@ -3472,6 +3600,8 @@ namespace gnubase::engine
 		project.virginTerritory = json.value("virginTerritory", false); // files from before #124 have none
 		// Files from before #123 have none: the defaults.
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
+		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
+		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

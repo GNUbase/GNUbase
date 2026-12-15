@@ -3,8 +3,11 @@
 
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/drummachine.h"
@@ -352,6 +355,10 @@ namespace gnubase::engine
 						activityTaken = now;
 						m_engine->post("midi.activity");
 					}
+					// Controller input waits for the command thread to write it onto automation tracks. Clearing it
+					// here keeps one command per batch; a message that arrives meanwhile sets it again.
+					if (m_engine != nullptr && m_controllerInputPending.exchange(false, std::memory_order_acq_rel))
+						m_engine->post("automation.writeInput");
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{
@@ -955,8 +962,8 @@ namespace gnubase::engine
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
 		const uint64_t generation = ++m_generation;
-		attachMidi(snapshot, desc, generation);
 		attachSlots(snapshot, desc);
+		attachMidi(snapshot, desc, generation);
 		attachStrips(snapshot, desc, going);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
@@ -1035,6 +1042,13 @@ namespace gnubase::engine
 			program->inputTransformers.push_back(
 				{transformer != m_inputTransformers.end() ? transformer->second : nullptr,
 					found != snapshot.channels.end() ? found->inputTransformer : std::vector<midi::LogicalRules>()});
+			Program::ControllerInput controllerInput;
+			if (found != snapshot.channels.end())
+			{
+				controllerInput.track = found->track;
+				controllerInput.controllers = found->controllersToAutomation;
+			}
+			program->controllerInput.push_back(controllerInput);
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
@@ -1212,15 +1226,32 @@ namespace gnubase::engine
 			{"hasLowLatency", m_slots && m_slots->hasLowLatency(slot)}};
 	}
 
+	plugins::SlotInstances::RemoteFactory AudioEngine::remoteFactory()
+	{
+		if (m_engine == nullptr)
+			return {};
+		Engine* engine = m_engine;
+		return [engine](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
+			const plugins::PluginRef ref{plugin, std::string(), std::string()};
+			return engine->pluginHosts().loadHere(known.value_or(ref), &host);
+		};
+	}
+
 	void AudioEngine::attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
 	{
 		if (!m_slots)
 			return;
 		std::vector<plugins::SlotInstances::Wanted> wanted;
 		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.instrumentSlot)
+				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
 			for (const RenderSlot& slot : channel.slots)
 				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
 				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
@@ -1400,7 +1431,14 @@ namespace gnubase::engine
 				const std::set<ObjectId>& from = sources[channel.id];
 				Instrument instrument;
 				const auto old = m_instruments.find(channel.id);
-				if (old != m_instruments.end() && old->second.id == channel.instrument)
+				// A plugin instrument runs in a slot of its own (#73); it is made again when the slot's processor comes
+				// or goes, e.g. while the plugin is loading or after it failed.
+				std::shared_ptr<graph::Processor> pluginProcessor;
+				if (channel.instrumentSlot && m_slots)
+					pluginProcessor = m_slots->processor(channel.instrumentSlot->id);
+				const bool samePlaying =
+					old == m_instruments.end() || !channel.instrumentSlot || old->second.playing == pluginProcessor;
+				if (old != m_instruments.end() && old->second.id == channel.instrument && samePlaying)
 				{
 					instrument = old->second;
 					instrument.sends.clear(); // those that stay come back below
@@ -1415,13 +1453,17 @@ namespace gnubase::engine
 				{
 					// Unknown ids play nothing; projects are checked when they load (projectFromJson).
 					instrument.id = channel.instrument;
-					std::shared_ptr<graph::Processor> played;
-					if (channel.instrument == "sampler")
-						played = instrument.player = std::make_shared<processors::Sampler>();
-					else if (channel.instrument == "drumMachine")
-						played = instrument.player = std::make_shared<processors::DrumMachine>();
-					else if (processors::isInstrument(channel.instrument))
-						played = processors::createBuiltin(channel.instrument);
+					std::shared_ptr<graph::Processor> played = pluginProcessor;
+					if (!channel.instrumentSlot)
+					{
+						if (channel.instrument == "sampler")
+							played = instrument.player = std::make_shared<processors::Sampler>();
+						else if (channel.instrument == "drumMachine")
+							played = instrument.player = std::make_shared<processors::DrumMachine>();
+						else if (processors::isInstrument(channel.instrument))
+							played = processors::createBuiltin(channel.instrument);
+					}
+					instrument.playing = played;
 					instrument.channel =
 						std::make_shared<InstrumentChannel>(sequencer, std::move(played), ++m_instrumentSerial);
 				}
@@ -2353,6 +2395,7 @@ namespace gnubase::engine
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		program.graph.process(block.frames, transport, m_workers.get());
+		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.
 		for (const PortOutput& port : program.midiOutputs)
 			m_midi.send(port.slot, port.sounds ? port.sounds->events : program.graph.eventsOut(port.node), portTime,
@@ -2504,6 +2547,60 @@ namespace gnubase::engine
 			for (size_t c = 0; c < channels; ++c)
 				m_capturedInput[c][static_cast<size_t>(position)] = block.inputs[c][i];
 		}
+	}
+
+	void AudioEngine::captureControllerAutomation(
+		const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept
+	{
+		if (!transport.recording)
+			return;
+		bool pushed = false;
+		const uint64_t arrangerJumps = m_transport.arrangerJumps();
+		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
+		{
+			const Program::ControllerInput& target = program.controllerInput[i];
+			if (target.track == 0 || target.controllers.none())
+				continue;
+			for (const graph::ProcessEvent& event : program.sequencers[i].second->input())
+			{
+				if (event.type != graph::ProcessEvent::Type::Controller)
+					continue;
+				const auto controller = static_cast<uint8_t>(event.key % 128U);
+				if (!target.controllers.test(controller))
+					continue;
+				// recordedAt is -1 for the frames before a punch in or after a punch out in the block that crosses
+				// them: the recorder keeps those out of the part, and the lane takes only what recording played.
+				const auto frame = static_cast<int64_t>(block.position + event.offset);
+				const time::Samples position = m_played.recordedAt(frame);
+				if (position < 0)
+					continue;
+				ControllerAutomationInput message;
+				message.track = target.track;
+				message.position = position;
+				message.controller = controller;
+				message.channel = event.channel;
+				message.value = event.value / g_maxControllerValue;
+				message.lap = m_played.lapAt(frame).lap;
+				message.arrangerJumps = arrangerJumps;
+				// Full: the newest messages are dropped, as midi.capture drops what doesn't fit.
+				if (!m_controllerInput.tryPush(message))
+					break;
+				pushed = true;
+			}
+		}
+		if (pushed)
+			m_controllerInputPending.store(true, std::memory_order_release);
+	}
+
+	std::vector<ControllerAutomationInput> AudioEngine::takeControllerAutomationInput()
+	{
+		// Before popping: a message that arrives meanwhile sets it again, so the cue thread posts another write.
+		m_controllerInputPending.store(false, std::memory_order_release);
+		std::vector<ControllerAutomationInput> result;
+		ControllerAutomationInput input;
+		while (m_controllerInput.tryPop(input))
+			result.push_back(input);
+		return result;
 	}
 
 	audio::DummyDevice& AudioEngine::requireDummy()
@@ -3383,7 +3480,8 @@ namespace gnubase::engine
 						"audio.updatePlugins", Json::object(), [this](const Result&) { m_updatingPlugins = false; });
 			},
 			[this](uint64_t generation)
-			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; });
+			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; },
+			plugins::SlotInstances::Factory{}, remoteFactory());
 		// A failed command's events go nowhere: if it closed the device or opened it again before it failed, clients
 		// still learn the status it left.
 		const auto announcingFailure = [this](const std::function<void()>& change)

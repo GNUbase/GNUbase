@@ -64,10 +64,14 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		ObjectId channel = 0;
 		bool chordsOnly = false;
+		// While the track writes automation too: the controllers whose input goes to an automation track instead of
+		// the MIDI part (CC Automation Setup's Record Destination on conflict, reference manual p. 1184).
+		std::bitset<128> controllersToAutomation;
 
 		bool operator==(const MidiRecordTrack& other) const
 		{
-			return track == other.track && channel == other.channel && chordsOnly == other.chordsOnly;
+			return track == other.track && channel == other.channel && chordsOnly == other.chordsOnly &&
+				controllersToAutomation == other.controllersToAutomation;
 		}
 	};
 

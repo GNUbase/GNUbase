@@ -1765,7 +1765,9 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }, 10s));
 		CHECK(stateOf(*proxy) == saved);
 		CHECK(valueOf(*proxy, trigger) == 0.0);
-		CHECK(!silent(graph.render(input)));
+		// The new host process starts the plugin with its first block, which a loaded machine can make miss its
+		// real-time deadline: a late block is silence (see inTime). The plugin processes once a block comes in time.
+		CHECK(eventually([&] { return !silent(graph.render(input)); }));
 		CHECK(proxy->failure() == plugin::remote::Failure::None);
 	}
 }

@@ -32,6 +32,8 @@ so every document in the app and in UI tests has them.
 - `<button type="toggle">` is a toggle button: a click turns it on or off. Its state is the `checked` attribute, as
   for check boxes, shown by the state class `.checked`; it sends `change` with the new state as a bool, so
   `data-checked="muted"` binds it.
+- `button.toggle.text` is a toggle labeled with a word: its width is that of the label plus 6 dp of side padding, so
+  the label stays inside it, unlike the 20 dp square toggles that hold one letter or an icon (#2492).
 
 ## Knobs, faders, sliders and value fields
 

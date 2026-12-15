@@ -15,6 +15,7 @@
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/audio/warploader.h"
+#include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
@@ -145,9 +146,13 @@ namespace gnubase::engine
 		void setWarpStretcher(WarpLoader::Stretch stretch) { m_warps.setStretch(std::move(stretch)); }
 		// The stretches requested from now on, which offline render jobs run with.
 		WarpLoader::Stretch warpStretch() const { return m_warps.stretch(); }
+		// Substitute the plugin factory for tests: for private renders and for the slots made from now on, including
+		// instrument slots (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 		{
-			m_renderPluginFactory = std::move(factory);
+			m_renderPluginFactory = factory;
+			if (m_slots)
+				m_slots->setFactory(std::move(factory));
 		}
 		// Any thread: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again (30 s), 20 rounds at most before it fails.
@@ -200,6 +205,12 @@ namespace gnubase::engine
 		// the project; the audio engine adds the device inputs of each track's input bus and the transport's audio
 		// record mode (docs/features/recording.md).
 		void setRecordSetup(std::function<RecordSetup()> setup) { m_describeRecording = std::move(setup); }
+
+		// Command thread: the controller data that record-enabled tracks that write automation received from their
+		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
+		// lock-free, and the cue thread asks the command thread to write it onto the automation tracks
+		// (automation.writeInput).
+		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
 
 		// Audio thread.
 		void process(const audio::DeviceBlock& block) noexcept override;
@@ -308,6 +319,14 @@ namespace gnubase::engine
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
+			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
+			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
+			struct ControllerInput
+			{
+				ObjectId track = 0;
+				std::bitset<128> controllers;
+			};
+			std::vector<ControllerInput> controllerInput;
 			MidiTap::Instruments instruments;                       // for midi.capture
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
@@ -513,8 +532,12 @@ namespace gnubase::engine
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
-		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
+		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
+		// slots (#73) are made here too, before attachMidi takes their processors.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
+		// Makes the plugins of instrument slots that only a host process can run (#73): an id the plugin manager knows
+		// gets its file and vendor, another is passed to the host by id.
+		plugins::SlotInstances::RemoteFactory remoteFactory();
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
@@ -545,6 +568,10 @@ namespace gnubase::engine
 		bool stereoMainMix() const;
 		// Audio thread: the device's input where recording places it (audio.captureInput).
 		void captureInput(const audio::DeviceBlock& block) noexcept;
+		// Audio thread: queues the controllers that record-enabled tracks that write automation received from their
+		// MIDI input (automation.writeInput, reference manual p. 1184).
+		void captureControllerAutomation(
+			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
@@ -654,6 +681,9 @@ namespace gnubase::engine
 			// The drum sounds of other tracks that play to it, by channel and their resolved output index.
 			std::map<std::pair<ObjectId, uint32_t>, std::shared_ptr<SoundTap>> soundTaps;
 			std::shared_ptr<InstrumentChannel> channel;
+			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
+			// When it changes, e.g. a plugin becomes ready, the channel is made again.
+			std::shared_ptr<graph::Processor> playing;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
@@ -748,6 +778,10 @@ namespace gnubase::engine
 		std::array<midi::PadSnap, ChordPadKeys::g_maxPlayers> m_padSnap;
 		std::array<midi::PadPattern, ChordPadKeys::g_maxPlayers> m_padPattern; // the pattern player mode's, by player
 		MidiTap m_tap;                                                         // midi.inject and midi.capture
+		// Controller data from MIDI input on the audio thread for the command thread to write onto automation tracks,
+		// and whether some waits (the cue thread posts automation.writeInput).
+		rt::SpscQueue<ControllerAutomationInput> m_controllerInput{4096};
+		std::atomic<bool> m_controllerInputPending{false};
 
 		// Changed only while the device is stopped.
 		enum class Limit : uint8_t
