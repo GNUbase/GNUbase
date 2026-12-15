@@ -2596,8 +2596,10 @@ namespace gnubase::ui
 						commands.push_back({{"command", "automationLane.set"},
 							{"parameters", {{"lane", lane.at("id")}, {"read", true}}}});
 			if (commands.empty())
+			{
 				m_binding.send(
 					"track.set", {{"track", row.id}, {"writeAutomation", write}}, clicked(button, row.id, name, write));
+			}
 			else
 			{
 				Json all = Json::array(

@@ -4056,8 +4056,7 @@ namespace gnubase::ui
 							Json commands = Json::array({Json{{"command", "track.set"},
 								{"parameters", {{"track", channel->track}, {"writeAutomation", true}}}}});
 							for (const Json& lane : m_project.value("automation", Json::array()))
-								if (lane.value("track", uint64_t{0}) == channel->track &&
-									lane.value("read", false) == false)
+								if (lane.value("track", uint64_t{0}) == channel->track && !lane.value("read", false))
 									commands.push_back({{"command", "automationLane.set"},
 										{"parameters", {{"lane", lane.at("id")}, {"read", true}}}});
 							if (commands.size() == 1)
