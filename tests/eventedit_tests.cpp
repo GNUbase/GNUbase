@@ -795,6 +795,33 @@ TEST_CASE("event.fillLoop fills the locators with copies, cutting the last one",
 		std::string::npos);
 }
 
+TEST_CASE("event.fillLoop returns only the copies made in a partial last round", "[unit]")
+{
+	Fixture f;
+	const int64_t track = f.track("midi");
+	// Two parts in a one-bar block, the second starting on beat 3; the range ends on beat 1 of bar 4: in the second
+	// round the first part's copy starts before the end and the second's after it.
+	const int64_t first = f.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+							  .at("part")
+							  .at("id")
+							  .get<int64_t>();
+	const int64_t second =
+		f.call("midiPart.add", {{"track", track}, {"position", 2 * g_quarter}, {"length", 2 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<int64_t>();
+	// 9 quarters is 4.5 seconds: 216000 samples.
+	const Json copies =
+		f.call("event.fillLoop", {{"events", {first, second}}, {"start", 0}, {"end", (9 * g_second) / 2}}).at("events");
+	REQUIRE(copies.size() == 3);
+	CHECK(f.midi(copies[0]).at("position") == 4 * g_quarter);
+	CHECK(f.midi(copies[0]).at("length") == g_bar);
+	CHECK(f.midi(copies[1]).at("position") == 6 * g_quarter);
+	CHECK(f.midi(copies[1]).at("length") == 2 * g_quarter);
+	CHECK(f.midi(copies[2]).at("position") == 8 * g_quarter);
+	CHECK(f.midi(copies[2]).at("length") == g_quarter);
+}
+
 TEST_CASE("event.get tells where events and parts are, in samples and ticks", "[unit]")
 {
 	Fixture f;

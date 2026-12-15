@@ -221,9 +221,9 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
   the errors; real and shared copies, edits reaching every shared copy and undone together, real copies and the last
   copy; transactions in which parts become or stop being shared, edit parts that aren't shared, and undo and redo as
   one step; only shared parts copied for the comparison; resizing both edges in both modes and its limits; splitting
-  at the cursor and the locators, with and without splitting notes; gluing; filling the locators; `event.get`;
-  `event.previewResize` agreeing with `event.resize` at the clip's limits, in both modes, for parts and audio parts,
-  and changing, announcing and recording nothing.
+  at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a partial
+  last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at the
+  clip's limits, in both modes, for parts and audio parts, and changing, announcing and recording nothing.
 - `tests/document_tests.cpp`: positions and lengths at and past the longest project, refused by the commands and cut
   by loading, a native project and a DAWproject from elsewhere, resizes kept within it, markers refused past it on
   linear and musical marker tracks (#686), and the playlist of a clip at a far lower rate than the project's (#1906).
