@@ -280,6 +280,22 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	CHECK(blocked.at("reason") == "hung");
 }
 
+TEST_CASE("a scan's timeout is for its plugin and not for starting its host", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string hang = scanPath(dir.path(), "hang.test");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+
+	// No host process starts in 1 ms, yet it gets the time any host has to start: only the plugin then runs out of
+	// time, so it hung.
+	const Json scan = scanAndWait(client, {hang}, 1);
+	REQUIRE(scan.at("blocklisted").size() == 1);
+	CHECK(scan.at("blocklisted").at(0).at("reason") == "hung");
+}
+
 TEST_CASE("a plugin loads while the startup scan of a hanging file is still running", "[integration]")
 {
 	const test::TempDir dir;
