@@ -618,7 +618,6 @@ TEST_CASE("equal gain and equal power crossfades give the fade out the fade in's
 	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 10000, one));
 	const ObjectId a = session.addEvent(track, clip, 0, 3000);
 	const ObjectId b = session.addEvent(track, clip, 2000, 3000);
-	const auto crossfadeOf = [&client]() { return run(client, "project.get").at("audioEvents")[1].at("crossfade"); };
 
 	// An equal gain crossfade's fade out follows the fade in's curve, so the splice point is the same: their gains add
 	// up to 1 only where both are halfway at the same sample.
@@ -1008,7 +1007,7 @@ TEST_CASE("crossfade splice points move where its fades are halfway", "[integrat
 		checkSamples(output[0], [&](int64_t at) { return fadeOutAt("equalPower", 0.3, at); });
 		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeInAt("equalPower", 0.3, at) : 0.0; });
 		for (size_t i = 0; i < 5000; ++i)
-			REQUIRE_THAT(output[0][i] * output[0][i] + output[1][i] * output[1][i], WithinAbs(1.0, 1e-6));
+			REQUIRE_THAT((output[0][i] * output[0][i]) + (output[1][i] * output[1][i]), WithinAbs(1.0, 1e-6));
 	}
 
 	SECTION("a splice point moves where a fade shorter than the overlap is halfway")
