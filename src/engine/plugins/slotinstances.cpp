@@ -53,6 +53,17 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
+		plugin::WindowApi editorWindowApi()
+		{
+#if defined(_WIN32)
+			return plugin::WindowApi::Win32;
+#elif defined(__APPLE__)
+			return plugin::WindowApi::Cocoa;
+#else
+			return plugin::WindowApi::X11;
+#endif
+		}
+
 		// A temporary plugin's host while its presets are listed: it asks nothing of the engine.
 		class DiscoverHost final : public plugin::Host
 		{
@@ -525,6 +536,142 @@ namespace gnubase::engine::plugins
 							shared->closing ? nullptr : instance->currentProcessor();
 						if (processor)
 							result.ok = processor->saveState(result.data, context);
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	SlotInstances::PendingEditor SlotInstances::openEditor(uint64_t slot, bool floating, double scale)
+	{
+		auto promise = std::make_shared<std::promise<EditorResult>>();
+		std::future<EditorResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			EditorResult failed;
+			failed.error = "the slot has no plugin";
+			promise->set_value(std::move(failed));
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, floating, scale]
+				{
+					try
+					{
+						EditorResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						if (!processor)
+						{
+							result.error = "the slot has no plugin";
+						}
+						else if (gui == nullptr)
+						{
+							result.error = "the plugin has no editor";
+						}
+						else
+						{
+							const plugin::WindowApi api = editorWindowApi();
+							if (!gui->guiIsApiSupported(api, floating))
+							{
+								result.error = "the plugin's editor doesn't support this window";
+							}
+							else if (!gui->guiCreate(api, floating))
+							{
+								result.error = "the plugin cannot open its editor";
+							}
+							else
+							{
+								static_cast<void>(gui->guiSetScale(scale));
+								if (!gui->guiShow())
+								{
+									gui->guiDestroy();
+									result.error = "the plugin cannot show its editor";
+								}
+								else if (!gui->guiSize(result.width, result.height))
+								{
+									gui->guiDestroy();
+									result.error = "the plugin's editor has no size";
+								}
+								else
+								{
+									result.ok = true;
+									result.floating = floating;
+									result.canResize = gui->guiCanResize();
+								}
+							}
+						}
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	SlotInstances::PendingEditor SlotInstances::closeEditor(uint64_t slot)
+	{
+		auto promise = std::make_shared<std::promise<EditorResult>>();
+		std::future<EditorResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			EditorResult failed;
+			failed.error = "the slot has no plugin";
+			promise->set_value(std::move(failed));
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise]
+				{
+					try
+					{
+						EditorResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						if (!processor)
+						{
+							result.error = "the slot has no plugin";
+						}
+						else if (gui == nullptr)
+						{
+							result.error = "the plugin has no editor";
+						}
+						else
+						{
+							static_cast<void>(gui->guiHide());
+							gui->guiDestroy();
+							result.ok = true;
+						}
 						promise->set_value(std::move(result));
 					}
 					catch (...)
