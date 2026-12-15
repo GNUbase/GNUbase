@@ -138,10 +138,11 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp, except
   marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit on one line, and chord and arranger at
   160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default for that type, in both the track list
-  and its settings dialog (#857). The name and controls area are as wide as that, and controls go onto more lines when
-  they don't fit, as many as the track's height shows. In a row too narrow for both, such as deep in folders or in a
-  narrow track list, the name gives way; what still doesn't fit is hidden at the row's right. The dialog keeps what the
-  setting has that it doesn't know, such as another type's width from a later GNUbase.
+  and its settings dialog (#857), and the dialog takes the Ctrl-click default and the track list's fallbacks from
+  `settings.list`, so neither keeps a copy of the engine's value. The name and controls area are as wide as that, and
+  controls go onto more lines when they don't fit, as many as the track's height shows. In a row too narrow for both,
+  such as deep in folders or in a narrow track list, the name gives way; what still doesn't fit is hidden at the row's
+  right. The dialog keeps what the setting has that it doesn't know, such as another type's width from a later GNUbase.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
@@ -283,11 +284,12 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
 
 `resources/ui/track-controls.rml` (pp. 189–191), opened by `#track-controls-settings`, the context menu or the UI
 command `track.controlsSettings`: the track types with controls on the left (audio, instrument, MIDI, group, effect,
-folder and tempo), the hidden and the visible controls of the selected
-type, Add, Remove (not for mute and solo), Move Up, Move Down and Reset (the type's controls and controls area width,
-from `settings.list`), and below them Controls Area Width (`#controls-area-width`, the selected type's) and Track Name
-Width (`#track-name-width`, global), held at the setting's limits. OK saves every type with `settings.set`
-`ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the changes.
+folder and tempo), the hidden and the visible controls of the selected type, Add, Remove (not for mute and solo), Move
+Up, Move Down and Reset (the type's controls and controls area width, from `settings.list`), and below them Controls
+Area Width (`#controls-area-width`, the selected type's) and Track Name Width (`#track-name-width`, global), held at
+the setting's limits, with Ctrl-click resetting a field to its default from `settings.list`. OK saves every type with
+`settings.set` `ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the
+changes.
 
 ## Not yet
 
@@ -375,4 +377,5 @@ events refresh the choices, without adding project reads on level changes. The c
   plugin parameters, and a click while it writes punching out and keeping write on (#122); and the default theme's
   rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list
   open over the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and
-  the 4 dp strip in the other themes and the default theme's look again after switching back.
+  the 4 dp strip in the other themes and the default theme's look again after switching back. A Ctrl-click on the
+  tempo track's controls area width resets it to the engine's default from `settings.list`, not a copy in the dialog.

@@ -45,7 +45,6 @@ namespace gnubase::ui
 
 		constexpr double g_edge = 4.0;          // dp above a row's lower edge that size its track
 		constexpr double g_dragThreshold = 4.0; // dp a press moves before it drags
-		constexpr double g_width = 120.0;       // dp where neither ui.trackWidths nor its default has a width
 		constexpr double g_toggleSize = 16.0;   // dp of Show/Hide Automation, in a row's lower left corner
 		constexpr double g_toggleGap = 2.0;     // dp at least between it and the row's top and lower edges (#1773)
 
@@ -446,7 +445,7 @@ namespace gnubase::ui
 		}
 
 		// A width of ui.trackWidths, under key in widths, or the default where it has none.
-		double widthOf(const Json& widths, const std::string& key, double fallback = g_width)
+		double widthOf(const Json& widths, const std::string& key, double fallback)
 		{
 			const auto found = widths.find(key);
 			return found != widths.end() && found->is_number() ? found->get<double>() : fallback;
@@ -1399,7 +1398,7 @@ namespace gnubase::ui
 		readTimeContext(project, time);
 		const ProjectMarkers markers = readMarkers(project);
 		const Json& arranger = this->arranger();
-		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name"));
+		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name", 0.0));
 		const Json controlsWidths = m_widths.value("controls", Json::object());
 		const Json defaultControls = m_defaultWidths.value("controls", Json::object());
 		m_tempoFields.clear(); // the rows' fields as they are now, for showTempo's frames (#1406)
@@ -1477,7 +1476,7 @@ namespace gnubase::ui
 			Rml::Element* controls = element->QuerySelector(".track-controls");
 			if (controls == nullptr)
 				continue;
-			setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type)));
+			setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type, 0.0)));
 			const std::vector<std::string> shown = controlsOf(row);
 			std::string rml;
 			for (const std::string& control : shown)

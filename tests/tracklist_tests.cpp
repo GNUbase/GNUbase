@@ -1942,6 +1942,16 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-controls-dialog").empty(); }));
 	tracks.click("#controls-types > [value=tempo]");
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "144");
+	// Ctrl-click sets the engine's default, not a copy in the dialog.
+	tracks.click("#controls-area-width", {}, 2);
+	tracks.app.ui().key(std::nullopt, "Mod+A");
+	tracks.app.ui().text(std::nullopt, "80");
+	tracks.app.ui().key(std::nullopt, "Enter");
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "80");
+	tracks.click("#controls-area-width", {"ctrl"});
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
 	tracks.click("#controls-reset");
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
 	tracks.click("#controls-ok");
