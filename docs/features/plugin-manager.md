@@ -24,8 +24,9 @@ process creates a plugin.
 
 ## The plugin scan
 
-`plugins.scan` takes `timeout`, how many milliseconds each file's host process gets (30000 by default), and optionally
-`paths`, the plugin files to scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3
+`plugins.scan` takes `timeout`, how many milliseconds each file's plugins get to load once its host process has started
+(30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
+scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3
 folders of the operating system, the folders in the `CLAP_PATH` environment variable and the folders in the
 `plugins.folders` user setting, recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A
 scan of those folders also runs when GNUbase starts, unless third-party plugins are deactivated (the safe start mode's

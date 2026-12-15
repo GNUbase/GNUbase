@@ -23,7 +23,6 @@ namespace gnubase::engine::plugins
 		options.executable = m_executable;
 		options.logFile = "gnubase-plugin-scan.log";
 		options.scanPath = path;
-		options.timeout = timeout;
 
 		std::shared_ptr<remote::HostConnection> host;
 		try
