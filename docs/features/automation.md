@@ -24,24 +24,23 @@ slopes and EQ band types; `parameter.list`, where mute is a parameter too) have 
 steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
 which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
 stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
-values. A built-in plugin's lanes have the values set
-for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
-values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
-it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
-manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. A plugin that
-isn't built in is automated once the engine has made it and it reported its parameters (plugin.parameters, #70), which
-`parameter.list` and the lanes then know; `plugin.insert` still offers built-in plugins only until the scan (#66) and
-hosted-plugin slots land. Like the track's events, points are in
-ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it keeps its time when
-the tempo changes; switching the time base or the sample rate keeps their time. Points at one position play in the order
-they were added: the last one is the value from there on, which makes jumps. Before the first point a lane has the first
-point's value and after the last point the last one's, unless the project uses virgin territory; a terminator point ends
-the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124). With `automation.set` `followsEvents`
-(a setting, off by default, not part of the project or undo) moving an audio event or a MIDI part moves the points in
-its range with it and replaces the points where it lands, in the same undo step; the toolbar's Automation Follows
-Events toggle sets it, as the Global Automation Mode menu sets `writeMode` ([automation-panel.md](automation-panel.md)).
-Besides `read`, a lane has `write`,
-`suspendRead` and `suspendWrite` (below, #122).
+values. A built-in plugin's lanes have the values set for its parameters as static values, and for parameters not set
+those of the plugin's state, so its state keeps the values it holds (the reference manual, p. 872: a parameter without
+automation keeps its value). A plugin's lanes go with it when it is removed or moves to another channel, and stay when
+it moves to another slot of its channel (the reference manual, p. 872), in the same undo step; a duplicated track's
+lanes automate the copies of its plugins. A plugin that isn't built in is automated once the engine has made it and it
+reported its parameters (plugin.parameters, #70), which `parameter.list` and the lanes then know; `plugin.insert` takes
+scanned effects of other formats too, and their plugins run in host processes, unlike built-in effects. Like the
+track's events, points are in ticks on musical tracks, so automation follows the tempo map, and in samples on linear
+ones, so it keeps its time when the tempo changes; switching the time base or the sample rate keeps their time. Points
+at one position play in the order they were added: the last one is the value from there on, which makes jumps. Before
+the first point a lane has the first point's value and after the last point the last one's, unless the project uses
+virgin territory; a terminator point ends the curve up to the next point ([virgin-territory.md](virgin-territory.md),
+#124). With `automation.set` `followsEvents` (a setting, off by default, not part of the project or undo) moving an
+audio event or a MIDI part moves the points in its range with it and replaces the points where it lands, in the same
+undo step; the toolbar's Automation Follows Events toggle sets it, as the Global Automation Mode menu sets `writeMode`
+([automation-panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite`
+(below, #122).
 
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
