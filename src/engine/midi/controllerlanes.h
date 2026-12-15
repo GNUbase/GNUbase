@@ -44,8 +44,8 @@ namespace gnubase::engine::midi
 	double pitchbendSnap(const PitchbendGrid& grid, double value);
 
 	// Ramps between controller events (reference manual pp. 1181-1182): an event's value at MIDI 1.0's resolution,
-	// 0-127, or a pitch bend's 0-16383; and the value of a ramp from one event to the next at a share of the way,
-	// 0 at the first and 1 at the second.
+	// 0-127, a pitch bend's 0-16383, or a registered or assignable controller's 14 bits; and the value of a ramp from
+	// one event to the next at a share of the way, 0 at the first and 1 at the second.
 	uint32_t curveMidi1Value(ControllerType type, uint32_t value);
 	uint32_t rampValue(uint32_t from, uint32_t to, double share);
 

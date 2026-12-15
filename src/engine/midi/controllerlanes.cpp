@@ -673,7 +673,16 @@ namespace gnubase::engine::midi
 
 	uint32_t curveMidi1Value(ControllerType type, uint32_t value)
 	{
-		return type == ControllerType::PitchBend ? pitchBendToMidi1(value) : controllerToMidi1(value);
+		switch (type)
+		{
+		case ControllerType::PitchBend:
+			return pitchBendToMidi1(value);
+		case ControllerType::Registered:
+		case ControllerType::Assignable:
+			return scaleDown(value, 32, 14);
+		default:
+			return controllerToMidi1(value);
+		}
 	}
 
 	uint32_t rampValue(uint32_t from, uint32_t to, double share)

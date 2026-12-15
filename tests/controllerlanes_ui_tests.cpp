@@ -2298,7 +2298,11 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 	CHECK(field("controllerValue") == "64");
 	CHECK(!field("controllerStart").empty());
 	CHECK(field("controllerChannel") == "4"); // the modulation's channel 3
-	CHECK(field("curveType") == "Step");
+	const Json curve = test::selectOptions(f.app, ".key-editor-info select[field=curveType]", f.window);
+	REQUIRE(curve.size() == 2);
+	CHECK(curve.at(0).at("value") == "step");
+	CHECK(curve.at(0).at("selected") == true);
+	CHECK(curve.at(1).at("value") == "ramp");
 
 	// A note selected last brings the note's fields back.
 	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", notes[1]}}}}});
@@ -2314,6 +2318,181 @@ TEST_CASE("the key editor's info line shows the selected controller event", "[ui
 	f.app.call(
 		"editor.set", {{"editor", "window"}, {"selection", Json::array()}, {"controllerSelection", Json::array()}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-editor-info.empty").size() == 1; }));
+}
+
+TEST_CASE("the info line sets the curve type of the selected controller events", "[ui]")
+{
+	// #737, reference manual p. 1181: the info line's Curve Type field sets the curve type of the selected
+	// controller events, several at once in one undo step; a type that cannot curve has no Curve Type.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", g_sixteenth}, {"number", 1}, {"value", 0.25}},
+					{{"position", 2 * g_sixteenth}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.5}},
+					{{"position", 3 * g_sixteenth}, {"type", "registered"}, {"number", 0}, {"value", 0.5}},
+					{{"position", 4 * g_sixteenth}, {"type", "program"}, {"number", 5}}})}});
+	const std::vector<uint64_t> ids = {added.at("controllers").at(0).at("id").get<uint64_t>(),
+		added.at("controllers").at(1).at("id").get<uint64_t>(), added.at("controllers").at(2).at("id").get<uint64_t>(),
+		added.at("controllers").at(3).at("id").get<uint64_t>()};
+	const std::string selector = ".key-editor-info select[field=curveType]";
+	const auto options = [&] { return test::selectOptions(f.app, selector, f.window); };
+	const auto selectedValue = [&]
+	{
+		for (const Json& option : options())
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return std::string();
+	};
+	const auto curveOf = [&](uint64_t id)
+	{
+		for (const Json& event : f.controllers())
+			if (event.at("id") == id)
+				return event.value("curve", std::string("step"));
+		return std::string();
+	};
+	const auto choose = [&](const std::string& value)
+	{
+		const Json list = options();
+		int selectedIndex = -1;
+		int foundIndex = -1;
+		for (int i = 0; i < static_cast<int>(list.size()); ++i)
+		{
+			if (list.at(static_cast<size_t>(i)).at("selected").get<bool>())
+				selectedIndex = i;
+			if (list.at(static_cast<size_t>(i)).at("value") == value)
+				foundIndex = i;
+		}
+		REQUIRE(selectedIndex >= 0);
+		REQUIRE(foundIndex >= 0);
+		if (selectedIndex == foundIndex)
+			return;
+		f.click(of(selector));
+		for (int i = selectedIndex; i != foundIndex; i += foundIndex > selectedIndex ? 1 : -1)
+			f.app.ui().key(f.window, foundIndex > selectedIndex ? "Down" : "Up");
+		f.click(of(selector));
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// The modulation, poly pressure and registered controller selected together.
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"controllerSelection",
+				{{{"part", f.part}, {"controller", ids[0]}}, {{"part", f.part}, {"controller", ids[1]}},
+					{{"part", f.part}, {"controller", ids[2]}}}}});
+	const auto typeText = [&]
+	{
+		const Json found = f.elements(".key-editor-info textdisplay[field=controllerType]");
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("value", std::string());
+	};
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return typeText() == "Modulation (CC 1)" &&
+				f.elements(".key-editor-info .info-field[info-field=curveType].unavailable").empty() &&
+				selectedValue() == "step";
+		}));
+	CHECK(options().size() == 2);
+	CHECK(f.app.call("settings.get", {{"key", "midi.newControllerEvents"}}).at("value") == "step");
+	REQUIRE(curveOf(ids[0]) == "step");
+	const size_t steps = f.steps();
+	choose("ramp");
+	REQUIRE(f.app.waitUntil(
+		[&] { return curveOf(ids[0]) == "ramp" && curveOf(ids[1]) == "ramp" && curveOf(ids[2]) == "ramp"; }));
+	f.expectStep(steps, "Change controllers");
+	REQUIRE(f.app.waitUntil([&] { return selectedValue() == "ramp"; }));
+	// The program change's type cannot curve.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"controllerSelection", {{{"part", f.part}, {"controller", ids[3]}}}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".key-editor-info .info-field[info-field=curveType].unavailable").size() == 1; }));
+	// Back to the modulation: its ramp shows in the info line, and one undo puts them back to steps.
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"controllerSelection", {{{"part", f.part}, {"controller", ids[0]}}}}});
+	REQUIRE(f.app.waitUntil([&] { return selectedValue() == "ramp"; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&] { return curveOf(ids[0]) == "step" && curveOf(ids[1]) == "step" && curveOf(ids[2]) == "step"; }));
+}
+
+TEST_CASE("double-clicking the handle between two controller events changes the curve type", "[ui]")
+{
+	// #737, reference manual p. 1181: a handle between two controller events changes the later one's curve
+	// type from Step to Ramp and back when double-clicked, on continuous controllers and poly pressure.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", g_sixteenth}, {"number", 1}, {"value", 0.0}},
+					{{"position", 2 * g_sixteenth}, {"number", 1}, {"value", 1.0}},
+					{{"position", 3 * g_sixteenth}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.25}},
+					{{"position", 4 * g_sixteenth}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.75}}})}});
+	const uint64_t mod = added.at("controllers").at(1).at("id").get<uint64_t>();
+	const uint64_t pressure = added.at("controllers").at(3).at("id").get<uint64_t>();
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes", {{{"type", "controller"}, {"number", 1}}, {{"type", "polyPressure"}, {"number", 60}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 2; }));
+	const auto curveOf = [&](uint64_t id)
+	{
+		for (const Json& event : f.controllers())
+			if (event.at("id") == id)
+				return event.value("curve", std::string("step"));
+		return std::string();
+	};
+	const auto handle = [](uint64_t id)
+	{ return R"(.controller-curve-handle[controller=")" + std::to_string(id) + R"("])"; };
+	const auto handleCurve = [&](uint64_t id)
+	{
+		const Json found = f.elements(handle(id));
+		return found.empty() ? std::string() : found.at(0).at("attributes").value("curve", std::string());
+	};
+	const auto doubleClick = [&](uint64_t id)
+	{
+		f.app.ui().click(f.window, of(handle(id)), ui::MouseButton::Left, 2, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// The modulation event's handle: Step to Ramp, with its line, and back to Step.
+	doubleClick(mod);
+	REQUIRE(f.app.waitUntil([&] { return curveOf(mod) == "ramp"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return handleCurve(mod) == "ramp"; }));
+	doubleClick(mod);
+	REQUIRE(f.app.waitUntil([&] { return curveOf(mod) == "step"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").empty(); }));
+	// The poly pressure lane has a handle too.
+	doubleClick(pressure);
+	REQUIRE(f.app.waitUntil([&] { return curveOf(pressure) == "ramp"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
+}
+
+TEST_CASE("the draw tool paints over the curve handle between two controller events", "[ui]")
+{
+	// #737: the curve handle only takes the object selection tool's double click; the draw tool's press on it reaches
+	// the lane and paints there.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", g_sixteenth + (g_sixteenth / 2)}, {"number", 1}, {"value", 0.5}},
+					{{"position", (3 * g_sixteenth) + (g_sixteenth / 2)}, {"number", 1}, {"value", 0.5}}})}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 1; }));
+	f.tool("draw");
+	// The press lies on the handle, halfway between the two events.
+	f.drag(f.at(0, 2.5, 0.5), f.at(0, 6.5, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 6 && f.shows(0); }));
+	// The paint replaced the second event and added events falling from 0.5 to 0.2.
+	const std::vector<Json> painted = f.controllers();
+	CHECK(painted.front().at("value").get<double>() == Approx(0.5).margin(0.03));
+	CHECK(painted.back().at("value").get<double>() == Approx(0.24).margin(0.05));
 }
 TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitchbend Events", "[ui]")
 {

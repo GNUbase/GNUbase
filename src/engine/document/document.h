@@ -1011,12 +1011,14 @@ namespace gnubase::engine
 		Ramp,
 	};
 
-	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
-	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	// Whether events of the type can ramp: a control change, pitch bend, channel pressure, poly pressure, or a
+	// registered or assignable controller, which are continuous. A program change, SysEx, an articulation and meta
+	// events are discrete.
 	constexpr bool canCurve(ControllerType type)
 	{
 		return type == ControllerType::Control || type == ControllerType::PitchBend ||
-			type == ControllerType::ChannelPressure;
+			type == ControllerType::ChannelPressure || type == ControllerType::PolyPressure ||
+			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
 	struct Controller
@@ -2512,8 +2514,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted);
+		return std::tie(
+				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.
