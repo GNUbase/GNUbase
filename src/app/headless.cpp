@@ -4,7 +4,6 @@
 #include "app/scripttool.h"
 
 #include "engine/engine.h"
-#include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
 #include "mcp/transport.h"
 #include "platform/log.h"
@@ -110,9 +109,8 @@ namespace gnubase::app
 
 	int runHeadless(const Options& options, std::istream& in, std::ostream& out, std::ostream& err)
 	{
-		engine::Engine engine(
-			audio::makeBackends(), safeSettingsDirectory(options), midi::makeBackends(), factorySettings(options));
-		engine.pluginHosts().setDeactivated(options.noThirdPartyPlugins);
+		engine::Engine engine(audio::makeBackends(), safeSettingsDirectory(options), midi::makeBackends(),
+			factorySettings(options), options.noThirdPartyPlugins);
 		if (!setUpEngine(engine, options, err))
 			return g_exitSetup;
 

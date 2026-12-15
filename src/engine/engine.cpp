@@ -129,7 +129,7 @@ namespace gnubase::engine
 
 	Engine::Engine(std::vector<std::unique_ptr<audio::Backend>> backends,
 		const std::filesystem::path& settingsDirectory,
-		std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends, bool factorySettings)
+		std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends, bool factorySettings, bool deactivated)
 		: m_settingsDirectory(settingsDirectory),
 		  m_profileDirectory(factorySettings ? std::filesystem::path() : settingsDirectory)
 	{
@@ -168,6 +168,7 @@ namespace gnubase::engine
 			[this](CommandContext&) { return Json{{"commands", Json(m_commandLog)}}; });
 		processors::registerCommands(*this);
 		m_plugins = std::make_unique<plugins::HostManager>();
+		m_plugins->setDeactivated(deactivated);
 		m_plugins->registerCommands(*this);
 		m_plugins->onReport([this] { post("pluginhost.check"); });
 		m_jobs = std::make_unique<Jobs>(*this);
@@ -318,7 +319,7 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		applySettings();
-		if (!m_settings->file().empty())
+		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
 		// headless runs and MCP clients stay in it. Queued first, it runs before any client's command.

@@ -14,8 +14,11 @@ namespace gnubase::engine::plugins
 	{
 	}
 
-	PluginScanner::Result PluginScanner::scan(const std::string& path, std::chrono::milliseconds timeout) const
+	PluginScanner::Result PluginScanner::scan(
+		const std::string& path, std::chrono::milliseconds timeout, const std::atomic<bool>* stop) const
 	{
+		if (stop != nullptr && stop->load(std::memory_order_acquire))
+			return {std::nullopt, "cancelled"};
 		remote::LaunchOptions options;
 		options.executable = m_executable;
 		options.logFile = "gnubase-plugin-scan.log";
@@ -34,9 +37,15 @@ namespace gnubase::engine::plugins
 
 		remote::Writer request;
 		request.string(path);
-		const remote::HostConnection::Reply reply = host->request(remote::Message::Scan, 0, request.data(), timeout);
+		const remote::HostConnection::Reply reply =
+			host->request(remote::Message::Scan, 0, request.data(), timeout, stop);
 		if (!reply.ok)
 		{
+			if (stop != nullptr && stop->load(std::memory_order_acquire))
+			{
+				host->kill();
+				return {std::nullopt, "cancelled"};
+			}
 			if (host->exited())
 				return {std::nullopt, "crashed"};
 			if (reply.late || host->hung())

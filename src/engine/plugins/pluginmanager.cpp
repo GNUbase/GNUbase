@@ -11,6 +11,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/settings/store.h"
 #include "platform/files.h"
+#include "platform/log.h"
 
 #include <algorithm>
 #include <array>
@@ -216,7 +217,15 @@ namespace gnubase::engine::plugins
 		struct FileKey
 		{
 			int64_t modified = 0;
+			uint64_t size = 0;
 			std::string hash;
+		};
+
+		// What a file's modification time and size say about it, without reading its contents.
+		struct FileStamp
+		{
+			int64_t modified = 0;
+			uint64_t size = 0;
 		};
 
 		void mix(uint64_t& hash, const void* data, size_t size)
@@ -297,22 +306,65 @@ namespace gnubase::engine::plugins
 			return std::string(text.data());
 		}
 
-		std::optional<FileKey> fileKey(const std::string& path)
+		// A file's size and modification time, or for a bundle the total size of its files and the newest time of the
+		// bundle and its entries. Cheap enough to check without reading any file's contents.
+		std::optional<FileStamp> fileStamp(const std::filesystem::path& path)
 		{
-			const std::filesystem::path file = std::filesystem::u8path(path);
 			std::error_code error;
-			const std::filesystem::file_time_type modified = std::filesystem::last_write_time(file, error);
+			const std::filesystem::file_status status = std::filesystem::status(path, error);
 			if (error)
 				return std::nullopt;
-			const std::optional<std::string> hash = hashPath(file);
-			if (!hash)
+			if (std::filesystem::is_regular_file(status))
+			{
+				const std::filesystem::file_time_type modified = std::filesystem::last_write_time(path, error);
+				if (error)
+					return std::nullopt;
+				const uintmax_t size = std::filesystem::file_size(path, error);
+				if (error)
+					return std::nullopt;
+				return FileStamp{
+					static_cast<int64_t>(modified.time_since_epoch().count()), static_cast<uint64_t>(size)};
+			}
+			if (!std::filesystem::is_directory(status))
 				return std::nullopt;
-			return FileKey{static_cast<int64_t>(modified.time_since_epoch().count()), *hash};
+			const std::filesystem::file_time_type rootModified = std::filesystem::last_write_time(path, error);
+			if (error)
+				return std::nullopt;
+			std::filesystem::file_time_type newest = rootModified;
+			uint64_t total = 0;
+			std::filesystem::recursive_directory_iterator it(
+				path, std::filesystem::directory_options::skip_permission_denied, error);
+			const std::filesystem::recursive_directory_iterator end;
+			for (; !error && it != end; it.increment(error))
+			{
+				std::error_code entryError;
+				const std::filesystem::file_time_type modified =
+					std::filesystem::last_write_time(it->path(), entryError);
+				if (!entryError && modified > newest)
+					newest = modified;
+				entryError.clear();
+				if (!it->is_regular_file(entryError) || entryError)
+					continue;
+				const uintmax_t size = std::filesystem::file_size(it->path(), entryError);
+				if (!entryError)
+					total += static_cast<uint64_t>(size);
+			}
+			if (error)
+				return std::nullopt;
+			return FileStamp{static_cast<int64_t>(newest.time_since_epoch().count()), total};
 		}
 
-		// What the cache found in this file with that key, or nothing.
+		std::optional<FileKey> fileKey(const std::string& path, const FileStamp& stamp)
+		{
+			const std::optional<std::string> hash = hashPath(std::filesystem::u8path(path));
+			if (!hash)
+				return std::nullopt;
+			return FileKey{stamp.modified, stamp.size, *hash};
+		}
+
+		// What the cache found in this file with that stamp, or nothing.
 		std::optional<plugin::remote::ScanResult> cachedScan(
-			const Json& cache, const std::string& path, const FileKey& key)
+			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
 				return std::nullopt;
@@ -322,15 +374,16 @@ namespace gnubase::engine::plugins
 					continue;
 				const auto entryPath = entry.find("path");
 				const auto entryModified = entry.find("modified");
-				const auto entryHash = entry.find("hash");
+				const auto entrySize = entry.find("size");
 				const auto entryFormat = entry.find("format");
 				const auto entryPlugins = entry.find("plugins");
 				if (entryPath == entry.end() || !entryPath->is_string() || entryPath->get<std::string>() != path)
 					continue;
 				if (entryModified == entry.end() || !entryModified->is_number_integer() ||
-					entryModified->get<int64_t>() != key.modified)
+					entryModified->get<int64_t>() != stamp.modified)
 					continue;
-				if (entryHash == entry.end() || !entryHash->is_string() || entryHash->get<std::string>() != key.hash)
+				if (entrySize == entry.end() || !entrySize->is_number_integer() ||
+					entrySize->get<uint64_t>() != stamp.size)
 					continue;
 				if (entryFormat == entry.end() || !entryFormat->is_string() || entryPlugins == entry.end() ||
 					!entryPlugins->is_array())
@@ -362,8 +415,8 @@ namespace gnubase::engine::plugins
 			Json plugins = Json::array();
 			for (const plugin::Descriptor& descriptor : result.plugins)
 				plugins.push_back(descriptorJson(descriptor));
-			Json entry = {{"path", path}, {"modified", key.modified}, {"hash", key.hash}, {"format", result.format},
-				{"plugins", std::move(plugins)}};
+			Json entry = {{"path", path}, {"modified", key.modified}, {"size", key.size}, {"hash", key.hash},
+				{"format", result.format}, {"plugins", std::move(plugins)}};
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())
@@ -441,54 +494,63 @@ namespace gnubase::engine::plugins
 				return std::nullopt;
 			return value;
 		};
-		if (os == files::Os::Windows)
+		const bool isolated = variable(g_noStandardPluginFoldersVariable).has_value();
+		if (!isolated)
 		{
-			std::optional<std::filesystem::path> common = variable("COMMONPROGRAMFILES");
-			if (!common)
-				if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
-					common = *programs / "Common Files";
-			if (common)
+			if (os == files::Os::Windows)
 			{
-				folders.push_back(*common / "CLAP");
-				folders.push_back(*common / "VST3");
+				std::optional<std::filesystem::path> common = variable("COMMONPROGRAMFILES");
+				if (!common)
+					if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
+						common = *programs / "Common Files";
+				if (common)
+				{
+					folders.push_back(*common / "CLAP");
+					folders.push_back(*common / "VST3");
+				}
+				if (const std::optional<std::filesystem::path> local = variable("LOCALAPPDATA"))
+				{
+					folders.push_back(*local / "Programs" / "Common" / "CLAP");
+					folders.push_back(*local / "Programs" / "Common" / "VST3");
+				}
 			}
-		}
-		else if (os == files::Os::MacOs)
-		{
-			folders.emplace_back("/Library/Audio/Plug-Ins/CLAP");
-			folders.emplace_back("/Library/Audio/Plug-Ins/VST3");
-			if (const std::optional<std::filesystem::path> home = variable("HOME"))
+			else if (os == files::Os::MacOs)
 			{
-				folders.push_back(*home / "Library/Audio/Plug-Ins/CLAP");
-				folders.push_back(*home / "Library/Audio/Plug-Ins/VST3");
+				folders.emplace_back("/Library/Audio/Plug-Ins/CLAP");
+				folders.emplace_back("/Library/Audio/Plug-Ins/VST3");
+				if (const std::optional<std::filesystem::path> home = variable("HOME"))
+				{
+					folders.push_back(*home / "Library/Audio/Plug-Ins/CLAP");
+					folders.push_back(*home / "Library/Audio/Plug-Ins/VST3");
+				}
 			}
-		}
-		else
-		{
-			folders.emplace_back("/usr/lib/clap");
-			folders.emplace_back("/usr/local/lib/clap");
-			folders.emplace_back("/usr/lib/vst3");
-			folders.emplace_back("/usr/local/lib/vst3");
-			if (const std::optional<std::filesystem::path> home = variable("HOME"))
+			else
 			{
-				folders.push_back(*home / ".clap");
-				folders.push_back(*home / ".vst3");
+				folders.emplace_back("/usr/lib/clap");
+				folders.emplace_back("/usr/local/lib/clap");
+				folders.emplace_back("/usr/lib/vst3");
+				folders.emplace_back("/usr/local/lib/vst3");
+				if (const std::optional<std::filesystem::path> home = variable("HOME"))
+				{
+					folders.push_back(*home / ".clap");
+					folders.push_back(*home / ".vst3");
+				}
 			}
-		}
-		if (const std::optional<std::filesystem::path> clapPath = variable("CLAP_PATH"))
-		{
-			const std::string list = clapPath->u8string();
-			const char separator = os == files::Os::Windows ? ';' : ':';
-			size_t start = 0;
-			while (start <= list.size())
+			if (const std::optional<std::filesystem::path> clapPath = variable("CLAP_PATH"))
 			{
-				const size_t end = list.find(separator, start);
-				const std::string item = list.substr(start, end == std::string::npos ? end : end - start);
-				if (!item.empty())
-					folders.push_back(std::filesystem::u8path(item));
-				if (end == std::string::npos)
-					break;
-				start = end + 1;
+				const std::string list = clapPath->u8string();
+				const char separator = os == files::Os::Windows ? ';' : ':';
+				size_t start = 0;
+				while (start <= list.size())
+				{
+					const size_t end = list.find(separator, start);
+					const std::string item = list.substr(start, end == std::string::npos ? end : end - start);
+					if (!item.empty())
+						folders.push_back(std::filesystem::u8path(item));
+					if (end == std::string::npos)
+						break;
+					start = end + 1;
+				}
 			}
 		}
 		if (configured.is_array())
@@ -519,26 +581,24 @@ namespace gnubase::engine::plugins
 		};
 
 		// Hashes and scans every file. It touches neither the settings, the known plugins nor a command context: the
-		// command thread applies the outcome.
+		// command thread applies the outcome. With stop, it ends early while *stop is true.
 		static Outcome scan(const std::string& executable, const std::vector<std::string>& paths,
 			const std::vector<std::filesystem::path>& folders, std::chrono::milliseconds timeout, bool useCache,
-			const Json& cache)
+			const Json& cache, const std::atomic<bool>* stop)
 		{
 			const PluginScanner scanner(std::filesystem::u8path(executable));
 			Outcome outcome;
 			const std::vector<std::string> files = paths.empty() ? collectPluginFiles(folders) : paths;
 			for (const std::string& path : files)
 			{
+				if (stop != nullptr && stop->load(std::memory_order_acquire))
+					break;
 				File file;
 				file.path = path;
-				if (const std::optional<FileKey> key = fileKey(path))
+				const std::optional<FileStamp> stamp = fileStamp(std::filesystem::u8path(path));
+				if (useCache && stamp)
 				{
-					file.key = *key;
-					file.hasKey = true;
-				}
-				if (useCache && file.hasKey)
-				{
-					if (const auto hit = cachedScan(cache, path, file.key))
+					if (const auto hit = cachedScan(cache, path, *stamp))
 					{
 						file.result = *hit;
 						file.found = true;
@@ -547,7 +607,17 @@ namespace gnubase::engine::plugins
 				}
 				if (!file.found)
 				{
-					const PluginScanner::Result scanned = scanner.scan(path, timeout);
+					if (stamp)
+					{
+						if (const std::optional<FileKey> key = fileKey(path, *stamp))
+						{
+							file.key = *key;
+							file.hasKey = true;
+						}
+					}
+					const PluginScanner::Result scanned = scanner.scan(path, timeout, stop);
+					if (stop != nullptr && stop->load(std::memory_order_acquire))
+						break;
 					if (scanned.found)
 					{
 						file.result = *scanned.found;
@@ -580,6 +650,43 @@ namespace gnubase::engine::plugins
 			descriptor.vendor = "GNUbase";
 			descriptor.features = {info.instrument ? "instrument" : "audio-effect"};
 			m_known.emplace(descriptor.id, Known{descriptor, {}});
+		}
+		m_scanThread = std::thread([this] { scanJobs(); });
+	}
+
+	PluginManager::~PluginManager()
+	{
+		{
+			const std::scoped_lock lock(m_scanMutex);
+			m_scanStopping = true;
+		}
+		m_scanWake.notify_all();
+		if (m_scanThread.joinable())
+			m_scanThread.join();
+	}
+
+	void PluginManager::scanJobs()
+	{
+		for (;;)
+		{
+			std::function<void()> job;
+			{
+				std::unique_lock lock(m_scanMutex);
+				m_scanWake.wait(
+					lock, [this] { return m_scanStopping.load(std::memory_order_acquire) || !m_scanJobs.empty(); });
+				if (m_scanStopping.load(std::memory_order_acquire))
+					return;
+				job = std::move(m_scanJobs.front());
+				m_scanJobs.pop_front();
+			}
+			try
+			{
+				job();
+			}
+			catch (const std::exception& error)
+			{
+				logging::error("A plugin scan failed: {}", std::string_view(error.what()));
+			}
 		}
 	}
 
@@ -786,6 +893,8 @@ namespace gnubase::engine::plugins
 
 	void PluginManager::startStartupScan()
 	{
+		if (m_hosts.deactivated())
+			return;
 		const std::vector<std::filesystem::path> folders =
 			pluginFolders(files::currentOs(), files::processEnvironment, m_store.value(g_foldersKey));
 		startScan({}, folders, g_defaultScanTimeout, true, false);
@@ -798,20 +907,28 @@ namespace gnubase::engine::plugins
 		const Json cache = m_store.value(g_scanCacheKey);
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
-		m_hosts.run(
-			[pending, engine, executable, paths = std::move(paths), folders = std::move(folders), timeout, useCache,
-				cache, reportEmpty]
+		std::function<void()> job = [this, pending, engine, executable, paths = std::move(paths), timeout, useCache,
+										cache, reportEmpty, folders = std::move(folders)]
+		{
+			PendingScans::Outcome outcome =
+				PendingScans::scan(executable, paths, folders, timeout, useCache, cache, &m_scanStopping);
+			if (m_scanStopping.load(std::memory_order_acquire))
+				return;
+			if (outcome.files.empty() && !reportEmpty)
+				return;
 			{
-				PendingScans::Outcome outcome =
-					PendingScans::scan(executable, paths, folders, timeout, useCache, cache);
-				if (outcome.files.empty() && !reportEmpty)
-					return;
-				{
-					const std::scoped_lock lock(pending->mutex);
-					pending->outcomes.push_back(std::move(outcome));
-				}
-				engine->post("plugins.check");
-			});
+				const std::scoped_lock lock(pending->mutex);
+				pending->outcomes.push_back(std::move(outcome));
+			}
+			engine->post("plugins.check");
+		};
+		{
+			const std::scoped_lock lock(m_scanMutex);
+			if (m_scanStopping.load(std::memory_order_acquire))
+				return;
+			m_scanJobs.push_back(std::move(job));
+		}
+		m_scanWake.notify_one();
 	}
 
 	Json PluginManager::applyScans(CommandContext& context)
@@ -973,12 +1090,14 @@ namespace gnubase::engine::plugins
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
 				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
 				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
-				"bundles; a scan of them also runs when GNUbase starts. The scan runs on the plugin job thread, so the "
-				"command returns at once with started: true, and plugins.scanned reports what it found when it is "
-				"done, followed by plugins.changed. A file whose plugins crash or hang while they load goes on the "
-				"blocklist, by its path, with why, and the scan goes on. What a scan finds is cached by the file's "
-				"path, modification time and hash, so a scan of an unchanged file skips its host process and reports "
-				"cached: true. A file that loads again comes off the blocklist. The plugins a scan finds become known.",
+				"bundles; a scan of them also runs when GNUbase starts, unless third-party plugins are deactivated. "
+				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "
+				"plugin loads don't wait for it, and plugins.scanned reports what it found when it is done, followed "
+				"by plugins.changed. A file whose plugins crash or hang while they load goes on the blocklist, by its "
+				"path, with why, and the scan goes on. What a scan finds is cached by the file's path, modification "
+				"time and size, and a scan of an unchanged file skips hashing it and its host process and reports "
+				"cached: true. A new or changed file is hashed and scanned. A file that loads again comes off the "
+				"blocklist. The plugins a scan finds become known.",
 				Json{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"paths",
@@ -1071,7 +1190,7 @@ namespace gnubase::engine::plugins
 		engine.registerCommand(
 			{"plugins.reactivate", 1,
 				"Takes plugins off the blocklist (reference manual pp. 1005-1006): each must be on it. It starts a "
-				"rescan of their files at once on the plugin job thread, as the scan for new and blocked plug-ins "
+				"rescan of their files at once on the plugin scan thread, as the scan for new and blocked plug-ins "
 				"does, so the command returns at once and plugins.scanned reports the outcome: a file that still "
 				"crashes, hangs or cannot be loaded goes back on the blocklist by its path, and one that loads comes "
 				"off "

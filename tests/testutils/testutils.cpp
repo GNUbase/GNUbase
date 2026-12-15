@@ -2,6 +2,7 @@
 #include "testutils/testutils.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 
 #include <miniz.h>
 
@@ -35,22 +36,21 @@
 
 namespace
 {
-	// Tests never scan the machine's installed plugin folders: a scan without paths sees the folders the test sets in
-	// plugins.folders and the caller names, not what the user has installed. On Windows, point COMMONPROGRAMFILES at an
-	// unused temp folder; the CRT reads it, as the engine does.
-#ifdef _WIN32
+	// Tests never scan the machine's installed plugin folders: the switch makes pluginFolders leave out the OS's
+	// standard folders and CLAP_PATH on every platform, so a scan without paths sees only the folders the test sets in
+	// plugins.folders and the caller names, not what the user has installed.
 	struct IsolatedPluginFolders
 	{
 		IsolatedPluginFolders()
 		{
-			const std::filesystem::path unused = std::filesystem::temp_directory_path() /
-				("gnubase-test-no-plugins-" + std::to_string(GetCurrentProcessId()));
-			const std::wstring value = unused.wstring();
-			_wputenv_s(L"COMMONPROGRAMFILES", value.c_str());
+#ifdef _WIN32
+			_putenv_s(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1");
+#else
+			setenv(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1", 1);
+#endif
 		}
 	};
 	const IsolatedPluginFolders g_isolatedPluginFolders;
-#endif
 }
 
 namespace gnubase::test

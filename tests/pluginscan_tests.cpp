@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -146,7 +147,7 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 	CHECK(hung.at("reason") == "hung");
 }
 
-TEST_CASE("plugins.scan caches a file's plugins by its path, modification time and hash", "[integration]")
+TEST_CASE("plugins.scan caches a file's plugins by its path, size and modification time", "[integration]")
 {
 	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "gain.test";
@@ -172,25 +173,42 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, modification time a
 	CHECK(fromCache.at("plugins") == scanned.at("plugins"));
 	CHECK(cached.at("blocklisted") == Json::array());
 
-	// Another modification time is a change: the file is scanned again, and without a host that fails.
-	std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
-	const Json touched = scanAndWait(client, {path}, 1000);
-	CHECK(findFile(touched, path).is_null());
-	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
-
-	// Other content at the same modification time is a change too, through the hash. The file loads again, so the
-	// scan takes it off the blocklist, as the scan of new and blocked plug-ins does.
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	// The same size and modification time are unchanged: the contents aren't hashed, so even other bytes come from
+	// the cache without a host.
 	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
 	writeFile(file, "two");
 	std::filesystem::last_write_time(file, written);
+	const Json sameStamp = scanAndWait(client, {path}, 1000);
+	const Json fromStamp = findFile(sameStamp, path);
+	REQUIRE(!fromStamp.is_null());
+	CHECK(fromStamp.at("cached") == true);
+	CHECK(fromStamp.at("plugins") == scanned.at("plugins"));
+	CHECK(sameStamp.at("blocklisted") == Json::array());
+
+	// Another size is a change: the file is hashed and scanned again, and without a host that fails.
+	writeFile(file, "three");
+	const Json resized = scanAndWait(client, {path}, 1000);
+	CHECK(findFile(resized, path).is_null());
+	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
+
+	// The file loads again, so the scan takes it off the blocklist and puts the new entry in the cache.
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	const Json changed = scanAndWait(client, {path}, 1000);
 	const Json rescanned = findFile(changed, path);
 	REQUIRE(!rescanned.is_null());
 	CHECK(rescanned.at("cached") == false);
 	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
 
+	// Another modification time is a change too, even with the same size: without a host that fails.
+	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
+	std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
+	const Json touched = scanAndWait(client, {path}, 1000);
+	CHECK(findFile(touched, path).is_null());
+	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
+
 	// Unchanged again: the cache holds the new entry.
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	REQUIRE(findFile(scanAndWait(client, {path}, 1000), path).at("cached") == false);
 	const Json again = scanAndWait(client, {path}, 1000);
 	REQUIRE(findFile(again, path).at("cached") == true);
 }
@@ -262,6 +280,50 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	CHECK(blocked.at("reason") == "hung");
 }
 
+TEST_CASE("a plugin loads while the startup scan of a hanging file is still running", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "plugins";
+	std::filesystem::create_directories(folder);
+	writeFile(folder / "hang.test", "plugin");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.string()})}});
+
+	engine.pluginManager().startStartupScan();
+	auto loading = engine.pluginHosts().load({"test:gain", "", "GNUbase"});
+	REQUIRE(loading.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+	CHECK(loading.get() != nullptr);
+	CHECK(findBlocked(run(client, "plugins.get"), (folder / "hang.test").u8string()).is_null());
+}
+
+TEST_CASE("safe mode skips the startup plugin scan", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path pluginFolder = dir.path() / "plugins";
+	std::filesystem::create_directories(pluginFolder);
+	const std::filesystem::path source =
+		std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap";
+	copyRecursive(source, pluginFolder / source.filename());
+
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({pluginFolder.string()})));
+	}
+
+	Engine engine(audio::makeBackends(), settingsDir, gnubase::midi::makeBackends(), false, true);
+	Client client(engine);
+	CHECK(run(client, "pluginhost.get").at("deactivated") == true);
+	const std::optional<Json> scanned =
+		test::waitForEvent(client, "plugins.scanned", nullptr, std::chrono::milliseconds(2000));
+	CHECK(!scanned.has_value());
+	CHECK(findPlugin(run(client, "plugins.get"), "clap:org.gnubase.test.gain").is_null());
+}
+
 TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins.folders", "[unit]")
 {
 	using files::Os;
@@ -279,11 +341,13 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	{ return std::find(folders.begin(), folders.end(), folder) != folders.end(); };
 
 	const std::vector<std::filesystem::path> windows = plugins::pluginFolders(Os::Windows,
-		environment(
-			{{"COMMONPROGRAMFILES", R"(C:\Program Files\Common Files)"}, {"CLAP_PATH", R"(C:\Clap\One;C:\Clap\Two)"}}),
+		environment({{"COMMONPROGRAMFILES", R"(C:\Program Files\Common Files)"},
+			{"LOCALAPPDATA", R"(C:\Users\ann\AppData\Local)"}, {"CLAP_PATH", R"(C:\Clap\One;C:\Clap\Two)"}}),
 		Json::array({R"(D:\My Plugins)"}));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "CLAP"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "VST3"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "CLAP"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "VST3"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\One)")));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\Two)")));
 	CHECK(has(windows, std::filesystem::path(R"(D:\My Plugins)")));
@@ -304,6 +368,13 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(has(linux, std::filesystem::path("/usr/lib/vst3")));
 	CHECK(has(linux, std::filesystem::path("/opt/clap")));
 	CHECK(has(linux, std::filesystem::path("/opt/mine")));
+
+	// The switch tests set leaves out the OS's standard folders and CLAP_PATH, keeping only plugins.folders.
+	const std::vector<std::filesystem::path> isolated = plugins::pluginFolders(Os::Linux,
+		environment(
+			{{plugins::g_noStandardPluginFoldersVariable, "1"}, {"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}),
+		Json::array({"/opt/mine"}));
+	CHECK(isolated == std::vector<std::filesystem::path>{std::filesystem::path("/opt/mine")});
 }
 
 TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")
