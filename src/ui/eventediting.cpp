@@ -5,6 +5,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/eventdisplay.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -138,13 +139,6 @@ namespace gnubase::ui
 			return system != nullptr ? system->GetElapsedTime() : 0.0;
 		}
 
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
 	}
 
 	int64_t EventDisplay::samples(double seconds) const

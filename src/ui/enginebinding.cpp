@@ -29,6 +29,37 @@ namespace gnubase::ui
 			});
 	}
 
+	bool lockedByFreeze(const engine::Json& project, uint64_t track)
+	{
+		if (!project.is_object())
+			return false;
+		const auto find = [&project](const char* list, uint64_t id) -> const engine::Json*
+		{
+			const auto found = project.find(list);
+			if (found == project.end() || !found->is_array())
+				return nullptr;
+			for (const engine::Json& item : *found)
+				if (item.is_object() && item.value("id", uint64_t{0}) == id)
+					return &item;
+			return nullptr;
+		};
+		const engine::Json* found = find("tracks", track);
+		if (found == nullptr)
+			return false;
+		if (!found->value("frozen", engine::Json()).is_null())
+			return true;
+		if (found->value("type", std::string()) != "midi")
+			return false;
+		const engine::Json* channel = find("channels", found->value("channel", uint64_t{0}));
+		if (channel == nullptr)
+			return false;
+		const engine::Json* output = find("channels", channel->value("output", uint64_t{0}));
+		if (output == nullptr)
+			return false;
+		const engine::Json* outputTrack = find("tracks", output->value("track", uint64_t{0}));
+		return outputTrack != nullptr && !outputTrack->value("frozen", engine::Json()).is_null();
+	}
+
 	engine::Json* takeChannel(engine::Json& project, const engine::Event& channelChanged, engine::Json* before)
 	{
 		const auto channel = channelChanged.data.find("channel");

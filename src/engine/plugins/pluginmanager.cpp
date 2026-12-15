@@ -649,7 +649,7 @@ namespace gnubase::engine::plugins
 			descriptor.name = info.name;
 			descriptor.vendor = "GNUbase";
 			descriptor.features = {info.instrument ? "instrument" : "audio-effect"};
-			m_known.emplace(descriptor.id, Known{descriptor, {}});
+			m_known.emplace(descriptor.id, Known{descriptor, {}, {}});
 		}
 		m_scanThread = std::thread([this] { scanJobs(); });
 	}
@@ -693,7 +693,7 @@ namespace gnubase::engine::plugins
 	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor)
 	{
 		const std::scoped_lock lock(m_mutex);
-		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path});
+		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}});
 		if (!inserted && it->second.path.empty() && !ref.path.empty())
 			it->second.path = ref.path; // the scan's entry had no file yet
 		return inserted;
@@ -832,6 +832,12 @@ namespace gnubase::engine::plugins
 		return PluginRef{id, known->path, known->descriptor.vendor};
 	}
 
+	std::string PluginManager::fileHash(const std::string& id) const
+	{
+		const auto known = lookup(id);
+		return known ? known->hash : std::string();
+	}
+
 	bool PluginManager::isInstrument(const std::string& id) const
 	{
 		const auto known = lookup(id);
@@ -956,6 +962,12 @@ namespace gnubase::engine::plugins
 					{
 						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
 							added.push_back(descriptor.id);
+						if (file.hasKey)
+						{
+							const std::scoped_lock lock(m_mutex);
+							if (const auto known = m_known.find(descriptor.id); known != m_known.end())
+								known->second.hash = file.key.hash;
+						}
 						ids.push_back(descriptor.id);
 					}
 					files.push_back({{"path", file.path}, {"format", file.result.format}, {"plugins", std::move(ids)},

@@ -118,13 +118,14 @@ namespace gnubase::engine
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
 				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
-				"arrangerJumps": {"type": "integer"}, "arrangerJumpFrom": {"type": "integer"},
+				"locates": {"type": "integer"}, "arrangerJumps": {"type": "integer"},
+				"arrangerJumpFrom": {"type": "integer"},
 				"arranger": {"type": "object", "properties": {"step": {"type": "integer"},
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "preRoll", "preRollAmount", "postRoll", "postRollAmount",
 				"metronome", "audioRecordMode", "midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting",
-				"laps", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
+				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -560,8 +561,9 @@ namespace gnubase::engine
 					kind = "end";
 				changes.push_back({{"kind", kind}, {"value", each.value}, {"position", each.stamp.position},
 					{"playing", each.stamp.playing}, {"lap", each.stamp.lap},
-					{"arrangerJumps", each.stamp.arrangerJumps}, {"lapFrom", each.stamp.lapFrom},
-					{"arrangerJumpFrom", each.stamp.arrangerJumpFrom}, {"gesture", each.gesture}});
+					{"arrangerJumps", each.stamp.arrangerJumps}, {"locates", each.stamp.locates},
+					{"lapFrom", each.stamp.lapFrom}, {"arrangerJumpFrom", each.stamp.arrangerJumpFrom},
+					{"gesture", each.gesture}});
 			}
 			const std::string merge = session != 0 ? "plugin gestures " + std::to_string(session) : std::string();
 			commands.push_back(
@@ -1282,6 +1284,83 @@ namespace gnubase::engine
 			}
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+	}
+
+	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
+	{
+		const std::string hash = m_engine != nullptr ? m_engine->pluginManager().fileHash(plugin) : std::string();
+		const std::pair<std::string, std::string> key{plugin, hash};
+		const auto found = m_pluginPresets.find(key);
+		if (found != m_pluginPresets.end())
+			return {found->second.presets, !found->second.ready};
+		PluginPresetEntry& entry = m_pluginPresets[key];
+		if (m_engine == nullptr)
+		{
+			entry.ready = true;
+			return {{}, false};
+		}
+		startPresetDiscovery(plugin, hash);
+		return {{}, true};
+	}
+
+	void AudioEngine::startPresetDiscovery(const std::string& plugin, const std::string& hash)
+	{
+		m_engine->startJob("plugin.presets",
+			[this, plugin, hash](JobContext& job)
+			{
+				std::vector<plugin::PresetInfo> presets;
+				try
+				{
+					if (m_slots)
+						presets = m_slots->discoverPresets(plugin).get();
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("Plugin presets: discovering {} failed: {}", plugin, error.what());
+				}
+				Json list = Json::array();
+				for (const plugin::PresetInfo& preset : presets)
+					list.push_back({{"name", preset.name}, {"location", preset.location}, {"key", preset.key},
+						{"category", preset.category}, {"flags", preset.flags}});
+				return job.command(
+					"plugin.finishPresetDiscovery", {{"plugin", plugin}, {"hash", hash}, {"presets", std::move(list)}});
+			});
+	}
+
+	plugins::SlotInstances::PendingLoad AudioEngine::loadSlot(
+		ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::PresetResult> promise;
+			std::future<plugins::SlotInstances::PresetResult> result = promise.get_future();
+			promise.set_value({});
+			return {0, std::move(result)};
+		}
+		return m_slots->load(slot, std::move(action));
+	}
+
+	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(ObjectId slot, plugin::StateContext context)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::StateResult> promise;
+			std::future<plugins::SlotInstances::StateResult> result = promise.get_future();
+			promise.set_value({});
+			return {0, std::move(result)};
+		}
+		return m_slots->saveState(slot, context);
+	}
+
+	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
+	{
+		return m_slots ? m_slots->slotGeneration(slot) : 0;
+	}
+
+	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
+	{
+		if (m_slots)
+			m_slots->adoptState(slot, std::move(state));
 	}
 
 	std::string AudioEngine::slotStatus(ObjectId slot) const
@@ -2667,6 +2746,7 @@ namespace gnubase::engine
 				const PlayedLap played = m_played.lapAt(frame);
 				message.lap = played.lap;
 				message.arrangerJumps = arrangerJumps;
+				message.locates = played.locates;
 				message.lapFrom = played.right;
 				message.arrangerJumpFrom = arrangerJumpFrom;
 				// Full: the newest messages are dropped, as midi.capture drops what doesn't fit.
@@ -3587,6 +3667,44 @@ namespace gnubase::engine
 			}
 		};
 		engine.registerCommand(
+			{"plugin.finishPresetDiscovery", 1,
+				"Internal preset discovery job completion: stores a plugin's preset list in the cache under its id and "
+				"file hash and announces plugin.presetsChanged with the plugin id. Engine-posted work only.",
+				Json::parse(R"({"type": "object", "additionalProperties": false,
+					"required": ["plugin", "hash", "presets"],
+					"properties": {"plugin": {"type": "string", "minLength": 1}, "hash": {"type": "string"},
+						"presets": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+							"required": ["name", "location", "key", "category", "flags"],
+							"properties": {"name": {"type": "string"}, "location": {"type": "string"},
+								"key": {"type": "string"}, "category": {"type": "string"},
+								"flags": {"type": "integer", "minimum": 0, "maximum": 7}}}}}})"),
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["plugin"],
+					"properties": {"plugin": {"type": "string"}}})"),
+				false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only a preset discovery job can finish it");
+				const Json& parameters = context.parameters();
+				const std::string plugin = parameters.at("plugin").get<std::string>();
+				const std::string hash = parameters.at("hash").get<std::string>();
+				std::vector<plugin::PresetInfo> presets;
+				for (const Json& item : parameters.at("presets"))
+				{
+					plugin::PresetInfo info;
+					info.name = item.at("name").get<std::string>();
+					info.location = item.at("location").get<std::string>();
+					info.key = item.at("key").get<std::string>();
+					info.category = item.at("category").get<std::string>();
+					info.flags = item.at("flags").get<uint32_t>();
+					presets.push_back(std::move(info));
+				}
+				PluginPresetEntry& entry = m_pluginPresets[{plugin, hash}];
+				entry.presets = std::move(presets);
+				entry.ready = true;
+				context.emit("plugin.presetsChanged", {{"plugin", plugin}});
+				return Json{{"plugin", plugin}};
+			});
+		engine.registerCommand(
 			{"audio.devices", 1,
 				"The audio backends of this build, the preferred one first, and the devices each has now: their ids, "
 				"names, channel names, sample rates, block sizes, clock sources (and the current one), whether the "
@@ -4387,6 +4505,7 @@ namespace gnubase::engine
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
+			{"locates", m_transport.locates()},
 			{"arrangerJumps", m_transport.arrangerJumps()}, // the arranger turns while playing, counted on the same way
 			{"arrangerJumpFrom", m_transport.arrangerJumpFrom()}, // where the last turn jumped from, -1 before one
 			{"arranger", arrangerStatus()}};
@@ -4600,17 +4719,32 @@ namespace gnubase::engine
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
 			const int node = graph.find(bus->id);
 			require(node >= 0 && graph.outputChannels(node) >= 2, "the main mix has no stereo output");
-			render(total,
+			const uint32_t latency = graph.pathLatency(node);
+			uint32_t skip = latency;
+			uint64_t remaining = total;
+			render(total + latency,
 				[&](uint32_t frames)
 				{
-					const float* left = graph.audio(node)[0];
-					const float* right = graph.audio(node)[1];
-					for (uint32_t i = 0; i < frames; ++i)
+					uint32_t begin = 0;
+					if (skip > 0)
+					{
+						begin = std::min(skip, frames);
+						skip -= begin;
+					}
+					if (begin >= frames)
+						return;
+					const auto count = static_cast<uint32_t>(std::min<uint64_t>(frames - begin, remaining));
+					if (count == 0)
+						return;
+					remaining -= count;
+					const float* left = graph.audio(node)[0] + begin;
+					const float* right = graph.audio(node)[1] + begin;
+					for (uint32_t i = 0; i < count; ++i)
 					{
 						preview.samples[((renderedFrames + i) * 2) + 0] = left[i];
 						preview.samples[((renderedFrames + i) * 2) + 1] = right[i];
 					}
-					renderedFrames += frames;
+					renderedFrames += count;
 				});
 		}
 		catch (...)
@@ -5011,9 +5145,11 @@ namespace gnubase::engine
 				"waits for where it starts, the end of the pre-roll or the punch in at the left locator; meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
-				"has reached the right locator (reference manual p. 885). arrangerJumps: how often the arranger chain "
-				"turned while playing so far, counted on the same way, with arrangerJumpFrom, where the last turn "
-				"jumped from: a write pass that sees it change punches out where playback was (p. 894).",
+				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "
+				"counted on as a queued write's stale stamp is compared with it; the arranger chain's own turns don't "
+				"count. arrangerJumps: how often the arranger chain turned while playing so far, counted on the same "
+				"way, with arrangerJumpFrom, where the last turn jumped from: a write pass that sees it change punches "
+				"out where playback was (p. 894).",
 				noParameters(), transportSchema(), true},
 			[this](CommandContext&) { return transportStatus(); });
 	}

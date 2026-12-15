@@ -76,8 +76,8 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Latency, Tail, Render, KeySwitches, Voices and ContextMenu, for the ids the remote plugin has, and
-	// TrackInfoListener for the engine. The others come with their tickets (#69 editors, #70 parameters, #72 presets).
+	// Presets, Latency, Tail, Render, KeySwitches, Voices and ContextMenu, for the ids the remote plugin has, and
+	// TrackInfoListener for the engine. The others come with their tickets (#69 editors).
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -86,6 +86,7 @@ namespace gnubase::plugin::remote
 							   public NoteNames,
 							   public Params,
 							   public State,
+							   public Presets,
 							   public Latency,
 							   public Tail,
 							   public Render,
@@ -152,6 +153,10 @@ namespace gnubase::plugin::remote
 		// State
 		bool saveState(std::vector<uint8_t>& data, StateContext context) override;
 		bool loadState(const uint8_t* data, size_t size, StateContext context) override;
+
+		// Presets: a job on the host process, as loading a state is.
+		std::vector<PresetInfo> presets() override;
+		bool loadPreset(const PresetInfo& preset) override;
 
 		// Latency, Tail, Render
 		uint32_t latency() const override;

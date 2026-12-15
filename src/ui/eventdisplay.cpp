@@ -87,14 +87,6 @@ namespace gnubase::ui
 			return *canvas;
 		}
 
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
-
 		// A press in an in-place editor (#131, ui/inplaceeditor.h) is the editor's, not the lanes' under it.
 		bool inInPlaceEditor(const Rml::Element* element)
 		{

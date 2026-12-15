@@ -210,14 +210,15 @@ while the mouse keeps the snap grid (p. 258).
   the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
   moved with the start by sizing that moves the contents. Every step copies the whole project, on the command thread
   and in the display; the project window has no info tip during drags yet.
-- **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event before
-  the first selected one or after the last on its track; at the first or last event, or with no event selected, they do
-  nothing. Up and Down always step the track selection (`track.selectPrevious`, `track.selectNext`,
-  [track-list.md](track-list.md)); while an event is selected, they also select the first event on the newly selected
-  track. At the first or last track they change nothing: the track selection stays, and no event gets selected. On a
-  track without events the selected events stay selected, so the next Up or Down goes on selecting events. With the user
-  setting `ui.upDownSelectsTracksOnly` they only select tracks. The event an arrow key selects is scrolled into view,
-  horizontally and onto its lane vertically.
+- **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event
+  before the first selected one or after the last on its track; at the first or last event, or with no event
+  selected, they do nothing. Up and Down always step the track selection (`track.selectPrevious`,
+  `track.selectNext`, [track-list.md](track-list.md)): with several tracks selected, Up selects the track above the
+  topmost selected one and Down the one below the bottommost, leaving that track alone selected; at the first or last
+  track nothing changes, and no event gets selected. While an event is selected, they also select the first event on
+  the newly selected track. On a track without events the selected events stay selected, so the next Up or Down goes
+  on selecting events. With the user setting `ui.upDownSelectsTracksOnly` they only select tracks. The event an arrow
+  key selects is scrolled into view, horizontally and onto its lane vertically.
 
 Not yet: the info line (#89, which `event.get` feeds).
 

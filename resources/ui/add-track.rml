@@ -99,9 +99,6 @@
 		-- sampler, a drum track one that plays the drum machine, and these commands name them.
 		local creators = {sampler = "sampler.create", drum = "drum.create"}
 
-		local timeFormatNames = {barsBeats = "Bars+Beats", seconds = "Seconds", timecode = "Timecode",
-			samples = "Samples", userFrames = "fps (User)"}
-
 		-- The reference adds at most 100 tracks at a time (manual p. 140).
 		local maxCount = 100
 
@@ -109,13 +106,43 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
+		local function formatLabel(name)
+			local labels = {
+				mono = gnubase.ui.translate{id="format.mono"},
+				stereo = gnubase.ui.translate{id="format.stereo"},
+				LRC = gnubase.ui.translate{id="format.lrc"},
+				LRS = gnubase.ui.translate{id="format.lrs"},
+				["LRC+LFE"] = gnubase.ui.translate{id="format.lrcLfe"},
+				["LRS+LFE"] = gnubase.ui.translate{id="format.lrsLfe"},
+				LRCS = gnubase.ui.translate{id="format.lrcs"},
+				["LRCS+LFE"] = gnubase.ui.translate{id="format.lrcsLfe"},
+				quadro = gnubase.ui.translate{id="format.quadro"},
+				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
+				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
+				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+			}
+			return labels[name] or name
+		end
+
+		local function timeFormatLabel(name)
+			local labels = {
+				barsBeats = gnubase.ui.translate{id="addTrack.timeFormatBarsBeats"},
+				seconds = gnubase.ui.translate{id="addTrack.timeFormatSeconds"},
+				timecode = gnubase.ui.translate{id="addTrack.timeFormatTimecode"},
+				samples = gnubase.ui.translate{id="addTrack.timeFormatSamples"},
+				userFrames = gnubase.ui.translate{id="addTrack.timeFormatUserFrames"},
+			}
+			return labels[name] or name
+		end
+
 		local function option(value, text, selected)
 			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") .. ">" ..
 				escape(text) .. "</option>"
 		end
 
-		local function dropdown(id, options)
-			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
+		local function dropdown(id, options, userData)
+			return '<select id="' .. id .. '"' .. (userData and ' data-i18n-user=""' or "") .. ">" ..
+				table.concat(options) .. "</select>"
 		end
 
 		local function field(label, control)
@@ -144,105 +171,123 @@
 
 		local function outputs(project, type)
 			if type == "midi" then
-				local options = {option(0, "Not Connected", true)}
+				local options = {option(0, gnubase.ui.translate{id="addTrack.notConnected"}, true)}
+				local named = false
 				for _, track in ipairs(project.tracks) do
 					if track.type == "instrument" or track.type == "rackInstrument" then
 						options[#options + 1] = option(track.channel, track.name)
+						named = true
 					end
 				end
-				return options
+				return options, named
 			end
-			local options = {option(0, "No Bus")}
+			local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
+			local named = false
 			for _, bus in ipairs(project.busses) do
 				if bus.direction == "output" and bus.parent == 0 then
 					options[#options + 1] = option(bus.id, bus.name, bus.mainMix)
 					childOptions(options, project, bus.id, bus.name)
+					named = true
 				end
 			end
 			for _, track in ipairs(project.tracks) do
 				if (track.type == "group" or track.type == "effect" or track.type == "folder") and track.channel ~= 0 then
 					options[#options + 1] = option(track.channel, track.name)
 					childOptions(options, project, track.channel, track.name)
+					named = true
 				end
 			end
-			return options
+			return options, named
 		end
 
 		-- The controls of the settings, by name.
 		local builders = {
 			input = function(project)
-				local options = {option(0, "No Bus")}
+				local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
 				local first = true
+				local named = false
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == "input" and bus.parent == 0 then
 						options[#options + 1] = option(bus.id, bus.name, first) -- the engine's default
 						childOptions(options, project, bus.id, bus.name)
 						first = false
+						named = true
 					end
 				end
-				return field("Audio Inputs", dropdown("track-input", options))
+				return field(gnubase.ui.translate{id="addTrack.audioInputs"},
+					dropdown("track-input", options, named))
 			end,
 			-- The track's MIDI input, as channel.set's midiInput: then the visible input ports, by the names they show as
 			-- (reference manual p. 348), as the inspector lists them.
 			midiInput = function()
-				local options = {option("all", "All MIDI Inputs", true), option("chordPads", "Chord Pads"),
-					option("none", "Not Connected")}
+				local options = {option("all", gnubase.ui.translate{id="addTrack.allMidiInputs"}, true),
+					option("chordPads", gnubase.ui.translate{id="addTrack.chordPads"}),
+					option("none", gnubase.ui.translate{id="addTrack.notConnected"})}
+				local named = false
 				for _, port in ipairs(gnubase.midi.ports().ports) do
 					if port.input and port.visible ~= false then
 						options[#options + 1] = option(port.backend .. "/in/" .. port.id, port.showAs or port.id)
+						named = true
 					end
 				end
-				return field("Input Routing", dropdown("track-midi-input", options))
+				return field(gnubase.ui.translate{id="addTrack.inputRouting"},
+					dropdown("track-midi-input", options, named))
 			end,
 			instrument = function()
-				local options = {option("", "No Instrument", true)}
+				local options = {option("", gnubase.ui.translate{id="addTrack.noInstrument"}, true)}
 				for _, processor in ipairs(dialog.instruments) do
 					options[#options + 1] = option(processor.id, processor.name)
 				end
-				return field("Instrument", dropdown("track-instrument", options))
+				return field(gnubase.ui.translate{id="addTrack.instrument"},
+					dropdown("track-instrument", options, #dialog.instruments > 0))
 			end,
 			groupChannel = function()
-				return field("Group Channel", '<input type="checkbox" id="track-group-channel" ' ..
-					'onchange="AddTrack.groupChannel(document)"/>')
+				return field(gnubase.ui.translate{id="addTrack.groupChannel"},
+					'<input type="checkbox" id="track-group-channel" onchange="AddTrack.groupChannel(document)"/>')
 			end,
 			format = function()
 				local options = {}
 				for _, name in ipairs(dialog.formats) do
-					options[#options + 1] = option(name, name, name == "stereo")
+					options[#options + 1] = option(name, formatLabel(name), name == "stereo")
 				end
-				return field("Configuration", dropdown("track-format", options))
+				return field(gnubase.ui.translate{id="addTrack.configuration"}, dropdown("track-format", options))
 			end,
 			output = function(project, type)
-				return field("Output Routing", dropdown("track-output", outputs(project, type)))
+				local options, named = outputs(project, type)
+				return field(gnubase.ui.translate{id="addTrack.outputRouting"},
+					dropdown("track-output", options, named))
 			end,
 			-- Whether the parts drawn on the track are MIDI parts or pattern events (track.set's eventType).
 			eventType = function()
-				return field("Event Type", dropdown("track-event-type",
-					{option("midiPart", "MIDI Part", true), option("pattern", "Pattern Event")}))
+				return field(gnubase.ui.translate{id="addTrack.eventType"}, dropdown("track-event-type",
+					{option("midiPart", gnubase.ui.translate{id="addTrack.midiPart"}, true),
+						option("pattern", gnubase.ui.translate{id="addTrack.patternEvent"})}))
 			end,
 			timeFormat = function()
 				local options = {}
 				for index, name in ipairs(dialog.timeFormats) do
-					options[#options + 1] = option(name, timeFormatNames[name] or name, index == 1)
+					options[#options + 1] = option(name, timeFormatLabel(name), index == 1)
 				end
-				return field("Time Format", dropdown("track-time-format", options))
+				return field(gnubase.ui.translate{id="addTrack.timeFormat"}, dropdown("track-time-format", options))
 			end,
 			-- A position in the time format above, from which the ruler counts (reference manual p. 158); empty for none.
 			timeOffset = function()
-				return field("Time Offset", '<input type="text" id="track-time-offset"/>')
+				return field(gnubase.ui.translate{id="addTrack.timeOffset"},
+					'<input type="text" id="track-time-offset"/>')
 			end,
 			projectFolder = function(_, type)
-				local name = ({group = "Group", effect = "FX", vca = "VCA"})[type]
+				local labels = {group = gnubase.ui.translate{id="addTrack.projectFolderGroup"},
+					effect = gnubase.ui.translate{id="addTrack.projectFolderEffect"},
+					vca = gnubase.ui.translate{id="addTrack.projectFolderVca"}}
 				return '<div class="field"><input type="checkbox" id="track-project-folder"/>' ..
-					'<label for="track-project-folder">' .. escape("Add to Project '" .. name .. "' Folder") ..
-					"</label></div>"
+					'<label for="track-project-folder">' .. escape(labels[type] or "") .. "</label></div>"
 			end,
 			name = function()
-				return field("Name", '<input type="text" id="track-name"/>')
+				return field(gnubase.ui.translate{id="common.name"}, '<input type="text" id="track-name"/>')
 			end,
 			count = function()
-				return field("Count", '<valuefield id="track-count" value="1" min="1" max="' .. maxCount ..
-					'" step="1" decimals="0"/>')
+				return field(gnubase.ui.translate{id="addTrack.count"}, '<valuefield id="track-count" value="1" min="1" max="' ..
+					maxCount .. '" step="1" decimals="0"/>')
 			end,
 		}
 
@@ -338,7 +383,7 @@
 			if offset ~= nil and offset:find("%S") then
 				local position = gnubase.ui.parseTime{format = result.timeFormat, text = offset}
 				if position.ticks == nil then
-					return nil, "The time offset isn't a position in the time format."
+					return nil, gnubase.ui.translate{id="addTrack.timeOffsetInvalid"}
 				end
 				result.timeOffset = position.ticks -- a new ruler track is musical
 				result.timeOffsetOn = true
@@ -429,35 +474,36 @@
 		end
 	</script>
 </head>
-<body onshow="AddTrack.load(document)">
+<body onshow="AddTrack.load(document)" data-i18n-document-title="addTrack.title">
 	<dialog id="add-track-dialog">
-		<div class="dialog-titlebar">Add Track</div>
+		<div class="dialog-titlebar" data-i18n="addTrack.title"/>
 		<div class="content">
 			<listview id="track-types" value="audio" onchange="AddTrack.show(document, element:GetAttribute('value'))">
-				<listitem id="type-audio" value="audio" class="selected">Audio</listitem>
-				<listitem id="type-instrument" value="instrument">Instrument</listitem>
-				<listitem id="type-sampler" value="sampler">Sampler</listitem>
-				<listitem id="type-drum" value="drum">Drum</listitem>
-				<listitem id="type-midi" value="midi">MIDI</listitem>
-				<listitem id="type-group" value="group">Group</listitem>
-				<listitem id="type-effect" value="effect">Effect</listitem>
-				<listitem id="type-folder" value="folder">Folder</listitem>
-				<listitem id="type-marker" value="marker">Marker</listitem>
-				<listitem id="type-ruler" value="ruler">Ruler</listitem>
-				<listitem id="type-tempo" value="tempo">Tempo</listitem>
-				<listitem id="type-signature" value="signature">Signature</listitem>
-				<listitem id="type-arranger" value="arranger">Arranger</listitem>
-				<listitem id="type-transpose" value="transpose">Transpose</listitem>
-				<listitem id="type-chord" value="chord">Chord</listitem>
-				<listitem id="type-vca" value="vca">VCA</listitem>
+				<listitem id="type-audio" value="audio" class="selected" data-i18n="addTrack.typeAudio"/>
+				<listitem id="type-instrument" value="instrument" data-i18n="addTrack.typeInstrument"/>
+				<listitem id="type-sampler" value="sampler" data-i18n="addTrack.typeSampler"/>
+				<listitem id="type-drum" value="drum" data-i18n="addTrack.typeDrum"/>
+				<listitem id="type-midi" value="midi" data-i18n="addTrack.typeMidi"/>
+				<listitem id="type-group" value="group" data-i18n="addTrack.typeGroup"/>
+				<listitem id="type-effect" value="effect" data-i18n="addTrack.typeEffect"/>
+				<listitem id="type-folder" value="folder" data-i18n="addTrack.typeFolder"/>
+				<listitem id="type-marker" value="marker" data-i18n="addTrack.typeMarker"/>
+				<listitem id="type-ruler" value="ruler" data-i18n="addTrack.typeRuler"/>
+				<listitem id="type-tempo" value="tempo" data-i18n="addTrack.typeTempo"/>
+				<listitem id="type-signature" value="signature" data-i18n="addTrack.typeSignature"/>
+				<listitem id="type-arranger" value="arranger" data-i18n="addTrack.typeArranger"/>
+				<listitem id="type-transpose" value="transpose" data-i18n="addTrack.typeTranspose"/>
+				<listitem id="type-chord" value="chord" data-i18n="addTrack.typeChord"/>
+				<listitem id="type-vca" value="vca" data-i18n="addTrack.typeVca"/>
 			</listview>
 			<div id="track-fields"/>
 		</div>
 		<div class="row">
 			<div id="add-track-message"/>
-			<input type="checkbox" id="keep-open"/><label for="keep-open">Keep Dialog Open</label>
-			<button id="add-track-cancel" result="cancel">Cancel</button>
-			<button id="add-track-confirm" class="primary" onclick="AddTrack.add(document)">Add Track</button>
+			<input type="checkbox" id="keep-open"/><label for="keep-open" data-i18n="addTrack.keepOpen"/>
+			<button id="add-track-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="add-track-confirm" class="primary" onclick="AddTrack.add(document)"
+				data-i18n="addTrack.add"/>
 		</div>
 	</dialog>
 </body>
