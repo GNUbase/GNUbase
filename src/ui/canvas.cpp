@@ -398,10 +398,8 @@ namespace gnubase::ui
 		if (lane >= m_lanes.size())
 			return false;
 		const double time = start() + (x * scale());
-		for (const TimeSpan& event : m_lanes[lane].events)
-			if (time >= event.start && time < event.end())
-				return true;
-		return false;
+		return std::any_of(m_lanes[lane].events.begin(), m_lanes[lane].events.end(),
+			[time](const TimeSpan& event) { return time >= event.start && time < event.end(); });
 	}
 
 	void EventLanes::build(const Frame& frame, Rml::TexturedMeshList& meshes)
