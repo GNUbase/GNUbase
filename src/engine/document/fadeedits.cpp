@@ -159,6 +159,10 @@ namespace gnubase::engine
 				require(*splicePoint > 0.0 && *splicePoint < 1.0,
 					std::string("editing.defaultCrossfade: ") + key + " must be between 0 and 1");
 			}
+			// Equal gain and equal power give the fade out the fade in's splice point, as its curve follows the fade
+			// in's; only a custom crossfade keeps splice points of its own.
+			if (fresh.mode != CrossfadeMode::Custom)
+				fresh.outSplicePoint = fresh.splicePoint;
 			if (fresh.mode == CrossfadeMode::EqualPower)
 				return fresh;
 			const auto curveOf = [&made](const char* points, const char* interpolation)
@@ -330,6 +334,16 @@ namespace gnubase::engine
 			};
 			crossfade.splicePoint = splicePoint("splicePoint", crossfade.splicePoint);
 			crossfade.outSplicePoint = splicePoint("outSplicePoint", crossfade.outSplicePoint);
+			// An equal gain crossfade's fade out follows the fade in's curve, and an equal power one keeps the powers
+			// adding up to 1, only where both are halfway at the same sample. So they give the fade out the fade in's
+			// splice point; only a custom crossfade has two (reference manual p. 392).
+			if (crossfade.mode != CrossfadeMode::Custom)
+			{
+				require(!parameters.contains("outSplicePoint") || crossfade.outSplicePoint == crossfade.splicePoint,
+					"an equal gain or equal power crossfade gives the fade out the fade in's splice point; "
+					"outSplicePoint is for custom ones");
+				crossfade.outSplicePoint = crossfade.splicePoint;
+			}
 
 			// An event fades out into one event only.
 			for (auto& [id, event] : project.audioEvents)
@@ -912,14 +926,20 @@ namespace gnubase::engine
 				"curves are halfway, their middle handles (reference manual pp. 390, 392), as a fraction of each "
 				"fade's stretch from above 0 to below 1; the editor's Overlap controls show where they land in the "
 				"crossfade area, and their distance is the Splice Point Offset. 0.5, the middle, plays the curve "
-				"straight. An event fades out into one event only. Changing a crossfade keeps what isn't "
+				"straight. An equal gain or equal power crossfade gives the fade out the fade in's splice point, as "
+				"its curve follows the fade in's, and refuses outSplicePoint when it differs; only a custom crossfade "
+				"has two. An event fades out into one event only. Changing a crossfade keeps what isn't "
 				"given. After an edit that moves the events apart, the crossfade rests and both play their own fades "
 				"until they overlap like that again. Returns to.",
 				object({{"from", id}, {"to", id}, {"mode", modes}, {"shape", shapes}, {"outShape", shapes},
 						   {"points", points}, {"interpolation", interpolation}, {"outPoints", points},
 						   {"outInterpolation", interpolation}, {"length", integer}, {"outLength", integer},
 						   {"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
-						   {"outSplicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}},
+						   {"outSplicePoint",
+							   {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1},
+								   {"description",
+									   "the fade out's, for a custom crossfade only: equal gain and equal power "
+									   "give the fade out the fade in's splice point, and refuse one that differs"}}}},
 					{"from", "to"}),
 				result("event"), false},
 			setCrossfade);

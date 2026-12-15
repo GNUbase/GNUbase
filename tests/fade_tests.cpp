@@ -568,11 +568,12 @@ TEST_CASE("crossfade.set takes the splice points of its fade curves", "[unit]")
 	CHECK(!crossfadeOf().contains("outSplicePoint"));
 
 	// Where the fade in's and the fade out's curves are halfway (reference manual pp. 390, 392), through the curve
-	// from above 0 to below 1.
-	const Json changed =
-		run(client, "crossfade.set", {{"from", a}, {"to", b}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}})
-			.at("event")
-			.at("crossfade");
+	// from above 0 to below 1. Only a custom crossfade keeps two splice points: equal gain and equal power give the
+	// fade out the fade in's (see below).
+	const Json changed = run(client, "crossfade.set",
+		{{"from", a}, {"to", b}, {"mode", "custom"}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}})
+							 .at("event")
+							 .at("crossfade");
 	CHECK(changed.at("splicePoint") == 0.25);
 	CHECK(changed.at("outSplicePoint") == 0.75);
 	CHECK(crossfadeOf().at("splicePoint") == 0.25);
@@ -606,6 +607,75 @@ TEST_CASE("crossfade.set takes the splice points of its fade curves", "[unit]")
 	run(client, "project.load", {{"path", file}});
 	CHECK(run(client, "project.get").at("audioEvents")[1].at("crossfade").at("splicePoint") == 0.2);
 	CHECK(run(client, "project.get").at("audioEvents")[1].at("crossfade").at("outSplicePoint") == 0.8);
+}
+
+TEST_CASE("equal gain and equal power crossfades give the fade out the fade in's splice point", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Session session;
+	Client& client = session.client;
+	const ObjectId track = session.addTrack();
+	const ObjectId clip = session.addClip(writeClip(dir, "one", 1, 10000, one));
+	const ObjectId a = session.addEvent(track, clip, 0, 3000);
+	const ObjectId b = session.addEvent(track, clip, 2000, 3000);
+	const auto crossfadeOf = [&client]() { return run(client, "project.get").at("audioEvents")[1].at("crossfade"); };
+
+	// An equal gain crossfade's fade out follows the fade in's curve, so the splice point is the same: their gains add
+	// up to 1 only where both are halfway at the same sample.
+	const Json gain =
+		run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalGain"}, {"splicePoint", 0.3}})
+			.at("event")
+			.at("crossfade");
+	CHECK(gain.at("splicePoint") == 0.3);
+	CHECK(gain.at("outSplicePoint") == 0.3);
+	// So is an equal power one's, whose powers add up to 1 only there.
+	const Json power =
+		run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}, {"splicePoint", 0.3}})
+			.at("event")
+			.at("crossfade");
+	CHECK(power.at("splicePoint") == 0.3);
+	CHECK(power.at("outSplicePoint") == 0.3);
+
+	// A fade-out splice point of its own is refused in both, whether it comes with the fade in's or on its own.
+	for (const char* mode : {"equalGain", "equalPower"})
+	{
+		INFO(mode);
+		CHECK_THAT(reject(client, "crossfade.set",
+					   {{"from", a}, {"to", b}, {"mode", mode}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}}),
+			ContainsSubstring("outSplicePoint"));
+		CHECK_THAT(reject(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", mode}, {"outSplicePoint", 0.75}}),
+			ContainsSubstring("outSplicePoint"));
+	}
+	// The same value is no change, and not refused.
+	CHECK(run(client, "crossfade.set",
+			  {{"from", a}, {"to", b}, {"mode", "equalGain"}, {"splicePoint", 0.4}, {"outSplicePoint", 0.4}})
+			  .at("event")
+			  .at("crossfade")
+			  .at("outSplicePoint") == 0.4);
+
+	// A crossfade going from custom to equal gain gives its fade out the fade in's splice point, as its curve does.
+	run(client, "crossfade.set",
+		{{"from", a}, {"to", b}, {"mode", "custom"}, {"splicePoint", 0.25}, {"outSplicePoint", 0.75}});
+	CHECK(run(client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalGain"}})
+			  .at("event")
+			  .at("crossfade")
+			  .at("outSplicePoint") == 0.25);
+
+	// The default crossfade gives its fade out the fade in's splice point in those modes too.
+	const ObjectId c = session.addEvent(track, clip, 4000, 3000);
+	const ObjectId d = session.addEvent(track, clip, 6000, 3000);
+	for (const char* mode : {"equalGain", "equalPower"})
+	{
+		INFO(mode);
+		run(client, "settings.set",
+			{{"key", "editing.defaultCrossfade"},
+				{"value",
+					{{"mode", mode}, {"shape", "linear"}, {"outShape", "linear"}, {"splicePoint", 0.2},
+						{"outSplicePoint", 0.8}}}});
+		const Json made = run(client, "crossfade.set", {{"from", c}, {"to", d}}).at("event").at("crossfade");
+		CHECK(made.at("splicePoint") == 0.2);
+		CHECK(made.at("outSplicePoint") == 0.2);
+	}
 }
 
 TEST_CASE("crossfade.set makes a new crossfade without a mode the default crossfade", "[unit]")
@@ -917,6 +987,28 @@ TEST_CASE("crossfade splice points move where its fades are halfway", "[integrat
 		REQUIRE_THAT(output[1][2250], WithinAbs(0.5, 1e-6));
 		REQUIRE_THAT(output[0][2250], WithinAbs(5.0 / 6.0, 1e-6));
 		REQUIRE_THAT(output[0][2250] + output[1][2250], WithinAbs(4.0 / 3.0, 1e-6));
+	}
+
+	SECTION("an equal gain crossfade adds up to 1 with a splice point off the middle")
+	{
+		// Its fade out takes the fade in's splice point, as its curve mirrors the fade in's.
+		run(session.client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalGain"}, {"splicePoint", 0.3}});
+		const auto output = session.render(5000);
+		checkSamples(output[0], [&](int64_t at) { return fadeOutAt("linear", 0.3, at); });
+		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeInAt("linear", 0.3, at) : 0.0; });
+		for (size_t i = 0; i < 5000; ++i)
+			REQUIRE_THAT(output[0][i] + output[1][i], WithinAbs(1.0, 1e-6));
+	}
+
+	SECTION("an equal power crossfade keeps the power at 1 with a splice point off the middle")
+	{
+		// Its fade out takes the fade in's splice point too.
+		run(session.client, "crossfade.set", {{"from", a}, {"to", b}, {"mode", "equalPower"}, {"splicePoint", 0.3}});
+		const auto output = session.render(5000);
+		checkSamples(output[0], [&](int64_t at) { return fadeOutAt("equalPower", 0.3, at); });
+		checkSamples(output[1], [&](int64_t at) { return at < 5000 ? fadeInAt("equalPower", 0.3, at) : 0.0; });
+		for (size_t i = 0; i < 5000; ++i)
+			REQUIRE_THAT(output[0][i] * output[0][i] + output[1][i] * output[1][i], WithinAbs(1.0, 1e-6));
 	}
 
 	SECTION("a splice point moves where a fade shorter than the overlap is halfway")
