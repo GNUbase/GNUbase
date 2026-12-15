@@ -6,6 +6,7 @@
 #include "platform/text.h"
 #include "ui/docking.h"
 #include "ui/metercolors.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -673,8 +674,8 @@ namespace gnubase::ui
 	}
 
 	Mixer::Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-		MixerKind kind, MixerActions actions)
-		: m_binding(binding), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking),
+		MixerKind kind, MixerActions actions, const StringTable* strings)
+		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking),
 		  m_root(root.GetObserverPtr()), m_view(std::move(view)), m_kind(kind), m_actions(std::move(actions)),
 		  m_meterReader(meters), m_metered(meters.show())
 	{
@@ -2034,11 +2035,17 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			if (channel->track != 0)
+			{
+				const auto title = [this](const char* id, const char* fallback)
+				{ return encode(m_strings != nullptr ? m_strings->text(id) : std::string(fallback)); };
 				rml += R"(<div class="mixer-automation">)"
-					   R"(<button class="toggle read" control="read" title="Read Automation">)"
-					   R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
-					   R"(<button class="toggle write" control="write" title="Write Automation">)"
-					   R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button></div>)";
+					   R"(<button class="toggle read" control="read" title=")" +
+					title("automation.read", "Read Automation") +
+					R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+					R"(<button class="toggle write" control="write" title=")" +
+					title("automation.write", "Write Automation") +
+					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button></div>)";
+			}
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";

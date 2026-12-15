@@ -54,6 +54,8 @@ migrated. The rest of the UI follows in later slices of #52.
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
   diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
+- **Mixer Read/Write Automation tooltips.** The R and W buttons on a track's mixer strip take their tooltips from
+  `automation.read` and `automation.write`; the rest of the mixer's text stays as before.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),

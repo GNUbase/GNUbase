@@ -3231,8 +3231,8 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the channel settings window from " + file.u8string());
 			}
 			document->Show();
-			shown->mixer = std::make_unique<ui::Mixer>(
-				m_binding, m_meters, m_docking, *root, std::string(), ui::MixerKind::ChannelSettings, mixerActions());
+			shown->mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root, std::string(),
+				ui::MixerKind::ChannelSettings, mixerActions(), &m_strings);
 			m_docking.attach(name, *document);
 		}
 		shown->mixer->showTrack(track);
@@ -3700,7 +3700,7 @@ namespace gnubase::app
 		}
 		document->Show();
 		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root,
-			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
+			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions(), &m_strings);
 		m_docking.attach("mixer" + std::to_string(number), *document);
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
 		m_docking.saveWindows();

@@ -32,6 +32,7 @@ namespace gnubase::ui
 	class Docking;
 	class Mixer;
 	class MixerLink;
+	class StringTable;
 
 	// A channel as the mixer shows it, from project.get: an input bus, a track's channel or an output bus.
 	struct MixerChannel
@@ -176,7 +177,7 @@ namespace gnubase::ui
 
 	public:
 		Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-			MixerKind kind, MixerActions actions);
+			MixerKind kind, MixerActions actions, const StringTable* strings = nullptr);
 		~Mixer() override;
 		Mixer(const Mixer&) = delete;
 		Mixer& operator=(const Mixer&) = delete;
@@ -386,7 +387,8 @@ namespace gnubase::ui
 		void fillLatencyOverview(const engine::Json& latency);
 
 		EngineBinding& m_binding;
-		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
+		const StringTable* m_strings = nullptr; // UI text, null for English fallbacks
+		const std::string m_stepOwner;          // begins the whats of its steps (EngineBinding::stepOwner)
 		Docking& m_docking;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_strips;             // the fader section's scrolled part

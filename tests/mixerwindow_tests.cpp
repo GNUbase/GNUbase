@@ -3,6 +3,7 @@
 // ui::Automation as MCP's UI tools drive them. tests/mixerviews_tests.cpp checks what the engine keeps.
 #include "platform/log.h"
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -702,6 +703,24 @@ TEST_CASE("mixer strips switch and show their track's automation read and write,
 	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
 	app.call("automationLane.set", {{"lane", volume}, {"read", true}});
 	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
+}
+
+TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltips in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	const std::string read = strip(audio.channel) + " button[control=read]";
+	const std::string write = strip(audio.channel) + " button[control=write]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, read).size() == 1; }));
+	for (const std::string& selector : {read, write})
+	{
+		INFO(selector);
+		const Json found = elements(app, window, selector);
+		REQUIRE(found.size() == 1);
+		CHECK(test::translatedTree(found.at(0)));
+	}
 }
 
 TEST_CASE("a channel strip's name shows its track's color, which the style sheets don't know", "[ui]")
