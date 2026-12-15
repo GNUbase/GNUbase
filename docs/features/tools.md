@@ -85,6 +85,7 @@ default. A modifier applies when exactly its keys are held. The display reads th
 
 | Action | Default | Does |
 |---|---|---|
+| `dragDrop.constraintDirection` | Ctrl | A drag of events goes only across or only up and down, whichever way the mouse went further |
 | `dragDrop.copy` | Alt | A drag of events copies them |
 | `dragDrop.sharedCopy` | Alt+Shift | A drag of MIDI parts makes shared copies |
 | `select.splitEvent` | Alt | A click with the object selection tool splits the event |

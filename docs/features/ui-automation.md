@@ -53,24 +53,24 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   time double clicks of their own (the marker, signature and transposition tracks) do so on that clock too. A clock that
   a test froze stays frozen. A drag presses at the start, moves RmlUi's clock on by a second only while the button is
   held (so presses that become drags after a delay do, and RmlUi's timers don't run on early afterwards), moves in eight
-  steps and releases at the end, so RmlUi sends `dragstart`, `drag` and `dragdrop`. A press and a release can also come on their own (`Automation::press` and
-  `release`, `ui_click`'s `action` `down` and `up`): the button stays down in between, while moves and other calls run,
-  e.g. a settings change halfway through a drag, and time passes as it does between the calls. The window remembers
-  which buttons are held in it (`Window::heldButtons`), for the MCP tools and Lua alike, and `ui_windows` lists them, so
-  a button that a client left held when it failed mid-drag can be found and let go. It's held until it goes up in the
-  window, by the automation or by the user's own mouse. There is one mouse, and the OS sends a button's release to the
-  window that got its press: a button held in one window can't be pressed, released, clicked or dragged in another, and
-  the call fails before any input, naming the window that holds it (#827). Wheel turns are in lines,
-  positive to the right and down. A file drop hands files to the element under the target as the window system hands the
-  user's drops from the OS's file manager (`ui::dropFiles`: a `filedrop` event with the files, their count and the
-  point), e.g. audio files on the event display to import them. Clicks, presses, moves, drags and wheel turns can hold
-  modifiers, e.g. Shift for a fine drag. Keys are pressed and released with modifiers; they don't type text, which
-  `ui_text` sends as text input, as the OS's text input does after a key press. A key that no element uses runs its key
-  command, as the user's does ([key-commands.md](key-commands.md)). Each input tool answers with the element under the
-  mouse or with the focus, so a client sees what it hit. After each input, outside the shell's steps, the shell's input
-  handler runs (`Shell::inputHandled`): the app updates its main menu's items there, so the DOM that `ui_dom` reads next
-  shows what the input changed ([main-menu.md](main-menu.md)). It runs once per input, after the input's listeners;
-  `tests/mainmenu_tests.cpp` checks that for every input.
+  steps and releases at the end, so RmlUi sends `dragstart`, `drag` and `dragdrop`. A press and a release can also come
+  on their own (`Automation::press` and `release`, `ui_click`'s `action` `down` and `up`): the button stays down in
+  between, while moves and other calls run, e.g. a settings change halfway through a drag, and time passes as it does
+  between the calls. The window remembers which buttons are held in it (`Window::heldButtons`), for the MCP tools and
+  Lua alike, and `ui_windows` lists them, so a button that a client left held when it failed mid-drag can be found and
+  let go. It's held until it goes up in the window, by the automation or by the user's own mouse. There is one mouse,
+  and the OS sends a button's release to the window that got its press: a button held in one window can't be pressed,
+  released, clicked or dragged in another, and the call fails before any input, naming the window that holds it (#827).
+  Wheel turns are in lines, positive to the right and down. A file drop hands files to the element under the target as
+  the window system hands the user's drops from the OS's file manager (`ui::dropFiles`: a `filedrop` event with the
+  files, their count and the point), e.g. audio files on the event display to import them. Clicks, presses, moves, drags
+  and wheel turns can hold modifiers, e.g. Shift for a fine drag. Keys are pressed and released with modifiers; they
+  don't type text, which `ui_text` sends as text input, as the OS's text input does after a key press. A key that no
+  element uses runs its key command, as the user's does ([key-commands.md](key-commands.md)). Each input tool answers
+  with the element under the mouse or with the focus, so a client sees what it hit. After each input, outside the
+  shell's steps, the shell's input handler runs (`Shell::inputHandled`): the app updates its main menu's items there, so
+  the DOM that `ui_dom` reads next shows what the input changed ([main-menu.md](main-menu.md)). It runs once per input,
+  after the input's listeners; `tests/mainmenu_tests.cpp` checks that for every input.
 - **Closing and quitting.** The window system's requests come from outside RmlUi, so input can't make them: `ui_close`
   asks to close a window as its title bar's close button or Alt+F4 does (`Shell::requestClose`): a panel's own window
   docks the panel again ([docking.md](docking.md)), and the main window asks to quit. With `quit` it asks to quit as
@@ -85,7 +85,7 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   mixer window, and that a move in the mixer window draws it and not the main window; `tests/shell_tests.cpp` that
   quietly posted work draws only the windows it asks for. `tests/uitools_tests.cpp` checks scrolling targets into view,
   rejecting hidden centres without sending input, centres on hit-testable boundaries (including a target's child),
-  errors for unshowable drag starts and the scroll position left by a failed drag, and that a button held in one window
-  is listed, refused in the other and let go by what lets it go. `tests/widgets_tests.cpp` checks that
-  a click, a move and a drop right after a submenu moved to the side where it fits land on its item (#2063).
-  `tests/window_tests.cpp` checks automation on real windows.
+  errors for unshowable drag starts and the scroll position left by a failed drag, that a drag's clock hold lasts only
+  for the drag, and that a button held in one window is listed, refused in the other and let go by what lets it go.
+  `tests/widgets_tests.cpp` checks that a click, a move and a drop right after a submenu moved to the side where it fits
+  land on its item (#2063). `tests/window_tests.cpp` checks automation on real windows.
