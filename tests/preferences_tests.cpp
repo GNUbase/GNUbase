@@ -691,7 +691,9 @@ TEST_CASE("a settings change while the tool modifiers question is open keeps the
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#confirm-dialog").empty(); }));
 
 	// A script changes the setting the page shows, so the page renders again while the question is up.
-	app.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", Json{{"dragDrop.sharedCopy", "ctrl"}}}});
+	app.call("settings.set",
+		{{"key", "ui.toolModifiers"},
+			{"value", Json{{"dragDrop.sharedCopy", "ctrl"}, {"dragDrop.constraintDirection", ""}}}});
 	REQUIRE(app.waitUntil([&] { return shown(app, sharedCopy) == "ctrl"; }));
 	REQUIRE(!elements(app, "#confirm-dialog").empty()); // the question is still there
 
