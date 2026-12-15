@@ -7,9 +7,10 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
 
 - **Design system.** The shared style sheets in `resources/styles` lay out every widget in `dp`: sizes, padding, the
   parts of drop-down lists, sliders, scroll bars and tabs. RmlUi has no default style sheet, so they also make `div`,
-  `p` and the like blocks. They hold no colors, fonts or skins, and no font sizes, apart from the small labels of the
-  key editor's and the controller lanes' sheets, which a list in `tests/theme_tests.cpp` holds until they move to the
-  themes (#594); that test reads every sheet in the folder.
+  `p` and the like blocks. They hold no colors, fonts or skins, and no font sizes: the themes own every color, font and
+  visual detail, including the small labels of the key editor, the drum editor and the controller lanes, which take
+  their sizes from the theme's font size tokens (#594). `tests/theme_tests.cpp` reads every sheet in the folder,
+  checks that none names a font size, and checks that each theme sizes those labels from its tokens.
 - **Themes.** A theme is a folder in `resources/themes` with its skins (SVG), `manifest.json`, `tokens.json` and
   `theme.rcss`. `tools/skin/generate.py` makes all of them from one table of tokens per theme (colors, radii, border
   widths, font sizes and families, and the events' look: how opaque colored events' bodies are, the one shade that
