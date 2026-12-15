@@ -2966,6 +2966,28 @@ TEST_CASE("Write Automation enables reading for the track's existing lanes", "[u
 	CHECK(lane.get<uint64_t>() != 0);
 }
 
+// #122: folders leave Write Automation out of their default controls, since one without a group channel can't write;
+// a folder with a group channel can still add W.
+TEST_CASE("Write Automation is left out of a folder track's default controls", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(2);
+	Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("folder") == Json{"mute", "solo", "read", "groupEditing"});
+	CHECK(elements(tracks.app, row(plain) + " button.write").empty());
+	CHECK(elements(tracks.app, row(withChannel) + " button.write").empty());
+
+	controls["folder"] = {"mute", "solo", "read", "write", "groupEditing"};
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string write = row(withChannel) + " button.write";
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, write).size() == 1; }));
+	CHECK(elements(tracks.app, row(plain) + " button.write").empty());
+	tracks.click(write);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(withChannel).at("writeAutomation") == true; }));
+}
+
 // #122: W in the writing color inverted while only plugin parameters are written (reference manual p. 871).
 TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui]")
 {

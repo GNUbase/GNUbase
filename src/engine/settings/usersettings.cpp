@@ -1550,7 +1550,7 @@ namespace gnubase::engine::settings
 						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
-						{"folder", {"mute", "solo", "read", "write", "groupEditing"}},
+						{"folder", {"mute", "solo", "read", "groupEditing"}},
 						{"marker",
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},

@@ -198,8 +198,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
   ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
-  read and write on the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker
-  tracks.
+  read and write on instrument, MIDI, group and effect tracks; mute, solo, read and group editing on folder tracks (one
+  with a group channel can add write); all three on the tempo track; all four on ruler tracks; all six on marker tracks.
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -374,8 +374,9 @@ events refresh the choices, without adding project reads on level changes. The c
   press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and
   folded folders again; a folded folder that undo brings back being folded in the list, also when the list took the
   engine's layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only
-  plugin parameters, a click while it writes punching out and keeping write on, and enabling it turning reading on
-  for the track's existing lanes (#122); and the default theme's
-  rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list
-  open over the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and
-  the 4 dp strip in the other themes and the default theme's look again after switching back.
+  plugin parameters, a click while it writes punching out and keeping write on, enabling it turning reading on for the
+  track's existing lanes, and Write Automation left out of a folder's default controls but addable to a folder with a
+  group channel (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at
+  dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar when
+  the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's look again after
+  switching back.
