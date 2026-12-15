@@ -35,8 +35,7 @@ namespace gnubase::ui
 		{
 			std::string rml;
 			for (int slot = 0; slot < 8; ++slot)
-				rml += R"(<div class="instrument-global-control" slot=")" + std::to_string(slot) +
-					R"(" data-i18n-user=""/>)";
+				rml += R"(<div class="instrument-global-control" slot=")" + std::to_string(slot) + R"("/>)";
 			return rml;
 		}
 
@@ -778,14 +777,19 @@ namespace gnubase::ui
 				" .instrument-global-control[slot=" + std::to_string(slot) + "]");
 			if (row == nullptr)
 				continue;
-			std::string rml = "<span>" + std::to_string(slot + 1) + ". " +
-				Rml::StringUtilities::EncodeRml(item.value("name", "No Parameter")) + "</span>";
+			std::string rml = "<span>" + std::to_string(slot + 1) + ". ";
+			if (item.contains("name"))
+				rml += "<span data-i18n-user=\"\">" +
+					Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>()) + "</span>";
+			else
+				rml += "<span>" + localizedText(m_strings, "quickControls.noParameter") + "</span>";
+			rml += "</span>";
 			const bool assigned = item.contains("value");
 			const bool options = assigned && !item.at("options").empty();
 			if (assigned)
 			{
 				const std::string attributes = R"( class="instrument-global-value" track=")" + std::to_string(track) +
-					R"(" slot=")" + std::to_string(slot) + R"(")";
+					R"(" slot=")" + std::to_string(slot) + R"(" data-i18n-user="")";
 				if (options)
 				{
 					rml += "<select" + attributes + "></select>";

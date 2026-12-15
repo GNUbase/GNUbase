@@ -67,9 +67,10 @@ migrated. The rest of the UI follows in later slices of #52.
   words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
   acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
-  tooltip, and the rack's global (VST) quick control buttons, settings menu and focus tooltips take their text from
-  the table (`quickControls.*`). Parameter names and values come from the engine as data. `tests/mixerwindow_tests.cpp`
-  and `tests/instrumentrack_ui_tests.cpp` audit the new surfaces in pseudo mode.
+  tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
+  their text from the table (`quickControls.*`). Parameter names and values come from the engine and stay as supplied:
+  the name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
+  `tests/instrumentrack_ui_tests.cpp` audit the new surfaces in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused

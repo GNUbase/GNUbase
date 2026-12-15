@@ -107,6 +107,7 @@
 	"quickControls.globalFocusPrevious": "Set Remote-Control Focus for Global Quick Controls to Previous Instrument",
 	"quickControls.globalOneSlot": "Show Global Quick Controls for One Slot Only",
 	"quickControls.globalShow": "Show/Hide Global Quick Controls",
+	"quickControls.noParameter": "No Parameter",
 	"quickControls.parameterAssignment": "Parameter Assignment",
 	"quickControls.separate": "Separate Destination & Value",
 	"quickControls.settings": "Settings",

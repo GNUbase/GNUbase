@@ -4,6 +4,7 @@
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
 
 #include <catch2/catch_approx.hpp>
@@ -1597,7 +1598,7 @@ TEST_CASE("rack global quick controls show the instrument's own slots and edit t
 	const std::string value = row(synth) + " valuefield.instrument-global-value[slot=0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, value).size() == 1; }));
 	CHECK(elements(app, row(synth) + " .instrument-global-control").size() == 8);
-	CHECK(elements(app, row(synth) + " .instrument-global-control[slot=0] span")[0].at("text") == "1. Level");
+	CHECK(elements(app, row(synth) + " .instrument-global-control[slot=0] > span")[0].at("text") == "1. Level");
 	CHECK(elements(app, value)[0].at("attributes").at("value") == "0.25");
 
 	ui::EngineBinding& binding = app.appUi().binding();
@@ -1626,7 +1627,7 @@ TEST_CASE("rack global quick controls show the instrument's own slots and edit t
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json names = elements(app, row(synth) + " .instrument-global-control span");
+			const Json names = elements(app, row(synth) + " .instrument-global-control > span");
 			return names.size() == 8 && names[1].at("text") == "2. Delay time";
 		}));
 	CHECK(elements(app, row(synth) + " .instrument-global-control").size() == 8);
@@ -1746,8 +1747,20 @@ TEST_CASE("the rack's global quick controls are translated in pseudo mode", "[ui
 	audit(toggle);
 	audit(row(synth) + " .instrument-global-focus");
 	click(app, toggle);
-	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-global-control").size() == 8; }));
+	const std::string name = row(synth) + " .instrument-global-control[slot=0] > span";
+	const std::string empty = row(synth) + " .instrument-global-control[slot=3] > span";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, name);
+			return found.size() == 1 && found[0].value("text", std::string("")) == "1. Level";
+		}));
 	audit(row(synth) + " .instrument-global-controls");
+	const Json rows = elements(app, row(synth) + " .instrument-global-control");
+	REQUIRE(rows.size() == 8);
+	CHECK(!rows[0].value("attributes", Json::object()).contains("data-i18n-user"));
+	CHECK(!rows[3].value("attributes", Json::object()).contains("data-i18n-user"));
+	CHECK(elements(app, empty)[0].at("text") == "4. " + ui::pseudoLocalize("No Parameter"));
 	click(app, "#instrument-global-settings");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-global-settings-menu.open").size() == 1; }));
 	audit("#instrument-global-settings-menu");
