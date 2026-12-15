@@ -101,8 +101,8 @@ namespace gnubase::engine::plugins
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
-		// [command thread] Scans the files on the plugin scan thread, so neither the scan nor the bundle hashes hold up
-		// the command thread or plugin loads, and returns at once. With no paths, scans the plugin files in folders.
+		// [command thread] Scans the files on the plugin scan thread, so the scan never holds up the command thread or
+		// plugin loads, and returns at once. With no paths, scans the plugin files in folders.
 		// The results wait until the engine runs plugins.check; reportEmpty false drops an outcome with no files, as a
 		// startup scan does.
 		void startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
