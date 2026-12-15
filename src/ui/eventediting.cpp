@@ -1269,8 +1269,9 @@ namespace gnubase::ui
 		const bool atStart = edge < 0;
 		const bool atEnd = edge > 0;
 		// The tool modifiers for a press on an event (Set Cursor Position, Split Event, Copy, Shared Copy, and Disable
-		// Snapping at an edge) act on it, whatever keys they are set to; so does a copy's with Ctrl, a restricted
-		// copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press becomes a drag (#474).
+		// Snapping at an edge) act on it, whatever keys they are set to; so does a copy's with the constraint
+		// modifier, a restricted copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press
+		// becomes a drag (#474).
 		const bool clickModifier = modifiers("select.setCursorPosition") || modifiers("select.splitEvent");
 		const bool toolModifier = clickModifier || copyKeys(m_pressed) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", m_pressed)) ||
@@ -1481,7 +1482,8 @@ namespace gnubase::ui
 			selectWhere([this](const Shown& shown) { return shown.id == m_dragEvent; });
 	}
 
-	// Ctrl (Cmd) keeps a drag across or up and down, whichever it went further (reference manual pp. 256, 271).
+	// The Constraint Direction modifier keeps a drag across or up and down, whichever it went further (reference
+	// manual pp. 256, 271).
 	std::pair<double, double> EventDisplay::restricted(double dx, double dy, bool constrained)
 	{
 		if (!constrained)

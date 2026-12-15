@@ -271,8 +271,9 @@ namespace gnubase::ui
 		// Editing parts and events (#85, eventediting.cpp, docs/features/parts-and-events.md). The selection is the
 		// display's, not the project's: audio event and MIDI part ids, ascending, also in the root's attribute
 		// selection. Edits go to the engine as event.* commands; a click selects, a drag moves once the press is held
-		// for the drag delay, Alt and a drag copies (with Shift too, shared copies), Ctrl (Cmd) while dragging keeps
-		// a move or copy across or up and down, a drag at an event's left or right edge resizes it, Alt and a click
+		// for the drag delay, Alt and a drag copies (with Shift too, shared copies), the Constraint Direction tool
+		// modifier (Ctrl or Cmd by default) while dragging keeps a move or copy across or up and down, a drag at an
+		// event's left or right edge resizes it, Alt and a click
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
