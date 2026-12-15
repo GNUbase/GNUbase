@@ -4,8 +4,13 @@
 // record destination on conflict. The audio thread queues the input lock-free for the command thread.
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "platform/audio/device.h"
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -14,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -109,6 +115,127 @@ namespace
 		ObjectId track = 0;
 		ObjectId channel = 0;
 	};
+
+	// An instrument whose audio output is half the latest value of controller 1 it received, so an offline render
+	// shows the controller curve the engine plays at each sample.
+	class ControllerLevel final : public gnubase::plugin::Plugin, public gnubase::plugin::AudioPorts
+	{
+	public:
+		const gnubase::plugin::Descriptor& descriptor() const override
+		{
+			static const gnubase::plugin::Descriptor descriptor{"test:controllerLevel", "test",
+				"org.gnubase.test.controllerlevel", "Controller level", "GNUbase", "1", {"instrument"}};
+			return descriptor;
+		}
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override { m_value = 0.0; }
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			if (process.audioOutputCount < 1 || process.audioOutputs[0].channelCount < 1)
+				return gnubase::plugin::ProcessStatus::Error;
+			uint32_t at = 0;
+			const auto render = [&](uint32_t until)
+			{
+				const float sample = static_cast<float>(m_value * 0.5);
+				for (; at < until && at < process.frames; ++at)
+					for (uint32_t c = 0; c < process.audioOutputs[0].channelCount; ++c)
+						process.audioOutputs[0].channels[c][at] = sample;
+			};
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+			{
+				render(std::min(event.offset, process.frames));
+				if (event.space != gnubase::plugin::g_coreEventSpace || event.type != gnubase::plugin::EventType::Midi)
+					continue;
+				const uint32_t word = event.data[0];
+				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U)
+					m_value = static_cast<double>((word >> 16U) & 0x7FU) / 127.0;
+			}
+			render(process.frames);
+			process.audioOutputs[0].constantMask = 0;
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		uint32_t audioPortCount(bool input) const override { return input ? 0U : 1U; }
+		bool audioPortInfo(bool input, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (input || index != 0)
+				return false;
+			info = gnubase::plugin::AudioPortInfo{};
+			info.name = "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::AudioPorts>(this, id);
+		}
+
+	private:
+		double m_value = 0.0;
+	};
+
+	// Offline render of controller 1: the lane steps 0.25, 0.75, 0.5, 0.9 at 0, 4000, 8000, 11000; the part ranges
+	// 2000 to 10000 and has controller 1 at 0.75 from 3000 and 0.25 from 6000. Returns the rendered left channel.
+	std::vector<float> renderMerge(Client& client, Engine& engine, const Json& settings)
+	{
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+		const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
+		const ObjectId track = added.at("track").at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "test:controllerLevel"}});
+		const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 2000}, {"length", 8000}})
+								  .at("part")
+								  .at("id")
+								  .get<ObjectId>();
+		run(client, "controller.add",
+			{{"part", part},
+				{"controllers",
+					{{{"position", gnubase::test::ticks(1000)}, {"number", 1}, {"value", 0.75}},
+						{{"position", gnubase::test::ticks(4000)}, {"number", 1}, {"value", 0.25}}}}});
+		const ObjectId lane =
+			run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "controller"}, {"number", 1}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
+						{{"position", 4000}, {"value", 0.75}, {"shape", "step"}},
+						{{"position", 8000}, {"value", 0.5}, {"shape", "step"}},
+						{{"position", 11000}, {"value", 0.9}, {"shape", "step"}}}}});
+		run(client, "ccAutomation.set", settings);
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 12000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 12000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+
+	void registerControllerLevel(Engine& engine)
+	{
+		engine.setRenderPluginFactory([](const std::string& /*plugin*/, uint32_t /*channels*/,
+										  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+			{ return std::make_unique<ControllerLevel>(); });
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:controllerLevel";
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test.controllerlevel";
+		descriptor.name = "Controller level";
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		engine.pluginManager().noteLoaded({"test:controllerLevel", "", "GNUbase"}, descriptor);
+	}
 
 	// The lane of a controller on a track, or null.
 	Json controllerLane(Client& client, ObjectId track, int controller)
@@ -473,6 +600,47 @@ TEST_CASE("changing the record destination mid-take sends a controller to only o
 	const bool written = std::any_of(lane.at("points").begin(), lane.at("points").end(),
 		[](const Json& point) { return std::abs(point.at("value").get<double>() - (96.0 / 127.0)) < 0.01; });
 	CHECK(written);
+}
+
+TEST_CASE("CC automation merge modes combine part and lane data on playback", "[integration]")
+{
+	const auto check = [](const Json& settings, const char* golden)
+	{
+		Engine engine;
+		Client client{engine};
+		registerControllerLevel(engine);
+		const std::vector<float> samples = renderMerge(client, engine, settings);
+		REQUIRE(!samples.empty());
+		CHECK(std::any_of(samples.begin(), samples.end(), [](float sample) { return sample != 0.0f; }));
+		gnubase::test::Audio audio;
+		audio.channels = 1;
+		audio.sampleRate = 48000;
+		audio.samples = samples;
+		const gnubase::test::AudioDiff diff = gnubase::test::compareWithGolden(golden, audio, 1e-5f);
+		INFO(diff.report);
+		CHECK(diff.equal);
+	};
+	SECTION("Replace 1 - Part Range")
+	{
+		check({{"globalMergeMode", "replace1PartRange"}}, "cc-merge-replace1-part-range");
+	}
+	SECTION("Replace 2 - Last Value Continues")
+	{
+		check({{"globalMergeMode", "replace2LastValueContinues"}}, "cc-merge-replace2-last-value");
+	}
+	SECTION("Average")
+	{
+		check({{"globalMergeMode", "average"}}, "cc-merge-average");
+	}
+	SECTION("Modulation")
+	{
+		check({{"globalMergeMode", "modulation"}}, "cc-merge-modulation");
+	}
+	SECTION("an individual controller setting overrides the global merge mode")
+	{
+		check({{"globalMergeMode", "average"}, {"controllers", {{{"controller", 1}, {"mergeMode", "modulation"}}}}},
+			"cc-merge-modulation");
+	}
 }
 
 TEST_CASE("an automation.writeInput that writes nothing leaves the project unchanged", "[integration]")

@@ -7590,8 +7590,9 @@ namespace gnubase::engine
 				"played "
 				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
 				"thread queues it while the transport records, and the engine posts this command when it does; clients "
-				"need not call it. Controllers whose destination is the MIDI part are recorded there instead. One undo "
-				"step per call, and none when the queue was empty.",
+				"need not call it. Controllers whose destination is the MIDI part are recorded there instead, and "
+				"controller input queued before a locate or arranger jump is dropped if it reaches the writer after "
+				"it. One undo step per call, and none when the queue was empty.",
 				objectSchema({}), noResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -7601,7 +7602,7 @@ namespace gnubase::engine
 			});
 
 		// The CC Automation Setup dialog (reference manual pp. 1184-1185). Its settings are saved with the project, not
-		// part of undo. The merge modes are stored; playback doesn't combine part and track data by them yet.
+		// part of undo; playback combines a controller's part and automation lane data by its merge mode (#2542).
 		const Json ccDestination = enumSchema({"midiPart", "automationTrack"});
 		const Json ccControllerItem = objectSchema(
 			{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
@@ -7625,7 +7626,13 @@ namespace gnubase::engine
 				"controller's part and automation track data combine on playback (replace1PartRange, the default, "
 				"replace2LastValueContinues, average or modulation); controllers lists the individual controller "
 				"settings, each with its controller number (0-127), recordDestination and mergeMode (useGlobalSettings "
-				"or one of the global modes). The merge modes are stored until playback combines the data.",
+				"or one of the global modes). On playback, a MIDI track that has both part data and an automation lane "
+				"for a controller combines them into the lane's curve by that controller's mode: Replace 1 plays the "
+				"part inside its part ranges and the lane outside, Replace 2 starts at the part's first controller "
+				"event in the range and keeps its last value after the part until the lane's next event, Average "
+				"averages the two values, and Modulation scales the part's value by twice the lane's value, clamped "
+				"to 0 to 1. A queued part or input write from before a locate or arranger jump that reaches the "
+				"automation writer after it is dropped rather than open a pass at its old position.",
 				objectSchema({}), ccResult, true},
 			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
 		CommandInfo ccSetInfo{"ccAutomation.set", 1,
