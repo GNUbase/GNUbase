@@ -1305,6 +1305,34 @@ TEST_CASE("a track that only its mute button muted, heard again, has the bank se
 	CHECK(chased == expected);
 }
 
+TEST_CASE("a channel's bank select LSB is chased for a track only its mute button muted", "[unit]")
+{
+	// The channel has a program in a bank: both bank selects are its kinds, so the heard track's CC 32 is chased
+	// whichever track has the latest.
+	const int64_t at = GENERATE(30, 50);
+	CAPTURE(at);
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.program = 1;
+	channel.bank = 2;
+	auto sequence = std::make_unique<MidiSequence>();
+	ChaseTrack heard = makeChaseTrack({control(40, 32, 1)}, {}, *sequence);
+	heard.channelKinds = channelChaseKinds(channel);
+	std::vector<Heard> expected;
+	if (at < 40)
+	{
+		expected.push_back({16, Type::Program, 0, 4, 0, {}});
+		expected.push_back({16, Type::Controller, 0, 32, 1, {}});
+	}
+	else
+	{
+		expected.push_back({16, Type::Controller, 0, 32, 1, {}});
+		expected.push_back({16, Type::Program, 0, 4, 0, {}});
+	}
+	CHECK(chaseHeard(std::move(sequence), std::move(heard), at, HeardAgain::Muted) == expected);
+}
+
 TEST_CASE("a routed MIDI track heard again chases into its strip alone, in that block at its start", "[unit]")
 {
 	// Its own sequencer: the instrument chases it with the others, the strip learns its pedals from stripChase.
