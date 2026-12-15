@@ -4541,7 +4541,15 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 		{{"part", part}, {"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
 	const uint64_t other = window.addTrack({{"type", "audio"}, {"name", "Other"}});
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.call(
+		"channel.set", {{"channel", window.channel(midi).at("id")}, {"output", window.channel(synth).at("id")}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const auto disabled = [&window](const char* control)
+	{
+		return element(window.app, std::string(".inspector button[control=") + control + "]")
+			.at("attributes")
+			.contains("disabled");
+	};
 
 	const std::string freeze = ".inspector button[control=freeze]";
 	// Only audio and instrument tracks have the button.
@@ -4552,6 +4560,8 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 	CHECK(!hasClass(window.app, freeze, "unavailable"));
 	CHECK(!hasClass(window.app, freeze, "checked"));
+	CHECK(!disabled("record"));
+	CHECK(!disabled("monitor"));
 
 	// The track is frozen, as project.get tells it.
 	const auto frozen = [&window](uint64_t track)
@@ -4575,6 +4585,20 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.app.waitUntil([&] { return frozen(synth); }, rendering));
 	CHECK(!frozen(other));
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
+	// The freeze locks the shown track's monitor and record enable buttons.
+	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	// And those of the MIDI track that plays into it.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	window.click(".inspector button[control=record]");
+	CHECK(window.channel(midi).at("recordEnable") == false);
+	window.list.select({other});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Other"));
+	CHECK(!disabled("record"));
+	CHECK(!disabled("monitor"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 
 	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
 	window.click(freeze);
@@ -4582,4 +4606,8 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	window.click("#unfreeze-options-ok");
 	REQUIRE(window.app.waitUntil([&] { return !frozen(synth); }, rendering));
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, freeze, "checked"); }));
+	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
 }

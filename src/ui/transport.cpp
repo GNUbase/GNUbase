@@ -5,6 +5,7 @@
 #include "platform/log.h"
 #include "ui/signaturetrack.h"
 #include "ui/tempotrack.h"
+#include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -40,14 +41,6 @@ namespace gnubase::ui
 		// Rewind and Forward held: how long they wait before they wind, and how many steps a second they wind.
 		constexpr std::chrono::milliseconds g_windDelay{300};
 		constexpr double g_windSpeed = 4.0;
-
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
 
 		// The element or the nearest one around it with the attribute, up to the document.
 		Rml::Element* withAttribute(Rml::Element* element, const std::string& attribute)
