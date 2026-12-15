@@ -114,6 +114,19 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
 (generation). The slot's plugin instance keeps the state, so it is not made again.
 
+## Editors (#69)
+
+`plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
+its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
+host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`.
+`plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
+`plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
+internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
+plugin fails as usual, GNUbase keeps running and closing the editor still completes. Real OS windows, editor frames
+and embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
+without a window.
+
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
@@ -220,11 +233,23 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused.
+- `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
+  in process and through a host process in every hosting mode, including window handles and a host crash with the
+  editor open.
+- `tests/pluginhost_tests.cpp` (`plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode`):
+  opens and closes the test format's fake editor through both commands in every hosting mode, checks the job results
+  and the `plugin.editorOpened` and `plugin.editorClosed` events, and checks that a host crash while the editor is
+  open leaves GNUbase running and able to close the editor.
+- `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
+  main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
-  them then.
+- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor` and
+  `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no OS window yet, and the
+  MCP UI tools reach them later.
+- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
+  editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
 - The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan
