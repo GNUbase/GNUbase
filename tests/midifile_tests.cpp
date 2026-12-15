@@ -760,7 +760,7 @@ TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter co
 		CHECK(ramp.back() == std::pair<Ticks, int>{from + g_quarter, last});
 		for (size_t i = 1; i < ramp.size(); ++i)
 		{
-			CHECK(ramp[i].first == from + static_cast<Ticks>(i) * (g_quarter / 4));
+			CHECK(ramp[i].first == from + (static_cast<Ticks>(i) * (g_quarter / 4)));
 			CHECK(ramp[i].second > ramp[i - 1].second);
 		}
 	};

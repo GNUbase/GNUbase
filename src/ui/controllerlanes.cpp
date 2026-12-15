@@ -806,7 +806,9 @@ namespace gnubase::ui
 					if (events[i].ramp)
 					{
 						if (!events[i].curveHandle)
+						{
 							events[i].ramp = false;
+						}
 						else
 						{
 							events[i].rampFrom = events[i].curveFrom;
