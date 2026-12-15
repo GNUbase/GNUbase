@@ -123,14 +123,13 @@ project keeps it ([snap.md](snap.md)). `ui::rulerScale` puts labels at least the
 document) and a right click anywhere in the ruler open it, with Bars+Beats, Seconds, Timecode, Samples and fps (User);
 the ruler's format is checked, and below them Use Metronome Click Pattern Level for Grid Line Emphasis, checked while
 the snap setting `clickPatternEmphasis` is on (p. 320, [snap.md](snap.md)). The ruler's time formats follow the
-reference's (p. 69). The ruler's format is the
-snap settings' `format`, which the project keeps, so a project opens with it ([snap.md](snap.md)); when the project
-setup's time format changes, the engine makes it the snap format and the ruler follows, and the menu picks one of
-the ruler's own meanwhile. A format picked with Ctrl (Cmd on macOS) held is the primary time format too
-(`project.setTimeFormat`), for the transport's primary display and the markers window as well (p. 69). Timecode
-runs at the project's frame rate, seconds and timecode count from its start time and bars from its bar offset
-([project-setup.md](project-setup.md)). Its mode "bars and beats linear" (p. 70), which keeps bars evenly spaced across
-tempo changes, comes with the tempo track (#155).
+reference's (p. 69). The ruler's format is the snap settings' `format`, which the project keeps, so a project opens with
+it ([snap.md](snap.md)); when the project setup's time format changes, the engine makes it the snap format and the ruler
+follows, and the menu picks one of the ruler's own meanwhile. A format picked with Ctrl (Cmd on macOS) held is the
+primary time format too (`project.setTimeFormat`), for the transport's primary display and the markers window as well
+(p. 69). Timecode runs at the project's frame rate and fps (User) at `transport.userFramesPerSecond`, seconds and
+timecode count from its start time and bars from its bar offset ([project-setup.md](project-setup.md)). Its mode "bars
+and beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, comes with the tempo track (#155).
 
 ## Zoom and scrolling
 
@@ -153,13 +152,16 @@ tempo changes, comes with the tempo track (#155).
   key would; MCP clients press the keys with `ui_key`.
 - **Zoom presets** are the user setting `ui.zoomPresets`, for every project: each a name and the seconds the view
   shows. `addZoomPreset`, `applyZoomPreset` (keeps the left edge), `removeZoomPreset` and `renameZoomPreset` change it
-  through `settings.set`; changes from MCP or Lua apply at once.
+  one preset at a time with `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset`; the engine changes the
+  setting from the settings file (`Engine::modifySetting`), so presets another GNUbase process added meanwhile stay.
+  Changes from MCP or Lua apply at once.
 - **Zoom presets menu** (`#zoom-presets-menu`, the toolbar's `#zoom-presets` button; reference pp. 103–104): the
   presets, which apply as above; Zoom Full; the cycle markers of the active marker track (`marker.list`, asked for
   again on every `history.changed`), each zooming to its range; Add..., which names the view's zoom in a dialog
   (`resources/ui/zoom-preset.rml`) and adds it; and Organize..., a dialog (`zoom-presets.rml`) with a row per preset,
-  whose name can be edited and which a Delete button marks deleted. OK saves the presets as the dialog shows them, in
-  one `settings.set`; Cancel and Escape drop the changes. The dialogs load from the folder of the display's document.
+  whose name can be edited and which a Delete button marks deleted. OK sends a removal or rename command for each
+  preset the dialog changed or deleted, as shown; Cancel and Escape drop the changes. The dialogs load from the folder
+  of the display's document.
 - Zoom to selection waits for selections (#85); the track height presets menu isn't there yet.
 
 ## Overview line, cursors and auto-scroll
@@ -188,13 +190,15 @@ tempo changes, comes with the tempo track (#155).
   user frame rates; bars and beats on the ruler where tempo and signature changes put them, at every level of zoom;
   seconds, timecode and samples in round steps; labels never closer than asked, across a tempo ramp.
 - `tests/eventdisplay_tests.cpp` (fake window system, real engine): events and the cursor where the engine has them,
-  following changes and undo from another client; zoom around the cursor, its history, zoom full and zoom to a
-  stretch; vertical zoom; scrolling and zooming with the wheel and modifiers; the ruler's click and drag; the overview
-  line's drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom
-  presets through the user settings; the cross-hair cursor; the time format; the command ids; the names of events
-  and parts and MIDI parts' notes and controllers in seconds, as each event display preference and the lanes' heights
-  say, the waveforms' brightness and smallest height, an audio event's own name with and without its clip's, and
-  drum symbols on a track with a drum map in the map's order (#1313).
+  following changes and undo from another client; zoom around the cursor, its history, zoom full and zoom to a stretch;
+  vertical zoom; scrolling and zooming with the wheel and modifiers; the ruler's click and drag; the overview line's
+  drag, click and edge; auto-scroll in both modes, suspended and off, while the dummy device plays; zoom presets through
+  the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
+  parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
+  brightness and smallest height, an audio event's own name with and without its clip's, and drum symbols on a track
+  with a drum map in the map's order (#1313).
+- `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
+  `ui.zoomPresets` at a time and keep what another GNUbase process saved.
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut, hidden when truncated and only near the
   view; `<part-contents>` over the part's pitch range, clipped to the part, with controllers as bars; a drum part's
   notes as diamonds, inside its box and part at a monitor scale of 2 too; brightness, controller brightness and body

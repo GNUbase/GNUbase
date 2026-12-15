@@ -56,6 +56,8 @@ namespace gnubase::ui
 		constexpr double g_dragZoomDistance = 40.0;    // dp dragged in the ruler to zoom by a factor of 2
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
 
+		constexpr const char* g_userFramesKey = "transport.userFramesPerSecond"; // the fps (User) frame rate
+
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
 		constexpr std::array<const char*, 13> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
 			"ui.highlightSelectedEventBorders", "ui.eventOpacity", "ui.smallestTrackHeightForData",
@@ -300,6 +302,8 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					showPresets();
 				}
+				if (const auto rate = values.find(g_userFramesKey); rate != values.end() && rate->is_number_integer())
+					followUserFrames(rate->get<int>());
 				if (const auto mode = values.find("ui.folderData"); mode != values.end())
 					setFolderMode(mode->get<std::string>());
 				if (const auto modifiers = values.find("ui.toolModifiers"); modifiers != values.end())
@@ -366,6 +370,13 @@ namespace gnubase::ui
 					m_presets = result.value.at("value");
 					showPresets();
 				}
+			});
+		m_binding.send("settings.get", {{"key", g_userFramesKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_userFramesKnown &&
+					result.value.at("value").is_number_integer())
+					followUserFrames(result.value.at("value").get<int>());
 			});
 		// Shown once all have answered, not once each.
 		m_displayAsked = g_displayKeys.size();
@@ -1760,6 +1771,17 @@ namespace gnubase::ui
 		showSnap(); // the grid types are the format's
 	}
 
+	void EventDisplay::followUserFrames(int framesPerSecond)
+	{
+		const int rate = std::max(1, framesPerSecond);
+		m_userFramesKnown = true;
+		if (rate == m_time.userFramesPerSecond)
+			return;
+		m_time.userFramesPerSecond = rate;
+		showRuler();
+		showGrid();
+	}
+
 	void EventDisplay::setCrossHair(bool shown)
 	{
 		m_crossHair = shown;
@@ -1768,13 +1790,16 @@ namespace gnubase::ui
 
 	void EventDisplay::addZoomPreset(const std::string& name)
 	{
+		const double seconds = visibleLength();
 		Json presets = Json::array();
 		for (const Json& preset : m_presets)
 			if (preset.at("name") != name)
 				presets.push_back(preset);
-		presets.push_back({{"name", name}, {"seconds", visibleLength()}});
+		presets.push_back({{"name", name}, {"seconds", seconds}});
 		m_presets = std::move(presets);
-		savePresets();
+		m_presetsKnown = true;
+		m_binding.send("zoom.savePreset", {{"name", name}, {"seconds", seconds}});
+		showPresets();
 	}
 
 	bool EventDisplay::applyZoomPreset(const std::string& name)
@@ -1794,7 +1819,9 @@ namespace gnubase::ui
 			if (preset.at("name") != name)
 				presets.push_back(preset);
 		m_presets = std::move(presets);
-		savePresets();
+		m_presetsKnown = true;
+		m_binding.send("zoom.removePreset", {{"name", name}});
+		showPresets();
 	}
 
 	void EventDisplay::renameZoomPreset(const std::string& from, const std::string& to)
@@ -1802,13 +1829,8 @@ namespace gnubase::ui
 		for (Json& preset : m_presets)
 			if (preset.at("name") == from)
 				preset["name"] = to;
-		savePresets();
-	}
-
-	void EventDisplay::savePresets()
-	{
 		m_presetsKnown = true;
-		m_binding.send("settings.set", {{"key", "ui.zoomPresets"}, {"value", m_presets}});
+		m_binding.send("zoom.renamePreset", {{"name", from}, {"newName", to}});
 		showPresets();
 	}
 

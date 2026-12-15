@@ -39,11 +39,11 @@ namespace gnubase::ui
 		time::SignatureMap signatures;
 		double sampleRate = 48000.0;
 		time::FrameRate frameRate = time::g_fps25;
-		double startTime = 0.0;   // what seconds, timecode and user frames show at the project start
-		double sampleStart = 0.0; // what samples show at the project start, in seconds: ruler tracks' time offset
-		int barOffset = 0;        // added to the bars shown
-		time::Ticks barShift = 0; // how much later than the signatures' the bars shown start: ruler tracks' offset
-		int userFramesPerSecond = time::g_userFramesPerSecond;
+		double startTime = 0.0;       // what seconds, timecode and user frames show at the project start
+		double sampleStart = 0.0;     // what samples show at the project start, in seconds: ruler tracks' time offset
+		int barOffset = 0;            // added to the bars shown
+		time::Ticks barShift = 0;     // how much later than the signatures' the bars shown start: ruler tracks' offset
+		int userFramesPerSecond = 30; // the user setting transport.userFramesPerSecond, until read
 	};
 
 	// The tempo, signatures, sample rate, frame rate, start time and bar offset of a project as project.get returns

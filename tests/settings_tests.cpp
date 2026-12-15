@@ -874,6 +874,101 @@ TEST_CASE("settings are never read or written on an audio thread", "[unit]")
 	CHECK(writing > 0);
 }
 
+TEST_CASE("zoom preset commands change one of ui.zoomPresets at a time", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto presets = [&client]
+	{ return client.call("settings.get", {{"key", "ui.zoomPresets"}}).value.at("value"); };
+	const auto call = [&client](const std::string& command, Json parameters)
+	{ return client.call(command, std::move(parameters)); };
+	REQUIRE(call("zoom.savePreset", {{"name", "Detail"}, {"seconds", 4.0}}).ok());
+	const Json detail = Json{{"name", "Detail"}, {"seconds", 4.0}};
+	CHECK(presets() == Json::array({detail}));
+	CHECK(nextEvent(client).data == Json{{"values", {{"ui.zoomPresets", Json::array({detail})}}}});
+	REQUIRE(call("zoom.savePreset", {{"name", "Overview"}, {"seconds", 120.0}}).ok());
+	const Json overview = Json{{"name", "Overview"}, {"seconds", 120.0}};
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({detail, overview}));
+	REQUIRE(call("zoom.renamePreset", {{"name", "Detail"}, {"newName", "Close-up"}}).ok());
+	const Json closeUp = Json{{"name", "Close-up"}, {"seconds", 4.0}};
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({closeUp, overview}));
+	CHECK(!call("zoom.renamePreset", {{"name", "Close-up"}, {"newName", "Overview"}}).ok());
+	CHECK(!call("zoom.renamePreset", {{"name", "Missing"}, {"newName", "Other"}}).ok());
+	CHECK(!call("zoom.renamePreset", {{"name", "Close-up"}, {"newName", ""}}).ok());
+	CHECK(!call("zoom.savePreset", {{"name", ""}, {"seconds", 1.0}}).ok());
+	CHECK(!call("zoom.savePreset", {{"name", "Negative"}, {"seconds", -1.0}}).ok());
+	REQUIRE(call("zoom.removePreset", {{"name", "Overview"}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({closeUp}));
+	CHECK(!call("zoom.removePreset", {{"name", "Overview"}}).ok());
+}
+
+TEST_CASE("two GNUbase processes change zoom presets and keep each other's", "[integration]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	const TempDir dir;
+	Engine first(gnubase::audio::makeBackends(), dir.path());
+	Engine second(gnubase::audio::makeBackends(), dir.path());
+	Client one(first);
+	Client two(second);
+	const auto call = [](Client& client, const std::string& command, Json parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+	};
+	const auto names = [&dir]
+	{
+		std::vector<std::string> result;
+		const Json presets = readJson(dir.path() / "settings.json").at("values").at("ui.zoomPresets");
+		for (const Json& preset : presets)
+			result.push_back(preset.at("name").get<std::string>());
+		return result;
+	};
+	const auto settingsOf = [](Client& client, const char* key)
+	{ return client.call("settings.get", {{"key", key}}).value.at("value"); };
+	call(one, "zoom.savePreset", {{"name", "Detail"}, {"seconds", 4.0}});
+	// The second process still has what it read at start, and adds its own without dropping the first's.
+	call(two, "zoom.savePreset", {{"name", "Overview"}, {"seconds", 120.0}});
+	CHECK(names() == std::vector<std::string>{"Detail", "Overview"});
+	call(one, "zoom.renamePreset", {{"name", "Detail"}, {"newName", "Close-up"}});
+	CHECK(names() == std::vector<std::string>{"Close-up", "Overview"});
+	CHECK(settingsOf(one, "ui.zoomPresets") ==
+		Json::array({{{"name", "Close-up"}, {"seconds", 4.0}}, {{"name", "Overview"}, {"seconds", 120.0}}}));
+	call(two, "zoom.removePreset", {{"name", "Close-up"}});
+	CHECK(names() == std::vector<std::string>{"Overview"});
+	call(one, "zoom.savePreset", {{"name", "Detail"}, {"seconds", 8.0}});
+	CHECK(names() == std::vector<std::string>{"Overview", "Detail"});
+}
+
+TEST_CASE("the user frame rate preference takes 1 to 1000 frames per second", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto fps = [&client]
+	{ return client.call("settings.get", {{"key", "transport.userFramesPerSecond"}}).value.at("value"); };
+	CHECK(fps() == 30);
+	const Json list = client.call("settings.list").value;
+	const auto entry = std::find_if(list.at("settings").begin(), list.at("settings").end(),
+		[](const Json& each) { return each.at("key") == "transport.userFramesPerSecond"; });
+	REQUIRE(entry != list.at("settings").end());
+	CHECK(entry->at("preference") == true);
+	CHECK(entry->at("schema").at("minimum") == 1);
+	CHECK(entry->at("schema").at("maximum") == 1000);
+	CHECK(!client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 0}}).ok());
+	CHECK(!client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 1001}}).ok());
+	REQUIRE(client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}}).ok());
+	CHECK(fps() == 60);
+	CHECK(nextEvent(client).name == "settings.changed");
+}
+
 TEST_CASE("settings.get, settings.set and settings.reset change the user settings file", "[integration]")
 {
 	using gnubase::engine::Client;

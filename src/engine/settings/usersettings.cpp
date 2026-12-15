@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -518,6 +520,111 @@ namespace gnubase::engine::settings
 						!problem.empty())
 						throw CommandError(problem);
 					changePresets(context, store, changed, [&](Json& all) { all[preset] = saved; }, presets);
+					return Json::object();
+				});
+		}
+
+		// zoom.*: one preset of the event display's horizontal zoom presets (ui.zoomPresets) at a time, changed from
+		// the settings file as it is now, so that presets another GNUbase process added meanwhile stay (#526).
+		void registerZoomPresetCommands(Engine& engine, Store& store)
+		{
+			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
+			const Json seconds = {{"type", "number"}, {"minimum", 0}, {"description", "The seconds the view shows."}};
+			const Json noResult = {{"type", "object"}};
+			const std::string key = "ui.zoomPresets";
+			// The index of the preset of that name in a list of them, or the list's size.
+			const auto indexOf = [](const Json& presets, const std::string& presetName)
+			{
+				const auto found = std::find_if(presets.begin(), presets.end(), [&presetName](const Json& preset)
+					{ return preset.is_object() && preset.value("name", Json()) == Json(presetName); });
+				return static_cast<size_t>(std::distance(presets.begin(), found));
+			};
+			const auto listed = [&store, indexOf, key](const std::string& presetName)
+			{
+				const Json& presets = store.value(key);
+				return presets.is_array() && indexOf(presets, presetName) < presets.size();
+			};
+			engine.registerCommand(
+				{"zoom.savePreset", 1,
+					"Saves a horizontal zoom preset of the event display (the user setting ui.zoomPresets), replacing "
+					"one of the same name: name, and seconds, the length of time the view shows. Changes the setting "
+					"from the settings file, so presets another GNUbase process saved stay.",
+					{{"type", "object"}, {"properties", {{"name", name}, {"seconds", seconds}}},
+						{"required", Json::array({"name", "seconds"})}, {"additionalProperties", false}},
+					noResult, false},
+				[&engine, indexOf, key](CommandContext& context)
+				{
+					const Json& parameters = context.parameters();
+					const auto presetName = parameters.at("name").get<std::string>();
+					require(!presetName.empty(), "name must not be empty");
+					const Json& presetSeconds = parameters.at("seconds");
+					require(presetSeconds.is_number() && presetSeconds.get<double>() >= 0.0,
+						"seconds must not be negative");
+					engine.modifySetting(context, key,
+						[indexOf, &presetName, &presetSeconds](const Json& value)
+						{
+							Json presets = value.is_array() ? value : Json::array();
+							const size_t existing = indexOf(presets, presetName);
+							if (existing < presets.size())
+								presets.erase(presets.begin() + static_cast<std::ptrdiff_t>(existing));
+							presets.push_back({{"name", presetName}, {"seconds", presetSeconds}});
+							return presets;
+						});
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"zoom.renamePreset", 1,
+					"Renames one of the event display's horizontal zoom presets (the user setting ui.zoomPresets). "
+					"Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					{{"type", "object"}, {"properties", {{"name", name}, {"newName", name}}},
+						{"required", Json::array({"name", "newName"})}, {"additionalProperties", false}},
+					noResult, false},
+				[&engine, indexOf, key](CommandContext& context)
+				{
+					const auto presetName = context.parameters().at("name").get<std::string>();
+					const auto newName = context.parameters().at("newName").get<std::string>();
+					require(!newName.empty(), "newName must not be empty");
+					engine.modifySetting(context, key,
+						[indexOf, &presetName, &newName](const Json& value)
+						{
+							Json presets = value.is_array() ? value : Json::array();
+							const size_t existing = indexOf(presets, presetName);
+							require(existing < presets.size(), "no zoom preset " + presetName);
+							if (newName == presetName)
+								return presets;
+							require(
+								indexOf(presets, newName) == presets.size(), "a zoom preset " + newName + " exists");
+							presets.at(existing)["name"] = newName;
+							return presets;
+						});
+					return Json::object();
+				});
+			engine.registerCommand(
+				{"zoom.removePreset", 1,
+					"Removes one of the event display's horizontal zoom presets (the user setting ui.zoomPresets), "
+					"also "
+					"one that another GNUbase process removed already: then this one takes the presets of the settings "
+					"file. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					{{"type", "object"}, {"properties", {{"name", name}}}, {"required", Json::array({"name"})},
+						{"additionalProperties", false}},
+					noResult, false},
+				[&engine, indexOf, listed, key](CommandContext& context)
+				{
+					const auto presetName = context.parameters().at("name").get<std::string>();
+					const bool wasListed = listed(presetName);
+					engine.modifySetting(context, key,
+						[indexOf, &presetName, wasListed](const Json& value)
+						{
+							Json presets = value.is_array() ? value : Json::array();
+							const size_t existing = indexOf(presets, presetName);
+							if (existing < presets.size())
+							{
+								presets.erase(presets.begin() + static_cast<std::ptrdiff_t>(existing));
+								return presets;
+							}
+							require(wasListed, "no zoom preset " + presetName);
+							return value;
+						});
 					return Json::object();
 				});
 		}
@@ -1283,6 +1390,11 @@ namespace gnubase::engine::settings
 					Json{{"type", "string"},
 						{"enum", {"auto", "selection", "playbackStart", "cursor", "project", "display"}}},
 					"auto"},
+				{"transport.userFramesPerSecond",
+					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
+					"frames per second from 1 to 1000, 30 by default. The event display, the transport's time displays "
+					"and snap.position read it.",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}, 30, true},
 				{"ui.eventColors",
 					"The colors of the MIDI editors' Event Colors schemes, which their setup dialogs set (reference "
 					"manual pp. 1133-1136): velocity, 8 colors for the velocities 0-15 up to 112-127; pitch, 12 for "
@@ -1703,7 +1815,7 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.zoomPresets",
 					"The horizontal zoom presets of the event display, for every project: each a name and the "
-					"seconds the view shows.",
+					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
@@ -1850,6 +1962,7 @@ namespace gnubase::engine::settings
 		registerPresetCommands(engine, store, changed);
 		registerKeyCommandCommands(engine, store, changed);
 		registerMeterPresetCommands(engine, store, changed);
+		registerZoomPresetCommands(engine, store);
 
 		engine.registerCommand(
 			{"settings.reset", 1,

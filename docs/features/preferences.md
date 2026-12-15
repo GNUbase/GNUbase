@@ -75,6 +75,8 @@ presets to preferences and clients can tell them from the settings that have a p
     Broadcast Wave strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI
     Parts to Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
     `midi.recordCatchRange`, `midi.retrospectiveEvents`).
+  - Transport: User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User), from
+    1 to 1000 frames per second, 30 by default ([snap.md](snap.md)).
   - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
     the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
     (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer

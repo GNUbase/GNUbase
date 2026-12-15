@@ -29,6 +29,7 @@ namespace gnubase::ui
 		constexpr const char* g_formatsKey = "ui.timeFormats";
 		constexpr const char* g_timeDisplayKey = "ui.timeDisplay";
 		constexpr const char* g_tapModeKey = "transport.tapTempoMode";
+		constexpr const char* g_userFramesKey = "transport.userFramesPerSecond";
 		constexpr std::array<Rml::EventId, 7> g_events{Rml::EventId::Click, Rml::EventId::Change,
 			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Mouseout, Rml::EventId::Dragstart,
 			Rml::EventId::Dragend};
@@ -183,6 +184,8 @@ namespace gnubase::ui
 					followTimeDisplay(*options, event.request);
 				if (const auto mode = values.find(g_tapModeKey); mode != values.end())
 					followTapMode(*mode);
+				if (const auto rate = values.find(g_userFramesKey); rate != values.end())
+					followUserFrames(*rate);
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
@@ -217,6 +220,15 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					followTapMode(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", g_userFramesKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok() && !m_userFramesKnown)
+					followUserFrames(result.value.at("value"));
+				answered();
 			});
 		show();
 	}
@@ -920,6 +932,15 @@ namespace gnubase::ui
 	{
 		if (mode.is_string())
 			m_tapMode = mode.get<std::string>();
+		show();
+	}
+
+	void TransportControls::followUserFrames(const Json& rate)
+	{
+		if (!rate.is_number_integer())
+			return;
+		m_userFramesKnown = true;
+		m_time.userFramesPerSecond = std::max(1, rate.get<int>());
 		show();
 	}
 
