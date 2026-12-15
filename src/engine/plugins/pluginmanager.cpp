@@ -208,13 +208,6 @@ namespace gnubase::engine::plugins
 			return descriptor;
 		}
 
-		// What the scan cache keeps of a file: when it changed and how big it is, without reading its contents.
-		struct FileStamp
-		{
-			int64_t modified = 0;
-			uint64_t size = 0;
-		};
-
 		// A file's size and modification time, or for a bundle the total size of its files and the newest time of the
 		// bundle and its entries. Cheap enough to check without reading any file's contents.
 		std::optional<FileStamp> fileStamp(const std::filesystem::path& path)
@@ -497,6 +490,11 @@ namespace gnubase::engine::plugins
 				File file;
 				file.path = path;
 				const std::optional<FileStamp> stamp = fileStamp(std::filesystem::u8path(path));
+				if (stamp)
+				{
+					file.stamp = *stamp;
+					file.hasStamp = true;
+				}
 				if (useCache && stamp)
 				{
 					if (const auto hit = cachedScan(cache, path, *stamp))
@@ -508,11 +506,6 @@ namespace gnubase::engine::plugins
 				}
 				if (!file.found)
 				{
-					if (stamp)
-					{
-						file.stamp = *stamp;
-						file.hasStamp = true;
-					}
 					const PluginScanner::Result scanned = scanner.scan(path, timeout, stop);
 					if (stop != nullptr && stop->load(std::memory_order_acquire))
 						break;
@@ -730,10 +723,10 @@ namespace gnubase::engine::plugins
 		return PluginRef{id, known->path, known->descriptor.vendor};
 	}
 
-	std::string PluginManager::fileHash(const std::string& id) const
+	std::optional<FileStamp> PluginManager::stamp(const std::string& id) const
 	{
 		const auto known = lookup(id);
-		return known ? known->hash : std::string();
+		return known ? known->stamp : std::nullopt;
 	}
 
 	bool PluginManager::isInstrument(const std::string& id) const
@@ -860,11 +853,11 @@ namespace gnubase::engine::plugins
 					{
 						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
 							added.push_back(descriptor.id);
-						if (file.hasKey)
+						if (file.hasStamp)
 						{
 							const std::scoped_lock lock(m_mutex);
 							if (const auto known = m_known.find(descriptor.id); known != m_known.end())
-								known->second.hash = file.key.hash;
+								known->second.stamp = file.stamp;
 						}
 						ids.push_back(descriptor.id);
 					}

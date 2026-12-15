@@ -544,7 +544,8 @@ namespace gnubase::engine
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
 				"its flags (factory, user, favorite). A plugin preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
-				"settings folder. A plugin's presets are discovered once and cached by plugin id and file hash; "
+				"settings folder. A plugin's presets are discovered once and cached by plugin id and its file's "
+				"modification time and size; "
 				"pending is true while the background discovery is still running, and plugin.presetsChanged with the "
 				"plugin id announces when the list is ready.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),
