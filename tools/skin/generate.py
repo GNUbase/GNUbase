@@ -1343,8 +1343,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # several events selected, bypassed and deactivated inserts dimmed
         (".info-line.multiple .info-field", {"color": c["accent"]}),
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
-        (".inspector .insert.bypassed, .inspector .insert.inactive", {"color": c["textMuted"]}),
-        (".inspector .insert.empty .insert-name", {"color": c["textMuted"]}),
+        (".insert.bypassed, .insert.inactive", {"color": c["textMuted"]}),
+        (".insert.empty .insert-name", {"color": c["textMuted"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

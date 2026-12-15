@@ -165,8 +165,8 @@ TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
 		effectSend = send;
 	};
 	{
-		ui::Mixer mixer(app.appUi().binding(), meters, app.appUi().docking(), *root, "", ui::MixerKind::ChannelSettings,
-			std::move(actions));
+		ui::Mixer mixer(app.appUi().binding(), app.appUi().strings(), meters, app.appUi().docking(), *root, "",
+			ui::MixerKind::ChannelSettings, std::move(actions));
 		mixer.showTrack(source.track);
 		REQUIRE(app.waitUntil([&] { return document.QuerySelector("[param=\"sends.1.preFader\"]") != nullptr; }));
 		REQUIRE(document.GetElementById("mixer-send-slot-menu") != nullptr);

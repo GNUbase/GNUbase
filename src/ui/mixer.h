@@ -30,8 +30,10 @@ namespace Rml
 namespace gnubase::ui
 {
 	class Docking;
+	class InsertRack;
 	class Mixer;
 	class MixerLink;
+	class StringTable;
 
 	// A channel as the mixer shows it, from project.get: an input bus, a track's channel or an output bus.
 	struct MixerChannel
@@ -174,8 +176,8 @@ namespace gnubase::ui
 		friend class MixerLink;
 
 	public:
-		Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-			MixerKind kind, MixerActions actions);
+		Mixer(EngineBinding& binding, const StringTable& strings, MeterReader& meters, Docking& docking,
+			Rml::Element& root, std::string view, MixerKind kind, MixerActions actions);
 		~Mixer() override;
 		Mixer(const Mixer&) = delete;
 		Mixer& operator=(const Mixer&) = delete;
@@ -380,6 +382,7 @@ namespace gnubase::ui
 		void fillLatencyOverview(const engine::Json& latency);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Docking& m_docking;
 		Rml::ObserverPtr<Rml::Element> m_root;
@@ -499,6 +502,7 @@ namespace gnubase::ui
 		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
+		std::unique_ptr<InsertRack> m_insertRack;
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that
