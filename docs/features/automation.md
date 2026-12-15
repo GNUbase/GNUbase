@@ -211,8 +211,9 @@ instrument.
   unsubscribes when it closes. Save As Default runs `ccAutomation.saveDefault`, which saves the project's current
   settings as the user setting `editing.defaultCcAutomation`; Load Default runs `ccAutomation.loadDefault`, which gives
   the project the default settings, or the factory settings while none was saved. Both are no undo step, and new empty
-  projects (`project.new`) get the saved default while templates keep theirs. The dialog's text is in the string table
-  (`ccAutomation.*`).
+  projects (`project.new`) get the saved default while templates keep theirs. The setting refuses a `controllers` list
+  that names a controller twice, and a stored default that doesn't parse anyway, e.g. edited by hand, leaves
+  `project.new` the factory settings with a warning. The dialog's text is in the string table (`ccAutomation.*`).
 
 ## Playback
 
@@ -233,15 +234,17 @@ The merge modes combining a controller's part and automation track data on playb
 
 ## Checks
 
-- `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
-  of a global Use Global Settings, of a controller number out of range and of a controller listed twice, their round
-  trip through the project file, saving them as defaults, loading them into a project and new projects getting them,
-  also after a restart; controller input that a record-enabled track receives while it records and writes automation
-  going to the automation track or the MIDI part by the record destination, an individual controller's setting choosing
-  for its controller only, and no lane when the track doesn't write; input kept across cycle laps and after a locate, a
-  stop writing the queue before it punches out, input before the punch in left out, the catch range keeping input from
-  before the start in the part, a mid-take destination change sending a controller to one place, a punch out after the
-  device reopened keeping the stop's place, and a call that writes nothing leaving the project unchanged.
+- `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the
+  refusal of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the
+  refusal of a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a
+  stored default is invalid, their round trip through the project file, saving them as defaults, loading them into a
+  project and new projects getting them, also after a restart; controller input that a record-enabled track receives
+  while it records and writes automation going to the automation track or the MIDI part by the record destination, an
+  individual controller's setting choosing for its controller only, and no lane when the track doesn't write; input kept
+  across cycle laps and after a locate, a stop writing the queue before it punches out, input before the punch in left
+  out, the catch range keeping input from before the start in the part, a mid-take destination change sending a
+  controller to one place, a punch out after the device reopened keeping the stop's place, and a call that writes
+  nothing leaving the project unchanged.
 - `tests/ccautomation_ui_tests.cpp`: the CC Automation Setup dialog opened from the MIDI menu, its global settings,
   adding, editing and removing individual controller settings, refusing a controller that already has an individual
   setting, Save As Default, Load Default, a new project getting the saved defaults, and the dialog following changes

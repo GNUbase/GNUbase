@@ -6092,8 +6092,16 @@ namespace gnubase::engine
 				if (const Json colors = context.call("settings.get", {{"key", "editing.defaultColors"}}).at("value");
 					!colors.empty())
 					project.colors = colorsFromJson(colors);
-				project.ccAutomation = ccAutomationSettingsFrom(
-					context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value"));
+				// A default that doesn't work, e.g. edited by hand, leaves the factory settings.
+				try
+				{
+					project.ccAutomation = ccAutomationSettingsFrom(
+						context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value"));
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The CC automation default isn't applied: {}", error.what());
+				}
 				for (const BusDirection direction : {BusDirection::Input, BusDirection::Output})
 				{
 					const Json presets = userPresets(direction, context);
@@ -7596,7 +7604,7 @@ namespace gnubase::engine
 			{"controller"});
 		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
 			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())},
-			{"controllers", {{"type", "array"}, {"items", ccControllerItem}, {"uniqueItems", true}}}};
+			{"controllers", {{"type", "array"}, {"items", ccControllerItem}, {"uniqueBy", "controller"}}}};
 		const Json ccResult = objectSchema( //
 			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
 				{"controllers",
