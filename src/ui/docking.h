@@ -190,8 +190,10 @@ namespace gnubase::ui
 		// Arranges containers of sections added or rebuilt after attach, such as a new mixer channel: element, and the
 		// containers and setup panes in it, get the user's order and hidden sections. A set the window doesn't know yet
 		// is learned from its first container there, which fills the set's setup panes, and a section it doesn't know
-		// yet from the first container that has it. Call it once element is in a docking window's document; anything
-		// else is left alone. A docked panel's content needn't: it is arranged when the panel shows.
+		// yet from the first container that has it. Call it once element is in a docking window's document or in a
+		// panel or strip document of one; anything else is left alone. A docked panel's content is arranged when its
+		// tab group is built, so what create makes then needn't call this; what the panel adds later, such as a new
+		// channel in the lower-zone mixer, and what it fills only once it starts to show, must.
 		void arrangeSections(Rml::Element& element);
 		// Shows the panel as its zone's active tab, with the zone shown; a panel in a window of its own stays there,
 		// and its window comes to the front with the keyboard focus, restored if it is minimized.
@@ -313,9 +315,10 @@ namespace gnubase::ui
 		bool sectionHidden(const std::string& window, const std::string& set, const std::string& id) const;
 		engine::Json& sectionsJson(const std::string& window, const std::string& set);
 		// Learns the sections that the containers in root, root too, have and the window doesn't know yet, and fills
-		// their sets' setup panes. Whether it learned one.
-		static bool learnSections(Attached& attached, Rml::Element& root);
-		// The elements in root, root too, whose attribute name has the value, or any value if it is empty.
+		// their sets' setup panes. Whether it learned one. addedButtons says whether it added buttons to a setup pane.
+		static bool learnSections(Attached& attached, Rml::Element& root, bool* addedButtons = nullptr);
+		// The elements in root, root too, that have the attribute name, or that have it with the value.
+		static std::vector<Rml::Element*> elementsWith(Rml::Element& root, const char* name);
 		static std::vector<Rml::Element*> elementsWith(Rml::Element& root, const char* name, const std::string& value);
 
 		void apply();

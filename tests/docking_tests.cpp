@@ -1312,6 +1312,18 @@ TEST_CASE("containers of sections added or rebuilt after attach show the user's 
 			(item.at("attributes").contains("checked") ? "*" : ""));
 	CHECK(items == Names{"fader*", "routing*", "inserts", "eq", "sends*"});
 
+	// A setup pane beside element gets its buttons in the user's order and checked when a channel is arranged.
+	Rml::Element* outside =
+		document.GetElementById("layout-pane")->GetParentNode()->AppendChild(document.CreateElement("div"));
+	outside->SetId("outside-pane");
+	outside->SetAttribute("setup", "channel");
+	docking.arrangeSections(*rebuilt);
+	Names outsideItems;
+	for (const Json& item : elements(app, "#outside-pane [setup-section]"))
+		outsideItems.push_back(item.at("attributes").at("setup-section").get<std::string>() +
+			(item.at("attributes").contains("checked") ? "*" : ""));
+	CHECK(outsideItems == Names{"fader*", "routing*", "inserts", "eq", "sends*"});
+
 	// Later changes reach the new channel like the others.
 	docking.setSectionHidden("test", "channel", "eq", false);
 	CHECK(sections(app, "#channel-3") == Names{"fader", "routing", "eq", "sends"});
@@ -1362,6 +1374,31 @@ TEST_CASE("a window without containers of sections learns a set from the first c
 	REQUIRE(app.waitUntil(
 		[&app] { return sections(app, "#channel-2") == Names{"sends", "fader", "routing", "inserts", "eq"}; }));
 	CHECK(sections(app, "#channel-1") == Names{"sends", "fader", "routing", "inserts", "eq"});
+}
+
+TEST_CASE("a container or setup pane with an empty set name is ignored", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	Rml::ElementDocument& document = app.show("sections.rml");
+	ui::Docking& docking = app.appUi().docking();
+	docking.attach("test", document);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	Rml::Element* zone = document.GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	Rml::Element* container = zone->AppendChild(document.CreateElement("div"));
+	container->SetId("empty-set");
+	container->SetAttribute("sections", "");
+	container->SetInnerRML(R"(<div section="eq" label="EQ"/>)");
+	Rml::Element* pane =
+		document.GetElementById("layout-pane")->GetParentNode()->AppendChild(document.CreateElement("div"));
+	pane->SetId("empty-setup");
+	pane->SetAttribute("setup", "");
+	docking.arrangeSections(*container);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(docking.sections("test", "").empty());
+	CHECK(elements(app, "#empty-setup [setup-section]").empty());
+	CHECK(paneItems(app) == Names{"routing*", "inserts*", "eq", "sends*", "fader*"});
 }
 
 TEST_CASE("a set learns the sections that later containers bring, and keeps saved ones it doesn't know", "[ui]")

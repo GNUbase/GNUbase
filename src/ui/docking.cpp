@@ -464,29 +464,40 @@ namespace gnubase::ui
 		return {found.begin(), found.end()};
 	}
 
+	std::vector<Rml::Element*> Docking::elementsWith(Rml::Element& root, const char* name)
+	{
+		std::vector<Rml::Element*> result;
+		if (root.HasAttribute(name))
+			result.push_back(&root);
+		const std::vector<Rml::Element*> found = elements(root, "[" + std::string(name) + "]");
+		result.insert(result.end(), found.begin(), found.end());
+		return result;
+	}
+
 	std::vector<Rml::Element*> Docking::elementsWith(Rml::Element& root, const char* name, const std::string& value)
 	{
 		std::vector<Rml::Element*> result;
-		if (root.HasAttribute(name) && (value.empty() || attribute(root, name) == value))
-			result.push_back(&root);
-		const std::vector<Rml::Element*> found =
-			elements(root, "[" + std::string(name) + (value.empty() ? "]" : "=" + value + "]"));
-		result.insert(result.end(), found.begin(), found.end());
+		for (Rml::Element* element : elementsWith(root, name))
+			if (attribute(*element, name) == value)
+				result.push_back(element);
 		return result;
 	}
 
 	// The first container of a set says which sections it has, before the user's order changes it. Not every container
 	// has them all, e.g. only audio channels have an EQ (reference manual p. 479): a section that a later one brings
 	// goes after the section before it there.
-	bool Docking::learnSections(Attached& attached, Rml::Element& root)
+	bool Docking::learnSections(Attached& attached, Rml::Element& root, bool* addedButtons)
 	{
 		auto* document = dynamic_cast<Rml::ElementDocument*>(attached.document.get());
 		if (document == nullptr)
 			return false;
 		bool learned = false;
-		for (const Rml::Element* container : elementsWith(root, "sections", {}))
+		for (const Rml::Element* container : elementsWith(root, "sections"))
 		{
-			std::vector<Section>& known = attached.sections[attribute(*container, "sections")];
+			const std::string set = attribute(*container, "sections");
+			if (set.empty())
+				continue;
+			std::vector<Section>& known = attached.sections[set];
 			std::size_t at = 0; // where a new one goes
 			for (int i = 0; i < container->GetNumChildren(); ++i)
 				if (const Rml::Element* child = container->GetChild(i); child->HasAttribute("section"))
@@ -515,15 +526,27 @@ namespace gnubase::ui
 			std::vector<Rml::Element*> inRoot = elements(*rootDocument, "[setup]");
 			panes.insert(panes.end(), inRoot.begin(), inRoot.end());
 		}
+		bool added = false;
 		for (Rml::Element* pane : panes)
-			for (const Section& known : attached.sections[attribute(*pane, "setup")])
-				if (pane->QuerySelector("[setup-section=" + known.id + "]") == nullptr)
+		{
+			const std::string set = attribute(*pane, "setup");
+			if (set.empty())
+				continue;
+			const auto known = attached.sections.find(set);
+			if (known == attached.sections.end())
+				continue;
+			for (const Section& section : known->second)
+				if (pane->QuerySelector("[setup-section=" + section.id + "]") == nullptr)
 				{
 					Rml::Element* item = pane->AppendChild(pane->GetOwnerDocument()->CreateElement("button"));
 					item->SetAttribute("type", "toggle");
-					item->SetAttribute("setup-section", known.id);
-					item->SetInnerRML(known.label);
+					item->SetAttribute("setup-section", section.id);
+					item->SetInnerRML(section.label);
+					added = true;
 				}
+		}
+		if (addedButtons != nullptr)
+			*addedButtons = added;
 		return learned;
 	}
 
@@ -539,8 +562,11 @@ namespace gnubase::ui
 		const auto attached = m_windows.find(sectionWindowOf(element));
 		if (document == nullptr || attached == m_windows.end())
 			return;
-		// New sections update every document of the owner. A floating component's setup pane can be outside element.
-		if (learnSections(attached->second, element))
+		// New sections update every document of the owner. A floating component's setup pane can be outside element; a
+		// setup pane that got its buttons here is arranged too.
+		bool addedButtons = false;
+		const bool learned = learnSections(attached->second, element, &addedButtons);
+		if (learned || addedButtons)
 			applySectionDocuments(attached->first, attached->second);
 		else if (document != attached->second.document.get())
 			applySections(attached->first, attached->second, *document);
@@ -1728,7 +1754,7 @@ namespace gnubase::ui
 		}
 		// Save Preset has nothing to save while the window doesn't know the set's sections, such as a mixer window
 		// without channels.
-		for (Rml::Element* save : elementsWith(root, "setup-preset-save", {}))
+		for (Rml::Element* save : elementsWith(root, "setup-preset-save"))
 		{
 			if (sections(window, attribute(*save, "setup-preset-save")).empty())
 				save->SetAttribute("disabled", "");
@@ -1737,7 +1763,7 @@ namespace gnubase::ui
 		}
 		// The presets' buttons, made again only when the presets changed, since a button mustn't go while its click is
 		// handled.
-		for (Rml::Element* list : elementsWith(root, "setup-presets", {}))
+		for (Rml::Element* list : elementsWith(root, "setup-presets"))
 		{
 			std::vector<std::string> names;
 			for (const Json& preset : m_presets.value(attribute(*list, "setup-presets"), Json::array()))
