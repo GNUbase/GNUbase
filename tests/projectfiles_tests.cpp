@@ -3564,14 +3564,15 @@ TEST_CASE("the Project menu's Project Preview items create, start, remove and to
 	click(app, remove);
 	REQUIRE(app.waitUntil([&app] { return !app.call("project.preview").at("available").get<bool>(); }));
 
-	// Create when Closing Projects is a user setting, and Create is for projects that don't have it on.
+	// Create when Closing Projects is a user setting. Create stays enabled while it is on: projects cannot be
+	// closed yet, so the setting would otherwise leave the user no way to make a preview.
 	open();
 	click(app, toggle);
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("settings.get", {{"key", "project.createPreviewWhenClosing"}}).at("value").get<bool>(); }));
 	open();
 	CHECK(checked(toggle));
-	CHECK(disabled(app, create));
+	CHECK(!disabled(app, create));
 	close();
 	open();
 	click(app, toggle);

@@ -270,13 +270,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
   and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
   come in that order. Show Web Content has nothing to show, and Open Hub When Closing Projects waits for Close.
-- **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview`,
-  and it is disabled while Create when Closing Projects is on, as the manual wants the one-time creation for projects
-  that don't create a preview when they close; Set Preview Start to Cursor sends `project.setPreviewStart` without a
-  position; Remove sends `project.removePreview` and is disabled while the open project has no preview (`available` in
-  `project.preview`), which the UI follows through `project.previewChanged` and `project.reset` too. Create when Closing
-  Projects is a toggle that sets the user setting `project.createPreviewWhenClosing` and shows its state from
-  `settings.changed`, so MCP and Lua change it the same way; it has no effect until projects can be closed.
+- **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
+  stays enabled whether or not Create when Closing Projects is on, since projects can't be closed yet; Set Preview Start
+  to Cursor sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
+  while the open project has no preview (`available` in `project.preview`), which the UI follows through
+  `project.previewChanged` and `project.reset` too. Create when Closing Projects is a toggle that sets the user setting
+  `project.createPreviewWhenClosing` and shows its state from `settings.changed`, so MCP and Lua change it the same way;
+  it has no effect until projects can be closed.
 - **File dialogs** are the OS's (`Shell::showFileDialog`). UI tests switch them off (`Shell::showOsFileDialogs`) and
   answer them with `Shell::answerFileDialog`; MCP's `ui_file_dialog` and Lua's `gnubase.ui.file_dialog` list the
   dialogs that wait and answer one the same way ([ui-automation.md](ui-automation.md)). MCP's `ui_close` and Lua's
@@ -386,7 +386,7 @@ an undo step and, without a project open, of the project new empty projects take
 offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
 `audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
 project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
-creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create disabled while
+creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
 Create when Closing Projects is on, which the toggle sets and shows, the templates' category icons, Show in File
 Explorer in the lists' menus showing the row's file, its context menus removing recent projects and renaming and
 deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on their own), a failed

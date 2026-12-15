@@ -724,9 +724,6 @@ namespace gnubase::ui
 			"Creates a five-second preview of the project's main mix, which Save writes into the project file.",
 			[this](Window& window, Rml::Element*)
 			{ m_binding.send("project.createPreview", Json::object(), reportFailure(window)); }});
-		// Create is for projects that don't create their preview when they close (reference manual p. 133).
-		keys.enableWhen(
-			"project.preview.create", [this](Window&, Rml::Element*) { return !m_createPreviewWhenClosing; });
 		keys.add({"project.preview.setStart", "Sets the project preview's start to the project cursor.",
 			[this](Window& window, Rml::Element*)
 			{ m_binding.send("project.setPreviewStart", Json::object(), reportFailure(window)); }});
