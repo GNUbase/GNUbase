@@ -11,7 +11,7 @@
 	min-height: 0;
 }
 
-.audio-part-editor-toolbar
+.toolbar.audio-part-editor-toolbar
 {
 	flex-shrink: 0;
 	flex-wrap: wrap;
