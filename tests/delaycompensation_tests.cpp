@@ -430,6 +430,8 @@ namespace
 			run(client, "project.save", {{"path", path}});
 			const std::optional<DawProjectPreview> rendered = readDawProjectPreview(path);
 			REQUIRE(rendered.has_value());
+			if (!rendered.has_value())
+				return {};
 			REQUIRE(rendered->channels == 2);
 			REQUIRE(rendered->sampleRate == 48000.0);
 			return rendered->samples;
