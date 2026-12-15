@@ -769,6 +769,67 @@ namespace gnubase::engine
 			return quickControlSlots(project, track);
 		}
 
+		// A track's global (VST) quick controls (#195, reference manual pp. 243-244, 1089-1090): the instrument's own
+		// up to 8 default quick controls, which the rack shows for each loaded instrument. The user doesn't assign
+		// them, and they aren't saved with the project: the instrument provides them. Only the track that plays the
+		// instrument has them: an instrument track's or rack return's, not a MIDI track's that plays another one.
+		Track& globalQuickControlTrack(Project& project, const Json& parameters)
+		{
+			Track& track = quickControlTrack(project, parameters);
+			require(!project.channels.at(track.channel).instrument.empty(),
+				"track " + idText(track.id) + " plays no instrument");
+			return track;
+		}
+
+		// The targets of the instrument's own default global quick controls, in slot order (reference manual pp.
+		// 243-244, 1089-1090). A built-in instrument keeps its default quick controls, what
+		// processors::defaultQuickControls gives: its main sound parameters, or else its first 8. A plugin instrument
+		// provides its remote controls page, or its first 8 automatable parameters when it has none, once this build
+		// can host one (#283).
+		std::vector<AutomationTarget> globalQuickControlTargets(const Channel& channel)
+		{
+			std::vector<AutomationTarget> targets;
+			for (const uint32_t id : processors::defaultQuickControls(channel.instrument))
+				targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
+			return targets;
+		}
+
+		// What quickControl.globalList reports for one slot, as describeQuickControl does for a track's own. The
+		// values change through parameter.set, with the slot's target.
+		Json describeGlobalQuickControl(
+			const Project& project, const Channel& channel, const std::vector<AutomationTarget>& targets, size_t slot)
+		{
+			if (slot >= targets.size())
+				return {{"slot", slot}, {"target", nullptr}};
+			const AutomationTarget& assigned = targets.at(slot);
+			Json target = toJson(assigned);
+			Json item = {{"slot", slot}, {"target", target}};
+			const std::vector<ChannelParameter> parameters = channelParameters(project, channel);
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned; });
+			if (found == parameters.end())
+				return item;
+			Json description = describe(project, channel, *found);
+			description["slot"] = slot;
+			description["target"] = std::move(target);
+			return description;
+		}
+
+		Json globalQuickControlSlots(const Project& project, const Channel& channel)
+		{
+			const std::vector<AutomationTarget> targets = globalQuickControlTargets(channel);
+			Json slots = Json::array();
+			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+				slots.push_back(describeGlobalQuickControl(project, channel, targets, slot));
+			return {{"quickControls", std::move(slots)}};
+		}
+
+		Json listGlobalQuickControls(Project& project, CommandContext& context)
+		{
+			const Track& track = globalQuickControlTrack(project, context.parameters());
+			return globalQuickControlSlots(project, project.channels.at(track.channel));
+		}
+
 		// A quick control preset (reference manual pp. 1011, 243-244): the 8 slots' targets or nulls, as the user's
 		// own presets keep them in the settings folder. A plugin target names its insert by position on the channel
 		// (insert, 0 the top one) instead of the slot's id, which only fits the project it came from.
@@ -1231,6 +1292,18 @@ namespace gnubase::engine
 				context.emit("track.changed", {{"track", toJson(track)}});
 				return quickControlSlots(project, track);
 			});
+
+		add(engine,
+			{"quickControl.globalList", 1,
+				"A track's global (VST) quick controls (reference manual pp. 243-244, 1089-1090), the up to 8 the "
+				"rack shows for each loaded instrument. They are the instrument's own default quick controls, which "
+				"the instrument provides; the user doesn't assign them, and they aren't saved with the project. Only "
+				"the track that plays the instrument has them: an instrument track or a rack return. Each slot has "
+				"its index (slot, 0 to 7) and its target, the instrument parameter the instrument puts there, or "
+				"null; a target also has the parameter as parameter.list describes it, with its slot. Change a "
+				"value with parameter.set, its target the slot's.",
+				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, true},
+			listGlobalQuickControls);
 
 		static const std::vector<QuickControlPreset> none;
 		const auto presets = std::make_shared<RulePresets<QuickControlPreset>>(
