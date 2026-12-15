@@ -181,16 +181,16 @@ control's last step answered, its strip shows the engine's value; a refused one 
   of the leftmost selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on
   the selected ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is
   selected; Zoom, the zoom palette's four steps; Open Audio Connections, in the mixer's window ([busses.md](busses.md));
-  Constrain Delay Compensation, the user setting `audio.constrainLatency`
-  ([latency-and-monitoring.md](latency-and-monitoring.md)); and EQ/Filter Transition, a submenu whose Soft and Quick
-  items set the user setting `audio.eqTransition` and are checked as it says: there the strips' cut filters and
-  equalizers take their changes at once instead of gliding ([channel-strip.md](channel-strip.md)). Save Selected
-  Channels and Load Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
-  `mixer.loadChannels` with the selected channels in the mixer's order, disabled while no such channel is selected;
-  Reset Mixer Channels sends `mixer.resetChannels` with the selected channels, or without any when none is selected;
-  Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
-  lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
-  position and Reset Meters, p. 467), which follow the meter settings in both menus.
+  Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
+  `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
+  `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Save Selected Channels and Load Selected Channels open
+  the file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
+  channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
+  `mixer.resetChannels` with the selected channels, or without any when none is selected; Link Mixer Windows (p. 462)
+  sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
+  Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
+  p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
   and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and
@@ -375,7 +375,8 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   Scroll to Selected Channel toggle, which displays and selects a channel picked on the Visibility tab, Reset Mixer
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
   window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
-  it when the engine changes it.- `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
+  it when the engine changes it.
+- `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
   Shift-only routing increments audio outputs, audio inputs and MIDI outputs in mixer order, including a choice already
