@@ -105,20 +105,28 @@ which `channel.changed` carries.
 
 ## In the UI
 
-The inspector's Inserts section (docs/features/inspector.md) shows a channel's slots, one row each: a click on an empty
-slot's name opens the effect selector, which lists the effects of `processor.list` (not the instruments) with a search
-field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of
-the packed slot list when the row is empty past the last plugin, while a loaded slot's selector replaces its effect in
-one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a
-loaded slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass
-and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it.
+`ui::InsertRack` (`src/ui/insertrack.h`) is the Inserts rack shared by the inspector's Inserts section, the mixer strips
+and the channel settings window: a channel's slots, one row each. Each view has menus of its own in its document, named
+after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the inspector, `#mixer-effect-menu` and
+`#mixer-insert-menu` in the mixer and the channel settings window. The mixer hides the Inserts section unless Set up
+Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
+channels and VCA faders have no section.
+
+A click on an empty slot's name opens the effect selector, which lists the effects of `processor.list` (not the
+instruments) with a search field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with
+`plugin.insert` at the end of the packed slot list when the row is empty past the last plugin, while a loaded slot's
+selector replaces its effect in one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and
+offers No Effect to remove it; a loaded slot's name or its edit button opens its control panel, whose parameter controls
+send `parameter.set`. Bypass and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for
+the slot or removes it. Its labels, tooltips and selector text come from the string table (`inserts.*`), with plugin,
+parameter and track names as user data ([localization.md](localization.md)).
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
 then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
 tracks, except the slot's own channel and the ones whose audio comes back to it (`routesTo` in `src/ui/mixer.cpp`),
-which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is
-hidden while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
+which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is hidden
+while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
 
 ## Checks
 
@@ -138,6 +146,12 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   the split off gives the normal stereo back, and in `graph.get` the slot node feeds the two mono channels' nodes by
   mapped connections and no longer its own channel's; on a mono channel the split slot's node runs in stereo, its
   plugin is made again for two channels, and both sides of its output reach their tracks.
+- `tests/inserts_ui_tests.cpp` drives the rack in the mixer window and the channel settings window: the Inserts section
+  hidden in the mixer until Set up Window Layout shows it, the sixteen rows, the effect selector with its favorites and
+  search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
+  split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
+  loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector and
+  its slot context menu.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns

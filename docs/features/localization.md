@@ -54,6 +54,11 @@ migrated. The rest of the UI follows in later slices of #52.
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
   diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
+- **Insert rack.** The Inserts rack shared by the inspector, the mixer strips and the channel settings window
+  (`ui::InsertRack`, [plugin-slots.md](plugin-slots.md)) takes its labels, tooltips, menu items and selector text from
+  the `inserts.*` table entries; plugin, parameter, destination and track names stay user data, marked `data-i18n-user`
+  where the audit reads them. Its selector, slot context menu and rack are audited in pseudo mode by
+  `tests/inserts_ui_tests.cpp`.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
