@@ -935,7 +935,7 @@ namespace gnubase::engine
 				return from.value;
 			if (position >= to.position)
 				return to.value;
-			const double span = static_cast<double>(to.position - from.position);
+			const auto span = static_cast<double>(to.position - from.position);
 			if (from.shape == AutomationShape::Step)
 				return from.value;
 			if (from.shape == AutomationShape::Linear)
@@ -1174,8 +1174,8 @@ namespace gnubase::engine
 						controller.channel != lane.target.channel || controller.part < 0 ||
 						static_cast<size_t>(controller.part) >= channel.midiParts.size())
 						continue;
-					perPart[controller.part].push_back(
-						{controller.position, static_cast<double>(controller.value) / 4294967295.0});
+					perPart[controller.part].emplace_back(
+						controller.position, static_cast<double>(controller.value) / 4294967295.0);
 					matched.push_back(i);
 				}
 				if (matched.empty())

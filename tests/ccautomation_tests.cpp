@@ -140,7 +140,7 @@ namespace
 			uint32_t at = 0;
 			const auto render = [&](uint32_t until)
 			{
-				const float sample = static_cast<float>(m_value * 0.5);
+				const auto sample = static_cast<float>(m_value * 0.5);
 				for (; at < until && at < process.frames; ++at)
 					for (uint32_t c = 0; c < process.audioOutputs[0].channelCount; ++c)
 						process.audioOutputs[0].channels[c][at] = sample;

@@ -615,8 +615,10 @@ namespace gnubase::engine
 			// The lap is the transport's own count, so that a pass punched out by a stop or a locate compares against
 			// the same numbering, also after the device was opened again.
 			if (segment.lap) // the locators it jumped between, as they were (#2096)
+			{
 				m_lap = {segment.cycleLaps, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
 					m_lap.stoppedRight, segment.locates, m_lap.cycle};
+			}
 			else
 			{
 				m_lap.lap = segment.cycleLaps;
