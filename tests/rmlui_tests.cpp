@@ -167,11 +167,19 @@ TEST_CASE("every style sheet in the resources parses without a warning or an err
 		}
 	}
 	// RmlUi reports what it can't parse as a warning or an error, and ui::SystemInterface logs that.
+	// logging::writeLine pads the level to seven characters, so read it as a word rather than matching the padding.
 	std::istringstream lines(test::readText(log));
 	std::string problems;
 	for (std::string line; std::getline(lines, line);)
-		if (line.find("warning RmlUi:") != std::string::npos || line.find("error RmlUi:") != std::string::npos)
+	{
+		std::istringstream fields(line);
+		double seconds = 0.0;
+		std::string level;
+		if (!(fields >> seconds >> level))
+			continue;
+		if (line.find("RmlUi:") != std::string::npos && (level == "warning" || level == "error"))
 			problems += "\n" + line;
+	}
 	INFO(problems);
 	CHECK(problems.empty());
 }
