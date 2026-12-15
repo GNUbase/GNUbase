@@ -36,20 +36,20 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="freeze.title">
 	<dialog id="freeze-options-dialog">
-		<div class="dialog-titlebar">Freeze Channel Options</div>
+		<div class="dialog-titlebar" data-i18n="freeze.title"/>
 		<div class="row">
-			<label for="freeze-tail">Tail Size (Seconds)</label>
+			<label for="freeze-tail" data-i18n="freeze.tailSize"/>
 			<valuefield id="freeze-tail" value="30" min="0" max="60" step="0.5" decimals="1"/>
 		</div>
 		<div class="row">
-			<label for="freeze-inserts">Include Inserts for Instrument Tracks</label>
+			<label for="freeze-inserts" data-i18n="freeze.includeInserts"/>
 			<input type="checkbox" id="freeze-inserts" checked=""/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="freeze-options-ok" class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="freeze-options-ok" class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>
