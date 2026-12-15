@@ -1255,7 +1255,11 @@ namespace gnubase::ui
 				return;
 			const auto current = std::find(loaded.begin(), loaded.end(), m_globalFocus);
 			const bool next = button->GetId() == "instrument-focus-next";
-			int index = current == loaded.end() ? (next ? -1 : 0) : static_cast<int>(current - loaded.begin());
+			int index = 0;
+			if (current == loaded.end())
+				index = next ? -1 : 0;
+			else
+				index = static_cast<int>(current - loaded.begin());
 			if (next)
 				++index;
 			else
