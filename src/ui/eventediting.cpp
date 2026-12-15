@@ -1041,7 +1041,10 @@ namespace gnubase::ui
 			if (shown.lane == from->lane && before(shown, *from) && (to == nullptr || before(*to, shown)))
 				to = &shown;
 		if (to != nullptr)
+		{
 			select({to->id});
+			revealEvent(to->id);
+		}
 	}
 
 	void EventDisplay::selectFirstOn(uint64_t track)
@@ -1056,7 +1059,40 @@ namespace gnubase::ui
 				(first == nullptr || std::make_pair(shown.start, shown.id) < std::make_pair(first->start, first->id)))
 				first = &shown;
 		if (first != nullptr)
+		{
 			select({first->id});
+			revealEvent(first->id);
+		}
+	}
+
+	void EventDisplay::revealEvent(uint64_t id)
+	{
+		const auto found =
+			std::find_if(m_events.begin(), m_events.end(), [id](const Shown& shown) { return shown.id == id; });
+		if (found == m_events.end() || !alive())
+			return;
+		const Shown& shown = *found;
+		TimelineView view = m_view;
+		const double across = visibleLength();
+		if (across > 0.0)
+		{
+			if (shown.start < view.start)
+				view.start = shown.start;
+			else if (shown.end > view.start + across)
+				view.start = std::max(shown.start, shown.end - across);
+		}
+		const double down = height();
+		if (down > 0.0 && shown.lane + 1 < m_laneTops.size())
+		{
+			const double top = m_laneTops[shown.lane];
+			const double bottom = m_laneTops[shown.lane + 1];
+			if (top < view.top)
+				view.top = top;
+			else if (bottom > view.top + down)
+				view.top = std::min(top, bottom - down);
+		}
+		if (view.start != m_view.start || view.top != m_view.top)
+			setView(view);
 	}
 
 	size_t EventDisplay::laneAt(double y) const

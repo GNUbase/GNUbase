@@ -821,6 +821,8 @@ namespace gnubase::ui
 		std::pair<engine::Json, double> moveShift(double dx) const; // a drag of the selection, dx dp across
 		// Left and Right (reference manual p. 253): the event before (-1) or after (1) the selected ones on the lane.
 		void selectNeighbour(int direction);
+		// Scrolls the lanes so that the event shows: across, and its lane vertically.
+		void revealEvent(uint64_t id);
 		// Adds a part on the lane from start to end, ticks, and selects it: an audio part on an audio track, a MIDI
 		// part on a MIDI or instrument track.
 		void addPart(size_t lane, time::Ticks start, time::Ticks end);

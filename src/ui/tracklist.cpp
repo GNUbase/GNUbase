@@ -3296,8 +3296,12 @@ namespace gnubase::ui
 		const std::vector<uint64_t> tracks = selection();
 		const auto at = tracks.empty() ? lanes.end() : std::find(lanes.begin(), lanes.end(), tracks.front());
 		const std::ptrdiff_t before = direction > 0 ? -1 : 0; // nothing selected: start from an end
-		std::ptrdiff_t index = at == lanes.end() ? before : at - lanes.begin();
-		index = std::clamp<std::ptrdiff_t>(index + direction, 0, static_cast<std::ptrdiff_t>(lanes.size()) - 1);
+		const std::ptrdiff_t current = at == lanes.end() ? before : at - lanes.begin();
+		const std::ptrdiff_t index =
+			std::clamp<std::ptrdiff_t>(current + direction, 0, static_cast<std::ptrdiff_t>(lanes.size()) - 1);
+		// At the first or last track, nothing changes: the selection stays.
+		if (at != lanes.end() && index == current)
+			return;
 		const uint64_t track = lanes[static_cast<size_t>(index)];
 		select({track});
 		reveal(track);

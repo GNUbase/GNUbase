@@ -2973,6 +2973,51 @@ TEST_CASE("the arrow keys' commands select the event before or after on its trac
 	CHECK(f.display.selection() == Ids{f.part});
 }
 
+TEST_CASE("the arrow keys scroll the event they select into view", "[unit]")
+{
+	Fixture f;
+	const Json midi = f.parts()[0].at("track");
+	const uint64_t later =
+		f.call("midiPart.add", {{"track", midi}, {"position", 12 * g_quarter}, {"length", 2 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[1].events.size() == 2; }));
+
+	// Selecting the later event while it is to the left of the view scrolls to its start.
+	f.display.select({f.part});
+	f.display.scrollTo(20.0);
+	f.run("edit.selectNext");
+	CHECK(f.display.selection() == std::vector<uint64_t>{later});
+	CHECK(std::abs(f.display.view().start - 6.0) < 1e-9);
+	// Selecting an earlier event to the right of the view scrolls so that its end shows.
+	f.display.zoomTo(0.0, 2.0);
+	f.display.select({later});
+	f.run("edit.selectPrevious");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
+
+	// Its lane scrolls into view vertically too.
+	for (int i = 0; i < 20; ++i)
+		f.call("track.add", {{"type", "midi"}});
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 22; }));
+	const double laneTop = f.display.laneTops()[1];
+	f.display.scrollVertically(laneTop + 1.0);
+	REQUIRE(f.display.view().top > laneTop);
+	f.display.select({f.part});
+	f.run("edit.selectNext");
+	CHECK(f.display.selection() == std::vector<uint64_t>{later});
+	CHECK(std::abs(f.display.view().top - laneTop) < 1e-9);
+
+	// Up and Down's first event on a track scrolls into view too.
+	f.display.select({});
+	f.display.zoomTo(0.0, 2.0);
+	f.display.scrollTo(20.0);
+	f.display.selectFirstOn(midi.get<uint64_t>());
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
+}
+
 TEST_CASE("the edit commands edit the selection range, and paste pastes at its start", "[unit]")
 {
 	Fixture f;

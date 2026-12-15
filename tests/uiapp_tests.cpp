@@ -1578,7 +1578,8 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	};
 	const uint64_t first = addPart(upper, 0);
 	const uint64_t second = addPart(upper, int64_t{4} * 1720320);
-	addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
+	const uint64_t lowerLater =
+		addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
 	const uint64_t lowerFirst = addPart(lower, 0);
 	REQUIRE(app.waitUntil(
 		[&app, &display]
@@ -1619,8 +1620,25 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	CHECK(tracks.selection() == track(upper));
 	CHECK(display.selection() == Ids{first});
 
+	// At the first or last track, Up and Down change nothing: the track and the selected part stay.
+	display.select({second});
+	tracks.select(track(upper));
+	press("Up");
+	CHECK(tracks.selection() == track(upper));
+	CHECK(display.selection() == Ids{second});
+	display.select({lowerLater});
+	tracks.select(track(lower));
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection() == Ids{lowerLater});
+	display.select({});
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection().empty());
+
 	// With no part selected, they select only the track.
 	display.select({});
+	tracks.select(track(upper));
 	press("Down");
 	CHECK(tracks.selection() == track(empty));
 	CHECK(display.selection().empty());
