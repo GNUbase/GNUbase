@@ -14,6 +14,7 @@
 #include "engine/audio/sequencer.h"
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
+#include "engine/audio/warploader.h"
 #include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
@@ -141,6 +142,11 @@ namespace gnubase::engine
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
+		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
+		// (WarpLoader::setStretch), for tests that hold one back.
+		void setWarpStretcher(WarpLoader::Stretch stretch) { m_warps.setStretch(std::move(stretch)); }
+		// The stretches requested from now on, which offline render jobs run with.
+		WarpLoader::Stretch warpStretch() const { return m_warps.stretch(); }
 		// Substitute the plugin factory for tests: for private renders and for the slots made from now on, including
 		// instrument slots (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
@@ -504,11 +510,17 @@ namespace gnubase::engine
 		// Hands the samples the sample loader read to the samplers that wait for them, and lets go of the others;
 		// returns the files that samplers still wait for.
 		std::set<std::string> updateSamples();
+		// Hands the samplers the time-stretched samples that are ready, keeps the others playing their sample before,
+		// and lets go of the stretches that nothing waits for any more (#1122).
+		void updateWarps();
+		// Whether a sampler still waits for its sample's stretch (#1122).
+		bool warpsPending() const;
 		// Waits until the sample loader has read every file the samplers wait for, at most timeout, and hands them
 		// over (updateSamples); returns the files not read in time.
 		std::set<std::string> waitForSamples(std::chrono::milliseconds timeout);
-		// Sample loader thread: has the command thread run updateSamples.
+		// Sample loader thread, and the warp loader's: have the command thread hand over what is ready.
 		void postSampleUpdate();
+		void postWarpUpdate();
 		// The releases for a new program: those pending that the audio thread hasn't done yet.
 		std::vector<Release> releases();
 		// A send's node that glides out of the destination the send left: its gain slot (ChannelState::sends).
@@ -895,5 +907,8 @@ namespace gnubase::engine
 		JobContext* m_renderJob = nullptr;
 		plugins::SlotInstances::Factory m_renderPluginFactory;
 		SampleLoader m_sampleLoader{[this] { postSampleUpdate(); }};
+		// Stretches the samplers' warped samples (#1122). Last, so that it stops first: it posts audio.updateWarps.
+		std::atomic<bool> m_updatingWarps{false}; // an audio.updateWarps it posted hasn't started yet
+		WarpLoader m_warps{[this] { postWarpUpdate(); }};
 	};
 }

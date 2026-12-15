@@ -13,7 +13,7 @@ namespace gnubase::engine
 	class ProjectModel;
 
 	// sampler.create, sampler.load, sampler.switchSettings, sampler.normalize, sampler.trim, sampler.slices,
-	// sampler.slicePhrase and sampler.zeroCrossings.
+	// sampler.warp, sampler.slicePhrase and sampler.zeroCrossings.
 	void registerSamplerCommands(ProjectModel& model, Engine& engine);
 
 	// Sampler 01, Sampler 02 and so on: prefix and the first number that no track's name has.

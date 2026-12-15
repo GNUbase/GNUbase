@@ -643,6 +643,163 @@ TEST_CASE("Vintage quality plays 12 bits at a lower rate, lower still from a fas
 	}
 }
 
+namespace
+{
+	// Keeps a warp's stretch until the test completes it, as the engine's WarpLoader runs it off the command thread.
+	class HeldWarp : public processors::WarpWorker
+	{
+	public:
+		void request(std::shared_ptr<const Sample> source, double ratio) override
+		{
+			const std::scoped_lock lock(m_mutex);
+			if (m_source == nullptr)
+			{
+				m_source = std::move(source);
+				m_ratio = ratio;
+			}
+		}
+
+		std::shared_ptr<const Sample> result(const Sample* source, double ratio) const override
+		{
+			const std::scoped_lock lock(m_mutex);
+			if (m_result == nullptr || source != m_source.get() || ratio != m_ratio)
+				return nullptr;
+			return m_result;
+		}
+
+		bool asked() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_source != nullptr;
+		}
+
+		double ratio() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_ratio;
+		}
+
+		void complete(std::shared_ptr<const Sample> result)
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_result = std::move(result);
+		}
+
+	private:
+		mutable std::mutex m_mutex;
+		std::shared_ptr<const Sample> m_source;
+		std::shared_ptr<const Sample> m_result;
+		double m_ratio = 1.0;
+	};
+}
+
+TEST_CASE("a warped sample keeps playing until its stretch is ready, then continues proportionally", "[unit]")
+{
+	// Reference manual p. 718 with #1122: the stretch runs off the command thread. The sampler plays the sample
+	// before until it is ready, and a sounding note continues at the same place in the new, longer buffer.
+	auto source = std::make_shared<const Sample>(*ramp(1000));
+	HeldWarp worker;
+	Sampler sampler;
+	sampler.setWarpWorker(&worker);
+	sampler.setSample(source);
+	std::map<uint32_t, double> values;
+	values[Sampler::Warp] = 1.0;
+	values[Sampler::WarpSync] = 0.0;
+	values[Sampler::WarpSpeed] = 50.0; // twice as long
+	sampler.setModulationValues(values, 120.0);
+	REQUIRE(worker.asked());
+	CHECK(worker.ratio() == 2.0);
+
+	// Until the stretch is ready, the source plays as it is.
+	Bench bench(sampler);
+	bench.add(note(0, true, 60));
+	const std::vector<float> before = bench.left(1);
+	CHECK_THAT(before[10], WithinAbs(rampAt(10), 1e-6));
+	CHECK_THAT(before[63], WithinAbs(rampAt(63), 1e-6));
+
+	// The stretch is twice as long: its frame k is the source at k / 2. The voice was 64 frames into the source,
+	// so it continues at frame 128 of the stretch, not at frame 64.
+	auto stretched = std::make_shared<Sample>();
+	stretched->sampleRate = g_sampleRate;
+	for (int64_t k = 0; k < 2000; ++k)
+		stretched->left.push_back(rampAt(static_cast<double>(k) / 2.0));
+	worker.complete(stretched);
+	sampler.publishWarpedSample();
+	const std::vector<float> after = bench.left(1);
+	CHECK_THAT(after[0], WithinAbs(rampAt(64.0), 1e-6));
+	CHECK_THAT(after[63], WithinAbs(rampAt(95.5), 1e-6));
+}
+
+TEST_CASE("Quality and Turntable don't apply while Warp is on", "[unit]")
+{
+	// Reference manual p. 718: Quality, and Turntable with it, are only available while Warp is off. With Warp
+	// on, the engine transposes the stretched sample with Standard, so a ramp comes out exactly.
+	Sampler sampler;
+	sampler.setSample(ramp(1000));
+	std::map<uint32_t, double> values;
+	values[Sampler::Warp] = 1.0;
+	values[Sampler::WarpSync] = 0.0;
+	values[Sampler::WarpSpeed] = 100.0; // the sample plays as it is
+	values[Sampler::Quality] = 4.0;     // Vintage
+	values[Sampler::Turntable] = 2.0;   // 78 rpm
+	sampler.setModulationValues(values, 120.0);
+	Bench bench(sampler);
+	bench.add(note(0, true, 60));
+	const std::vector<float> played = bench.left(1);
+	for (int frame = 0; frame < 64; ++frame)
+	{
+		INFO("frame " << frame);
+		CHECK_THAT(played[static_cast<size_t>(frame)], WithinAbs(rampAt(frame), 1e-6));
+	}
+}
+
+TEST_CASE("warp plays the sample time-stretched, in sync with the project tempo or at a speed", "[unit]")
+{
+	// Reference manual p. 718: Warp time-stretches the sample; Sync follows the project tempo, else Speed sets the
+	// playback rate. The pitch stays the sample's, so a 440 Hz sine still crosses zero 440 times a second, over twice
+	// the length at half speed.
+	const auto played = [](double sync, double tempo, double speed, double projectTempo)
+	{
+		Sampler sampler;
+		sampler.setSample(sine(440.0)); // 4800 frames, 0.1 s
+		std::map<uint32_t, double> values;
+		values[Sampler::Warp] = 1.0;
+		values[Sampler::WarpSync] = sync;
+		values[Sampler::WarpTempo] = tempo;
+		values[Sampler::WarpSpeed] = speed;
+		sampler.setModulationValues(values, projectTempo);
+		Bench bench(sampler);
+		bench.add(note(0, true, 60));
+		return bench.left(150); // 9600 frames, 0.2 s
+	};
+	const auto crossings = [](const std::vector<float>& values)
+	{
+		int count = 0;
+		for (size_t i = 1; i < values.size(); ++i)
+			count += (values[i - 1] < 0.0f) != (values[i] < 0.0f) ? 1 : 0;
+		return count;
+	};
+	SECTION("sync to half the project tempo stretches it to twice its length at the same pitch")
+	{
+		const std::vector<float> stretched = played(1.0, 120.0, 100.0, 60.0);
+		CHECK(std::abs(crossings(stretched) - 176) <= 20); // 440 Hz over 0.2 s
+		const auto late = std::max_element(
+			stretched.begin() + 9000, stretched.end(), [](float x, float y) { return std::abs(x) < std::abs(y); });
+		CHECK(std::abs(*late) > 0.1f);
+	}
+	SECTION("speed 50% stretches it the same without sync")
+	{
+		const std::vector<float> stretched = played(0.0, 120.0, 50.0, 120.0);
+		CHECK(std::abs(crossings(stretched) - 176) <= 20);
+	}
+	SECTION("speed 100% plays it as it is")
+	{
+		const std::vector<float> same = played(0.0, 120.0, 100.0, 120.0);
+		CHECK(std::abs(crossings(same) - 88) <= 10); // 0.1 s
+		CHECK(std::all_of(same.begin() + 4800, same.end(), [](float value) { return value == 0.0f; }));
+	}
+}
+
 TEST_CASE("in monophonic mode a new note takes over and a held note plays again when it ends", "[unit]")
 {
 	Sampler sampler;
@@ -2854,6 +3011,115 @@ TEST_CASE("a sampler track renders its sample from MIDI notes, and swaps it whil
 	CHECK(render(client, 4800).samples == std::vector<float>(phrase.samples.begin(), phrase.samples.begin() + 9600));
 }
 
+TEST_CASE("a warped sampler track fills its sample's beats at the project's tempo", "[integration]")
+{
+	// Reference manual p. 718: with Warp and Sync the sample plays at the project tempo. A 1 s sample at 120 BPM is 2
+	// beats; at 60 BPM those 2 beats are 2 s, so the sample plays twice as long at the same pitch.
+	Session session;
+	Client& client = session.client;
+	gnubase::test::Audio tone;
+	tone.channels = 1;
+	for (int i = 0; i < 48000; ++i)
+		tone.samples.push_back(static_cast<float>(0.5 * std::sin(2.0 * g_pi * 440.0 * i / g_sampleRate)));
+	const fs::path file = session.folder.path() / "tone.wav";
+	gnubase::test::writeWav(file, tone);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}});
+	const auto clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	const Json created = run(client, "sampler.create", {{"clip", clip}});
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 120.0}});
+	run(client, "project.set", {{"tempo", 60.0}});
+	addNotes(client, track, {{60, 0, 2}}); // two quarters: 2 s at 60 BPM
+
+	const gnubase::test::Audio rendered = render(client, 120000);
+	const auto peak = [&rendered](size_t from, size_t frames)
+	{
+		double highest = 0.0;
+		for (size_t i = from; i < from + frames && i < rendered.frames(); ++i)
+			highest = std::max(highest, std::abs(static_cast<double>(rendered.samples[2 * i])));
+		return highest;
+	};
+	CHECK(peak(4800, 4800) > 0.2);    // still sounding after the sample's 1 s at 120 BPM would have ended
+	CHECK(peak(90000, 4800) > 0.2);   // through the second second
+	CHECK(peak(100000, 4800) == 0.0); // silence after the two beats at 60 BPM
+	// The pitch is the sample's: 440 Hz crosses zero twice a period, over the first second.
+	int crossings = 0;
+	for (size_t i = 1; i < 48000; ++i)
+		crossings += (rendered.samples[2 * (i - 1)] < 0.0f) != (rendered.samples[2 * i] < 0.0f) ? 1 : 0;
+	CHECK(std::abs(crossings - 880) <= 40);
+}
+
+TEST_CASE("sampler.slicePhrase follows the warped sample's tempo", "[integration]")
+{
+	// A warped sample plays longer or shorter than its file, so its slices and the phrase at that tempo do too.
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	setParameter(Sampler::PlaybackMode, 1.0);
+	setParameter(Sampler::Slices, 4.0);
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 120.0}});
+	run(client, "project.set", {{"tempo", 60.0}});
+	// The 1 s sample is 2 beats at 120 BPM and 2 beats at 60 BPM, but 2 s long: four slices of half a quarter each.
+	const Json part = run(client, "sampler.slicePhrase", {{"track", track}, {"position", 0}}).at("part");
+	CHECK(part.at("length") == 2 * gnubase::time::g_ticksPerQuarter);
+	CHECK(part.at("notes").size() == 4);
+	run(client, "sampler.warp", {{"track", track}, {"warp", false}});
+	const Json plain = run(client, "sampler.slicePhrase", {{"track", track}, {"position", 0}}).at("part");
+	CHECK(plain.at("length") == gnubase::time::g_ticksPerQuarter); // one quarter at 60 BPM
+}
+
+TEST_CASE("sampler.warp sets the warp settings, which save with the project and undo in one step", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create", {{"clip", session.clip}});
+	const auto track = created.at("track").at("id");
+	const auto channel = created.at("channel").at("id");
+	const auto channelNow = [&]()
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item;
+		return Json();
+	};
+	const Json warped = run(
+		client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 90.0}, {"speed", 50.0}});
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::Warp) == 1.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpSync) == 1.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpTempo) == 90.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpSpeed) == 50.0);
+
+	// One undo step for the settings that were set together.
+	run(client, "history.undo");
+	Json now = channelNow();
+	CHECK(instrumentParameter(now, Sampler::Warp) == -1.0); // not set: the parameter's default
+	run(client, "history.redo");
+
+	// The project keeps them.
+	const std::string path = (session.folder.path() / "warp.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	now = channelNow();
+	CHECK(instrumentParameter(now, Sampler::Warp) == 1.0);
+	CHECK(instrumentParameter(now, Sampler::WarpSync) == 1.0);
+	CHECK(instrumentParameter(now, Sampler::WarpTempo) == 90.0);
+	CHECK(instrumentParameter(now, Sampler::WarpSpeed) == 50.0);
+
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"tempo", 400.0}}), ContainsSubstring("10 to 300"));
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"speed", 5.0}}), ContainsSubstring("12.5 to 400"));
+	CHECK_THAT(
+		reject(client, "sampler.warp", {{"track", track}}), ContainsSubstring("give warp, sync, tempo or speed"));
+}
+
 namespace
 {
 	// Reads the samplers' samples as the engine does, but holds the read of one file back until release.
@@ -2917,6 +3183,76 @@ namespace
 			bool reading = false;
 			bool open = false;
 			std::vector<fs::path> reads;
+		};
+		std::shared_ptr<State> m_state;
+	};
+
+	// Stretches the samplers' warped samples as the engine does, but holds the stretch back until released, at most
+	// 10 s, so that a command that waited for it would show.
+	class HeldStretch
+	{
+	public:
+		explicit HeldStretch(Engine& engine) : m_state(std::make_shared<State>())
+		{
+			engine.setWarpStretcher(
+				[state = m_state](const processors::Sample& source, double /*ratio*/)
+				{
+					{
+						std::unique_lock lock(state->mutex);
+						++state->stretches;
+						state->waiting = true;
+						state->wake.notify_all();
+						state->wake.wait_for(lock, std::chrono::seconds(10), [&state] { return state->open; });
+						state->waiting = false;
+					}
+					return std::make_shared<const processors::Sample>(source); // as it is, so its length stays
+				});
+		}
+		~HeldStretch() { release(); } // so that the engine's loader can stop
+		HeldStretch(const HeldStretch&) = delete;
+		HeldStretch& operator=(const HeldStretch&) = delete;
+		HeldStretch(HeldStretch&&) = delete;
+		HeldStretch& operator=(HeldStretch&&) = delete;
+
+		// How often a stretch ran.
+		int stretches()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->stretches;
+		}
+
+		// Waits until more than after stretches ran, waiting at most 30 s.
+		bool stretched(int after)
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(
+				lock, std::chrono::seconds(30), [this, after] { return m_state->stretches > after; });
+		}
+
+		// Whether a stretch waits for release now.
+		bool holding()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->waiting;
+		}
+
+		void release()
+		{
+			{
+				const std::scoped_lock lock(m_state->mutex);
+				m_state->open = true;
+			}
+			m_state->wake.notify_all();
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool waiting = false;
+			bool open = false;
+			int stretches = 0;
 		};
 		std::shared_ptr<State> m_state;
 	};
@@ -3239,6 +3575,38 @@ TEST_CASE("an offline render logs a warning naming the file at every round of it
 	CHECK(files.size() >= 2);
 	for (const std::string& file : files)
 		CHECK_THAT(file, ContainsSubstring("sine.wav"));
+}
+
+TEST_CASE("a warp's stretch runs off the command thread and offline renders wait for it", "[integration]")
+{
+	// #1122 and reference manual p. 718: turning Warp on returns at once while the whole sample is stretched on the
+	// loader's thread, and an offline render waits for that stretch instead of playing without it.
+	Session session;
+	Client& client = session.client;
+	const auto track = run(client, "sampler.create", {{"clip", session.clip}}).at("track").at("id").get<ObjectId>();
+	run(client, "audio.render", {{"frames", 64}}); // the file is read before the stretch is held
+	HeldStretch held(session.engine);
+	const int before = held.stretches();
+	const auto start = std::chrono::steady_clock::now();
+	run(client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 240.0}});
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
+	REQUIRE(held.stretched(before));
+	CHECK(held.holding()); // the command didn't wait for it
+	// Other commands run meanwhile.
+	run(client, "transport.get");
+	// The render waits for the stretch: it returns only once the stretch is released.
+	std::thread releasing(
+		[&held]
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			held.release();
+		});
+	const gnubase::test::StopAndJoin joinRelease(releasing);
+	const auto renderStart = std::chrono::steady_clock::now();
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto waited = std::chrono::steady_clock::now() - renderStart;
+	joinRelease.join();
+	CHECK(waited >= std::chrono::milliseconds(150));
 }
 
 TEST_CASE("an offline render gives up with an error after its last round of waiting for a sample", "[integration]")

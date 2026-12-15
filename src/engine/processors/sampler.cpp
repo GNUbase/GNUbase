@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/dsp/delay.h"
 #include "engine/dsp/dsp.h"
+#include "engine/dsp/timestretch.h"
 #include "engine/processors/builtin.h"
 
 #include <algorithm>
@@ -223,6 +224,28 @@ namespace gnubase::engine::processors
 		}
 	}
 
+	std::shared_ptr<const Sample> stretchedSample(const Sample& source, double ratio)
+	{
+		std::vector<std::vector<float>> input;
+		input.push_back(source.left);
+		if (!source.right.empty())
+			input.push_back(source.right);
+		dsp::StretchSettings settings;
+		settings.channels = static_cast<int>(input.size());
+		settings.sampleRate = source.sampleRate;
+		settings.mode = dsp::StretchMode::Offline;
+		settings.preset = dsp::StretchPreset::Quality;
+		settings.ratio = ratio;
+		const std::vector<std::vector<float>> output = dsp::stretch(input, settings);
+		auto sample = std::make_shared<Sample>();
+		sample->sampleRate = source.sampleRate;
+		if (!output.empty())
+			sample->left = output[0];
+		if (output.size() > 1)
+			sample->right = output[1];
+		return sample;
+	}
+
 	std::shared_ptr<const Sample> sharedSample(const std::string& path)
 	{
 		namespace fs = std::filesystem;
@@ -284,7 +307,7 @@ namespace gnubase::engine::processors
 	}
 
 	Sampler::Sampler()
-		: m_sample(std::make_unique<const std::shared_ptr<const Sample>>(std::make_shared<const Sample>())),
+		: m_sample(std::make_unique<const PlayedSample>(PlayedSample{std::make_shared<const Sample>(), 0, 0})),
 		  m_modulations(std::make_unique<const std::shared_ptr<const Modulations>>(
 			  std::make_shared<const Modulations>(modulationsFrom({}))))
 	{
@@ -296,15 +319,93 @@ namespace gnubase::engine::processors
 
 	void Sampler::setSample(std::shared_ptr<const Sample> sample)
 	{
-		m_sample.publish(std::make_unique<const std::shared_ptr<const Sample>>(std::move(sample)));
+		if (m_source != sample)
+		{
+			m_source = std::move(sample);
+			++m_sourceSerial;
+		}
+		publishPlayed();
 	}
 
-	void Sampler::setModulationValues(const std::map<uint32_t, double>& values)
+	void Sampler::setModulationValues(const std::map<uint32_t, double>& values, double tempo)
 	{
 		auto modulations = std::make_shared<Modulations>(modulationsFrom(values));
-		if (same(*m_modulations.latest(), *modulations))
+		if (!same(*m_modulations.latest(), *modulations))
+			m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
+		m_warpRatio = warpRatio(values, tempo);
+		publishPlayed();
+	}
+
+	double Sampler::warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept
+	{
+		if (valueOr(values, Warp) < 0.5)
+			return 1.0;
+		const double ratio = valueOr(values, WarpSync) >= 0.5 ? valueOr(values, WarpTempo) / std::max(tempo, 1e-9)
+															  : 100.0 / std::max(valueOr(values, WarpSpeed), 1e-9);
+		return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
+	}
+
+	void Sampler::publishPlayed()
+	{
+		if (!m_source)
 			return;
-		m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
+		const double ratio = m_warpRatio;
+		const bool same = m_published && m_publishedSource == m_source;
+		if (same && std::abs(ratio - m_publishedRatio) <= 1e-9)
+			return;
+		const bool warp = m_source->frames() > 0 && std::abs(ratio - 1.0) > 1e-6;
+		if (warp && m_warps != nullptr)
+		{
+			// Off the command thread (#1122): keep playing the last sample until the stretch is ready. With none of
+			// this source yet, play the source as it is meanwhile; the voices keep their place when it replaces it.
+			if (std::shared_ptr<const Sample> ready = m_warps->result(m_source.get(), ratio))
+			{
+				publishPlayedSample(std::move(ready), ratio);
+				return;
+			}
+			if (!same)
+				publishPlayedSample(m_source, 1.0);
+			m_warps->request(m_source, ratio);
+			return;
+		}
+		if (warp)
+		{
+			// No worker: stretch here, as tests that don't hold a stretch do. A file the stretcher can't take plays
+			// as it is, rather than failing the graph rebuild that asked.
+			try
+			{
+				publishPlayedSample(stretchedSample(*m_source, ratio), ratio);
+			}
+			catch (const std::exception&)
+			{
+				publishPlayedSample(m_source, ratio);
+			}
+			return;
+		}
+		publishPlayedSample(m_source, ratio);
+	}
+
+	void Sampler::publishWarpedSample()
+	{
+		publishPlayed();
+	}
+
+	std::optional<std::pair<const Sample*, double>> Sampler::pendingWarp() const
+	{
+		if (m_source == nullptr || m_warps == nullptr || m_source->frames() == 0 || std::abs(m_warpRatio - 1.0) <= 1e-6)
+			return std::nullopt;
+		if (m_published && m_publishedSource == m_source && std::abs(m_warpRatio - m_publishedRatio) <= 1e-9)
+			return std::nullopt;
+		return std::make_pair(m_source.get(), m_warpRatio);
+	}
+
+	void Sampler::publishPlayedSample(std::shared_ptr<const Sample> played, double ratio)
+	{
+		m_publishedSource = m_source;
+		m_publishedRatio = ratio;
+		m_published = true;
+		m_sample.publish(
+			std::make_unique<const PlayedSample>(PlayedSample{std::move(played), m_sourceSerial, ++m_generation}));
 	}
 
 	void Sampler::collect()
@@ -896,11 +997,13 @@ namespace gnubase::engine::processors
 			return data[static_cast<size_t>(trimFrom + (reverse ? frames - 1 - index : index))];
 		};
 		// The quality (p. 718): Standard reads between frames with Catmull-Rom, High, Best and Extreme with a windowed
-		// sinc of 8, 16 and 32 frames, Vintage holds 12-bit frames of a lower rate.
-		const int quality = std::clamp(static_cast<int>(std::lround(m_values[Quality])), 0, 4);
+		// sinc of 8, 16 and 32 frames, Vintage holds 12-bit frames of a lower rate. Quality and Turntable are only
+		// available while Warp is off (p. 718): a warped sample is transposed with Standard.
+		const bool warped = m_values[Warp] >= 0.5;
+		const int quality = warped ? 0 : std::clamp(static_cast<int>(std::lround(m_values[Quality])), 0, 4);
 		const int half = quality >= 1 && quality <= 3 ? 2 << quality : 0;
 		const double speed =
-			g_turntableSpeeds[static_cast<size_t>(std::clamp(std::lround(m_values[Turntable]), 0L, 2L))];
+			warped ? 1.0 : g_turntableSpeeds[static_cast<size_t>(std::clamp(std::lround(m_values[Turntable]), 0L, 2L))];
 		const double hold = std::max(sample.sampleRate * speed / g_vintageRate, 1.0); // the sample's frames per frame
 		const auto read = [&](const std::vector<float>& data, double position, double cutoff)
 		{
@@ -1083,7 +1186,30 @@ namespace gnubase::engine::processors
 
 	void Sampler::process(const graph::ProcessContext& context) noexcept
 	{
-		const Sample& sample = *m_sample.acquire();
+		const PlayedSample& played = m_sample.acquire();
+		const Sample& sample = *played.sample;
+		if (played.generation != m_playingGeneration)
+		{
+			// A new stretch of the same source replaces the one the voices play: their place in the source stays, so
+			// they continue there at the new length rather than jumping (#1122). A new source starts afresh.
+			if (m_playingGeneration != 0 && played.sourceSerial == m_playingSourceSerial && m_playingFrames > 0 &&
+				sample.frames() > 0)
+			{
+				const double scale = static_cast<double>(sample.frames()) / static_cast<double>(m_playingFrames);
+				if (std::abs(scale - 1.0) > 1e-12)
+					for (Voice& voice : m_voices)
+					{
+						if (!voice.active)
+							continue;
+						voice.position *= scale;
+						voice.from *= scale;
+						voice.to *= scale;
+					}
+			}
+			m_playingGeneration = played.generation;
+			m_playingSourceSerial = played.sourceSerial;
+			m_playingFrames = sample.frames();
+		}
 		m_playing = &sample;
 		const Modulations& modulations = *m_modulations.acquire();
 		m_current = &modulations;
