@@ -7,8 +7,9 @@ IPC, as `docs/architecture.md` ("Plugin hosting and IPC") describes. There is no
 
 How plugins are grouped into host processes is a user setting, `plugins.hostingMode`: `shared` puts every plugin in
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
-instances, and `perInstance` gives every instance its own. The default is `perVendor`: the benchmark below found no
-per-block overhead that favors another mode, and it keeps one vendor's crash away from the others with few processes.
+instances, and `perInstance` gives every instance its own. The default is `perVendor`, which keeps one vendor's
+crash away from the others with few processes; the benchmark below records the numbers a later decision on the
+default can use.
 A plugin can have a mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to
 isolate an unstable plugin. Both settings are restored when GNUbase starts, before any plugin loads.
 
@@ -24,8 +25,8 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
 hosting mode, over four vendor labels so the modes group them into 1, 4, 1 and 8 processes. It processes blocks of 32,
 64 and 128 frames at 48 kHz on one audio thread and reports microseconds per instance and block and the graph's
-real-time factor for all eight instances. No budget is enforced and no test fails on the numbers. Release build, AMD
-Ryzen 9 7950X3D (32 logical processors), Windows 11 Pro 10.0.26300, median of five runs:
+real-time factor for all eight instances. No budget is enforced and no test fails on the numbers. Release build, a
+16-core desktop processor, Windows 11, median of five runs:
 
 | Hosting mode | Processes | 32 frames | 64 frames | 128 frames |
 |---|---|---|---|---|
