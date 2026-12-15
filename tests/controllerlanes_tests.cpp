@@ -1049,7 +1049,7 @@ TEST_CASE("a poly pressure ramp sends nothing in the gap between notes of its pi
 	CHECK(pressure.front().position == 0);
 	CHECK(pressure.back().position == 18000);
 	for (const engine::RenderController& controller : pressure)
-		CHECK(!(controller.position > 6000 && controller.position < 12000));
+		CHECK((controller.position <= 6000 || controller.position >= 12000));
 	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)
 		{ return controller.position > 0 && controller.position < 6000; }));
 	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)

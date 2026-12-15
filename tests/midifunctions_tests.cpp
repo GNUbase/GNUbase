@@ -1164,13 +1164,13 @@ TEST_CASE("merge leaves poly pressure ramp values in the gap between notes of it
 	// #2550: a poly pressure ramp only writes values while a note of its pitch plays.
 	Project project = newProject();
 	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
-	MidiPart content =
-		PartBuilder()
-			.note(1, 0, g_quarter / 2, 60)
-			.note(2, 2 * g_quarter, g_quarter / 2, 60)
-			.controller(3, 0, ControllerType::PolyPressure, 60, controllerFromMidi1(0))
-			.controller(4, 2 * g_quarter + g_quarter / 4, ControllerType::PolyPressure, 60, controllerFromMidi1(127))
-			.part;
+	MidiPart content = PartBuilder()
+						   .note(1, 0, g_quarter / 2, 60)
+						   .note(2, 2 * g_quarter, g_quarter / 2, 60)
+						   .controller(3, 0, ControllerType::PolyPressure, 60, controllerFromMidi1(0))
+						   .controller(4, (2 * g_quarter) + (g_quarter / 4), ControllerType::PolyPressure, 60,
+							   controllerFromMidi1(127))
+						   .part;
 	content.controllers.at(4).curve = ControllerCurve::Ramp;
 	addPart(project, piano, 0, 8 * g_quarter, content);
 	MergeSettings settings;
@@ -1185,7 +1185,7 @@ TEST_CASE("merge leaves poly pressure ramp values in the gap between notes of it
 			positions.push_back(controller.position);
 	std::sort(positions.begin(), positions.end());
 	// The notes run 0 to g_quarter / 2 and 2 * g_quarter to 5 * g_quarter / 2; the ramp is every sixteenth note.
-	CHECK(positions == std::vector<Ticks>{0, g_quarter / 4, 2 * g_quarter, 2 * g_quarter + g_quarter / 4});
+	CHECK(positions == std::vector<Ticks>{0, g_quarter / 4, 2 * g_quarter, (2 * g_quarter) + (g_quarter / 4)});
 }
 
 TEST_CASE("merge ramps from the last event that plays, not from a muted one", "[unit]")
