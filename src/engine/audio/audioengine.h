@@ -24,6 +24,7 @@
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/audio/dummydevice.h"
+#include "platform/rt/mpmcqueue.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "platform/rt/triplebuffer.h"
 #include "platform/rt/workerpool.h"
@@ -205,6 +206,11 @@ namespace gnubase::engine
 		// lock-free, and the cue thread asks the command thread to write it onto the automation tracks
 		// (automation.writeInput).
 		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
+		// Command thread or cue thread: the parameter changes the slots' plugins made themselves since the last call,
+		// one automation.pluginChanges parameter object per gesture or run of changes without one, in the order they
+		// happened. The command thread drains it before a stop or jump punches the write passes out, so changes that
+		// played just before join the pass that command ends (#70).
+		std::vector<Json> takePluginChanges();
 
 		// Audio thread.
 		void process(const audio::DeviceBlock& block) noexcept override;
@@ -487,6 +493,9 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
+		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
+		// (automation.pluginChanges), one command per gesture or run of changes without one.
+		void postPluginChanges();
 		void startDevice();
 		void stopDevice();
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
@@ -752,6 +761,14 @@ namespace gnubase::engine
 		// The plugins of the project's slots. After m_started and m_programs: it waits for jobs that read the former,
 		// and destroys the plugins before the programs that hold their slots go.
 		std::unique_ptr<plugins::SlotInstances> m_slots;
+		// What the slots' plugins change themselves and their gestures, from the audio thread to the cue thread (#70).
+		rt::MpmcQueue<plugins::ParameterChange> m_parameterChanges{4096};
+		// takePluginChanges drains on the cue thread or, before a stop punches the passes out, on the command thread.
+		std::mutex m_pluginChangesMutex;
+		// The gesture session commands share a merge key in, so that concurrent gestures are one undo step: it grows
+		// when the first gesture begins after none runs.
+		uint64_t m_pluginGestureSession = 0;
+		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last

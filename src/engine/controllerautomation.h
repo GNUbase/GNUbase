@@ -20,8 +20,11 @@ namespace gnubase::engine
 		double value = 0.0;     // 0 to 1
 		// What playback had when it played it, which a later command thread no longer sees: the cycle lap
 		// (PlayedPositions::lapAt) and the arranger chain turns before it. A write pass starts a new pass where either
-		// changed since its last write.
+		// changed since its last write. lapFrom is the right locator the lap jumped from, arrangerJumpFrom where the
+		// arranger turn jumped from, as a queued write's punch out needs them (-1 if neither happened).
 		uint64_t lap = 0;
 		uint64_t arrangerJumps = 0;
+		int64_t lapFrom = -1;
+		int64_t arrangerJumpFrom = -1;
 	};
 }

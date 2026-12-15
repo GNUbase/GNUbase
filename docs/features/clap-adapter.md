@@ -49,5 +49,8 @@ plugin host process; the hosted comparison also checks note ports and the render
 round trip, latency and restart requests, the tail, the absence of allocations while processing, and, with a recording
 CLAP plugin, every conversion, the thread check, which host calls wait for the main thread, note names and remote
 controls, and the timers and file descriptor watches the plugin asks its host for. `tests/pluginhost_tests.cpp` checks
-that the host process serves a plugin's timers and file descriptor watches from its main loop. Crash and hang are only
+that the host process serves a plugin's timers and file descriptor watches from its main loop. `tests/pluginparameters_tests.cpp`
+runs the parameter stress plugin through a host process and checks that its gestures arrive with their sample offsets and
+one gesture id per begin, change and end (
+[automation.md](automation.md)). Crash and hang are only
 described in the test process, never processed there.

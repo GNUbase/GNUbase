@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/automationstamp.h"
 #include "engine/graph/processor.h"
+#include "platform/rt/mpmcqueue.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
@@ -10,11 +12,42 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine::plugins
 {
+	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it, with the value it had
+	// then. The document and the automation read the copy the engine sends it (PluginParameter in document.h).
+	struct PluginParameter
+	{
+		plugin::ParamInfo info;
+		double value = 0.0;
+	};
+
+	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the
+	// engine's touch automation (#70). A gesture's begin, changes and end share a gesture id, which the merge key of
+	// the command that writes them uses, so that they are one undo step.
+	struct ParameterChange
+	{
+		enum class Kind : uint8_t
+		{
+			Value,
+			GestureBegin,
+			GestureEnd,
+		};
+
+		uint64_t slot = 0;
+		Kind kind = Kind::Value;
+		uint32_t parameter = 0;
+		double value = 0.0;
+		TransportStamp stamp; // the project position of the event's frame, with its lap and whether it played
+		uint64_t gesture = 0; // 0 for a value that no gesture of the plugin is open for
+	};
+
 	// Appends a graph event to a plugin's events, at the offset clamped to the block of `frames`: notes (drumSound as
 	// plugin::Event::DrumSound, which toGraphEvent reads back) and parameter changes as plugin events, the other MIDI
 	// messages as MIDI 1.0 bytes (a program change after its bank select) and SysEx with its bytes copied. Real-time
@@ -55,11 +88,18 @@ namespace gnubase::engine::plugins
 	class PluginSlot final : public graph::Processor
 	{
 	public:
-		// The plugin is initialized.
-		explicit PluginSlot(std::unique_ptr<plugin::Plugin> plugin);
+		// The plugin is initialized. The slot reports the parameter changes and gestures it makes itself to `changes`,
+		// an engine-wide queue (AudioEngine), as ParameterChange records; without one they go nowhere (a mixdown).
+		explicit PluginSlot(std::unique_ptr<plugin::Plugin> plugin, uint64_t slot = 0,
+			rt::MpmcQueue<ParameterChange>* changes = nullptr);
 		~PluginSlot() override;
 
 		plugin::Plugin& plugin() const { return *m_plugin; }
+
+		// [command thread] The plugin's parameters as it reported them when the engine made it and after it loaded a
+		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
+		// copy.
+		std::vector<PluginParameter> parameters() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
@@ -109,10 +149,18 @@ namespace gnubase::engine::plugins
 
 		void allocate(bool input, uint32_t maxFrames);
 		void addParameterChanges() noexcept;
+		void captureParameters();
+		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
+		// not playing.
+		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
+		// Reports the plugin's own parameter changes and gestures for the document and the automation. Real-time safe.
+		void reportParameterChanges(const graph::ProcessContext& context) noexcept;
 		// The plugin's main output as the node's audio, and its notes unless bypassed.
 		void output(const graph::ProcessContext& context, bool bypass) noexcept;
 		void convertEvents(const graph::ProcessContext& context) noexcept;
 
+		const uint64_t m_slot;
+		rt::MpmcQueue<ParameterChange>* const m_changeQueue;
 		std::unique_ptr<plugin::Plugin> m_plugin;
 		plugin::AudioPorts* m_ports = nullptr;
 		plugin::Latency* m_latency = nullptr;
@@ -153,5 +201,15 @@ namespace gnubase::engine::plugins
 		uint32_t m_delay = 0;    // the plugin's latency when it was activated
 		bool m_bypassed = false; // the last block's bypass
 		uint32_t m_maxFrames = 0;
+		// The plugin's parameters as the engine captured them when it made the plugin and after loadState, and their
+		// index by id; the capture happens on the plugin's main thread, reading it on the command thread.
+		mutable std::mutex m_parameterMutex;
+		std::vector<PluginParameter> m_parameters;
+		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
+		std::vector<uint64_t> m_openGestures;
+		uint64_t m_nextGesture = 0;
+		size_t m_droppedChanges = 0;
+		bool m_droppingChanges = false; // the last block dropped parameter changes
 	};
 }

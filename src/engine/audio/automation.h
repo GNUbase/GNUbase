@@ -82,6 +82,9 @@ namespace gnubase::engine
 		// controller in between; at a start, a locate or a jump only the one whose latest point lies latest sends its
 		// value there, also in a gap after its points. Not compared.
 		bool shared = false;
+		// A plugin lane whose static value is the plugin's own report, not a value the host set: it must not be sent
+		// back to the plugin it came from, and its changing report must not re-send the channel's lanes (#70).
+		bool reported = false;
 
 		bool operator==(const PlayedLane& other) const;
 		// Whether its target glides along ramps, frame by frame: the fader's parameters and the pre gain. The others

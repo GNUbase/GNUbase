@@ -188,6 +188,9 @@ namespace gnubase::engine
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
 		// automation.writeInput to write onto their automation tracks (reference manual p. 1184).
 		m_project->setControllerAutomationInput([this] { return m_audio->takeControllerAutomationInput(); });
+		// Parameter changes that a slot's plugin made itself, for the stop or jump that ends a write pass to write
+		// before it punches out (#70).
+		m_project->setPluginChangesInput([this] { return m_audio->takePluginChanges(); });
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)

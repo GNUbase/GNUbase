@@ -59,7 +59,7 @@ namespace gnubase::engine::plugins
 		// (#73).
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, bool instrument,
 			plugin::Host& host, const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
-			plugin::ProcessMode mode)
+			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes)
 		{
 			std::unique_ptr<plugin::Plugin> plugin =
 				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
@@ -76,7 +76,7 @@ namespace gnubase::engine::plugins
 				logging::warning("Plugin slot {}: {} doesn't initialize", wanted.id, wanted.plugin);
 				return {nullptr, "failed"};
 			}
-			auto processor = std::make_shared<PluginSlot>(std::move(plugin));
+			auto processor = std::make_shared<PluginSlot>(std::move(plugin), wanted.id, changes);
 			if (wanted.state && !processor->loadState(*wanted.state))
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
 			processor->setParameters(setParameters(wanted));
@@ -97,6 +97,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex factoryMutex; // guards factory: set on the command thread, read by job threads
 		Factory factory;
 		RemoteFactory remote;
+		rt::MpmcQueue<ParameterChange>* changes = nullptr; // where the plugins report their parameter changes
 		std::atomic<bool> closing{false};
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
 
@@ -111,9 +112,9 @@ namespace gnubase::engine::plugins
 		rt::Semaphore wakes; // released by wake and by retire, so the retirer thread checks the retirements again
 
 		Shared(HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired,
-			Factory make, RemoteFactory remotePlugin)
+			Factory make, RemoteFactory remotePlugin, rt::MpmcQueue<ParameterChange>* changeQueue)
 			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)), factory(std::move(make)),
-			  remote(std::move(remotePlugin))
+			  remote(std::move(remotePlugin)), changes(changeQueue)
 		{
 		}
 
@@ -229,9 +230,10 @@ namespace gnubase::engine::plugins
 	};
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
-		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote)
+		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote,
+		rt::MpmcQueue<ParameterChange>* changes)
 		: m_shared(std::make_shared<Shared>(
-			  jobs, std::move(changed), std::move(retired), std::move(factory), std::move(remote))),
+			  jobs, std::move(changed), std::move(retired), std::move(factory), std::move(remote), changes)),
 		  m_retirer([shared = m_shared] { retireWhenDue(*shared); })
 	{
 	}
@@ -290,7 +292,7 @@ namespace gnubase::engine::plugins
 				{
 					const auto [factory, remote] = shared->factories();
 					instance->set(make(factory, remote, instrument, *instance->host, *slot, channels, sampleRate,
-						maxFrames, shared->mode.load()));
+						maxFrames, shared->mode.load(), shared->changes));
 				}
 				catch (const std::exception& error)
 				{
@@ -424,6 +426,15 @@ namespace gnubase::engine::plugins
 			return nullptr;
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor;
+	}
+
+	std::vector<PluginParameter> SlotInstances::pluginParameters(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::scoped_lock lock(found->second->mutex);
+		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
 	}
 
 	void SlotInstances::setProcessMode(plugin::ProcessMode mode) const

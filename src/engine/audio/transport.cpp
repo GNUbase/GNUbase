@@ -202,6 +202,7 @@ namespace gnubase::engine
 		m_position = position;
 		m_start = position;
 		m_lapAt = -1;
+		m_lapFrom = -1;
 		m_inPreRoll = false;
 		m_arranger.entering = true;
 	}
@@ -213,6 +214,7 @@ namespace gnubase::engine
 		m_start = from >= 0 ? from : startWithoutPreRoll(m_settings, m_position);
 		m_position = withPreRoll(m_settings, m_start);
 		m_lapAt = -1;
+		m_lapFrom = -1;
 		m_inPreRoll = m_position < m_start; // the pre-roll plays toward the start
 		m_playing = true;
 		m_stopAt = -1;
@@ -534,8 +536,9 @@ namespace gnubase::engine
 				until(m_settings.right);
 			if (m_stopAt >= 0)
 				until(m_stopAt);
-			m_segments[m_block.segmentCount++] = {
-				offset, length, m_position, m_recording, m_position == m_lapAt, m_laps.load(std::memory_order_relaxed)};
+			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
+				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_lapFrom,
+				m_arrangerJumpFrom.load(std::memory_order_relaxed)};
 			m_lapAt = -1;
 			m_block.recording = m_block.recording || m_recording;
 			offset += length;
@@ -577,6 +580,7 @@ namespace gnubase::engine
 			}
 			else if (jumps)
 			{
+				m_lapFrom = m_position; // the right locator the lap jumps from
 				m_position = m_settings.left;
 				m_lapAt = m_position;
 				m_laps.store(m_laps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
