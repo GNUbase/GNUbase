@@ -2480,8 +2480,8 @@ TEST_CASE("the draw tool paints over the curve handle between two controller eve
 	f.app.call("controller.add",
 		{{"part", f.part},
 			{"controllers",
-				Json::array({{{"position", g_sixteenth + g_sixteenth / 2}, {"number", 1}, {"value", 0.5}},
-					{{"position", 3 * g_sixteenth + g_sixteenth / 2}, {"number", 1}, {"value", 0.5}}})}});
+				Json::array({{{"position", g_sixteenth + (g_sixteenth / 2)}, {"number", 1}, {"value", 0.5}},
+					{{"position", (3 * g_sixteenth) + (g_sixteenth / 2)}, {"number", 1}, {"value", 0.5}}})}});
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 1; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 1; }));
