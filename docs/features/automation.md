@@ -30,7 +30,7 @@ automation keeps its value). A plugin's lanes go with it when it is removed or m
 it moves to another slot of its channel (the reference manual, p. 872), in the same undo step; a duplicated track's
 lanes automate the copies of its plugins. A plugin that isn't built in is automated once the engine has made it and it
 reported its parameters (plugin.parameters, #70), which `parameter.list` and the lanes then know; `plugin.insert` takes
-scanned effects of other formats too, and their plugins run in host processes just like built-in effects. Like the
+scanned effects of other formats too, and their plugins run in host processes, unlike built-in effects. Like the
 track's events, points are in ticks on musical tracks, so automation follows the tempo map, and in samples on linear
 ones, so it keeps its time when the tempo changes; switching the time base or the sample rate keeps their time. Points
 at one position play in the order they were added: the last one is the value from there on, which makes jumps. Before
