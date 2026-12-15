@@ -592,6 +592,11 @@ namespace gnubase::engine::settings
 					"for the backend's default device. If it can't be opened, the app starts on the dummy device and "
 					"Studio Setup says why.",
 					Json{{"type", "string"}}, ""},
+				{"audio.eqTransition",
+					"EQ/Filter Transition (reference manual pp. 461-462): soft, the channel and bus strips' low and "
+					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
+					"applies at once.",
+					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "

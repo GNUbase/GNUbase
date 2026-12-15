@@ -23,6 +23,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<std::string> g_audioAutoMonitoring{"audio.autoMonitoring"};
 	inline constexpr Key<std::string> g_audioBackend{"audio.backend"};
 	inline constexpr Key<std::string> g_audioDevice{"audio.device"};
+	inline constexpr Key<std::string> g_audioEqTransition{"audio.eqTransition"};
 	inline constexpr Key<std::string> g_audioFallbackDevice{"audio.fallbackDevice"};
 	inline constexpr Key<double> g_audioSampleRate{"audio.sampleRate"};
 	inline constexpr Key<double> g_audioPreRecordSeconds{"audio.preRecordSeconds"};

@@ -666,7 +666,7 @@ namespace gnubase::engine
 		if (m_device &&
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
-				meterPosition() != m_meterPosition || deviceOutputs() != m_deviceOutputs ||
+				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
 			rebuild();
@@ -845,6 +845,11 @@ namespace gnubase::engine
 		return position == "postFader" ? MeterPosition::PostFader : MeterPosition::PostPanner;
 	}
 
+	bool AudioEngine::eqQuick() const
+	{
+		return m_settings.get(settings::g_audioEqTransition) == "quick";
+	}
+
 	AudioEngine::ListenGains AudioEngine::listenGains() const
 	{
 		return {static_cast<float>(volumeGain(m_settings.get(settings::g_audioListenDim))),
@@ -868,6 +873,7 @@ namespace gnubase::engine
 		m_deviceOutputs = deviceOutputs();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
+		m_eqQuick = eqQuick();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
@@ -1947,6 +1953,11 @@ namespace gnubase::engine
 				node.processor = std::make_shared<ListenStrip>(
 					states.at(node.object), channel != snapshot.channels.end() && channel->listen);
 			}
+		// The strips keep their sections across graph rebuilds, and the setting reaches them here, off the audio
+		// thread (audio.eqTransition).
+		for (const auto& state : states)
+			state.second->sections.setTransition(
+				m_eqQuick ? dsp::Equalizer::Transition::Quick : dsp::Equalizer::Transition::Soft);
 		const std::scoped_lock lock(m_channelStatesMutex); // readMeters; the old states go after it unlocks
 		m_channelStates.swap(states);
 	}

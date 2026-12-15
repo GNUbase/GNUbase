@@ -1205,6 +1205,34 @@ TEST_CASE("parameter changes glide instead of jumping, so automation doesn't cli
 	}
 }
 
+TEST_CASE("an equalizer in its quick transition takes a change at once", "[unit]")
+{
+	using dsp::Equalizer;
+	// A bell on a 1 kHz sine, at -12 dB and settled, and then turned up: in the soft transition, the default, it
+	// glides there over 20 ms, so the first millisecond after the change has barely moved; in the quick one it is
+	// there.
+	const auto firstMillisecondDb = [](Equalizer::Transition transition)
+	{
+		Equalizer eq;
+		eq.prepare(g_sampleRate, g_block);
+		eq.setTransition(transition);
+		eq.setParameter(Equalizer::parameter(2, Equalizer::On), 1.0);
+		eq.setParameter(Equalizer::parameter(2, Equalizer::Type), static_cast<double>(dsp::FilterType::Bell));
+		eq.setParameter(Equalizer::parameter(2, Equalizer::Frequency), 1000.0);
+		eq.setParameter(Equalizer::parameter(2, Equalizer::Q), 1.0);
+		eq.setParameter(Equalizer::parameter(2, Equalizer::Gain), -12.0);
+		Signal signal = sine(1, g_block + 48, 1000.0, 0.5);
+		float* const channels[] = {signal[0].data()};
+		eq.process(channels, 1, 0, g_block);
+		eq.setParameter(Equalizer::parameter(2, Equalizer::Gain), 12.0);
+		eq.process(channels, 1, g_block, g_block + 48);
+		return 20.0 * std::log10(peak(signal[0], g_block, g_block + 48) / 0.5);
+	};
+	CAPTURE(firstMillisecondDb(Equalizer::Transition::Soft));
+	CHECK_THAT(firstMillisecondDb(Equalizer::Transition::Soft), WithinAbs(-12.0, 1.0));
+	CHECK_THAT(firstMillisecondDb(Equalizer::Transition::Quick), WithinAbs(12.0, 3.0));
+}
+
 TEST_CASE("the reverb glides to a new size or predelay instead of replaying old buffer contents", "[unit][slow]")
 {
 	using dsp::Reverb;

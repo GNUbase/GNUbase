@@ -809,6 +809,10 @@ namespace gnubase::ui
 							? R"(<menuitem function="audioConnections">Open Audio Connections</menuitem>)"
 							: "") +
 					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"
+					R"(<menuitem submenu="eqTransition">EQ/Filter Transition<menu>)"
+					R"(<menuitem eq-transition="soft" checked="">Soft</menuitem>)"
+					R"(<menuitem eq-transition="quick">Quick</menuitem>)"
+					R"(</menu></menuitem>)"
 					R"(<menuseparator/>)"
 					R"(<menuitem function="saveChannels">Save Selected Channels</menuitem>)"
 					R"(<menuitem function="loadChannels">Load Selected Channels</menuitem>)"
@@ -983,9 +987,9 @@ namespace gnubase::ui
 						requestLatencies();
 				}
 			}));
-		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "meter.colorHandles",
-				 "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
-				 "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
+		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
+				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
+				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
 				 "ui.selectionBrightness", "mixer.scrollToSelectedChannel"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -2174,6 +2178,18 @@ namespace gnubase::ui
 			// The engine measures there (meter.get): the menus only show where.
 			for (Rml::Element* item : meterItems("[meter-position]"))
 				setChecked(*item, attribute(*item, "meter-position") == value.get<std::string>());
+			return;
+		}
+		if (key == "audio.eqTransition")
+		{
+			// The strips' filters and equalizers take their changes at once in Quick (channel-strip.md).
+			if (Rml::Element* functions = menu("mixer-functions-menu"))
+			{
+				Rml::ElementList items;
+				functions->QuerySelectorAll(items, "[eq-transition]");
+				for (Rml::Element* item : items)
+					setChecked(*item, attribute(*item, "eq-transition") == value.get<std::string>());
+			}
 			return;
 		}
 		if (key == "meter.colorHandles")
@@ -3895,6 +3911,11 @@ namespace gnubase::ui
 			{
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
+			}
+			else if (target->HasAttribute("eq-transition")) // EQ/Filter Transition (pp. 461-462)
+			{
+				m_binding.send(
+					"settings.set", {{"key", "audio.eqTransition"}, {"value", attribute(*target, "eq-transition")}});
 			}
 			else if (target->IsClassSet("mixer-peak") || target->IsClassSet("mixer-clip") ||
 				attribute(*target, "meter") == "reset")
