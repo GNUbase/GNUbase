@@ -57,7 +57,6 @@ namespace gnubase::engine::plugins
 		std::string id; // "<format>:<format id>"
 		std::string path;
 		std::string vendor;
-		std::string hash; // the file's contents hash from the scan, if known
 	};
 
 	// A plugin that stopped working because its host process crashed, hung or broke the protocol. It is bypassed and

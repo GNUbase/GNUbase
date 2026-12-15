@@ -577,13 +577,13 @@ namespace gnubase::engine::plugins
 							if (created && !created->init())
 							{
 								logging::warning("Plugin presets: {} doesn't initialize", plugin);
-								created.reset();
+								created = nullptr;
 							}
 							if (created)
 							{
 								if (auto* presets = plugin::extension<plugin::Presets>(*created))
 									result = presets->presets();
-								created.reset();
+								created = nullptr;
 							}
 						}
 					}

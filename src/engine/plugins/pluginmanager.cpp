@@ -478,14 +478,9 @@ namespace gnubase::engine::plugins
 	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor)
 	{
 		const std::scoped_lock lock(m_mutex);
-		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, ref.hash});
-		if (!inserted)
-		{
-			if (!ref.path.empty())
-				it->second.path = ref.path;
-			if (!ref.hash.empty())
-				it->second.hash = ref.hash;
-		}
+		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}});
+		if (!inserted && it->second.path.empty() && !ref.path.empty())
+			it->second.path = ref.path; // the scan's entry had no file yet
 		return inserted;
 	}
 
@@ -619,7 +614,13 @@ namespace gnubase::engine::plugins
 		const auto known = lookup(id);
 		if (!known)
 			return std::nullopt;
-		return PluginRef{id, known->path, known->descriptor.vendor, known->hash};
+		return PluginRef{id, known->path, known->descriptor.vendor};
+	}
+
+	std::string PluginManager::fileHash(const std::string& id) const
+	{
+		const auto known = lookup(id);
+		return known ? known->hash : std::string();
 	}
 
 	bool PluginManager::isInstrument(const std::string& id) const
@@ -722,10 +723,14 @@ namespace gnubase::engine::plugins
 					Json ids = Json::array();
 					for (const plugin::Descriptor& descriptor : file.result.plugins)
 					{
-						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor,
-										   file.hasKey ? file.key.hash : std::string()},
-								descriptor))
+						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
 							added.push_back(descriptor.id);
+						if (file.hasKey)
+						{
+							const std::scoped_lock lock(m_mutex);
+							if (const auto known = m_known.find(descriptor.id); known != m_known.end())
+								known->second.hash = file.key.hash;
+						}
 						ids.push_back(descriptor.id);
 					}
 					files.push_back({{"path", file.path}, {"format", file.result.format}, {"plugins", std::move(ids)},

@@ -1257,9 +1257,7 @@ namespace gnubase::engine
 
 	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
 	{
-		const std::optional<plugins::PluginRef> ref =
-			m_engine != nullptr ? m_engine->pluginManager().ref(plugin) : std::nullopt;
-		const std::string hash = ref ? ref->hash : std::string();
+		const std::string hash = m_engine != nullptr ? m_engine->pluginManager().fileHash(plugin) : std::string();
 		const std::pair<std::string, std::string> key{plugin, hash};
 		const auto found = m_pluginPresets.find(key);
 		if (found != m_pluginPresets.end())
