@@ -4933,10 +4933,10 @@ namespace gnubase::engine
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
 				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "
-				"counted on as a queued write's stale stamp is compared with it. arrangerJumps: how often the arranger "
-				"chain turned while playing so far, counted on the same way, with arrangerJumpFrom, where the last "
-				"turn "
-				"jumped from: a write pass that sees it change punches out where playback was (p. 894).",
+				"counted on as a queued write's stale stamp is compared with it; the arranger chain's own turns don't "
+				"count. arrangerJumps: how often the arranger chain turned while playing so far, counted on the same "
+				"way, with arrangerJumpFrom, where the last turn jumped from: a write pass that sees it change punches "
+				"out where playback was (p. 894).",
 				noParameters(), transportSchema(), true},
 			[this](CommandContext&) { return transportStatus(); });
 	}

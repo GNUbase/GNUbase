@@ -4658,18 +4658,25 @@ namespace gnubase::engine
 			stamp.locates = change.value("locates", uint64_t{0});
 			stamp.lapFrom = change.value("lapFrom", int64_t{-1});
 			stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
-			// A change queued before a jump that reaches the writer after it belongs to the playback before the jump:
-			// writing it would open a pass at its old position and erase the lane's points there (#2541).
-			if (isStaleStamp(stamp, transport))
+			const std::string kind = change.at("kind").get<std::string>();
+			const bool stale = isStaleStamp(stamp, transport);
+			// A gesture's end always releases the lane: one queued before a locate and delivered after it ends the
+			// gesture as of now, where the locate ended the pass, not at the end's old sample (#2541).
+			if (kind == "end")
+			{
+				releaseAutomationLane(project, context, channel->second.track, target, stale ? nullptr : &write);
+				continue;
+			}
+			// A change queued before a locate that reaches the writer after it belongs to the playback before the
+			// locate: writing it would open or extend a pass at its old position and erase the lane's points there
+			// (#2541).
+			if (stale)
 				continue;
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
-			const std::string kind = change.at("kind").get<std::string>();
 			if (kind == "begin")
 				touchParameter(project, channel->second.id, toJson(target), context);
-			else if (kind == "end")
-				releaseAutomationLane(project, context, channel->second.track, target, &write);
 			else
 				wrote = writeAutomationPoint(project, context, channel->second.track, target,
 							change.at("value").get<double>(), transport, write) ||
@@ -4765,8 +4772,7 @@ namespace gnubase::engine
 
 	bool ProjectModel::isStaleStamp(const TransportStamp& stamp, const Json& transport)
 	{
-		return stamp.locates < transport.value("locates", uint64_t{0}) ||
-			stamp.arrangerJumps < transport.value("arrangerJumps", uint64_t{0});
+		return stamp.locates < transport.value("locates", uint64_t{0});
 	}
 
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -4777,7 +4783,8 @@ namespace gnubase::engine
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
 		if (stamp != nullptr && isStaleStamp(*stamp, transport))
-			return false; // from before a locate or jump, delivered after it: don't open or extend a pass (#2541)
+			return false; // from before a locate, delivered after it: don't open or extend a pass (#2541)
+		// An arranger turn before the write stays in its stamp: the pass punches out there and the write is placed.
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
@@ -7561,11 +7568,11 @@ namespace gnubase::engine
 				"locates playback had at its frame, and whether it played. The engine posts it; a change on a "
 				"write-enabled lane is written as its write pass's point there, sample-accurately, judged by that "
 				"stamp and not by a later transport state, and a gesture's end releases the lane (touch automation, "
-				"reference manual pp. 870-872). A change whose locates or arrangerJumps is older than the transport's "
-				"now was queued before a jump and is dropped rather than open a pass at its old position (#2541). A "
-				"change to a parameter the document doesn't list, such as a read-only meter or a hidden one, is "
-				"skipped "
-				"and the result says so. The document's values of the slot's parameters follow the plugin's.",
+				"reference manual pp. 870-872). A change whose locates is older than the transport's now was queued "
+				"before a locate and is dropped rather than open a pass at its old position; a gesture's end is still "
+				"applied, releasing the lane as of now (#2541). A change to a parameter the document doesn't list, "
+				"such as a read-only meter or a hidden one, is skipped and the result says so. The document's values "
+				"of the slot's parameters follow the plugin's.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),
@@ -7591,8 +7598,8 @@ namespace gnubase::engine
 				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
 				"thread queues it while the transport records, and the engine posts this command when it does; clients "
 				"need not call it. Controllers whose destination is the MIDI part are recorded there instead, and "
-				"controller input queued before a locate or arranger jump is dropped if it reaches the writer after "
-				"it. One undo step per call, and none when the queue was empty.",
+				"controller input queued before a locate is dropped if it reaches the writer after it. One undo step "
+				"per call, and none when the queue was empty.",
 				objectSchema({}), noResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -7631,8 +7638,9 @@ namespace gnubase::engine
 				"part inside its part ranges and the lane outside, Replace 2 starts at the part's first controller "
 				"event in the range and keeps its last value after the part until the lane's next event, Average "
 				"averages the two values, and Modulation scales the part's value by twice the lane's value, clamped "
-				"to 0 to 1. A queued part or input write from before a locate or arranger jump that reaches the "
-				"automation writer after it is dropped rather than open a pass at its old position.",
+				"to 0 to 1, with breaks where the scaled lane crosses the clamp. A queued part or input write from "
+				"before a locate that reaches the automation writer after it is dropped rather than open a pass at "
+				"its old position; a gesture's end still releases the lane as of now.",
 				objectSchema({}), ccResult, true},
 			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
 		CommandInfo ccSetInfo{"ccAutomation.set", 1,

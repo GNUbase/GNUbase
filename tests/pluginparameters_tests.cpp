@@ -12,6 +12,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -670,6 +671,72 @@ TEST_CASE("a queued plugin change from before a locate doesn't erase points at i
 	CHECK(pointAt(points, 50) == nullptr);
 	REQUIRE(pointAt(points, 20000) != nullptr);
 	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+}
+
+TEST_CASE("a plugin gesture released before a locate still releases the lane after it", "[integration]")
+{
+	const bool continues = GENERATE(false, true);
+	CAPTURE(continues);
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 40000}, {"value", 5.0}, {"shape", "step"}}}}});
+	run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
+	const auto change = [](const char* kind, double value, int64_t position, uint64_t locates, uint64_t gesture)
+	{
+		return Json{{"kind", kind}, {"value", value}, {"position", position}, {"playing", true}, {"lap", 0},
+			{"arrangerJumps", 0}, {"locates", locates}, {"lapFrom", -1}, {"arrangerJumpFrom", -1},
+			{"gesture", gesture}};
+	};
+	const auto send = [&](Json changes)
+	{
+		run(client, "automation.pluginChanges",
+			{{"slot", setup.slot}, {"parameter", g_bellGain}, {"changes", std::move(changes)}});
+	};
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	// The gesture began and wrote before the locate.
+	send(Json::array({change("begin", 0.0, 10, 0, 1), change("value", 6.0, 25, 0, 1)}));
+	run(client, "transport.locate", {{"position", 30000}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
+	if (continues)
+	{
+		// Writing goes on at the new position: a value there starts a held pass. The stale end must release it as of
+		// now, not at its old position, so the curve past the locate comes back.
+		run(client, "audio.render", {{"frames", 100}});
+		send(Json::array({change("value", 4.0, 30050, 1, 1)}));
+	}
+	// The release was queued before the locate and arrives after it, carrying the old locate count.
+	send(Json::array({change("end", 0.0, 50, 0, 1)}));
+	if (continues)
+	{
+		const Json points = lanePoints(client, setup.track, lane);
+		INFO(points.dump());
+		CHECK(pointAt(points, 50) == nullptr);
+		REQUIRE(pointAt(points, 40000) != nullptr);
+		CHECK_THAT(pointAt(points, 40000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+	}
+	else
+	{
+		// The release ended the blocked gesture, so the next knob move records.
+		send(Json::array({change("begin", 0.0, 30010, 1, 2), change("value", 3.0, 30020, 1, 2)}));
+		const Json points = lanePoints(client, setup.track, lane);
+		INFO(points.dump());
+		CHECK(pointAt(points, 50) == nullptr);
+		const Json* moved = pointAt(points, 30020);
+		REQUIRE(moved != nullptr);
+		CHECK_THAT(moved->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	}
 }
 
 TEST_CASE("the engine doesn't send a plugin back the value the plugin reported", "[integration]")

@@ -19,9 +19,11 @@ namespace gnubase::engine
 		uint8_t channel = 0;    // the MIDI channel, 0-15
 		double value = 0.0;     // 0 to 1
 		// What playback had when it played it, which a later command thread no longer sees: the cycle lap
-		// (PlayedPositions::lapAt) and the arranger chain turns before it. A write pass starts a new pass where either
-		// changed since its last write. lapFrom is the right locator the lap jumped from, arrangerJumpFrom where the
-		// arranger turn jumped from, as a queued write's punch out needs them (-1 if neither happened).
+		// (PlayedPositions::lapAt), the arranger chain turns before it and the locates applied before it. A write
+		// pass starts a new pass where the lap or the arranger turns changed since its last write, and input whose
+		// locates is older than the transport's is dropped. lapFrom is the right locator the lap jumped from,
+		// arrangerJumpFrom where the arranger turn jumped from, as a queued write's punch out needs them (-1 if
+		// neither happened).
 		uint64_t lap = 0;
 		uint64_t arrangerJumps = 0;
 		uint64_t locates = 0;
