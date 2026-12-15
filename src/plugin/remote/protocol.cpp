@@ -528,8 +528,7 @@ namespace gnubase::plugin::remote
 
 	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages)
 	{
-		const uint32_t count =
-			reader.count(2 * sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint8_t) + (8 * sizeof(uint32_t)));
+		const uint32_t count = reader.count((11 * sizeof(uint32_t)) + sizeof(uint8_t));
 		if (count > g_maxRemoteControlsPages)
 		{
 			pages.clear();
