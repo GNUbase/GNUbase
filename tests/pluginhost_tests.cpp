@@ -3,6 +3,7 @@
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "engine/processors/builtinplugin.h"
 #include "ipc/connection.h"
 #include "platform/process.h"
 #include "platform/rt/workerpool.h"
@@ -771,7 +772,7 @@ TEST_CASE("the host process answers control calls and exits when the engine clos
 		CHECK(remote->descriptor().vendor == "GNUbase");
 		CHECK(remote->audioPortCount(true) == 1);
 		CHECK(remote->paramCount() == 1);
-		CHECK(remote->extension("gnubase.gui") == nullptr);
+		CHECK(plugin::extension<plugin::Gui>(*remote) != nullptr);
 		CHECK(remote->setProcessMode(plugin::ProcessMode::Offline));
 
 		std::string text;
@@ -1048,7 +1049,9 @@ TEST_CASE("the gui extension reaches a plugin in every hosting mode", "[integrat
 	const uint32_t process = remote->host()->processId();
 	REQUIRE(manager.kill(process));
 	CHECK(eventually([&] { return !platform::processExists(process); }));
-	CHECK(!gui->guiSize(0, 0));
+	uint32_t width = 0;
+	uint32_t height = 0;
+	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiHide());
 	gui->guiDestroy();
 }
@@ -1060,9 +1063,13 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 	plugins::HostManager& manager = engine.pluginHosts();
 	manager.setExecutable(GNUBASE_PLUGINHOST);
 	manager.setDeadlines(patientOptions().deadlines);
-	engine.setRenderPluginFactory([&engine](const std::string& plugin, uint32_t /*channels*/,
-									  plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
-		{ return engine.pluginHosts().loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host); });
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "builtin:gainPan")
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			return engine.pluginHosts().loadHere(plugins::PluginRef{"test:gain", "", "GNUbase"}, &host);
+		});
 	const auto run = [&client](const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));

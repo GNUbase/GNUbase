@@ -76,8 +76,8 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu and RemoteControls, for the ids the remote
-	// plugin has, and TrackInfoListener for the engine. The others come with their tickets (#69 editors).
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls and Gui, for the ids the remote
+	// plugin has, and TrackInfoListener for the engine. The others come with their tickets.
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -94,6 +94,7 @@ namespace gnubase::plugin::remote
 							   public Voices,
 							   public ContextMenu,
 							   public RemoteControls,
+							   public Gui,
 							   public TrackInfoListener
 	{
 	public:
@@ -138,6 +139,20 @@ namespace gnubase::plugin::remote
 
 		// RemoteControls: from the proxy's cache, so reading them never waits for the host.
 		std::vector<RemoteControlsPage> remoteControlsPages() override;
+
+		// Gui: the editor lives in the host process; these forward to its Gui extension.
+		bool guiIsApiSupported(WindowApi api, bool floating) const override;
+		bool guiCreate(WindowApi api, bool floating) override;
+		void guiDestroy() override;
+		bool guiSetScale(double scale) override;
+		bool guiSize(uint32_t& width, uint32_t& height) const override;
+		bool guiCanResize() const override;
+		bool guiAdjustSize(uint32_t& width, uint32_t& height) const override;
+		bool guiSetSize(uint32_t width, uint32_t height) override;
+		bool guiSetParent(const WindowHandle& parent) override;
+		bool guiSetTransient(const WindowHandle& owner) override;
+		bool guiShow() override;
+		bool guiHide() override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;

@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 6;
+	inline constexpr uint32_t g_protocolVersion = 7;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -53,6 +53,18 @@ namespace gnubase::plugin::remote
 		Presets = 21,             // Reply: a count, then each PresetInfo (Presets::presets)
 		LoadPreset = 22,          // a PresetInfo; Reply: PluginInfo after loading it
 		RemoteControls = 23,      // Reply: the remote control pages (RemoteControls::remoteControlsPages)
+		GuiIsApiSupported = 24,   // WindowApi, floating; Reply: 1 if the plugin supports it, 0 if not
+		GuiCreate = 25,           // WindowApi, floating; Reply: 1 if the plugin opened its editor, 0 if not
+		GuiDestroy = 26,          // Reply: nothing
+		GuiSetScale = 27,         // scale; Reply: 1 if the plugin took the scale, 0 if it follows the OS
+		GuiSize = 28,             // Reply: 1 if the editor has a size, then width and height
+		GuiCanResize = 29,        // Reply: 1 if the editor can be resized, 0 if not
+		GuiAdjustSize = 30,       // width, height; Reply: 1 if it has a size, then the adjusted width and height
+		GuiSetSize = 31,          // width, height; Reply: 1 if the plugin took the size, 0 if not
+		GuiSetParent = 32,        // WindowHandle; Reply: 1 if the plugin took the parent, 0 if not
+		GuiSetTransient = 33,     // WindowHandle; Reply: 1 if the plugin took the owner, 0 if not
+		GuiShow = 34,             // Reply: 1 if the editor is shown, 0 if not
+		GuiHide = 35,             // Reply: 1 if the editor is hidden, 0 if not
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -273,6 +285,8 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, PresetInfo& preset);
 	void write(Writer& writer, const std::vector<RemoteControlsPage>& pages);
 	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages);
+	void write(Writer& writer, const WindowHandle& handle);
+	bool read(Reader& reader, WindowHandle& handle);
 
 	// The most entries a plugin's context menu may have. The menu is built for display, not for large data.
 	inline constexpr uint32_t g_maxMenuItems = 1024;
