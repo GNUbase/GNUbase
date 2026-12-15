@@ -2987,7 +2987,8 @@ namespace gnubase::app
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
-			"Shows the mixer in the project window's lower zone, or hides the zone while it shows the mixer.",
+			"Shows the mixer in the project window's lower zone, or hides the zone while it shows the mixer; while the "
+			"mixer is in a window of its own, brings that window to the front with the focus.",
 			[this](ui::Window&, Rml::Element*)
 			{
 				if (m_docking.showing("mixer") && m_docking.windowOf("mixer") == nullptr)

@@ -153,8 +153,11 @@ namespace gnubase::ui
 
 	void Shell::raise(WindowId id)
 	{
-		if (find(id) != nullptr)
-			m_windows.raise(id);
+		if (find(id) == nullptr)
+			return;
+		m_windows.raise(id);
+		if (m_raise)
+			m_raise(id);
 	}
 
 	void Shell::minimize(WindowId id)

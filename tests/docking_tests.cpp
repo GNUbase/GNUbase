@@ -252,6 +252,47 @@ TEST_CASE("opening a panel in a window of its own brings that window to the fron
 	CHECK(fixture.docking.layout() == layout);
 }
 
+TEST_CASE("the app's panel commands and pool results raise a floating panel's window", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	std::vector<ui::WindowId> raised;
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	const auto wasRaised = [&raised](ui::WindowId id)
+	{ return std::find(raised.begin(), raised.end(), id) != raised.end(); };
+	const auto clear = [&raised] { raised.clear(); };
+	for (const auto& [command, panel] : {std::pair<const char*, const char*>{"window.history", "history"},
+			 {"window.pool", "pool"}, {"window.lowerZoneMixer", "mixer"}})
+	{
+		INFO(command);
+		docking.setFloating(panel, true);
+		REQUIRE(docking.windowOf(panel) != nullptr);
+		const ui::WindowId window = docking.windowOf(panel)->id();
+		app.shell().step(std::chrono::milliseconds(0));
+		clear();
+		app.keys().run(command, Json::object(), app.main(), nullptr);
+		CHECK(wasRaised(window));
+		CHECK(raised.back() == window);
+	}
+
+	// Pool command results bring the pool's window to the front too.
+	REQUIRE(docking.windowOf("pool") != nullptr);
+	const ui::WindowId pool = docking.windowOf("pool")->id();
+	ui::EngineBinding& binding = app.appUi().binding();
+	for (const auto& [command, parameters] : std::vector<std::pair<std::string, Json>>{
+			 {"pool.removeUnused", Json::object()}, {"media.locate", {{"folder", dir.path().u8string()}}},
+			 {"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
+	{
+		INFO(command);
+		clear();
+		binding.send(command, parameters);
+		REQUIRE(app.waitUntil([&] { return wasRaised(pool); }));
+		CHECK(raised.back() == pool);
+	}
+}
+
 TEST_CASE("the project window's zones and strips show and hide with buttons, keys, menus and ui.layout", "[ui]")
 {
 	test::UiApp app({1000, 700});
