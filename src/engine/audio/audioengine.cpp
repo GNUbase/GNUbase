@@ -1255,6 +1255,41 @@ namespace gnubase::engine
 		m_slotsHadDevice = m_device != nullptr;
 	}
 
+	std::vector<plugin::PresetInfo> AudioEngine::slotPresets(ObjectId slot) const
+	{
+		return m_slots ? m_slots->pluginPresets(slot) : std::vector<plugin::PresetInfo>{};
+	}
+
+	std::future<plugins::SlotInstances::PresetResult> AudioEngine::loadSlotPreset(
+		ObjectId slot, plugin::PresetInfo preset)
+	{
+		if (!m_slots)
+			return {};
+		return m_slots->loadPreset(slot, std::move(preset));
+	}
+
+	std::future<plugins::SlotInstances::PresetResult> AudioEngine::loadSlotState(
+		ObjectId slot, std::vector<uint8_t> state, plugin::StateContext context)
+	{
+		if (!m_slots)
+			return {};
+		return m_slots->loadState(slot, std::move(state), context);
+	}
+
+	std::future<plugins::SlotInstances::StateResult> AudioEngine::saveSlotState(
+		ObjectId slot, plugin::StateContext context)
+	{
+		if (!m_slots)
+			return {};
+		return m_slots->saveState(slot, context);
+	}
+
+	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
+	{
+		if (m_slots)
+			m_slots->adoptState(slot, std::move(state));
+	}
+
 	std::string AudioEngine::slotStatus(ObjectId slot) const
 	{
 		if (!m_device || !m_slots)

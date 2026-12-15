@@ -1177,12 +1177,8 @@ namespace gnubase::pluginhost::clap
 			std::string extension = lowerAscii(file.extension().u8string());
 			if (!extension.empty() && extension.front() == '.')
 				extension.erase(0, 1);
-			for (const std::string& each : extensions)
-			{
-				if (each.empty() || lowerAscii(each) == extension)
-					return true;
-			}
-			return false;
+			return std::any_of(extensions.begin(), extensions.end(),
+				[&extension](const std::string& each) { return each.empty() || lowerAscii(each) == extension; });
 		}
 	}
 

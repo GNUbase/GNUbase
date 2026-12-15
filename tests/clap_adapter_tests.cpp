@@ -896,53 +896,72 @@ namespace
 		const clap_preset_discovery_provider_descriptor_t g_presetProviderDescriptor = {
 			CLAP_VERSION, "org.gnubase.test.recorder.presets", "Recorder presets", "GNUbase"};
 
-		clap_preset_discovery_provider_t g_presetProvider = {&g_presetProviderDescriptor, nullptr,
-			[](const clap_preset_discovery_provider_t* provider) -> bool
-			{
-				const auto* indexer = static_cast<const clap_preset_discovery_indexer_t*>(provider->provider_data);
-				if (g_presetDirectory.empty())
-					return true;
-				const clap_preset_discovery_filetype_t filetype{"Recorder presets", "recorder preset files", "rec"};
-				indexer->declare_filetype(indexer, &filetype);
-				const clap_preset_discovery_location_t location{CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT, "Factory",
-					CLAP_PRESET_DISCOVERY_LOCATION_FILE, g_presetDirectory.c_str()};
-				indexer->declare_location(indexer, &location);
-				return true;
-			},
-			[](const clap_preset_discovery_provider_t*) {},
-			[](const clap_preset_discovery_provider_t* /*provider*/, uint32_t locationKind, const char* location,
-				const clap_preset_discovery_metadata_receiver_t* receiver) -> bool
-			{
-				if (locationKind != CLAP_PRESET_DISCOVERY_LOCATION_FILE || location == nullptr)
-					return false;
-				const std::string name = std::filesystem::path(location).stem().string();
-				if (!receiver->begin_preset(receiver, name.c_str(), name.c_str()))
-					return false;
-				const clap_universal_plugin_id_t pluginId{
-					"clap", std::strcmp(name.c_str(), "foreign") == 0 ? "org.gnubase.test.other" : g_descriptor.id};
-				receiver->add_plugin_id(receiver, &pluginId);
-				if (name == "fav")
-					receiver->set_flags(
-						receiver, CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT | CLAP_PRESET_DISCOVERY_IS_FAVORITE);
-				receiver->add_feature(receiver, "Recorder");
-				return true;
-			},
-			[](const clap_preset_discovery_provider_t*, const char*) -> const void* { return nullptr; }};
+		clap_preset_discovery_provider_t g_presetProvider{};
 
-		const clap_preset_discovery_factory_t g_presetFactory = {[](const clap_preset_discovery_factory_t*) -> uint32_t
-			{ return 1; },
-			[](const clap_preset_discovery_factory_t*,
-				uint32_t index) -> const clap_preset_discovery_provider_descriptor_t*
-			{ return index == 0 ? &g_presetProviderDescriptor : nullptr; },
-			[](const clap_preset_discovery_factory_t*, const clap_preset_discovery_indexer_t* indexer,
-				const char* providerId) -> const clap_preset_discovery_provider_t*
-			{
-				if (indexer == nullptr || providerId == nullptr ||
-					std::strcmp(providerId, g_presetProviderDescriptor.id) != 0)
-					return nullptr;
-				g_presetProvider.provider_data = const_cast<clap_preset_discovery_indexer_t*>(indexer);
-				return &g_presetProvider;
-			}};
+		bool presetProviderInit(const clap_preset_discovery_provider_t* provider)
+		{
+			const auto* indexer = static_cast<const clap_preset_discovery_indexer_t*>(provider->provider_data);
+			if (g_presetDirectory.empty())
+				return true;
+			const clap_preset_discovery_filetype_t filetype{"Recorder presets", "recorder preset files", "rec"};
+			indexer->declare_filetype(indexer, &filetype);
+			const clap_preset_discovery_location_t location{CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT, "Factory",
+				CLAP_PRESET_DISCOVERY_LOCATION_FILE, g_presetDirectory.c_str()};
+			indexer->declare_location(indexer, &location);
+			return true;
+		}
+
+		void presetProviderDestroy(const clap_preset_discovery_provider_t*)
+		{
+		}
+
+		bool presetProviderMetadata(const clap_preset_discovery_provider_t* /*provider*/, uint32_t locationKind,
+			const char* location, const clap_preset_discovery_metadata_receiver_t* receiver)
+		{
+			if (locationKind != CLAP_PRESET_DISCOVERY_LOCATION_FILE || location == nullptr)
+				return false;
+			const std::string name = std::filesystem::path(location).stem().string();
+			if (!receiver->begin_preset(receiver, name.c_str(), name.c_str()))
+				return false;
+			const clap_universal_plugin_id_t pluginId{
+				"clap", std::strcmp(name.c_str(), "foreign") == 0 ? "org.gnubase.test.other" : g_descriptor.id};
+			receiver->add_plugin_id(receiver, &pluginId);
+			if (name == "fav")
+				receiver->set_flags(
+					receiver, CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT | CLAP_PRESET_DISCOVERY_IS_FAVORITE);
+			receiver->add_feature(receiver, "Recorder");
+			return true;
+		}
+
+		const void* presetProviderExtension(const clap_preset_discovery_provider_t*, const char*)
+		{
+			return nullptr;
+		}
+
+		uint32_t presetFactoryCount(const clap_preset_discovery_factory_t*)
+		{
+			return 1;
+		}
+
+		const clap_preset_discovery_provider_descriptor_t* presetFactoryDescriptor(
+			const clap_preset_discovery_factory_t*, uint32_t index)
+		{
+			return index == 0 ? &g_presetProviderDescriptor : nullptr;
+		}
+
+		const clap_preset_discovery_provider_t* presetFactoryCreate(const clap_preset_discovery_factory_t*,
+			const clap_preset_discovery_indexer_t* indexer, const char* providerId)
+		{
+			if (indexer == nullptr || providerId == nullptr ||
+				std::strcmp(providerId, g_presetProviderDescriptor.id) != 0)
+				return nullptr;
+			g_presetProvider = {&g_presetProviderDescriptor, const_cast<clap_preset_discovery_indexer_t*>(indexer),
+				presetProviderInit, presetProviderDestroy, presetProviderMetadata, presetProviderExtension};
+			return &g_presetProvider;
+		}
+
+		const clap_preset_discovery_factory_t g_presetFactory = {
+			presetFactoryCount, presetFactoryDescriptor, presetFactoryCreate};
 
 		const clap_plugin_t g_plugin = {&g_descriptor, nullptr, init, [](const clap_plugin_t*) { g_host = nullptr; },
 			[](const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }, [](const clap_plugin_t*) {},

@@ -100,6 +100,8 @@ namespace gnubase::engine::plugins
 		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
 		// copy.
 		std::vector<PluginParameter> parameters() const;
+		// [command thread] The presets the plugin reported when the engine made it and after it loaded a state.
+		std::vector<plugin::PresetInfo> presets() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
@@ -112,7 +114,11 @@ namespace gnubase::engine::plugins
 		bool activeFor(double sampleRate, uint32_t maxFrames) const;
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
-		bool loadState(const std::vector<uint8_t>& state);
+		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
+		// [main] Saves the plugin's state with the context, e.g. for a preset file.
+		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
+		// [main] Loads one of the plugin's presets; the plugin reports changed parameters through its host.
+		bool loadPreset(const plugin::PresetInfo& preset);
 
 		// [command thread] The values for the plugin's parameters, by parameter id: from the next block on, those
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a
@@ -150,6 +156,7 @@ namespace gnubase::engine::plugins
 		void allocate(bool input, uint32_t maxFrames);
 		void addParameterChanges() noexcept;
 		void captureParameters();
+		void capturePresets();
 		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
 		// not playing.
 		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
@@ -206,6 +213,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		std::vector<plugin::PresetInfo> m_presets;                   // guarded by m_parameterMutex
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;

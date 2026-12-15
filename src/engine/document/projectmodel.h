@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -332,6 +333,19 @@ namespace gnubase::engine
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
 		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
+		// The audio engine's plugin preset operations, wired here (AudioEngine::slotPresets and the slot instance
+		// jobs). The engine always wires them.
+		struct SlotPresets
+		{
+			std::function<std::vector<plugin::PresetInfo>(ObjectId)> list;
+			std::function<std::future<plugins::SlotInstances::PresetResult>(ObjectId, plugin::PresetInfo)> loadPreset;
+			std::function<std::future<plugins::SlotInstances::PresetResult>(
+				ObjectId, std::vector<uint8_t>, plugin::StateContext)>
+				loadState;
+			std::function<std::future<plugins::SlotInstances::StateResult>(ObjectId, plugin::StateContext)> saveState;
+			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+		};
+		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
 		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
 		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
@@ -615,6 +629,7 @@ namespace gnubase::engine
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		std::function<Json(ObjectId slot)> m_slotLatency;
+		SlotPresets m_slotPresets;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

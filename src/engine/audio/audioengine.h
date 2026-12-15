@@ -190,6 +190,16 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: the slot's plugin's presets as it reported them when made and after a state loaded.
+		std::vector<plugin::PresetInfo> slotPresets(ObjectId slot) const;
+		// Any thread: loads a preset or a state into a slot's plugin on the plugin job thread.
+		std::future<plugins::SlotInstances::PresetResult> loadSlotPreset(ObjectId slot, plugin::PresetInfo preset);
+		std::future<plugins::SlotInstances::PresetResult> loadSlotState(
+			ObjectId slot, std::vector<uint8_t> state, plugin::StateContext context);
+		// Any thread: saves a slot's plugin state on the plugin job thread.
+		std::future<plugins::SlotInstances::StateResult> saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: the slot's plugin has this state now, so it needn't be made again.
+		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;

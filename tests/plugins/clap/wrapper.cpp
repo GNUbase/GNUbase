@@ -549,7 +549,7 @@ namespace gnubase::testplugins
 
 		bool presetProviderInit(const clap_preset_discovery_provider_t* provider)
 		{
-			TestPresetProvider* self = presetProviderSelf(provider);
+			const TestPresetProvider* self = presetProviderSelf(provider);
 			if (self->indexer != nullptr && self->indexer->declare_location != nullptr)
 			{
 				clap_preset_discovery_location_t location{};

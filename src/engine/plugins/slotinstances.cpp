@@ -437,6 +437,118 @@ namespace gnubase::engine::plugins
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
 	}
 
+	std::vector<plugin::PresetInfo> SlotInstances::pluginPresets(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::scoped_lock lock(found->second->mutex);
+		return found->second->processor ? found->second->processor->presets() : std::vector<plugin::PresetInfo>{};
+	}
+
+	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
+	{
+		const auto found = m_instances.find(slot);
+		if (found != m_instances.end())
+			found->second->state = std::move(state);
+	}
+
+	std::future<SlotInstances::PresetResult> SlotInstances::loadWith(
+		uint64_t slot, std::function<bool(PluginSlot&)> action)
+	{
+		auto promise = std::make_shared<std::promise<PresetResult>>();
+		std::future<PresetResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			promise->set_value({});
+			return future;
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, action = std::move(action)]
+				{
+					PresetResult result;
+					try
+					{
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor && action(*processor))
+						{
+							result.ok = true;
+							result.parameters = processor->parameters();
+							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
+						}
+					}
+					catch (const std::exception& error)
+					{
+						logging::warning("Plugin slot: loading a preset failed: {}", error.what());
+					}
+					promise->set_value(std::move(result));
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return future;
+	}
+
+	std::future<SlotInstances::PresetResult> SlotInstances::loadPreset(uint64_t slot, plugin::PresetInfo preset)
+	{
+		return loadWith(
+			slot, [preset = std::move(preset)](PluginSlot& processor) { return processor.loadPreset(preset); });
+	}
+
+	std::future<SlotInstances::PresetResult> SlotInstances::loadState(
+		uint64_t slot, std::vector<uint8_t> state, plugin::StateContext context)
+	{
+		return loadWith(slot,
+			[state = std::move(state), context](PluginSlot& processor) { return processor.loadState(state, context); });
+	}
+
+	std::future<SlotInstances::StateResult> SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
+	{
+		auto promise = std::make_shared<std::promise<StateResult>>();
+		std::future<StateResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			promise->set_value({});
+			return future;
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, context]
+				{
+					StateResult result;
+					try
+					{
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor)
+							result.ok = processor->saveState(result.data, context);
+					}
+					catch (const std::exception& error)
+					{
+						logging::warning("Plugin slot: saving its state failed: {}", error.what());
+					}
+					promise->set_value(std::move(result));
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return future;
+	}
+
 	void SlotInstances::setProcessMode(plugin::ProcessMode mode) const
 	{
 		m_shared->mode = mode;
