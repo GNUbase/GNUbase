@@ -1319,8 +1319,9 @@ namespace
 		CHECK(started.at("started") == true);
 		const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
 		REQUIRE(scanned.has_value());
-		REQUIRE(scanned->at("plugins").size() == 1);
-		const Json& plugins = scanned->at("plugins").at(0).at("plugins");
+		const Json result = scanned.value_or(Json::object());
+		REQUIRE(result.at("plugins").size() == 1);
+		const Json& plugins = result.at("plugins").at(0).at("plugins");
 		REQUIRE(plugins.size() == 1);
 		return plugins.at(0).get<std::string>();
 	}

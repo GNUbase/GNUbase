@@ -113,11 +113,10 @@ namespace gnubase::engine
 			bool builtin = false;
 		};
 
-		std::optional<KnownPlugin> knownPlugin(const std::string& plugin, const plugins::PluginManager& manager)
+		KnownPlugin knownPlugin(const std::string& plugin, const plugins::PluginManager& manager)
 		{
 			const Json entry = manager.entry(plugin);
-			if (entry.is_null())
-				return std::nullopt;
+			require(!entry.is_null(), "no plugin " + plugin);
 			return KnownPlugin{entry.at("name").get<std::string>(), entry.at("kind").get<std::string>(),
 				processors::findBuiltinPlugin(plugin) != nullptr};
 		}
@@ -128,11 +127,10 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
 			const auto plugin = parameters.at("plugin").get<std::string>();
-			const std::optional<KnownPlugin> known = knownPlugin(plugin, manager);
-			require(known.has_value(), "no plugin " + plugin);
-			require(known->kind != "instrument", plugin + " is an instrument, not an effect");
-			require(known->kind == "effect", plugin + " is not an effect");
-			if (!known->builtin)
+			const KnownPlugin known = knownPlugin(plugin, manager);
+			require(known.kind != "instrument", plugin + " is an instrument, not an effect");
+			require(known.kind == "effect", plugin + " is not an effect");
+			if (!known.builtin)
 				require(!hosts.deactivated(), "third-party plugins are deactivated: GNUbase started in safe mode");
 			// The selectors only offer plugins that are neither hidden nor outside their kind's active collection.
 			require(!manager.hidden(plugin), plugin + " is hidden");
@@ -145,7 +143,7 @@ namespace gnubase::engine
 			slot.id = project.newId();
 			slot.channel = channel.id;
 			slot.plugin = plugin;
-			slot.name = known->name;
+			slot.name = known.name;
 			channel.slots.insert(channel.slots.begin() + index, slot.id);
 			const ObjectId id = slot.id;
 			project.slots[id] = std::move(slot);
