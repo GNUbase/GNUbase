@@ -3297,8 +3297,8 @@ namespace gnubase::ui
 			if (!m_upDownTracksOnly && !m_display.selection().empty())
 				m_display.selectFirstOn(track);
 		};
-		std::ptrdiff_t topmost = static_cast<std::ptrdiff_t>(lanes.size());
-		std::ptrdiff_t bottommost = -1;
+		auto topmost = static_cast<std::ptrdiff_t>(lanes.size());
+		auto bottommost = std::ptrdiff_t{-1};
 		for (const uint64_t track : selection())
 		{
 			const auto at = std::find(lanes.begin(), lanes.end(), track);
