@@ -186,7 +186,8 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   `controller.add` applies to the events the tools draw. Between two curve-capable events on a controller lane, a handle
   (`.controller-curve-handle`) sits halfway between them and shows while the mouse is over it; double-clicking it
   toggles the later event's curve type between Step and Ramp with `controller.set`, one undo step "Change controllers".
-  The key editor's info line shows the selected event's Curve Type as a drop-down list of Step and Ramp; changing it
+  Only the object selection tool takes the handle's presses, so the other tools paint, draw and mute through it. The
+  key editor's info line shows the selected event's Curve Type as a drop-down list of Step and Ramp; changing it
   sets the selected controller events that can curve, several at once in one undo step "Change controllers", and the
   field is unavailable for a type that cannot curve.
 - **The pitchbend lane's semitones grid** (pp. 1173-1176): while the shown parts' track has Show Semitones Grid on,
@@ -288,48 +289,48 @@ applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-pla
   snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values to the grid's semitone lines, an
   event `controller.set` makes a pitchbend one, their asymmetric ranges, not a `controller.set` of the position alone,
   not `controller.transform` and not other controllers' events.
-- `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their headers
-  and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars at their
-  notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events drawn,
-  painted, selected, dragged and erased; a muted event's `.muted` step and the value before it drawn on through it to
-  the next event that plays, and the mute tool's click and rectangle toggling the events of two parts in one undo step
-  (#2454); the line tool's line, also with Quantize Link on the 1/4 grid (#832), square, parabola, sine, triangle and
-  Paint modes from its menu, which shows only after the second click; the line tool's modifier keys held during its drag
-  shaping the curve on the lane: Ctrl (Cmd) reversing the parabola or shifting a periodic curve's phase, Alt (Opt)
+- `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their
+  headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars
+  at their notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events
+  drawn, painted, selected, dragged and erased; a muted event's `.muted` step and the value before it drawn on through
+  it to the next event that plays, and the mute tool's click and rectangle toggling the events of two parts in one undo
+  step (#2454); the line tool's line, also with Quantize Link on the 1/4 grid (#832), square, parabola, sine, triangle
+  and Paint modes from its menu, which shows only after the second click; the line tool's modifier keys held during its
+  drag shaping the curve on the lane: Ctrl (Cmd) reversing the parabola or shifting a periodic curve's phase, Alt (Opt)
   moving the whole curve, Shift the parabola's exponent or a periodic curve's period, Shift+Ctrl the square's pulse; the
   key editor's info line showing the selected controller event's Type, Start, Value, Channel and Curve Type, and the
   note's fields again when a note is selected last; the Curve Type drop-down list setting the curve type of several
-  selected controller events in one undo step, and double-clicking the handle between two events toggling it on a
-  modulation and a poly pressure lane; the Controller Lane Setup menu's Type of New Controller Events setting and the
-  line a ramp event draws; Ctrl painting only where the mouse went; poly pressure lanes taking the selected note's pitch
-  and program change lanes; the poly pressure pitch menu's pitches and choice, the topmost poly pressure lane following
-  a newly selected note, and Ctrl+Alt with the draw tool editing that pitch's events; Show Used Controllers, a lane's
-  type, Select All Events on Lane, Remove This Lane, play probability drawn, applied and reset, Apply and Reset MIDI
-  Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity Lane Only; a right click below a lane's
-  name adding a lane and removing that one, and its Cut, Copy, Paste and Paste at Origin on the selected events of two
-  parts, and pasting notes copied with Mod+C in the note display as modulation; the line tool and painting on a lane
-  whose events are on another channel; drags released outside the lanes and over another document of the window, and
-  never released (#864); a right release and press during a value drag ending nothing; the line tool released left of
-  the part and over the toolbar; a value drag over the selected notes of two parts as one undo step; a selection
-  rectangle on a lane selecting the events inside it and opening the controller event editor, its smart controls' handle
-  drags (also with Alt) editing the events as one undo step each, a control after a stretch still reaching the event the
-  stretch moved, Shift and a click beside the events keeping the selection, and a click beside them deselecting them
-  without an editor; the same undo names over one part and two for value drags and painting on all four note lanes,
-  controller value drags, adding attributes and deleting attributes, directions or both on the Articulations lane, and
-  controller painting and lines with and without events to replace; a poly pressure lane with two selected notes; with
-  Acoustic Feedback, a velocity drag playing its note at the velocity pressed and then at the one it sets, the draw tool
-  the note it paints, and nothing with it off; Auto Select Controllers with a note moved; a preset saved with Add
-  Preset, loaded, removed with Remove Preset, renamed and deleted with Organize Presets; events drawn on a lane playing
-  back; a step that another event now starts with losing its width (#1580); hidden controllers leaving the lane menus,
-  also a group of sixteen and Continuous Controllers with all theirs hidden, and the MIDI Controller Setup dialog's Add
-  >>, << Remove, Search, Cancel and OK; the pitchbend lane's semitone grid lines with their labels and heights, the
-  lane's Snap Pitchbend Events and Set up Grid buttons, the Grid Settings pane filled from the track and its OK sending
-  `track.set`, also a Down changed with Link on, and the draw tool's events on the lane snapping to the grid with Snap
-  on and staying where painted with it off; the lane menus' rhombus for the controllers with events and their submenus,
-  each lane's value at the project cursor as it moves, and a drag of the divider sizing the lanes, kept as
-  `lanesHeight`. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`. `tests/uithemes_tests.cpp`: every
-  theme draws play probability and velocity variance bars dashed. `tests/theme_tests.cpp`: every theme draws the
-  pitchbend lane's middle semitone line stronger than the others.
+  selected controller events in one undo step, double-clicking the handle between two events toggling it on a modulation
+  and a poly pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
+  Controller Events setting and the line a ramp event draws; Ctrl painting only where the mouse went; poly pressure
+  lanes taking the selected note's pitch and program change lanes; the poly pressure pitch menu's pitches and choice,
+  the topmost poly pressure lane following a newly selected note, and Ctrl+Alt with the draw tool editing that pitch's
+  events; Show Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn,
+  applied and reset, Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity
+  Lane Only; a right click below a lane's name adding a lane and removing that one, and its Cut, Copy, Paste and Paste
+  at Origin on the selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation;
+  the line tool and painting on a lane whose events are on another channel; drags released outside the lanes and over
+  another document of the window, and never released (#864); a right release and press during a value drag ending
+  nothing; the line tool released left of the part and over the toolbar; a value drag over the selected notes of two
+  parts as one undo step; a selection rectangle on a lane selecting the events inside it and opening the controller
+  event editor, its smart controls' handle drags (also with Alt) editing the events as one undo step each, a control
+  after a stretch still reaching the event the stretch moved, Shift and a click beside the events keeping the selection,
+  and a click beside them deselecting them without an editor; the same undo names over one part and two for value drags
+  and painting on all four note lanes, controller value drags, adding attributes and deleting attributes, directions or
+  both on the Articulations lane, and controller painting and lines with and without events to replace; a poly pressure
+  lane with two selected notes; with Acoustic Feedback, a velocity drag playing its note at the velocity pressed and
+  then at the one it sets, the draw tool the note it paints, and nothing with it off; Auto Select Controllers with a
+  note moved; a preset saved with Add Preset, loaded, removed with Remove Preset, renamed and deleted with Organize
+  Presets; events drawn on a lane playing back; a step that another event now starts with losing its width (#1580);
+  hidden controllers leaving the lane menus, also a group of sixteen and Continuous Controllers with all theirs hidden,
+  and the MIDI Controller Setup dialog's Add >>, << Remove, Search, Cancel and OK; the pitchbend lane's semitone grid
+  lines with their labels and heights, the lane's Snap Pitchbend Events and Set up Grid buttons, the Grid Settings pane
+  filled from the track and its OK sending `track.set`, also a Down changed with Link on, and the draw tool's events on
+  the lane snapping to the grid with Snap on and staying where painted with it off; the lane menus' rhombus for the
+  controllers with events and their submenus, each lane's value at the project cursor as it moves, and a drag of the
+  divider sizing the lanes, kept as `lanesHeight`. `tests/settings_tests.cpp`: the range of `ui.hiddenControllers`.
+  `tests/uithemes_tests.cpp`: every theme draws play probability and velocity variance bars dashed.
+  `tests/theme_tests.cpp`: every theme draws the pitchbend lane's middle semitone line stronger than the others.
 - `tests/parametercontrollers_tests.cpp`: registered and assignable controller events and their numbers, saved with the
   project, played and exported as parameter number and data entry, shown and drawn on their lanes, copied and pasted,
   and `ui.parameterControllers`, also with Lua's empty tables. `tests/controllerlanes_ui_tests.cpp`: the MIDI Controller

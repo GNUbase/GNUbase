@@ -2470,6 +2470,30 @@ TEST_CASE("double-clicking the handle between two controller events changes the 
 	REQUIRE(f.app.waitUntil([&] { return curveOf(pressure) == "ramp"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
 }
+
+TEST_CASE("the draw tool paints over the curve handle between two controller events", "[ui]")
+{
+	// #737: the curve handle only takes the object selection tool's double click; the draw tool's press on it reaches
+	// the lane and paints there.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", g_sixteenth + g_sixteenth / 2}, {"number", 1}, {"value", 0.5}},
+					{{"position", 3 * g_sixteenth + g_sixteenth / 2}, {"number", 1}, {"value", 0.5}}})}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 1; }));
+	f.tool("draw");
+	// The press lies on the handle, halfway between the two events.
+	f.drag(f.at(0, 2.5, 0.5), f.at(0, 6.5, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 6 && f.shows(0); }));
+	// The paint replaced the second event and added events falling from 0.5 to 0.2.
+	const std::vector<Json> painted = f.controllers();
+	CHECK(painted.front().at("value").get<double>() == Approx(0.5).margin(0.03));
+	CHECK(painted.back().at("value").get<double>() == Approx(0.24).margin(0.05));
+}
 TEST_CASE("the pitchbend lane's semitones grid, its Grid Settings and Snap Pitchbend Events", "[ui]")
 {
 	Fixture f;
