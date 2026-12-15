@@ -362,14 +362,18 @@ namespace gnubase::ui
 				section("sends", "Sends", hasSends ? sends : "");
 		}
 
-		// The Quick Controls section (reference manual p. 495): a row per slot with the list of the track's parameters
-		// to assign and, once a parameter is assigned, its value. The strip is narrow, so the value goes below its
-		// list. The slots of a track's strip are filled by Mixer::showQuickControls.
-		std::string quickControlsRml()
+		// The Quick Controls section (reference manual p. 495): a header whose menu chooses whether destination and
+		// value show separately or combined, then a row per slot with the list of the track's parameters to assign
+		// and, once a parameter is assigned, its value. The strip is narrow, so in the separate view the value goes
+		// below its list. The slots of a track's strip are filled by Mixer::showQuickControls.
+		std::string quickControlsRml(const StringTable& strings)
 		{
-			std::string rml =
-				R"(<div class="mixer-section mixer-quick-controls" section="quickControls" label="Quick Controls" )"
-				R"(default="hidden">)";
+			const std::string title = encode(strings.text("quickControls.title"));
+			const std::string assignment = encode(strings.text("quickControls.parameterAssignment"));
+			std::string rml = R"(<div class="mixer-section mixer-quick-controls" section="quickControls" label=")" +
+				title +
+				R"(" default="hidden"><div class="mixer-quick-controls-header" contextmenu="mixer-quickcontrols-menu">)" +
+				title + "</div>";
 			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 			{
 				const std::string number = std::to_string(slot);
@@ -377,7 +381,7 @@ namespace gnubase::ui
 				rml += number;
 				rml += R"("><select control="quickControl-)";
 				rml += number;
-				rml += R"(" title="Parameter Assignment"/><div class="quick-control-value" slot=")";
+				rml += R"(" title=")" + assignment + R"("/><div class="quick-control-value" slot=")";
 				rml += number;
 				rml += R"("/></div>)";
 			}
@@ -663,9 +667,9 @@ namespace gnubase::ui
 		return result;
 	}
 
-	Mixer::Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-		MixerKind kind, MixerActions actions)
-		: m_binding(binding), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking),
+	Mixer::Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, const StringTable& strings,
+		Rml::Element& root, std::string view, MixerKind kind, MixerActions actions)
+		: m_binding(binding), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking), m_strings(strings),
 		  m_root(root.GetObserverPtr()), m_view(std::move(view)), m_kind(kind), m_actions(std::move(actions)),
 		  m_meterReader(meters), m_metered(meters.show())
 	{
@@ -835,6 +839,13 @@ namespace gnubase::ui
 			R"(<menuitem id="mixer-send-position">Move to Pre-Fader</menuitem>)"
 			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
+		// The Quick Controls section header's menu (reference manual pp. 495-496).
+		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
+			R"(<menuitem submenu="quickControlsView">)" + encode(strings.text("quickControls.showAs")) + R"(<menu>)" +
+				R"(<menuitem quick-controls-view="combined">)" + encode(strings.text("quickControls.combined")) +
+				"</menuitem>"
+				R"(<menuitem quick-controls-view="separate" checked="">)" +
+				encode(strings.text("quickControls.separate")) + "</menuitem></menu></menuitem>");
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
 		for (const auto& [open, items] : menus)
 		{
@@ -1932,6 +1943,25 @@ namespace gnubase::ui
 			});
 	}
 
+	void Mixer::showQuickControlsView()
+	{
+		const std::string name = m_quickControlsView == QuickControlsView::Combined ? "combined" : "separate";
+		if (Rml::Element* menu = this->menu("mixer-quickcontrols-menu"))
+		{
+			Rml::ElementList items;
+			menu->QuerySelectorAll(items, "[quick-controls-view]");
+			for (Rml::Element* item : items)
+				setChecked(*item, attribute(*item, "quick-controls-view") == name);
+		}
+		Rml::ElementList sections;
+		if (m_faderSection)
+			m_faderSection->QuerySelectorAll(sections, ".mixer-quick-controls");
+		for (Rml::Element* section : sections)
+			section->SetClass("combined", m_quickControlsView == QuickControlsView::Combined);
+		if (Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
+			strips->GetContext()->RequestNextUpdate(0);
+	}
+
 	void Mixer::buildStrips(const std::vector<const MixerChannel*>& strips)
 	{
 		leaveNotes();
@@ -1977,7 +2007,7 @@ namespace gnubase::ui
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio);
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
-				rml += quickControlsRml();
+				rml += quickControlsRml(m_strings);
 			rml += R"(<div class="mixer-notes" section="notes" label="Notepad" default="hidden">)";
 			if (channel->channel != nullptr)
 				rml += R"(<textarea class="mixer-notes-field" rows="4"/>)";
@@ -2069,6 +2099,7 @@ namespace gnubase::ui
 		for (Rml::Element* zone : zones)
 			if (zone != nullptr)
 				m_docking.arrangeSections(*zone);
+		showQuickControlsView();
 		showMeters(readMeters()); // the watch shows only what changes
 	}
 
@@ -3911,6 +3942,13 @@ namespace gnubase::ui
 			{
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
+			}
+			else if (target->HasAttribute("quick-controls-view"))
+			{
+				m_quickControlsView = attribute(*target, "quick-controls-view") == "combined"
+					? QuickControlsView::Combined
+					: QuickControlsView::Separate;
+				showQuickControlsView();
 			}
 			else if (target->HasAttribute("eq-transition")) // EQ/Filter Transition (pp. 461-462)
 			{

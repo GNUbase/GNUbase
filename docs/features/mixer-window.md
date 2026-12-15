@@ -103,7 +103,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
-      .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md)
+      .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
+        .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view),
+        .mixer-quick-control
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
@@ -375,7 +377,8 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   Scroll to Selected Channel toggle, which displays and selects a channel picked on the Visibility tab, Reset Mixer
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
   window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
-  it when the engine changes it.
+  it when the engine changes it. The Quick Controls section header's Show Quick Controls as menu switches its strips
+  between combined and separate layouts and is translated in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.

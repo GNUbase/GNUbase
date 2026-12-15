@@ -600,8 +600,8 @@ namespace gnubase::app
 			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
-				return std::make_shared<ui::InstrumentRack>(
-					m_binding, m_meters, m_projectReads, element,
+				auto rack = std::make_shared<ui::InstrumentRack>(
+					m_binding, m_meters, m_projectReads, m_strings, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
@@ -641,6 +641,8 @@ namespace gnubase::app
 								presets(window != nullptr ? *window : m_main, channel);
 							});
 					});
+				m_instrumentRack = rack;
+				return rack;
 			}});
 		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
 		for (const bool floating : {false, true})
@@ -876,6 +878,8 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
+					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -2981,8 +2985,8 @@ namespace gnubase::app
 		// The mixer in the lower zone (reference manual pp. 434-436), with a view of its own.
 		m_docking.add({"mixer", "Mixer", "project", "lower", [this](Rml::Element& element)
 			{
-				auto mixer = std::make_shared<ui::Mixer>(
-					m_binding, m_meters, m_docking, element, "lower", ui::MixerKind::LowerZone, mixerActions());
+				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_meters, m_docking, m_strings, element, "lower",
+					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				return mixer;
 			}});
@@ -3231,8 +3235,8 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the channel settings window from " + file.u8string());
 			}
 			document->Show();
-			shown->mixer = std::make_unique<ui::Mixer>(
-				m_binding, m_meters, m_docking, *root, std::string(), ui::MixerKind::ChannelSettings, mixerActions());
+			shown->mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, m_strings, *root, std::string(),
+				ui::MixerKind::ChannelSettings, mixerActions());
 			m_docking.attach(name, *document);
 		}
 		shown->mixer->showTrack(track);
@@ -3699,7 +3703,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the mixer window from " + file.u8string());
 		}
 		document->Show();
-		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root,
+		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, m_strings, *root,
 			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
 		m_docking.attach("mixer" + std::to_string(number), *document);
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);

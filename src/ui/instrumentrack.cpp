@@ -31,6 +31,38 @@ namespace gnubase::ui
 			return rml;
 		}
 
+		std::string globalRows()
+		{
+			std::string rml;
+			for (int slot = 0; slot < 8; ++slot)
+				rml += R"(<div class="instrument-global-control" slot=")" + std::to_string(slot) +
+					R"(" data-i18n-user=""/>)";
+			return rml;
+		}
+
+		void setChecked(Rml::Element& element, bool checked)
+		{
+			if (checked == element.HasAttribute("checked"))
+				return;
+			if (checked)
+				element.SetAttribute("checked", "");
+			else
+				element.RemoveAttribute("checked");
+		}
+
+		void setEnabled(Rml::Element& element, bool enabled)
+		{
+			if (enabled)
+				element.RemoveAttribute("disabled");
+			else if (!element.HasAttribute("disabled"))
+				element.SetAttribute("disabled", "");
+		}
+
+		std::string localizedText(const StringTable& strings, const char* id)
+		{
+			return Rml::StringUtilities::EncodeRml(strings.text(id));
+		}
+
 		std::string programOf(const Json& processor, const Json& channel)
 		{
 			std::map<uint32_t, double> defaults;
@@ -55,22 +87,31 @@ namespace gnubase::ui
 	}
 
 	InstrumentRack::InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads,
-		Rml::Element& element, std::function<void()> addTrack, std::function<void()> addRack,
-		std::function<void(uint64_t)> editInstrument, std::function<void(uint64_t)> selectTrack,
-		std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
+		const StringTable& strings, Rml::Element& element, std::function<void()> addTrack,
+		std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
+		std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 		std::function<void(Rml::Element&, uint64_t)> presetInstrument)
-		: m_binding(binding), m_reads(reads), m_addTrack(std::move(addTrack)), m_addRack(std::move(addRack)),
-		  m_editInstrument(std::move(editInstrument)), m_selectTrack(std::move(selectTrack)),
-		  m_freezeInstrument(std::move(freezeInstrument)), m_presetInstrument(std::move(presetInstrument)),
-		  m_stepOwner(binding.stepOwner("instrument rack"))
+		: m_binding(binding), m_reads(reads), m_strings(strings), m_addTrack(std::move(addTrack)),
+		  m_addRack(std::move(addRack)), m_editInstrument(std::move(editInstrument)),
+		  m_selectTrack(std::move(selectTrack)), m_freezeInstrument(std::move(freezeInstrument)),
+		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack"))
 	{
+		const auto text = [this](const char* id) { return localizedText(m_strings, id); };
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
 							R"(<div class="toolbar">)"
 							R"(<button id="instrument-add-track">Add Track Instrument</button>)"
 							R"(<button id="instrument-add-rack">Add Rack Instrument</button>)"
 							R"(<button id="instrument-quick-all">Show All Track QCs</button>)"
-							R"(<select id="instrument-find" title="Find Instruments"/></div>)"
-							R"(<div id="instrument-rack-list"/><div id="instrument-rack-message"/></div>)");
+							R"(<select id="instrument-find" title="Find Instruments"/>)"
+							R"(<button id="instrument-global-all">)" +
+			text("quickControls.globalAllShow") + "</button>" +
+			R"(<button id="instrument-focus-prev" class="icon-only" title=")" +
+			text("quickControls.globalFocusPrevious") + R"(">&lt;</button>)" +
+			R"(<button id="instrument-focus-next" class="icon-only" title=")" + text("quickControls.globalFocusNext") +
+			R"(">&gt;</button>)" +
+			R"(<button id="instrument-global-settings" menu="instrument-global-settings-menu" )" + R"(title=")" +
+			text("quickControls.settings") + R"(">)" + text("quickControls.settings") + "</button></div>" +
+			R"(<div id="instrument-rack-list"/><div id="instrument-rack-message"/></div>)");
 		m_view = element.GetFirstChild()->GetObserverPtr();
 		m_view->AddEventListener(Rml::EventId::Click, this);
 		m_view->AddEventListener(Rml::EventId::Change, this);
@@ -93,6 +134,15 @@ namespace gnubase::ui
 			selectorMenu->AddEventListener(Rml::EventId::Click, this);
 			selectorMenu->AddEventListener(Rml::EventId::Change, this);
 			m_selectorMenu = selectorMenu->GetObserverPtr();
+			const Rml::ElementPtr settings = document->CreateElement("div");
+			settings->SetInnerRML(std::string(R"(<menu id="instrument-global-settings-menu">)") +
+				R"(<menuitem id="instrument-global-one">)" + text("quickControls.globalOneSlot") + "</menuitem>" +
+				R"(<menuitem id="instrument-focus-follow">)" + text("quickControls.globalFocusFollows") +
+				"</menuitem></menu>");
+			Rml::Element* settingsMenu = document->AppendChild(settings->RemoveChild(settings->GetFirstChild()));
+			settingsMenu->AddEventListener(Rml::EventId::Click, this);
+			settingsMenu->AddEventListener(Rml::EventId::Change, this);
+			m_globalSettingsMenu = settingsMenu->GetObserverPtr();
 		}
 		m_lights.emplace(meters, binding,
 			[this]
@@ -130,6 +180,7 @@ namespace gnubase::ui
 								updatePrograms();
 							updateInputs();
 							quickControls(); // assigned values may change, without a full project read
+							globalQuickControls();
 							return;
 						}
 					}
@@ -137,12 +188,17 @@ namespace gnubase::ui
 					{
 						m_project = Json::object(); // the next project may reuse the channels' ids
 						m_expanded.clear();
+						m_globalExpanded.clear();
+						m_globalControls.clear();
+						m_globalFocus = 0;
+						m_selection.clear();
 						m_located = 0;
 						m_inputsFor = 0;
 						m_inputsShown.clear();
 						if (m_inputsMenu)
 							m_inputsMenu->SetInnerRML("");
 						++m_quickGeneration;
+						++m_globalGeneration;
 					}
 					request();
 				}));
@@ -160,7 +216,7 @@ namespace gnubase::ui
 			m_view->RemoveEventListener(Rml::EventId::Click, this);
 			m_view->RemoveEventListener(Rml::EventId::Change, this);
 		}
-		for (const auto& menu : {m_menu, m_inputsMenu, m_selectorMenu})
+		for (const auto& menu : {m_menu, m_inputsMenu, m_selectorMenu, m_globalSettingsMenu})
 			if (menu)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -339,6 +395,16 @@ namespace gnubase::ui
 		if (std::none_of(m_entries.begin(), m_entries.end(), [this](const Json& entry)
 				{ return entry.at("track") == m_located && !entry.at("instrument").get<std::string>().empty(); }))
 			m_located = 0;
+		if (m_globalFocus != 0 &&
+			!std::any_of(m_entries.begin(), m_entries.end(), [this](const Json& entry)
+				{ return entry.at("track") == m_globalFocus && !entry.at("instrument").get<std::string>().empty(); }))
+			m_globalFocus = 0;
+		if (m_globalFocus == 0)
+		{
+			const std::vector<uint64_t> loaded = loadedTracks();
+			if (!loaded.empty())
+				m_globalFocus = loaded.front();
+		}
 		updateInputs();
 		show();
 	}
@@ -395,6 +461,20 @@ namespace gnubase::ui
 				rml += R"(<div class="instrument-quick-controls">)";
 				if (m_expanded.count(track) != 0)
 					rml += quickRows();
+				rml += "</div>";
+				const bool loaded = !instrument.empty();
+				const bool globalShows = loaded && globalControlShows(track);
+				const bool focus = loaded && m_globalFocus == track;
+				rml += R"(<button class="instrument-global-focus toggle text" track=")" + std::to_string(track) +
+					R"(" title=")" + localizedText(m_strings, "quickControls.globalFocus") + R"(")" +
+					(focus ? " checked" : "") + (loaded ? "" : " disabled") + ">" +
+					localizedText(m_strings, "quickControls.focus") + "</button>";
+				rml += R"(<button class="instrument-global-toggle" track=")" + std::to_string(track) + R"(")" +
+					(globalShows ? " checked" : "") + (loaded ? "" : " disabled") + ">" +
+					localizedText(m_strings, "quickControls.globalShow") + "</button>";
+				rml += R"(<div class="instrument-global-controls">)";
+				if (globalShows)
+					rml += globalRows();
 				rml += "</div></div>";
 			}
 			rml += "</div>";
@@ -405,6 +485,7 @@ namespace gnubase::ui
 			updateTools();
 			updatePrograms();
 			quickControls();
+			globalQuickControls();
 			return;
 		}
 		m_shown = std::move(rml);
@@ -415,6 +496,7 @@ namespace gnubase::ui
 		updateTools();
 		updatePrograms();
 		quickControls();
+		globalQuickControls();
 	}
 
 	void InstrumentRack::updateTools()
@@ -447,6 +529,26 @@ namespace gnubase::ui
 			all->SetAttribute("disabled", "");
 		else
 			all->RemoveAttribute("disabled");
+		const std::vector<uint64_t> loaded = loadedTracks();
+		Rml::Element* globalAll = m_view->QuerySelector("#instrument-global-all");
+		const bool globalExpanded = !loaded.empty() &&
+			std::all_of(
+				loaded.begin(), loaded.end(), [this](uint64_t track) { return m_globalExpanded.count(track) != 0; });
+		setChecked(*globalAll, globalExpanded);
+		globalAll->SetInnerRML(Rml::StringUtilities::EncodeRml(
+			m_strings.text(globalExpanded ? "quickControls.globalAllHide" : "quickControls.globalAllShow")));
+		setEnabled(*globalAll, !loaded.empty());
+		Rml::Element* previous = m_view->QuerySelector("#instrument-focus-prev");
+		Rml::Element* next = m_view->QuerySelector("#instrument-focus-next");
+		setEnabled(*previous, loaded.size() > 1);
+		setEnabled(*next, loaded.size() > 1);
+		if (m_globalSettingsMenu)
+		{
+			if (Rml::Element* one = m_globalSettingsMenu->QuerySelector("#instrument-global-one"))
+				setChecked(*one, m_globalOneSlot);
+			if (Rml::Element* follow = m_globalSettingsMenu->QuerySelector("#instrument-focus-follow"))
+				setChecked(*follow, m_globalFocusFollows);
+		}
 		m_showing = false;
 	}
 
@@ -611,6 +713,218 @@ namespace gnubase::ui
 		m_view->GetContext()->RequestNextUpdate(0);
 	}
 
+	const Json* InstrumentRack::entryFor(uint64_t track) const
+	{
+		const auto found = std::find_if(
+			m_entries.begin(), m_entries.end(), [track](const Json& entry) { return entry.at("track") == track; });
+		return found != m_entries.end() ? &*found : nullptr;
+	}
+
+	std::vector<uint64_t> InstrumentRack::loadedTracks() const
+	{
+		std::vector<uint64_t> tracks;
+		for (const Json& entry : m_entries)
+			if (!entry.at("instrument").get<std::string>().empty())
+				tracks.push_back(entry.at("track").get<uint64_t>());
+		return tracks;
+	}
+
+	bool InstrumentRack::globalControlShows(uint64_t track) const
+	{
+		const Json* entry = entryFor(track);
+		if (entry == nullptr || entry->at("instrument").get<std::string>().empty())
+			return false;
+		if (m_globalOneSlot && track != m_globalFocus)
+			return false;
+		return m_globalExpanded.count(track) != 0;
+	}
+
+	std::string InstrumentRack::globalQuickControlKey(uint64_t track, int slot) const
+	{
+		return m_stepOwner + std::to_string(track) + " global quick control " + std::to_string(slot);
+	}
+
+	void InstrumentRack::globalQuickControls()
+	{
+		const uint64_t generation = ++m_globalGeneration;
+		for (const Json& entry : m_entries)
+		{
+			if (entry.at("instrument").get<std::string>().empty())
+				continue;
+			const auto track = entry.at("track").get<uint64_t>();
+			if (!globalControlShows(track))
+				continue;
+			m_binding.sendQuietly("quickControl.globalList", {{"track", track}},
+				[this, alive = std::weak_ptr<bool>(m_alive), generation, track](const engine::Result& result)
+				{
+					if (alive.expired() || generation != m_globalGeneration || !result.ok())
+						return;
+					const Json slots = result.value.at("quickControls");
+					m_globalControls[track] = slots;
+					showGlobalQuickControls(track, slots);
+				});
+		}
+	}
+
+	void InstrumentRack::showGlobalQuickControls(uint64_t track, const Json& slots)
+	{
+		if (!m_view || !globalControlShows(track))
+			return;
+		m_showing = true;
+		for (const Json& item : slots)
+		{
+			const int slot = item.at("slot").get<int>();
+			Rml::Element* row = m_view->QuerySelector("#instrument-" + std::to_string(track) +
+				" .instrument-global-control[slot=" + std::to_string(slot) + "]");
+			if (row == nullptr)
+				continue;
+			std::string rml = "<span>" + std::to_string(slot + 1) + ". " +
+				Rml::StringUtilities::EncodeRml(item.value("name", "No Parameter")) + "</span>";
+			const bool assigned = item.contains("value");
+			const bool options = assigned && !item.at("options").empty();
+			if (assigned)
+			{
+				const std::string attributes = R"( class="instrument-global-value" track=")" + std::to_string(track) +
+					R"(" slot=")" + std::to_string(slot) + R"(")";
+				if (options)
+				{
+					rml += "<select" + attributes + "></select>";
+				}
+				else
+				{
+					const float minimum = item.at("minimum").get<float>();
+					const float maximum = item.at("maximum").get<float>();
+					rml += "<valuefield" + attributes + R"( min=")" + widgets::format(minimum) + R"(" max=")" +
+						widgets::format(maximum) + R"(" default=")" + widgets::format(item.at("default").get<float>()) +
+						R"(" step=")" +
+						widgets::format(
+							item.at("stepped") == true ? 1.0F : std::max((maximum - minimum) / 100.0F, 0.01F)) +
+						R"(" unit=")" + Rml::StringUtilities::EncodeRml(item.at("unit").get<std::string>()) + R"("/>)";
+				}
+			}
+			if (row->GetAttribute<Rml::String>("control-rml", "") != rml)
+			{
+				row->SetAttribute("control-rml", rml);
+				row->SetInnerRML(rml);
+			}
+			if (!assigned)
+				continue;
+			Rml::Element* value = row->QuerySelector(".instrument-global-value");
+			if (value == nullptr)
+				continue;
+			std::string shown =
+				options ? item.at("text").get<std::string>() : widgets::format(item.at("value").get<float>());
+			if (const Json* pending = m_binding.shown(globalQuickControlKey(track, slot), m_binding.handed()))
+				shown = pending->get<std::string>();
+			if (options)
+			{
+				widgets::Options choices;
+				for (const Json& option : item.at("options"))
+					choices.emplace_back(option.get<std::string>(), option.get<std::string>());
+				widgets::fill(*value, choices, shown);
+			}
+			else
+			{
+				value->SetAttribute("value", shown);
+			}
+		}
+		m_showing = false;
+		m_view->GetContext()->RequestNextUpdate(0);
+	}
+
+	void InstrumentRack::refreshGlobalControls()
+	{
+		if (!m_view)
+			return;
+		m_showing = true;
+		for (const Json& entry : m_entries)
+		{
+			const auto track = entry.at("track").get<uint64_t>();
+			const bool loaded = !entry.at("instrument").get<std::string>().empty();
+			Rml::Element* element = m_view->QuerySelector("#instrument-" + std::to_string(track));
+			if (element == nullptr)
+				continue;
+			if (Rml::Element* focus = element->QuerySelector(".instrument-global-focus"))
+			{
+				setChecked(*focus, loaded && m_globalFocus == track);
+				setEnabled(*focus, loaded);
+			}
+			if (Rml::Element* toggle = element->QuerySelector(".instrument-global-toggle"))
+			{
+				const bool shows = loaded && globalControlShows(track);
+				setChecked(*toggle, shows);
+				setEnabled(*toggle, loaded && (!m_globalOneSlot || track == m_globalFocus));
+			}
+			if (Rml::Element* container = element->QuerySelector(".instrument-global-controls"))
+			{
+				const bool shows = loaded && globalControlShows(track);
+				const bool rows = container->QuerySelector(".instrument-global-control") != nullptr;
+				if (shows && !rows)
+					container->SetInnerRML(globalRows());
+				else if (!shows && rows)
+					container->SetInnerRML("");
+			}
+		}
+		m_showing = false;
+		updateTools();
+		globalQuickControls();
+		if (Rml::Context* context = m_view->GetContext())
+			context->RequestNextUpdate(0);
+	}
+
+	void InstrumentRack::setGlobalFocus(uint64_t track)
+	{
+		if (m_globalFocus == track)
+		{
+			refreshGlobalControls();
+			return;
+		}
+		m_globalFocus = track;
+		if (m_globalOneSlot && track != 0)
+			m_globalExpanded.insert(track);
+		refreshGlobalControls();
+	}
+
+	uint64_t InstrumentRack::focusedFromSelection(const std::vector<uint64_t>& selection) const
+	{
+		if (!m_project.contains("tracks"))
+			return 0;
+		for (const uint64_t id : selection)
+		{
+			const auto found = std::find_if(m_project.at("tracks").begin(), m_project.at("tracks").end(),
+				[id](const Json& track) { return track.at("id") == id; });
+			if (found == m_project.at("tracks").end())
+				continue;
+			if (const Json* entry = entryFor(id);
+				entry != nullptr && !entry->at("instrument").get<std::string>().empty())
+				return id;
+			if (found->at("type") != "midi" || found->at("channel") == 0)
+				continue;
+			const Json channel = found->at("channel");
+			const auto playing = std::find_if(m_project.at("channels").begin(), m_project.at("channels").end(),
+				[&channel](const Json& each) { return each.at("id") == channel; });
+			if (playing == m_project.at("channels").end())
+				continue;
+			const Json output = playing->value("output", Json(0));
+			for (const Json& entry : m_entries)
+				if (entry.at("channel") == output && !entry.at("instrument").get<std::string>().empty())
+					return entry.at("track").get<uint64_t>();
+		}
+		return 0;
+	}
+
+	void InstrumentRack::selectionChanged(const std::vector<uint64_t>& selection)
+	{
+		if (selection == m_selection)
+			return;
+		m_selection = selection;
+		if (!m_globalFocusFollows)
+			return;
+		const uint64_t focus = focusedFromSelection(selection);
+		if (focus != 0 && focus != m_globalFocus)
+			setGlobalFocus(focus);
+	}
+
 	void InstrumentRack::updateInputs()
 	{
 		if (!m_inputsMenu || m_inputsFor == 0 || !m_project.contains("channels"))
@@ -696,6 +1010,43 @@ namespace gnubase::ui
 						below = false;
 					}
 				}
+				return;
+			}
+			if (const Rml::Element* control = event.GetTargetElement();
+				control != nullptr && control->IsClassSet("instrument-global-value"))
+			{
+				const auto track = control->GetAttribute<uint64_t>("track", 0);
+				const int slot = control->GetAttribute<int>("slot", 0);
+				const Json* entry = entryFor(track);
+				const auto listed = m_globalControls.find(track);
+				if (entry == nullptr || listed == m_globalControls.end() ||
+					static_cast<size_t>(slot) >= listed->second.size())
+					return;
+				const Json& item = listed->second.at(static_cast<size_t>(slot));
+				const Json target = item.value("target", Json());
+				if (!target.is_object())
+					return;
+				Json parameters = {{"channel", entry->at("channel")}, {"target", target}};
+				const bool options = control->GetTagName() == "select";
+				const std::string shown = options ? event.GetParameter<Rml::String>("value", "")
+												  : widgets::format(event.GetParameter<float>("value", 0.0F));
+				if (options)
+					parameters["text"] = shown;
+				else
+					parameters["value"] = event.GetParameter<float>("value", 0.0F);
+				m_binding.sendStep(
+					event.GetParameter<int>("gesture", 0), globalQuickControlKey(track, slot),
+					"Change Global Quick Control",
+					Json::array({{{"command", "parameter.set"}, {"parameters", parameters}}}),
+					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (!alive.expired())
+						{
+							message(result.error);
+							globalQuickControls();
+						}
+					},
+					shown);
 				return;
 			}
 			if (const Rml::Element* control = event.GetTargetElement();
@@ -865,6 +1216,67 @@ namespace gnubase::ui
 				expand(entry.at("track").get<uint64_t>(), expanded);
 			updateTools();
 			quickControls();
+			return;
+		}
+		if (button->GetId() == "instrument-global-all")
+		{
+			const bool expanded = !button->HasAttribute("checked");
+			for (const uint64_t track : loadedTracks())
+				if (expanded)
+					m_globalExpanded.insert(track);
+				else
+					m_globalExpanded.erase(track);
+			refreshGlobalControls();
+			return;
+		}
+		if (button->IsClassSet("instrument-global-toggle"))
+		{
+			if (!button->HasAttribute("disabled"))
+			{
+				const auto track = button->GetAttribute<uint64_t>("track", 0);
+				if (globalControlShows(track))
+					m_globalExpanded.erase(track);
+				else
+					m_globalExpanded.insert(track);
+				refreshGlobalControls();
+			}
+			return;
+		}
+		if (button->IsClassSet("instrument-global-focus"))
+		{
+			if (!button->HasAttribute("disabled"))
+				setGlobalFocus(button->GetAttribute<uint64_t>("track", 0));
+			return;
+		}
+		if (button->GetId() == "instrument-focus-prev" || button->GetId() == "instrument-focus-next")
+		{
+			const std::vector<uint64_t> loaded = loadedTracks();
+			if (loaded.size() < 2)
+				return;
+			const auto current = std::find(loaded.begin(), loaded.end(), m_globalFocus);
+			int index = current == loaded.end() ? (button->GetId() == "instrument-focus-next" ? -1 : 0)
+												: static_cast<int>(current - loaded.begin());
+			index += button->GetId() == "instrument-focus-next" ? 1 : -1;
+			index = (index + static_cast<int>(loaded.size())) % static_cast<int>(loaded.size());
+			setGlobalFocus(loaded.at(static_cast<size_t>(index)));
+			return;
+		}
+		if (button->GetId() == "instrument-global-one")
+		{
+			m_globalOneSlot = !m_globalOneSlot;
+			if (m_globalOneSlot && m_globalFocus != 0)
+				m_globalExpanded.insert(m_globalFocus);
+			refreshGlobalControls();
+			return;
+		}
+		if (button->GetId() == "instrument-focus-follow")
+		{
+			m_globalFocusFollows = !m_globalFocusFollows;
+			const uint64_t focus = focusedFromSelection(m_selection);
+			if (m_globalFocusFollows && focus != 0 && focus != m_globalFocus)
+				setGlobalFocus(focus);
+			else
+				refreshGlobalControls();
 			return;
 		}
 		if (button->IsClassSet("instrument-quick-toggle"))

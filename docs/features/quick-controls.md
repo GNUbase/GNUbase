@@ -88,7 +88,12 @@ Assignments are saved with the project.
   choice in a list sends `quickControl.assign` and a gesture on the value sends `quickControl.set`, one undo step per
   gesture, and the strips read `quickControl.list` and their channel's `parameter.list` while the section is shown —
   after a project read, when a step changes the slots, and when the value of an assigned parameter changes — so
-  another client's assignments and values show. Remove All QC Assignments stays in the inspector (p. 1010).
+  another client's assignments and values show. The section's header (`.mixer-quick-controls-header`) opens its
+  context menu, `Show Quick Controls as` (`#mixer-quickcontrols-menu`, pp. 495–496): Combined Destination & Value puts
+  each slot's destination list and value on one row, and Separate Destination & Value stacks them, which is the
+  default. The choice applies to the mixer's strips and is view state without an undo step, local to that mixer. The
+  manual doesn't say which view is the default or whether the choice is saved; GNUbase keeps Separate Destination &
+  Value and the choice per mixer window. Remove All QC Assignments stays in the inspector (p. 1010).
 - **Read and Write** (p. 1007). R and W above the slots (`[control=quickControls-read]`,
   `[control=quickControls-write]`) switch the automation of the assigned parameters, another track's on that track's
   lane: R makes their lanes read or stop reading, W write or stop writing, each click one undo step
@@ -117,28 +122,39 @@ Assignments are saved with the project.
   assigns once. The slot stays selected until another is clicked, Learn is turned off or another track shows. It is a
   mode of the inspector, not of the engine: a client does the same with `automation.touched` and `quickControl.assign`.
 
-- **Global (VST) quick controls** (pp. 243–244, 1089–1090). A track that plays an instrument — an instrument track
-  or a rack return — has the instrument's global quick controls: up to 8 (`g_maxQuickControls`) of the instrument's
-  own parameters, which the rack shows for each loaded instrument ("up to 8 quick controls for each added
+- **Global (VST) quick controls** (pp. 243–244, 985–986, 1089–1090). A track that plays an instrument — an instrument
+  track or a rack return — has the instrument's global quick controls: up to 8 (`g_maxQuickControls`) of the
+  instrument's own parameters, which the rack shows for each loaded instrument ("up to 8 quick controls for each added
   instrument"). They are not a track's own quick controls above, and the user doesn't assign them: the instrument
-  provides them. A built-in instrument keeps the defaults `processors::defaultQuickControls` gives it — the same a
-  new track's quick controls default to (p. 243) — and a plugin instrument provides its own, its remote controls page
-  or its first 8 automatable parameters when it has none, once this build can host one (#283).
+  provides them. A built-in instrument keeps the defaults `processors::defaultQuickControls` gives it — the same a new
+  track's quick controls default to (p. 243) — and a plugin instrument provides its own, its remote controls page or
+  its first 8 automatable parameters when it has none, once this build can host one (#283).
   `quickControl.globalList` returns them as `quickControl.list` returns a track's, each slot's target an `instrument`
   target of the track's channel; values change through `parameter.set` with that target, the only write path. A MIDI
   track that plays another track's instrument has none: they belong to the instrument that plays. They aren't saved
-  with the project, since they come from the instrument, and nothing about them is undoable.
+  with the project, since they come from the instrument, and nothing about them is undoable. In the rack (pp. 985–986,
+  1089–1090), each loaded instrument has a focus button (`.instrument-global-focus`), a Show/Hide global quick controls
+  button (`.instrument-global-toggle`) and up to 8 rows (`.instrument-global-controls`) with the parameter's name and
+  a value field or options list. A value gesture sends `parameter.set` with the slot's target in one undo step. The
+  toolbar has Show All/Hide All global quick controls (`#instrument-global-all`), Previous and Next focus buttons
+  (`#instrument-focus-prev`, `#instrument-focus-next`) wrapping among loaded instruments, and Settings
+  (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls for One Slot
+  Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
+  (`#instrument-focus-follow`). The focus follows a selected instrument track or rack return, or the instrument a
+  selected MIDI track plays into. The modes, focus and expansions are local to each rack window and add no undo step.
+  Unloaded returns have no global quick controls. The slots follow the instrument a track plays, and channel-only
+  steps refresh their values without a project read.
 
 ## Not yet
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
 than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the default quick
-controls of plugins other than the built-in instruments, which are the plugin's own (#283); the mixer section's right
-click on its header, which shows the quick controls combined or separate (pp. 495–496); the global quick controls'
-UI in the rack (show/hide all, showing one slot only, and the remote-control focus that follows the track selection, pp.
-985–986, 1089–1090), and remote control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with
-pick-up mode), which needs the MIDI remote setup.
+controls of plugins other than the built-in instruments, which are the plugin's own (#283); MIDI Channel follows track
+selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick controls view choice and
+the rack's global quick control modes and focus across sessions, which the manual doesn't specify; and remote control:
+connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the MIDI
+remote setup.
 
 ## Checks
 
@@ -192,4 +208,14 @@ pick-up mode), which needs the MIDI remote setup.
 - `tests/mixerwindow_tests.cpp`: a mixer window's Quick Controls section is hidden until Set up Window Layout shows
   it, and only a track's strip has it; its slots assign Volume and Mute from their drop-down lists and change them
   from the value field and the options list (one undo step, undo takes it back), No Parameter clears a slot, another
-  client's assignment and value show, and `quickControl.clear` empties every slot.
+  client's assignment and value show, and `quickControl.clear` empties every slot. The section header's Show Quick
+  Controls as menu starts in Separate Destination & Value with the destination above the value, switches every strip
+  to Combined Destination & Value with them on one row and back, checks the chosen item, and adds no undo step; its
+  header and menu are translated in pseudo mode.
+- `tests/instrumentrack_ui_tests.cpp`: each loaded instrument's global quick controls expand and collapse from its
+  button, show the instrument's 8 slots from `quickControl.globalList`, change a value through `parameter.set` in one
+  undo step with no project read, follow an external `parameter.set` and a `channel.set` to another instrument; Show
+  All/Hide All global quick controls, the per-instrument and Previous/Next focus, Show global quick controls for One Slot
+  Only and the focus following an instrument track, a rack return and a MIDI track routed to one, all without undo
+  steps; unloaded returns have disabled controls; and the new toolbar, entry and settings menu text is translated in
+  pseudo mode.

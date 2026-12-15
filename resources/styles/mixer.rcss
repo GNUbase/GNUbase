@@ -281,8 +281,18 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
-/* A quick control's slot (reference manual p. 495): the parameter it is assigned, and below it the parameter's
-   value, since the strip is narrow. The assignment list takes the strip's width. */
+/* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
+   parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
+   combined view puts destination and value side by side on one row. */
+.mixer-quick-controls-header
+{
+	flex: none;
+	padding: 1dp 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .mixer-quick-control
 {
 	display: flex;
@@ -301,6 +311,35 @@ menu input.mixer-find-search
 	flex: none;
 	width: 100%;
 	height: 18dp;
+}
+
+.mixer-quick-controls.combined .mixer-quick-control
+{
+	flex-direction: row;
+	align-items: center;
+	gap: 2dp;
+}
+
+.mixer-quick-controls.combined .mixer-quick-control > select
+{
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
+}
+
+.mixer-quick-controls.combined .quick-control-value
+{
+	display: flex;
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.mixer-quick-controls.combined .quick-control-value select,
+.mixer-quick-controls.combined .quick-control-value valuefield
+{
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
 }
 
 /* Pan bypass and the pan control, or on a .combined strip the combined panner's left and right controls. */
