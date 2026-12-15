@@ -1443,7 +1443,7 @@ namespace gnubase::ui
 		const Rml::Element* row = control.Closest(".signature-event-row");
 		if (row == nullptr || m_project == nullptr)
 			return;
-		const int64_t bar = row->GetAttribute<int64_t>("signature-bar", -1);
+		const auto bar = row->GetAttribute<int64_t>("signature-bar", -1);
 		int numerator = 4;
 		int denominator = 4;
 		bool found = false;
