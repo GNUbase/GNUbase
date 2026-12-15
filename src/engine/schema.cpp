@@ -177,7 +177,7 @@ namespace gnubase::engine
 		}
 		if (const auto uniqueBy = schema.find("uniqueBy"); value.is_array() && uniqueBy != schema.end())
 		{
-			const std::string& property = uniqueBy->get_ref<const std::string&>();
+			const auto& property = uniqueBy->get_ref<const std::string&>();
 			std::set<std::string> seen;
 			for (size_t i = 0; i < value.size(); ++i)
 			{
@@ -185,8 +185,17 @@ namespace gnubase::engine
 				if (!item.is_object() || !item.contains(property))
 					continue;
 				const std::string key = item.at(property).dump();
-				if (!seen.insert(key).second)
-					return name + "[" + std::to_string(i) + "] lists " + property + " " + key + " more than once";
+				if (seen.insert(key).second)
+					continue;
+				std::string problem = name;
+				problem += '[';
+				problem += std::to_string(i);
+				problem += "] lists ";
+				problem += property;
+				problem += ' ';
+				problem += key;
+				problem += " more than once";
+				return problem;
 			}
 		}
 		return {};
