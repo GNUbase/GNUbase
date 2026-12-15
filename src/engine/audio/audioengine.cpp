@@ -1284,6 +1284,83 @@ namespace gnubase::engine
 		m_slotsHadDevice = m_device != nullptr;
 	}
 
+	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
+	{
+		const std::string hash = m_engine != nullptr ? m_engine->pluginManager().fileHash(plugin) : std::string();
+		const std::pair<std::string, std::string> key{plugin, hash};
+		const auto found = m_pluginPresets.find(key);
+		if (found != m_pluginPresets.end())
+			return {found->second.presets, !found->second.ready};
+		PluginPresetEntry& entry = m_pluginPresets[key];
+		if (m_engine == nullptr)
+		{
+			entry.ready = true;
+			return {{}, false};
+		}
+		startPresetDiscovery(plugin, hash);
+		return {{}, true};
+	}
+
+	void AudioEngine::startPresetDiscovery(const std::string& plugin, const std::string& hash)
+	{
+		m_engine->startJob("plugin.presets",
+			[this, plugin, hash](JobContext& job)
+			{
+				std::vector<plugin::PresetInfo> presets;
+				try
+				{
+					if (m_slots)
+						presets = m_slots->discoverPresets(plugin).get();
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("Plugin presets: discovering {} failed: {}", plugin, error.what());
+				}
+				Json list = Json::array();
+				for (const plugin::PresetInfo& preset : presets)
+					list.push_back({{"name", preset.name}, {"location", preset.location}, {"key", preset.key},
+						{"category", preset.category}, {"flags", preset.flags}});
+				return job.command(
+					"plugin.finishPresetDiscovery", {{"plugin", plugin}, {"hash", hash}, {"presets", std::move(list)}});
+			});
+	}
+
+	plugins::SlotInstances::PendingLoad AudioEngine::loadSlot(
+		ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::PresetResult> promise;
+			std::future<plugins::SlotInstances::PresetResult> result = promise.get_future();
+			promise.set_value({});
+			return {0, std::move(result)};
+		}
+		return m_slots->load(slot, std::move(action));
+	}
+
+	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(ObjectId slot, plugin::StateContext context)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::StateResult> promise;
+			std::future<plugins::SlotInstances::StateResult> result = promise.get_future();
+			promise.set_value({});
+			return {0, std::move(result)};
+		}
+		return m_slots->saveState(slot, context);
+	}
+
+	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
+	{
+		return m_slots ? m_slots->slotGeneration(slot) : 0;
+	}
+
+	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
+	{
+		if (m_slots)
+			m_slots->adoptState(slot, std::move(state));
+	}
+
 	std::string AudioEngine::slotStatus(ObjectId slot) const
 	{
 		if (!m_device || !m_slots)
@@ -3586,6 +3663,44 @@ namespace gnubase::engine
 				throw;
 			}
 		};
+		engine.registerCommand(
+			{"plugin.finishPresetDiscovery", 1,
+				"Internal preset discovery job completion: stores a plugin's preset list in the cache under its id and "
+				"file hash and announces plugin.presetsChanged with the plugin id. Engine-posted work only.",
+				Json::parse(R"({"type": "object", "additionalProperties": false,
+					"required": ["plugin", "hash", "presets"],
+					"properties": {"plugin": {"type": "string", "minLength": 1}, "hash": {"type": "string"},
+						"presets": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+							"required": ["name", "location", "key", "category", "flags"],
+							"properties": {"name": {"type": "string"}, "location": {"type": "string"},
+								"key": {"type": "string"}, "category": {"type": "string"},
+								"flags": {"type": "integer", "minimum": 0, "maximum": 7}}}}}})"),
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["plugin"],
+					"properties": {"plugin": {"type": "string"}}})"),
+				false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only a preset discovery job can finish it");
+				const Json& parameters = context.parameters();
+				const std::string plugin = parameters.at("plugin").get<std::string>();
+				const std::string hash = parameters.at("hash").get<std::string>();
+				std::vector<plugin::PresetInfo> presets;
+				for (const Json& item : parameters.at("presets"))
+				{
+					plugin::PresetInfo info;
+					info.name = item.at("name").get<std::string>();
+					info.location = item.at("location").get<std::string>();
+					info.key = item.at("key").get<std::string>();
+					info.category = item.at("category").get<std::string>();
+					info.flags = item.at("flags").get<uint32_t>();
+					presets.push_back(std::move(info));
+				}
+				PluginPresetEntry& entry = m_pluginPresets[{plugin, hash}];
+				entry.presets = std::move(presets);
+				entry.ready = true;
+				context.emit("plugin.presetsChanged", {{"plugin", plugin}});
+				return Json{{"plugin", plugin}};
+			});
 		engine.registerCommand(
 			{"audio.devices", 1,
 				"The audio backends of this build, the preferred one first, and the devices each has now: their ids, "

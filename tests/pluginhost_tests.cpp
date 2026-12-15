@@ -853,6 +853,42 @@ TEST_CASE("note ports, note names, render and the process mode pass through a ho
 	stall->deactivate();
 }
 
+TEST_CASE("presets pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	const std::unique_ptr<plugin::remote::RemotePlugin> blob = createRemote(manager, {"test:stateblob", "", "GNUbase"});
+	CHECK(plugin::extension<plugin::Presets>(*blob) == nullptr);
+
+	const auto check = [&]
+	{
+		auto* presets = plugin::extension<plugin::Presets>(*remote);
+		REQUIRE(presets != nullptr);
+		const std::vector<plugin::PresetInfo> list = presets->presets();
+		REQUIRE(list.size() == 3);
+		CHECK(list[0].name == "Unity");
+		CHECK(list[0].key == "unity");
+		CHECK(list[0].category == "Gain");
+		CHECK(list[0].location.empty());
+		CHECK(list[0].flags == plugin::PresetInfo::Factory);
+		CHECK(list[1].name == "Loud");
+		REQUIRE(presets->loadPreset(list[1]));
+		CHECK(valueOf(*remote, g_gain) == 6.0);
+		CHECK(savedValue(*remote, "test:gain", g_gain) == 6.0);
+		REQUIRE(presets->loadPreset(list[0]));
+		CHECK(valueOf(*remote, g_gain) == 0.0);
+	};
+
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+}
+
 TEST_CASE(
 	"a remote plugin's note port and note name rescans reach the engine, and the ports are read again", "[integration]")
 {
