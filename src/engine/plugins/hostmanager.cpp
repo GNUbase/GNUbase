@@ -486,6 +486,24 @@ namespace gnubase::engine::plugins
 		return m_shared->overrides;
 	}
 
+	void HostManager::restoreHosting(HostingMode mode, std::map<std::string, HostingMode> overrides)
+	{
+		const std::scoped_lock lock(m_shared->mutex);
+		m_shared->mode = mode;
+		m_shared->overrides = std::move(overrides);
+	}
+
+	std::future<std::vector<std::string>> HostManager::setHosting(
+		HostingMode mode, std::map<std::string, HostingMode> overrides)
+	{
+		{
+			const std::scoped_lock lock(m_shared->mutex);
+			m_shared->mode = mode;
+			m_shared->overrides = std::move(overrides);
+		}
+		return reload();
+	}
+
 	std::future<std::vector<std::string>> HostManager::setMode(HostingMode mode)
 	{
 		{
@@ -876,43 +894,56 @@ namespace gnubase::engine::plugins
 		engine.registerCommand(
 			{"pluginhost.get", 1,
 				"How plugins are grouped into plugin host processes, and the processes. mode: the hosting mode, "
-				"\"shared\" (one process for every plugin), \"perVendor\", \"perPlugin\" or \"perInstance\"; "
-				"defaultMode: the mode GNUbase starts with; overrides: plugin ids with a mode of their own. hosts: "
-				"each process with its id (process), its group (\"shared\", \"vendor:<vendor>\", \"plugin:<id>\" or "
-				"\"instance:<instance>\"), its state (\"running\", \"hung\" or \"exited\"), its log file's name in "
-				"the log folder (log) and its plugin instances, whether they failed. deactivated: whether third-party "
-				"plugins are deactivated, as GNUbase started in safe mode (--no-third-party-plugins): none loads.",
+				"\"shared\" (one process for every plugin), \"perVendor\", \"perPlugin\" or \"perInstance\", from the "
+				"user setting plugins.hostingMode; defaultMode: the built-in default; overrides: plugin ids with a "
+				"mode of their own, from plugins.hostingOverrides. hosts: each process with its id (process), its "
+				"group (\"shared\", \"vendor:<vendor>\", \"plugin:<id>\" or \"instance:<instance>\"), its state "
+				"(\"running\", \"hung\" or \"exited\"), its log file's name in the log folder (log) and its plugin "
+				"instances, whether they failed. deactivated: whether third-party plugins are deactivated, as GNUbase "
+				"started in safe mode (--no-third-party-plugins): none loads.",
 				Json{{"type", "object"}, {"additionalProperties", false}}, statusSchema(), true},
 			[status](CommandContext&) { return status({}); });
 		engine.registerCommand(
 			{"pluginhost.setMode", 1,
-				"Sets the hosting mode (see pluginhost.get) and returns at once. Plugins whose process changes then "
-				"move "
-				"to their new process in the background, with their state, between two blocks, so they keep sounding "
-				"the same. When they did, pluginhost.changed is emitted with the new status, and with the plugins "
-				"that could not move and stay where they are in errors.",
+				"Sets the hosting mode (see pluginhost.get), saves it in the plugins.hostingMode user setting and "
+				"returns at once. Plugins whose process changes then move to their new process in the background, with "
+				"their state, between two blocks, so they keep sounding the same. When they did, pluginhost.changed is "
+				"emitted with the new status, and with the plugins that could not move and stay where they are in "
+				"errors. The mode is restored when GNUbase starts.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"mode"})},
 					{"properties", {{"mode", modeSchema(false)}}}},
 				statusSchema(), false},
-			[this, status](CommandContext& context)
+			[&engine, status](CommandContext& context)
 			{
-				setMode(*parseHostingMode(context.parameters().at("mode").get<std::string>()));
+				const HostingMode mode = *parseHostingMode(context.parameters().at("mode").get<std::string>());
+				engine.modifySetting(
+					context, g_hostingModeSetting, [mode](const Json&) { return Json(toString(mode)); });
 				return status({});
 			});
 		engine.registerCommand(
 			{"pluginhost.setOverride", 1,
 				"Gives a plugin (its id, e.g. \"clap:com.example.synth\") a hosting mode of its own, e.g. "
-				"\"perInstance\" to isolate an unstable plugin, or removes its override with null. Moves the "
-				"plugin's instances like pluginhost.setMode, which emits pluginhost.changed when they moved.",
+				"\"perInstance\" to isolate an unstable plugin, or removes its override with null, in the "
+				"plugins.hostingOverrides user setting. Moves the plugin's instances like pluginhost.setMode, which "
+				"emits pluginhost.changed when they moved. The overrides are restored when GNUbase starts.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"plugin", "mode"})},
 					{"properties", {{"plugin", {{"type", "string"}}}, {"mode", modeSchema(true)}}}},
 				statusSchema(), false},
-			[this, status](CommandContext& context)
+			[&engine, status](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				const std::string& plugin = parameters.at("plugin").get<std::string>();
 				const Json& mode = parameters.at("mode");
-				setOverride(parameters.at("plugin").get<std::string>(),
-					mode.is_null() ? std::nullopt : parseHostingMode(mode.get<std::string>()));
+				engine.modifySetting(context, g_hostingOverridesSetting,
+					[&plugin, &mode](const Json& current)
+					{
+						Json overrides = current.is_object() ? current : Json::object();
+						if (mode.is_null())
+							overrides.erase(plugin);
+						else
+							overrides[plugin] = toString(*parseHostingMode(mode.get<std::string>()));
+						return overrides;
+					});
 				return status({});
 			});
 		engine.registerCommand(

@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -96,6 +97,29 @@ namespace gnubase::engine
 				{"parameters", info.parameters}, {"result", info.result}, {"query", info.query},
 				{"consumes", info.consumes}, {"writesFiles", info.writesFiles}};
 		}
+
+		struct HostingSettings
+		{
+			plugins::HostingMode mode = plugins::g_defaultHostingMode;
+			std::map<std::string, plugins::HostingMode> overrides;
+		};
+
+		// The hosting mode and overrides from the user settings (plugins.hostingMode, plugins.hostingOverrides).
+		HostingSettings readHostingSettings(const settings::Store& store)
+		{
+			HostingSettings result;
+			const Json& mode = store.value(plugins::g_hostingModeSetting);
+			if (mode.is_string())
+				if (const auto parsed = plugins::parseHostingMode(mode.get<std::string>()))
+					result.mode = *parsed;
+			const Json& overrides = store.value(plugins::g_hostingOverridesSetting);
+			if (overrides.is_object())
+				for (const auto& item : overrides.items())
+					if (item.value().is_string())
+						if (const auto parsed = plugins::parseHostingMode(item.value().get<std::string>()))
+							result.overrides[item.key()] = *parsed;
+			return result;
+		}
 	}
 
 	const char* version()
@@ -149,6 +173,8 @@ namespace gnubase::engine
 		m_jobs = std::make_unique<Jobs>(*this);
 		m_jobs->registerCommands(*this);
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
+		const HostingSettings hosting = readHostingSettings(*m_settings);
+		m_plugins->restoreHosting(hosting.mode, hosting.overrides);
 		m_pluginManager = std::make_unique<plugins::PluginManager>(*this, *m_settings, *m_plugins);
 		m_pluginManager->registerCommands(*this);
 		m_plugins->onRepeatedFailure([this](CommandContext& context, const plugins::PluginFailure& failure)
@@ -292,6 +318,8 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		applySettings();
+		if (!m_settings->file().empty())
+			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
 		// headless runs and MCP clients stay in it. Queued first, it runs before any client's command.
 		const Json& busPresets = m_settings->value("audio.busPresets");
@@ -353,6 +381,9 @@ namespace gnubase::engine
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
 		m_audio->setMeterRms(static_cast<int>(m_settings->get(settings::g_meterRmsResolution)),
 			m_settings->get(settings::g_meterRmsAes17));
+		const HostingSettings hosting = readHostingSettings(*m_settings);
+		if (hosting.mode != m_plugins->mode() || hosting.overrides != m_plugins->overrides())
+			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)

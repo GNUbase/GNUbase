@@ -33,6 +33,26 @@
 #include <sys/param.h>
 #endif
 
+namespace
+{
+	// Tests never scan the machine's installed plugin folders: a scan without paths sees the folders the test sets in
+	// plugins.folders and the caller names, not what the user has installed. On Windows, point COMMONPROGRAMFILES at an
+	// unused temp folder; the CRT reads it, as the engine does.
+#ifdef _WIN32
+	struct IsolatedPluginFolders
+	{
+		IsolatedPluginFolders()
+		{
+			const std::filesystem::path unused = std::filesystem::temp_directory_path() /
+				("gnubase-test-no-plugins-" + std::to_string(GetCurrentProcessId()));
+			const std::wstring value = unused.wstring();
+			_wputenv_s(L"COMMONPROGRAMFILES", value.c_str());
+		}
+	};
+	const IsolatedPluginFolders g_isolatedPluginFolders;
+#endif
+}
+
 namespace gnubase::test
 {
 	TempDir::TempDir()

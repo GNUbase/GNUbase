@@ -4,6 +4,8 @@
 // files whose plugins were reactivated from the blocklist.
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
+#include "engine/settings/usersettings.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -12,8 +14,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -21,6 +26,9 @@
 // on its own.
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_TEST_PLUGINS_DIR
+#define GNUBASE_TEST_PLUGINS_DIR "plugins"
 #endif
 
 using namespace gnubase;
@@ -65,14 +73,34 @@ namespace
 
 	// Starts a scan and returns what plugins.scanned reports when it is done: plugins.scan returns at once, and the
 	// scan runs on the plugin job thread.
-	Json scanAndWait(Client& client, const std::vector<std::string>& paths, int timeout = 30000)
+	Json scanAndWait(Client& client, Json parameters, std::function<bool(const Json&)> match = {})
 	{
-		const Json started = run(client, "plugins.scan", {{"paths", paths}, {"timeout", timeout}});
+		const Json started = run(client, "plugins.scan", std::move(parameters));
 		CHECK(started.at("started") == true);
-		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned", std::move(match));
 		INFO("plugins.scanned did not arrive");
 		REQUIRE(scanned.has_value());
 		return scanned.value_or(Json::object());
+	}
+
+	Json scanAndWait(Client& client, const std::vector<std::string>& paths, int timeout = 30000)
+	{
+		return scanAndWait(client, {{"paths", paths}, {"timeout", timeout}});
+	}
+
+	void copyRecursive(const std::filesystem::path& from, const std::filesystem::path& to)
+	{
+		std::error_code error;
+		if (std::filesystem::is_directory(from, error))
+		{
+			std::filesystem::create_directories(to);
+			for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(from))
+				copyRecursive(entry.path(), to / entry.path().filename());
+		}
+		else
+		{
+			std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing);
+		}
 	}
 
 	void writeFile(const std::filesystem::path& path, const std::string& content)
@@ -232,4 +260,110 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	const Json blocked = findBlocked(run(client, "plugins.get"), hang);
 	REQUIRE(!blocked.is_null());
 	CHECK(blocked.at("reason") == "hung");
+}
+
+TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins.folders", "[unit]")
+{
+	using files::Os;
+	const auto environment = [](const std::map<std::string, std::string>& variables)
+	{
+		return [variables](const char* name) -> std::optional<std::filesystem::path>
+		{
+			const auto found = variables.find(name);
+			if (found == variables.end() || found->second.empty())
+				return std::nullopt;
+			return std::filesystem::u8path(found->second);
+		};
+	};
+	const auto has = [](const std::vector<std::filesystem::path>& folders, const std::filesystem::path& folder)
+	{ return std::find(folders.begin(), folders.end(), folder) != folders.end(); };
+
+	const std::vector<std::filesystem::path> windows = plugins::pluginFolders(Os::Windows,
+		environment(
+			{{"COMMONPROGRAMFILES", R"(C:\Program Files\Common Files)"}, {"CLAP_PATH", R"(C:\Clap\One;C:\Clap\Two)"}}),
+		Json::array({R"(D:\My Plugins)"}));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "CLAP"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "VST3"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\One)")));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\Two)")));
+	CHECK(has(windows, std::filesystem::path(R"(D:\My Plugins)")));
+
+	const std::vector<std::filesystem::path> macos = plugins::pluginFolders(Os::MacOs,
+		environment({{"HOME", "/Users/ann"}, {"CLAP_PATH", "/opt/clap:/opt/clap2"}}), Json::array({"/opt/mine"}));
+	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/CLAP")));
+	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/VST3")));
+	CHECK(has(macos, std::filesystem::path("/Users/ann/Library/Audio/Plug-Ins/CLAP")));
+	CHECK(has(macos, std::filesystem::path("/opt/clap")));
+	CHECK(has(macos, std::filesystem::path("/opt/mine")));
+
+	const std::vector<std::filesystem::path> linux = plugins::pluginFolders(
+		Os::Linux, environment({{"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}), Json::array({"/opt/mine"}));
+	CHECK(has(linux, std::filesystem::path("/home/ann/.clap")));
+	CHECK(has(linux, std::filesystem::path("/home/ann/.vst3")));
+	CHECK(has(linux, std::filesystem::path("/usr/lib/clap")));
+	CHECK(has(linux, std::filesystem::path("/usr/lib/vst3")));
+	CHECK(has(linux, std::filesystem::path("/opt/clap")));
+	CHECK(has(linux, std::filesystem::path("/opt/mine")));
+}
+
+TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "plugins";
+	const std::filesystem::path nested = folder / "nested";
+	std::filesystem::create_directories(nested);
+	const std::filesystem::path source =
+		std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap";
+	const std::filesystem::path pluginFile = nested / source.filename();
+	copyRecursive(source, pluginFile);
+	const std::string gain = pluginFile.u8string();
+
+	Engine engine;
+	Client client(engine);
+	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.string()})}});
+
+	const Json scan =
+		scanAndWait(client, {{"timeout", 1000}}, [&gain](const Json& data) { return !findFile(data, gain).is_null(); });
+	const Json file = findFile(scan, gain);
+	REQUIRE(!file.is_null());
+	CHECK(file.at("format") == "clap");
+	CHECK(file.at("plugins") == Json::array({"clap:org.gnubase.test.gain"}));
+	CHECK(file.at("cached") == false);
+	CHECK(!findPlugin(run(client, "plugins.get"), "clap:org.gnubase.test.gain").is_null());
+}
+
+TEST_CASE("a plugin scan runs at startup and scans the folders of the plugins.folders setting", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path pluginFolder = dir.path() / "plugins";
+	const std::filesystem::path vendorFolder = pluginFolder / "vendor";
+	std::filesystem::create_directories(vendorFolder);
+	const std::filesystem::path source =
+		std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-gain.clap";
+	const std::filesystem::path pluginFile = vendorFolder / source.filename();
+	copyRecursive(source, pluginFile);
+
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({pluginFolder.string()})));
+	}
+
+	Engine engine(audio::makeBackends(), settingsDir);
+	Client client(engine);
+	Json state;
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (std::chrono::steady_clock::now() < deadline)
+	{
+		state = run(client, "plugins.get");
+		if (!findPlugin(state, "clap:org.gnubase.test.gain").is_null())
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	const Json plugin = findPlugin(state, "clap:org.gnubase.test.gain");
+	REQUIRE(!plugin.is_null());
+	CHECK(plugin.at("path") == pluginFile.u8string());
+	CHECK(std::find(plugin.at("collections").begin(), plugin.at("collections").end(), "Default") !=
+		plugin.at("collections").end());
 }

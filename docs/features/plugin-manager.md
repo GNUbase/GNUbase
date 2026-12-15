@@ -24,14 +24,17 @@ process creates a plugin.
 
 ## The plugin scan
 
-`plugins.scan` takes `paths`, the plugin files to scan, and `timeout`, how many milliseconds each file's host process
-gets (30000 by default). It starts the scan on the plugin job thread and returns at once with `started: true`, so the
-command thread never waits for a host process and never hashes a bundle. Each file loads in a short-lived plugin host
-process of its own, created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host
-creates and initializes every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the
-blocklist by its path, with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that
-times out or cannot be loaded for another reason goes on it with the host's error. The plugins a scan finds become
-known.
+`plugins.scan` takes `timeout`, how many milliseconds each file's host process gets (30000 by default), and optionally
+`paths`, the plugin files to scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3
+folders of the operating system, the folders in the `CLAP_PATH` environment variable and the folders in the
+`plugins.folders` user setting, recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A
+scan of those folders also runs when GNUbase starts, and stays quiet when it finds no files. It starts the scan on the
+plugin job thread and returns at once with `started: true`, so the command thread never waits for a host process and
+never hashes a bundle. Each file loads in a short-lived plugin host process of its own, created by `PluginScanner` from
+`gnubase-pluginhost --scan` (docs/architecture.md), and the host creates and initializes every plugin in the file in
+turn. A file whose plugins crash or hang while they load goes on the blocklist by its path, with `crashed` or `hung` as
+the reason, and the scan goes on with the next file. A file that times out or cannot be loaded for another reason goes
+on it with the host's error. The plugins a scan finds become known.
 
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and hash:
 the hash is of the file's contents, or of a bundle's files' names and contents. A scan of a file whose path,
@@ -57,9 +60,10 @@ its path, and one that loads comes off it and its plugins become known.
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
 `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out of the
-Default collections, not in the list. `plugins.scanCache` holds what the scan found, by file. `PluginManager::blocklist`
-writes an entry unless its id is there already and emits `plugins.changed`; the plugin host manager calls it when a
-plugin fails twice ([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
+Default collections, not in the list. `plugins.folders` lists additional folders to scan, and `plugins.scanCache`
+holds what the scan found, by file. `PluginManager::blocklist` writes an entry unless its id is there already and
+emits `plugins.changed`; the plugin host manager calls it when a plugin fails twice
+([plugin-recovery.md](plugin-recovery.md)), with the file and the reason the engine reported.
 
 ## What the selectors offer
 
@@ -97,9 +101,8 @@ change the setting with `Engine::modifySetting`, so another GNUbase process's ch
 
 ## Not yet
 
-The window's Scan button and Blocklist tab; scanning the plugin folders at startup, which adds every plugin found to
-the Default collection (p. 999) — for now `plugins.scan` scans the paths a caller gives it. The AU, LV2 and FST
-adapters do not exist yet, so only CLAP and VST3 files can be scanned.
+The window's Scan button and Blocklist tab; the plugin manager window's own panel is still to come. The AU, LV2 and
+FST adapters do not exist yet, so only CLAP and VST3 files can be scanned.
 
 ## Tests
 
@@ -113,7 +116,9 @@ adapters do not exist yet, so only CLAP and VST3 files can be scanned.
   reported through `plugins.scanned` — the first two go on the blocklist with their reasons and the scan reports all
   three —, that the command returns while the scan still waits and another command runs meanwhile, the cache by path,
   modification time and hash, which answers for an unchanged file without a host and rescans a touched or rewritten
-  one, and `plugins.reactivate` rescanning a reactivated plugin's file past the cache.
+  one, `plugins.reactivate` rescanning a reactivated plugin's file past the cache, the folders that a scan without paths
+  uses — the standard folders per OS, `CLAP_PATH` and `plugins.folders` —, a scan without paths finding the plugins in
+  a temporary `plugins.folders` folder, and a startup scan finding them the same way when the engine starts.
 - `tests/inspector_tests.cpp`: the insert effect selector leaves out an effect hidden through `plugins.setHidden`
   while it is open, while a loaded slot keeps its name and panel; shown again, the selector lists it again.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
