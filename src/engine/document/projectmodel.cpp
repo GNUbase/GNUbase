@@ -47,6 +47,8 @@
 #include "engine/midi/patterns.h"
 #include "engine/midi/quantizecommands.h"
 #include "engine/midifile/smf.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
@@ -1431,6 +1433,20 @@ namespace gnubase::engine
 				{time::TimeBase::Linear, start + length}, event.position.base, project.tempo, project.sampleRate);
 		}
 
+		// A plugin id that names an instrument the selectors offer: known from a scan, an instrument, not hidden and
+		// in its kind's active collection. In the safe mode, where third-party plugins are deactivated, none plays
+		// (#73). Built-in instruments are checked against the processors instead (route). Throws if the id can't play.
+		void requireInstrumentPlugin(
+			const plugins::PluginManager& manager, const plugins::HostManager& hosts, const std::string& id)
+		{
+			require(isPluginId(id), "no built-in processor " + id);
+			require(!hosts.deactivated(), "third-party plugins are deactivated: GNUbase started in safe mode");
+			require(manager.ref(id).has_value(), "no plugin " + id);
+			require(manager.isInstrument(id), id + " is not an instrument");
+			require(!manager.hidden(id), id + " is hidden");
+			require(manager.inActiveCollection(id), id + " is not in the active collection");
+		}
+
 		// The input, output and instrument in the parameters, if any, for channel.set and track.add.
 		void route(const Project& project, const Channel& channel, Channel& changed, const Json& parameters)
 		{
@@ -1469,8 +1485,10 @@ namespace gnubase::engine
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
-					require(info != nullptr, "no built-in processor " + changed.instrument);
-					require(info->instrument, changed.instrument + " is not an instrument");
+					if (info != nullptr)
+						require(info->instrument, changed.instrument + " is not an instrument");
+					else
+						require(isPluginId(changed.instrument), "no built-in processor " + changed.instrument);
 				}
 				// Another loaded instrument starts active, with its parameters at their defaults.
 				if (changed.instrument != channel.instrument)
@@ -4326,6 +4344,7 @@ namespace gnubase::engine
 			{"automationPoint.remove", "Remove automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
+			{"automation.writeInput", "Write controller automation"},
 			{"automation.freezeTrim", "Freeze trim automation"},
 			{"midiFile.import", "Import MIDI file"},
 			{"audioFile.import", "Import audio files"},
@@ -4555,6 +4574,114 @@ namespace gnubase::engine
 						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
 	}
 
+	bool ProjectModel::writeControllerAutomation(Project& project, CommandContext& context, const Json& transport)
+	{
+		if (!m_controllerAutomationInput)
+			return false;
+		const std::vector<ControllerAutomationInput> inputs = m_controllerAutomationInput();
+		bool wrote = false;
+		for (const ControllerAutomationInput& input : inputs)
+		{
+			const auto track = project.trackById.find(input.track);
+			if (track == project.trackById.end() || !track->second.writeAutomation ||
+				project.ccAutomation.recordDestination(input.controller) != CcRecordDestination::AutomationTrack)
+				continue;
+			AutomationTarget target;
+			target.type = AutomationTargetType::Controller;
+			target.number = input.controller;
+			target.channel = input.channel;
+			AutomationWrite write;
+			TransportStamp& stamp = write.stamp.emplace();
+			stamp.playing = true; // recordedAt kept only frames that played
+			stamp.position = input.position;
+			stamp.lap = input.lap;
+			stamp.arrangerJumps = input.arrangerJumps;
+			stamp.lapFrom = input.lapFrom;
+			stamp.arrangerJumpFrom = input.arrangerJumpFrom;
+			write.held = false; // controller input has no release, so a jump ends its pass instead of blocking it
+			wrote =
+				writeAutomationPoint(project, context, track->first, target, input.value, transport, write) || wrote;
+		}
+		return wrote;
+	}
+
+	std::optional<bool> ProjectModel::applyPluginChanges(
+		Project& project, CommandContext& context, const Json& parameters, const Json& transport)
+	{
+		const ObjectId slotId = parameters.at("slot").get<ObjectId>();
+		const auto slot = project.slots.find(slotId);
+		if (slot == project.slots.end())
+			return std::nullopt; // the slot went before the posted changes ran
+		const auto channel = project.channels.find(slot->second.channel);
+		if (channel == project.channels.end())
+			return std::nullopt;
+		const AutomationTarget target{
+			AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
+		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
+		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
+		const auto listed = [&project, &slot, &target]()
+		{
+			if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
+				if (processors::findParameter(*info, target.parameter) != nullptr)
+					return true;
+			const auto reported = project.pluginParameters.find(slot->first);
+			if (reported == project.pluginParameters.end())
+				return false;
+			return std::any_of(reported->second.begin(), reported->second.end(), [&target](const PluginParameter& each)
+				{ return each.id == target.parameter && each.automatable && !each.hidden && !each.readOnly; });
+		};
+		if (!listed())
+			return std::nullopt;
+		// The values text and the static values follow the plugin, as its own changes reach it.
+		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
+			for (const Json& change : parameters.at("changes"))
+				if (change.at("kind") == "value")
+				{
+					const double value = change.at("value").get<double>();
+					for (PluginParameter& each : reported->second)
+						if (each.id == target.parameter)
+						{
+							each.value = value;
+							each.fromPlugin = true; // the plugin's own change: don't send it back
+						}
+				}
+		bool wrote = false;
+		for (const Json& change : parameters.at("changes"))
+		{
+			AutomationWrite write;
+			TransportStamp& stamp = write.stamp.emplace();
+			stamp.playing = change.value("playing", true);
+			stamp.position = change.value("position", int64_t{-1});
+			stamp.lap = change.value("lap", uint64_t{0});
+			stamp.arrangerJumps = change.value("arrangerJumps", uint64_t{0});
+			stamp.lapFrom = change.value("lapFrom", int64_t{-1});
+			stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
+			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
+			// no held control.
+			write.held = change.value("gesture", uint64_t{0}) != 0;
+			const std::string kind = change.at("kind").get<std::string>();
+			if (kind == "begin")
+				touchParameter(project, channel->second.id, toJson(target), context);
+			else if (kind == "end")
+				releaseAutomationLane(project, context, channel->second.track, target, &write);
+			else
+				wrote = writeAutomationPoint(project, context, channel->second.track, target,
+							change.at("value").get<double>(), transport, write) ||
+					wrote;
+		}
+		return wrote;
+	}
+
+	bool ProjectModel::flushPluginChanges(Project& project, CommandContext& context, const Json& transport)
+	{
+		if (!m_pluginChangesInput)
+			return false;
+		bool wrote = false;
+		for (const Json& parameters : m_pluginChangesInput())
+			wrote = applyPluginChanges(project, context, parameters, transport).value_or(false) || wrote;
+		return wrote;
+	}
+
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
@@ -4630,7 +4757,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
+	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
 		AutomationLane* lane = laneOf(project, trackId, target);
@@ -4651,7 +4778,7 @@ namespace gnubase::engine
 			context.emit("automationLane.added", {{"lane", toJson(*lane)}});
 		}
 		if (lane == nullptr || !(lane->write || track.writeAutomation) || lane->suspendWrite)
-			return;
+			return false;
 		const int64_t at = stamp != nullptr && stamp->position >= 0
 			? time::rebase({time::TimeBase::Linear, stamp->position}, track.timeBase, project.tempo, project.sampleRate)
 				  .value
@@ -4673,27 +4800,28 @@ namespace gnubase::engine
 			if (!project.automationSettings.continueOnTransportJump && held)
 			{
 				m_automationPasses[lane->id].blocked = true;
-				return;
+				return true; // the punch out changed the lane
 			}
 		}
 		AutomationPass& pass = m_automationPasses[lane->id];
 		if (pass.blocked)
-			return;
+			return false;
 		if (!playing)
 		{
 			// Playback stopped: a running pass punches out (reference manual p. 885).
-			if (pass.active)
-				punchOutLane(project, context, *lane, pass, transport, false, stamp != nullptr ? &write : nullptr);
-			return;
+			if (!pass.active)
+				return false;
+			punchOutLane(project, context, *lane, pass, transport, false, stamp != nullptr ? &write : nullptr);
+			return true;
 		}
-		pass.held = write.held; // a gesture's write is a touch: the control is held until its end
+		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
 			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
 		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
 		if (trims && !original)
-			return;
+			return false;
 		if (!pass.active)
 		{
 			// The pass starts where the control is first touched: the lane's points from there on are replaced as
@@ -4769,6 +4897,13 @@ namespace gnubase::engine
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 			punchOutLane(project, context, *lane, pass, transport);
+		else if (stamp != nullptr && stamp->playing && !transport.at("playing").get<bool>())
+		{
+			// A queued write that played but is applied after playback stopped belongs to the pass that stop ended:
+			// end it here, so it can't run on into a later playback and replace the lane's points in between (#70).
+			punchOutLane(project, context, *lane, pass, transport, false, &write);
+		}
+		return true;
 	}
 
 	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
@@ -5068,8 +5203,6 @@ namespace gnubase::engine
 	void ProjectModel::transportCommandRan(
 		CommandContext& context, const std::string& command, const Json& before, const Json& transport)
 	{
-		if (m_automationPasses.empty())
-			return;
 		const bool stopped = !transport.at("playing").get<bool>();
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
@@ -5078,12 +5211,19 @@ namespace gnubase::engine
 			(command == "transport.locate" || arrangerJump) && before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
+		// Controller input and the parameter changes a plugin made itself that playback played before the stop or jump
+		// may still wait on the audio thread: write them before the passes punch out, so the take keeps them and they
+		// join the pass this command ends (#70).
+		const Project old = m_project;
+		bool wrote = writeControllerAutomation(m_project, context, before);
+		wrote = flushPluginChanges(m_project, context, before) || wrote;
+		if (m_automationPasses.empty())
+			return; // nothing ran, and a write always starts a pass
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
 		// cursor went (the start position with returnToStart, the locate's target; reference manual p. 885). The
 		// points join this transport command's undo step.
 		Json where = transport;
 		where["position"] = before.at("position");
-		const Project old = m_project;
 		std::vector<ObjectId> ended;
 		if (stopped)
 		{
@@ -5107,7 +5247,7 @@ namespace gnubase::engine
 					if (passHeld)
 						m_automationPasses[id].blocked = true;
 		}
-		if (!ended.empty())
+		if (!ended.empty() || wrote)
 		{
 			record("Punch out automation write", old, std::nullopt, context);
 			publish();
@@ -5764,6 +5904,10 @@ namespace gnubase::engine
 		const Json color = {{"type", {"string", "null"}}};
 		const Json laneSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}};
 
+		// channel.set and track.add check a plugin instrument id against these (#73).
+		const plugins::PluginManager& manager = engine.pluginManager();
+		const plugins::HostManager& hosts = engine.pluginHosts();
+
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -6197,7 +6341,8 @@ namespace gnubase::engine
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
-				"(default: last). rackInstrument creates a standalone built-in instrument return: its channel and "
+				"(default: last). rackInstrument creates a standalone instrument return, playing a built-in instrument "
+				"or a plugin: its channel and "
 				"automation belong to this track, but it has no MIDI parts, monitoring or recording. Separate MIDI "
 				"tracks play to its channel with output; none is created automatically. Audio channels default to "
 				"stereo; format or channels set another format, as in "
@@ -6252,7 +6397,15 @@ namespace gnubase::engine
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			addTrack);
+			[&manager, &hosts](Project& project, CommandContext& context)
+			{
+				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
+				if (context.parameters().contains("instrument"))
+					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
+						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
+						requireInstrumentPlugin(manager, hosts, instrument);
+				return addTrack(project, context);
+			});
 		add(engine,
 			{"track.set", 1,
 				"Changes a track's name, color (#rrggbb, or null for the default), time base or, for ruler tracks, "
@@ -6393,8 +6546,9 @@ namespace gnubase::engine
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
-				"or to L and R at the pan law's center). instrument is the built-in "
-				"instrument an instrument track or rack return plays (see processor.list), or empty for none. "
+				"or to L and R at the pan law's center). instrument is the instrument an instrument track or rack "
+				"return plays: a built-in instrument (see processor.list) or a plugin id (\"<format>:<id>\", as "
+				"plugins.get lists), or empty for none. "
 				"Loading a different nonempty instrument activates it and resets its parameters and A/B banks; "
 				"reselecting the same instrument or unloading preserves its activation. volume "
 				"is the fader in "
@@ -6548,8 +6702,13 @@ namespace gnubase::engine
 									{"send"}))}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
-			[this](Project& project, CommandContext& context)
+			[this, &manager, &hosts](Project& project, CommandContext& context)
 			{
+				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
+				if (context.parameters().contains("instrument"))
+					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
+						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
+						requireInstrumentPlugin(manager, hosts, instrument);
 				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
 				const ChannelSections sections =
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
@@ -7396,73 +7555,80 @@ namespace gnubase::engine
 			"Write automation",
 			[this](Project& project, CommandContext& context)
 			{
-				const Json& parameters = context.parameters();
-				const ObjectId slotId = parameters.at("slot").get<ObjectId>();
-				const auto slot = project.slots.find(slotId);
-				if (slot == project.slots.end())
-					return Json{{"skipped", true}}; // the slot went before the posted changes ran
-				const auto channel = project.channels.find(slot->second.channel);
-				if (channel == project.channels.end())
-					return Json{{"skipped", true}};
-				const AutomationTarget target{
-					AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
-				// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one,
-				// or one the plugin hasn't reported. A plugin may change those itself; the write skips them.
-				const auto listed = [&project, &slot, &target]()
-				{
-					if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
-						if (processors::findParameter(*info, target.parameter) != nullptr)
-							return true;
-					const auto reported = project.pluginParameters.find(slot->first);
-					if (reported == project.pluginParameters.end())
-						return false;
-					return std::any_of(reported->second.begin(), reported->second.end(),
-						[&target](const PluginParameter& each)
-						{ return each.id == target.parameter && each.automatable && !each.hidden && !each.readOnly; });
-				};
-				if (!listed())
-					return Json{{"skipped", true}};
-				// The values text and the static values follow the plugin, as its own changes reach it.
-				if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
-				{
-					for (const Json& change : parameters.at("changes"))
-						if (change.at("kind") == "value")
-						{
-							const double value = change.at("value").get<double>();
-							for (PluginParameter& each : reported->second)
-								if (each.id == target.parameter)
-								{
-									each.value = value;
-									each.fromPlugin = true; // the plugin's own change: don't send it back
-								}
-						}
-				}
-				const Json transport = context.call("transport.get");
-				for (const Json& change : parameters.at("changes"))
-				{
-					AutomationWrite write;
-					TransportStamp& stamp = write.stamp.emplace();
-					stamp.playing = change.value("playing", true);
-					stamp.position = change.value("position", int64_t{-1});
-					stamp.lap = change.value("lap", uint64_t{0});
-					stamp.arrangerJumps = change.value("arrangerJumps", uint64_t{0});
-					stamp.lapFrom = change.value("lapFrom", int64_t{-1});
-					stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
-					// A value inside a gesture is a touch that stays held until the gesture's end; one without a
-					// gesture is no held control.
-					write.held = change.value("gesture", uint64_t{0}) != 0;
-					const std::string kind = change.at("kind").get<std::string>();
-					if (kind == "begin")
-						touchParameter(project, channel->second.id, toJson(target), context);
-					else if (kind == "end")
-						releaseAutomationLane(project, context, channel->second.track, target, &write);
-					else
-						writeAutomationPoint(project, context, channel->second.track, target,
-							change.at("value").get<double>(), transport, write);
-				}
+				const std::optional<bool> outcome =
+					applyPluginChanges(project, context, context.parameters(), context.call("transport.get"));
+				if (!outcome)
+					return Json{{"skipped", true}}; // the slot went, or the parameter isn't one to automate
 				return Json::object();
 			},
 			[](const Json& parameters) { return parameters.value("merge", std::string()); });
+
+		// MIDI controller input written while a track records and writes automation (#2502, reference manual p. 1184):
+		// the audio thread queued it, and this writes it onto the controllers' automation tracks.
+		add(engine,
+			{"automation.writeInput", 1,
+				"Writes the MIDI controller input that record-enabled MIDI and instrument tracks that write automation "
+				"received since the last call onto the controllers' automation tracks, at the positions playback "
+				"played "
+				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
+				"thread queues it while the transport records, and the engine posts this command when it does; clients "
+				"need not call it. Controllers whose destination is the MIDI part are recorded there instead. One undo "
+				"step per call, and none when the queue was empty.",
+				objectSchema({}), noResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				if (!writeControllerAutomation(project, context))
+					context.markUnchanged(); // nothing written: no modified project without an undo step
+				return Json::object();
+			});
+
+		// The CC Automation Setup dialog (reference manual pp. 1184-1185). Its settings are saved with the project, not
+		// part of undo. The merge modes are stored; playback doesn't combine part and track data by them yet.
+		const Json ccDestination = enumSchema({"midiPart", "automationTrack"});
+		const Json ccControllerItem = objectSchema(
+			{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+				{"recordDestination", ccDestination}, {"mergeMode", enumSchema(ccControllerMergeModeNames())}},
+			{"controller"});
+		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
+			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())}, {"controllers", arraySchema(ccControllerItem)}};
+		const Json ccResult = objectSchema( //
+			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
+				{"controllers",
+					arraySchema(objectSchema(
+						{{"controller", {{"type", "integer"}}}, {"recordDestination", {{"type", "string"}}},
+							{"mergeMode", {{"type", "string"}}}},
+						{"controller", "recordDestination", "mergeMode"}))}},
+			{"recordDestinationOnConflict", "globalMergeMode", "controllers"});
+		addControl(engine,
+			{"ccAutomation.get", 1,
+				"The CC Automation Setup dialog's settings (reference manual pp. 1183-1185), saved with the project: "
+				"recordDestinationOnConflict (midiPart, the default, or automationTrack) is where MIDI controller data "
+				"goes that a track receives while it records and writes automation; globalMergeMode is how a "
+				"controller's part and automation track data combine on playback (replace1PartRange, the default, "
+				"replace2LastValueContinues, average or modulation); controllers lists the individual controller "
+				"settings, each with its controller number (0-127), recordDestination and mergeMode (useGlobalSettings "
+				"or one of the global modes). The merge modes are stored until playback combines the data.",
+				objectSchema({}), ccResult, true},
+			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
+		CommandInfo ccSetInfo{"ccAutomation.set", 1,
+			"Changes the CC Automation Setup settings (see ccAutomation.get): what is given changes, the rest stays. A "
+			"controllers array replaces the individual controller settings; each item with its controller number, "
+			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings). The settings are saved "
+			"with the project, not part of undo; a change emits ccAutomation.changed with the settings.",
+			objectSchema(ccProperties), ccResult, false};
+		engine.registerCommand(std::move(ccSetInfo),
+			[this](CommandContext& context)
+			{
+				CcAutomationSettings next = ccAutomationSettingsFrom(context.parameters(), m_project.ccAutomation);
+				Json result = toJson(next);
+				if (result != toJson(m_project.ccAutomation))
+				{
+					m_project.ccAutomation = std::move(next);
+					publish();
+					context.emit("ccAutomation.changed", result);
+				}
+				return result;
+			});
 	}
 
 	std::string ProjectModel::backupName() const

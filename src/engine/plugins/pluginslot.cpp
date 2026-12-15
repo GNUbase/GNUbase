@@ -638,7 +638,7 @@ namespace gnubase::engine::plugins
 			return stamp;
 		stamp.playing = true;
 		stamp.position = found->position + (static_cast<int64_t>(offset) - static_cast<int64_t>(found->offset));
-		stamp.lap = found->laps;
+		stamp.lap = found->cycleLaps;
 		stamp.arrangerJumps = found->arrangerJumps;
 		stamp.lapFrom = found->lapFrom;
 		stamp.arrangerJumpFrom = found->arrangerJumpFrom;

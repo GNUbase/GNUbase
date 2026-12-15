@@ -3066,6 +3066,7 @@ namespace gnubase::app
 	ui::MixerActions AppUi::mixerActions()
 	{
 		ui::MixerActions actions;
+		actions.link = m_mixerLink;
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };

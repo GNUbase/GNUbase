@@ -185,6 +185,12 @@ namespace gnubase::engine
 				[this] { return m_audio->previewFile(); }});
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
+		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
+		// automation.writeInput to write onto their automation tracks (reference manual p. 1184).
+		m_project->setControllerAutomationInput([this] { return m_audio->takeControllerAutomationInput(); });
+		// Parameter changes that a slot's plugin made itself, for the stop or jump that ends a write pass to write
+		// before it punches out (#70).
+		m_project->setPluginChangesInput([this] { return m_audio->takePluginChanges(); });
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
@@ -227,13 +233,25 @@ namespace gnubase::engine
 				if (!channel->second.recordEnable)
 				{
 					if (notes && chords && channel->second.monitor)
-						setup.midiTracks.push_back({id, track.channel, true});
+						setup.midiTracks.push_back({id, track.channel, true, {}});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
+				{
 					setup.tracks.push_back({id, track.name, {}});
+				}
 				else if (notes)
-					setup.midiTracks.push_back({id, track.channel, false});
+				{
+					MidiRecordTrack midi{id, track.channel, false, {}};
+					// While the track writes automation too, controllers whose record destination on conflict is an
+					// automation track go there instead of the part (reference manual p. 1184).
+					if (track.writeAutomation)
+						for (size_t controller = 0; controller < 128; ++controller)
+							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
+								CcRecordDestination::AutomationTrack)
+								midi.controllersToAutomation.set(controller);
+					setup.midiTracks.push_back(midi);
+				}
 			}
 			return setup;
 		};

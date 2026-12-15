@@ -330,8 +330,8 @@ namespace gnubase::engine
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.
 		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }
-		// Substitute the plugin factory that makes a render's plugins and, with it set, the live slots' plugins too;
-		// set before issuing render commands.
+		// Substitute the plugin factory for tests: for private renders and for the live slots' plugins made from now
+		// on, instrument slots included (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory);
 		// For tests: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again, 30 s unless set, 20 rounds at most before it fails (AudioEngine::setOfflineSampleWait). Any thread.

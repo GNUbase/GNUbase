@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/plugins/hostmanager.h"
 #include "engine/schema.h"
 #include "plugin/plugin.h"
 
@@ -54,6 +55,14 @@ namespace gnubase::engine::plugins
 		// A known plugin's entry as JSON, as plugins.get lists it, or null if the engine doesn't know it. Command
 		// thread.
 		Json entry(const std::string& id) const;
+
+		// A known plugin as the host manager makes it, by id, with the file and vendor it knows; none if it doesn't
+		// know the plugin. Any thread.
+		std::optional<PluginRef> ref(const std::string& id) const;
+
+		// Whether a known plugin is an instrument, by its descriptor's kind; false for an unknown id, an effect or a
+		// note effect. Command thread.
+		bool isInstrument(const std::string& id) const;
 
 		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
 		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.

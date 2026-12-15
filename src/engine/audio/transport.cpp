@@ -612,9 +612,13 @@ namespace gnubase::engine
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
+			// The lap is the transport's own count, so that a pass punched out by a stop or a locate compares against
+			// the same numbering, also after the device was opened again.
 			if (segment.lap) // the locators it jumped between, as they were (#2096)
-				m_lap = {m_lap.lap + 1, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
+				m_lap = {segment.cycleLaps, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
 					m_lap.stoppedRight, m_lap.cycle};
+			else
+				m_lap.lap = segment.cycleLaps;
 			m_played = segment.position + segment.frames;
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{

@@ -993,6 +993,17 @@ namespace gnubase::engine
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.setTake(m_midiTakes.size() - 1);
 		}
+		// A setup that changes while the take records moves the controllers it sends to an automation track, as the
+		// audio thread's capture follows the new program: neither may keep sending one to the part while the other
+		// writes the lane, or drop it from both.
+		for (MidiRecordTrack& track : m_midiCurrent.midiTracks)
+		{
+			const auto next = std::find_if(m_next.midiTracks.begin(), m_next.midiTracks.end(),
+				[&track](const MidiRecordTrack& candidate)
+				{ return candidate.track == track.track && candidate.channel == track.channel; });
+			if (next != m_next.midiTracks.end())
+				track.controllersToAutomation = next->controllersToAutomation;
+		}
 		Take& take = m_midiTakes.back();
 		take.length = std::max(take.length, frame + chunk.frames - take.offset);
 		for (size_t i = 0; i < chunk.eventCount; ++i)
@@ -1002,12 +1013,18 @@ namespace gnubase::engine
 			// A track that only monitors records only chord events, no part: its input stays retrospective too.
 			const bool chordsOnly = std::any_of(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
 				[&input](const MidiRecordTrack& track) { return track.channel == input.channel && track.chordsOnly; });
+			// A controller whose record destination on conflict is an automation track goes there, not into the part.
+			const auto recorded = std::find_if(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
+				[&input](const MidiRecordTrack& track) { return track.channel == input.channel; });
+			const bool toAutomation = recorded != m_midiCurrent.midiTracks.end() &&
+				input.event.type == EventType::Controller &&
+				recorded->controllersToAutomation.test(input.event.key % 128U);
 			if (builder == m_midiBuilders.end() || chordsOnly)
 				keepRetrospective(input, chunk);
 			if (chordsOnly)
 				if (const auto kept = m_retrospective.find(input.channel); kept != m_retrospective.end())
 					kept->second.recorded = kept->second.events.size();
-			if (builder != m_midiBuilders.end() && m_midiCurrent.midiFilter.records(input.event))
+			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.records(input.event))
 				builder->second.add(chunk.position + input.offset, input.event);
 		}
 	}
@@ -1037,6 +1054,8 @@ namespace gnubase::engine
 					if (kept->deviceFrame < start &&
 						kept->deviceFrame + static_cast<uint64_t>(m_midiCurrent.catchFrames) >= start &&
 						m_midiCurrent.midiFilter.records(kept->event))
+						// Controllers that go to an automation track are caught too: the audio thread only queues
+						// them while the transport records, so the part keeps the input from before the start.
 						m_midiBuilders[track.channel].add(chunk.position, kept->event);
 			buffer.recorded = buffer.events.size();
 		}

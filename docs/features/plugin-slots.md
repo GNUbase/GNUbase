@@ -16,6 +16,27 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+## Instrument slots (#73)
+
+An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
+built-in instrument. The render snapshot then carries the instrument as a slot of its own
+(`RenderChannel::instrumentSlot`), with the channel's id, and `engine::plugins::SlotInstances` makes it like any other
+slot: a built-in plugin id through the slot factory, another format through a plugin host process
+(`HostManager::loadHere`, on the plugin job thread). A plugin instrument needs no device input: the channel's
+`InstrumentChannel` plays the track's parts and the MIDI tracks routed to it into the plugin, sample-accurately, and
+takes the plugin's main output as the channel's source, before its insert slots. The plugin's reported latency reaches
+the graph through the instrument channel, so delay compensation covers it like a built-in instrument's (which reports
+none) and like an effect slot's (#71). Until the plugin is active, the track plays silence, and when the plugin's
+processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
+`plugin.changed` event yet: only a channel's insert slots are announced.
+
+`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
+and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
+no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
+isn't retried until the instrument changes.
+
+If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
+
 ## Stereo outputs as two mono ones (#638)
 
 Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
@@ -126,6 +147,14 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
+- `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
+  tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
+  plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
+  `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
+  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
+  a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
+  instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
@@ -146,8 +175,9 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
 
 - Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
   them then.
-- Third-party plugins in slots, and the scan that finds them (#66), come with their tickets; the MCP tools follow from
-  the commands, which this change does not add.
+- Third-party plugins in insert slots, and the scan that finds them (#66), come with their tickets; an instrument slot
+  hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs are not wired yet.
+  The MCP tools follow from the commands, which this change does not add.
 - Presets of hosted plugins come with plugin state and presets (#72); `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` already cover the built-in instruments' programs and sounds.
 

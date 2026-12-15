@@ -349,6 +349,9 @@ namespace gnubase::engine::midifile
 
 			void addPart(const MidiPart& part, Content& content)
 			{
+				// A muted part's events don't play (reference manual p. 276), so the file leaves them out.
+				if (part.mute)
+					return;
 				const time::TempoMap& tempo = m_project.tempo;
 				const Ticks partStart = time::toTicks(part.position, tempo, m_project.sampleRate);
 				const Ticks partEnd = time::toTicks(
@@ -364,10 +367,10 @@ namespace gnubase::engine::midifile
 					{ return std::tie(a->position, a->pitch) < std::tie(b->position, b->pitch); });
 				for (const Note* note : notes)
 				{
-					// With its play probability and velocity variance applied, as merge does (pp. 1171, 1173): what
-					// playback plays, which a file can't hold.
+					// With its mute, play probability and velocity variance applied, as merge does (pp. 1171, 1173):
+					// what playback plays, which a file can't hold.
 					const Ticks at = partStart + note->position;
-					if (at >= partEnd || !inRange(at) || !midi::probabilityPlays(*note, part.id))
+					if (at >= partEnd || !inRange(at) || !midi::notePlays(*note, part.id))
 						continue;
 					const Ticks ends = std::min({at + note->length, partEnd, m_options.end});
 					const int64_t on = toFile(at);
@@ -386,6 +389,9 @@ namespace gnubase::engine::midifile
 				std::map<std::tuple<ControllerType, uint16_t, uint8_t>, std::pair<const Controller*, Ticks>> previous;
 				for (const Controller* controller : ordered)
 				{
+					// A muted event plays nothing (reference manual p. 276); it is no ramp's source either.
+					if (controller->muted)
+						continue;
 					const Ticks at = partStart + controller->position;
 					if (canCurve(controller->type))
 					{

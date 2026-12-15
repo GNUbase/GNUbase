@@ -31,6 +31,9 @@ namespace gnubase::engine::plugins
 		{
 			const RenderSlot* slot = nullptr;
 			uint32_t channels = 2;
+			// An instrument track's instrument (#73) instead of an insert effect: a plugin id it names is made in a
+			// plugin host process even when the slot factory knows no such built-in plugin.
+			bool instrument = false;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is
@@ -38,12 +41,18 @@ namespace gnubase::engine::plugins
 		using Factory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, uint32_t channels, plugin::Host&)>;
 
+		// [plugin job thread] Makes a plugin that only a host process can run, such as an instrument of a format other
+		// than built-in (#73), or returns none.
+		using RemoteFactory =
+			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, plugin::Host& host)>;
+
 		// changed is called on any thread when a plugin became ready or failed, or asked to be restarted; the engine
 		// then builds its graph again (update). retired(generation) tells whether the audio thread can no longer
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
-		// the built-in plugins.
+		// the built-in plugins, and instrument slots the remote factory. Without remote either, instrument plugins are
+		// unavailable.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
-			std::function<bool(uint64_t generation)> retired, Factory factory = {},
+			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
 			rt::MpmcQueue<ParameterChange>* changes = nullptr);
 		// Destroys the plugins on the job thread and waits for it; no graph may process them any more.
 		~SlotInstances();
@@ -51,6 +60,10 @@ namespace gnubase::engine::plugins
 		SlotInstances& operator=(const SlotInstances&) = delete;
 		SlotInstances(SlotInstances&&) = delete;
 		SlotInstances& operator=(SlotInstances&&) = delete;
+
+		// [command thread] Replaces the factory for plugins made from now on, before any is made; none: the built-in
+		// and remote defaults.
+		void setFactory(Factory factory);
 
 		// [command thread] Brings the plugins in line with the slots for a device at the sample rate and block size:
 		// makes and activates new ones, passes on parameter values and bypass, and marks those that must leave the

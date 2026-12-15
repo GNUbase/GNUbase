@@ -3,6 +3,7 @@
 
 #include "engine/audio/preview.h"
 #include "engine/automationstamp.h"
+#include "engine/controllerautomation.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/document.h"
 #include "engine/document/history.h"
@@ -301,6 +302,16 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// Engine wires the audio engine's queue of controller input here: the command thread drains it and writes the
+		// controllers onto their automation tracks (automation.writeInput, reference manual pp. 1183-1185).
+		void setControllerAutomationInput(std::function<std::vector<ControllerAutomationInput>()> take)
+		{
+			m_controllerAutomationInput = std::move(take);
+		}
+		// Engine wires the audio engine's queue of plugin parameter changes here: the command thread drains it before a
+		// stop or jump punches the write passes out, so that changes playback made just before it join the pass that
+		// command ends (#70). Each item is an automation.pluginChanges parameter object.
+		void setPluginChangesInput(std::function<std::vector<Json>()> take) { m_pluginChangesInput = std::move(take); }
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -493,6 +504,10 @@ namespace gnubase::engine
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
 		std::shared_ptr<settings::Store> m_recent;   // the recent projects
 		AutomationUserSettings m_automationSettings; // the user's automation settings, not part of the project
+		// The audio engine's controller input queue, drained by automation.writeInput.
+		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
+		// The audio engine's plugin parameter change queue, drained before a stop or jump punches the passes out (#70).
+		std::function<std::vector<Json>()> m_pluginChangesInput;
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -508,9 +523,9 @@ namespace gnubase::engine
 			uint64_t lap = 0; // transport.get's laps at the last write: a cycle jump since punched the pass out
 			uint64_t arrangerJumps = 0; // transport.get's arrangerJumps at the last write: an arranger turn since
 			// punched the pass out
-			// Whether the pass's control is held: set on every write, cleared by a release (channel.set's or
-			// parameter.set's released) in latch and cross-over mode, which doesn't punch the pass out. A jump of
-			// playback blocks only a held pass (p. 894).
+			// Whether the pass's control is held: set on every parameter write, cleared by a release (channel.set's or
+			// parameter.set's released) in latch and cross-over mode, which doesn't punch the pass out. MIDI controller
+			// input has no release, so it never holds the pass. A jump of playback blocks only a held pass (p. 894).
 			bool held = true;
 			// Trim mode (p. 888): the pass writes the change to the curve it started with (before) as a trim curve,
 			// over the trim curve the lane kept apart when the pass started (trimBefore). The lane keeps it apart,
@@ -535,6 +550,24 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
+		// positions playback played them (automation.writeInput, reference manual p. 1184). transport is the state to
+		// punch a pass out by; returns whether any lane changed. Does nothing and returns false without new input.
+		bool writeControllerAutomation(Project& project, CommandContext& context, const Json& transport);
+		bool writeControllerAutomation(Project& project, CommandContext& context)
+		{
+			return writeControllerAutomation(project, context, context.call("transport.get"));
+		}
+		// Applies one automation.pluginChanges parameter object: the values follow the plugin and a value on a listed,
+		// write-enabled lane is written at its stamp's position (a gesture's begin and end touch and release the lane).
+		// transport is the state to judge a write against; null when the slot or a listed parameter isn't there, false
+		// when nothing changed, true when a lane did.
+		std::optional<bool> applyPluginChanges(
+			Project& project, CommandContext& context, const Json& parameters, const Json& transport);
+		// Applies the plugin changes that waited on the audio thread, before a stop or jump punches the passes out, so
+		// that they join the pass that command ends (#70). transport is the state to punch a pass out by; returns
+		// whether any lane changed. Does nothing and returns false without new changes.
+		bool flushPluginChanges(Project& project, CommandContext& context, const Json& transport);
 		// Releases the control of one of a track's lanes (the mouse button up, channel.set's and parameter.set's
 		// released): a lane that a jump punched out while its control was held writes again from the next touch,
 		// and in touch mode the release is the punch out of a running pass; in latch and cross-over mode it doesn't
@@ -551,8 +584,9 @@ namespace gnubase::engine
 		// lane writes nothing until the control is released or playback stops, unless Continue Writing on Transport
 		// Jump is on or the control was released before the jump (p. 894). transport is the transport.get result to
 		// use. write, given, is a queued write whose position, lap, arranger turns and whether it played are judged by
-		// what playback had when it happened, not by the transport now (a plugin's own gesture, #70).
-		void writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
+		// what playback had when it happened, not by the transport now (a plugin's own gesture, #70; controller input,
+		// #2502); returns whether a lane changed.
+		bool writeAutomationPoint(Project& project, CommandContext& context, ObjectId track,
 			const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write = {});
 		// Ends a lane's write pass at the project cursor, per the write mode and the fill options, at the right
 		// locator if the cycle jumped since the pass's last write, or where the arranger's turn jumped from if the
