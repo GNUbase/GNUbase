@@ -6058,7 +6058,8 @@ namespace gnubase::engine
 			{"project.new", 1,
 				"Replaces the project with an empty one that has the last used bus configuration (see "
 				"audio.lastBusConfiguration), or the busses of the user's bus presets named Default (see "
-				"bus.savePreset), which win over it, and the color set editing.defaultColors, or with template, a copy "
+				"bus.savePreset), which win over it, the color set editing.defaultColors and the CC Automation Setup "
+				"settings editing.defaultCcAutomation, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
 				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
@@ -7594,7 +7595,8 @@ namespace gnubase::engine
 				{"recordDestination", ccDestination}, {"mergeMode", enumSchema(ccControllerMergeModeNames())}},
 			{"controller"});
 		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
-			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())}, {"controllers", arraySchema(ccControllerItem)}};
+			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())},
+			{"controllers", {{"type", "array"}, {"items", ccControllerItem}, {"uniqueItems", true}}}};
 		const Json ccResult = objectSchema( //
 			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
 				{"controllers",
@@ -7617,8 +7619,9 @@ namespace gnubase::engine
 		CommandInfo ccSetInfo{"ccAutomation.set", 1,
 			"Changes the CC Automation Setup settings (see ccAutomation.get): what is given changes, the rest stays. A "
 			"controllers array replaces the individual controller settings; each item with its controller number, "
-			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings). The settings are saved "
-			"with the project, not part of undo; a change emits ccAutomation.changed with the settings.",
+			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings), each controller listed "
+			"only once. The settings are saved with the project, not part of undo; a change emits ccAutomation.changed "
+			"with the settings.",
 			objectSchema(ccProperties), ccResult, false};
 		engine.registerCommand(std::move(ccSetInfo),
 			[this](CommandContext& context)

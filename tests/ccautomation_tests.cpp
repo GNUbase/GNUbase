@@ -152,6 +152,11 @@ TEST_CASE("CC Automation Setup settings have their defaults and are changed with
 	// Individual settings must name a controller from 0 to 127.
 	CHECK_THAT(reject(client, "ccAutomation.set", {{"controllers", {{{"controller", 128}}}}}),
 		ContainsSubstring("controller"));
+	// Each controller is listed once: naming one twice is refused, and the settings stay as they were.
+	const Json duplicates = {{{"controller", 2}, {"recordDestination", "midiPart"}, {"mergeMode", "average"}},
+		{{"controller", 2}, {"recordDestination", "automationTrack"}, {"mergeMode", "modulation"}}};
+	CHECK_THAT(reject(client, "ccAutomation.set", {{"controllers", duplicates}}), ContainsSubstring("controller 2"));
+	CHECK(run(client, "ccAutomation.get") == changed);
 }
 
 TEST_CASE("CC Automation Setup settings can be saved as defaults and loaded into a project", "[integration]")
@@ -197,6 +202,8 @@ TEST_CASE("CC Automation Setup settings can be saved as defaults and loaded into
 		Engine engine(gnubase::audio::makeBackends(), dir.path());
 		Client client{engine};
 		CHECK(run(client, "settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value") == custom);
+		// The project the engine starts with gets the saved default too, as project.new gives it.
+		CHECK(run(client, "ccAutomation.get") == custom);
 		run(client, "project.new");
 		CHECK(run(client, "ccAutomation.get") == custom);
 	}
