@@ -497,6 +497,11 @@ namespace gnubase::engine
 		Json json = {{"from", crossfade.from}, {"mode", crossfadeModeName(crossfade.mode)},
 			{"shape", fadeShapeName(crossfade.shape)}, {"outShape", fadeShapeName(crossfade.outShape)},
 			{"length", crossfade.length}, {"outLength", crossfade.outLength}};
+		// The splice points of their own, only where a fade's curve isn't halfway.
+		if (crossfade.splicePoint != 0.5)
+			json["splicePoint"] = crossfade.splicePoint;
+		if (crossfade.outSplicePoint != 0.5)
+			json["outSplicePoint"] = crossfade.outSplicePoint;
 		// Each fade's points and interpolation as a fade has them, only for one with points.
 		for (const bool out : {false, true})
 		{
@@ -521,6 +526,15 @@ namespace gnubase::engine
 		crossfade.outShape = shapeFrom(json.at("outShape"));
 		crossfade.length = json.at("length").get<time::Samples>();
 		crossfade.outLength = json.at("outLength").get<time::Samples>();
+		const auto splicePoint = [&json](const char* key)
+		{
+			const double value = json.value(key, 0.5);
+			if (!std::isfinite(value) || value <= 0.0 || value >= 1.0)
+				throw std::invalid_argument(std::string(key) + " must be between 0 and 1");
+			return value;
+		};
+		crossfade.splicePoint = splicePoint("splicePoint");
+		crossfade.outSplicePoint = splicePoint("outSplicePoint");
 		const auto curve = [&json](const char* points, const char* interpolation)
 		{
 			Json fade = Json::object();
