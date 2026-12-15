@@ -449,13 +449,16 @@ namespace gnubase::ui
 						: std::string()) +
 				"</div>";
 		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
-		// Its fields show only.
-		for (const auto& [field, label] :
-			std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"}, {"controllerStart", "Start"},
-				{"controllerValue", "Value"}, {"controllerChannel", "Channel"}, {"curveType", "Curve Type"}})
+		// The first four show; Curve Type is a choice of Step or Ramp, which the info line sets on the selected events.
+		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"},
+				 {"controllerStart", "Start"}, {"controllerValue", "Value"}, {"controllerChannel", "Channel"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +
 				R"(</span><textdisplay class="display" field=")" + field + R"(" disabled/></div>)";
+		info +=
+			R"(<div class="info-field" info-field="curveType" section="curveType" label="Curve Type">)"
+			R"(<span class="info-label">Curve Type</span><select class="display" field="curveType" )"
+			R"(title="Curve Type"><option value="step">Step</option><option value="ramp">Ramp</option></select></div>)";
 		// The rows of the grid from the highest pitch down, and the piano keyboard beside them: the white keys, then
 		// the black keys over them. The C keys are labelled (p. 1204). The drum editor's rows are its drum sounds
 		// (render).
@@ -2077,6 +2080,8 @@ namespace gnubase::ui
 			const std::string type = event->at("type").get<std::string>();
 			const int number = event->value("number", 0);
 			const double value = event->value("value", 0.0);
+			const bool curves = controllerTypeCanCurve(type);
+			setClass(line->QuerySelector(".info-field[info-field=curveType]"), "unavailable", !curves);
 			const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
@@ -2094,12 +2099,22 @@ namespace gnubase::ui
 				controllerValue = std::to_string(controllerValueMidi1(value));
 			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
-				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},
-				{"curveType", event->value("curve", std::string("step")) == "ramp" ? "Ramp" : "Step"}};
+				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)}};
 			for (const auto& [field, text] : texts)
 				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
 					display != nullptr && attribute(*display, "value") != text)
 					display->SetAttribute("value", text);
+			if (curves)
+				if (Rml::Element* select = line->QuerySelector("select[field=curveType]"))
+				{
+					// Filling the list sends a change, which is the display's, not the user's.
+					const widgets::Options options = {{"step", "Step"}, {"ramp", "Ramp"}};
+					const bool showing = m_infoShowing;
+					m_infoShowing = true;
+					widgets::fill(
+						*select, options, event->value("curve", std::string("step")) == "ramp" ? "ramp" : "step");
+					m_infoShowing = showing;
+				}
 			return;
 		}
 		if (notes.empty())
@@ -2400,6 +2415,38 @@ namespace gnubase::ui
 	// for all.
 	void KeyEditor::editInfo(const std::string& field, const std::string& text)
 	{
+		if (field == "curveType")
+		{
+			// Curve Type on the info line (p. 1181): the selected controller events that can curve take it, also
+			// several at once, in one undo step.
+			if (m_infoShowing || (text != "step" && text != "ramp") || !m_project.contains("midiParts"))
+				return;
+			std::map<uint64_t, Json> changes;
+			for (const Json& selected : m_view.value("controllerSelection", Json::array()))
+			{
+				const uint64_t partId = selected.at("part").get<uint64_t>();
+				const uint64_t controllerId = selected.at("controller").get<uint64_t>();
+				const Json* event = nullptr;
+				for (const Json& part : m_project.at("midiParts"))
+					if (part.at("id") == partId)
+						for (const Json& each : part.at("controllers"))
+							if (each.at("id") == controllerId)
+								event = &each;
+				if (event == nullptr || !controllerTypeCanCurve(event->at("type").get<std::string>()))
+					continue;
+				if (event->value("curve", std::string("step")) == text)
+					continue;
+				changes[partId].push_back({{"id", controllerId}, {"curve", text}});
+			}
+			if (changes.empty())
+				return;
+			Json commands = Json::array();
+			for (auto& [part, items] : changes)
+				commands.push_back(
+					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+			edit("Change controllers", std::move(commands));
+			return;
+		}
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;

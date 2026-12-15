@@ -47,34 +47,51 @@ namespace
 		return shownDocument(app, name).first != 0;
 	}
 
-	// Waits for the dialog resources/ui/<name>.rml and checks that its title and the text of #<name>-dialog, its
+	// The dialog element's selector: #<name>-dialog, unless the document names it otherwise.
+	std::string dialogSelector(const std::string& name, const std::string& dialog)
+	{
+		return dialog.empty() ? "#" + name + "-dialog" : dialog;
+	}
+
+	// Waits for the dialog resources/ui/<name>.rml and checks that its title and the text of its dialog element, its
 	// tooltips and options are translated. Returns its window.
-	ui::WindowId audit(test::UiApp& app, const std::string& name)
+	ui::WindowId audit(test::UiApp& app, const std::string& name, const std::string& dialog = {})
 	{
 		INFO(name);
 		REQUIRE(app.waitUntil([&app, &name] { return shown(app, name); }));
 		app.shell().step(std::chrono::milliseconds(0));
 		const auto [window, title] = shownDocument(app, name);
 		CHECK(test::translated(title));
-		const Json elements = app.ui().dom(window, "#" + name + "-dialog", 32).at("elements");
+		const Json elements = app.ui().dom(window, dialogSelector(name, dialog), 32).at("elements");
 		REQUIRE(elements.size() == 1);
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 		return window;
 	}
 
-	void click(test::UiApp& app, ui::WindowId window, const std::string& selector)
+	void click(test::UiApp& app, std::optional<ui::WindowId> window, const std::string& selector)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
 	// Audits the dialog and closes it with Cancel.
-	void auditAndCancel(test::UiApp& app, const std::string& name)
+	void auditAndCancel(test::UiApp& app, const std::string& name, const std::string& dialog = {})
 	{
-		const ui::WindowId window = audit(app, name);
-		click(app, window, "#" + name + "-dialog button[result=cancel]");
+		const ui::WindowId window = audit(app, name, dialog);
+		click(app, window, dialogSelector(name, dialog) + " button[result=cancel]");
 		REQUIRE(app.waitUntil([&app, &name] { return !shown(app, name); }));
+	}
+
+	void selectTrack(test::UiApp& app, uint64_t track)
+	{
+		const std::vector<uint64_t> tracks = {track};
+		REQUIRE(app.waitUntil(
+			[&app, &tracks]
+			{
+				app.appUi().trackList()->select(tracks);
+				return app.appUi().trackList()->selection() == tracks;
+			}));
 	}
 
 	void run(test::UiApp& app, const std::string& command)
@@ -250,4 +267,123 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	test::writeWav(dir.path() / "project" / "Song media" / "2-kick.wav", {std::vector<float>(480, 0.25F), 1, 48000});
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
+}
+
+TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+
+	// Add Track, on every page: Lua writes the fields, choices and user data.
+	run(app, "project.addTrack");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "add-track"); }));
+	const ui::WindowId addTrack = shownDocument(app, "add-track").first;
+	for (const char* type : {"audio", "instrument", "sampler", "drum", "midi", "group", "effect", "folder", "marker",
+			 "ruler", "tempo", "signature", "arranger", "transpose", "chord", "vca"})
+	{
+		INFO(type);
+		click(app, addTrack, std::string("#type-") + type);
+		REQUIRE(app.waitUntil(
+			[&app, type = std::string(type)]
+			{
+				const Json list = app.ui().dom(app.main().id(), "#track-types", 0).at("elements");
+				return !list.empty() && list[0].at("attributes").value("value", std::string()) == type;
+			}));
+		audit(app, "add-track");
+	}
+	click(app, addTrack, "#add-track-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "add-track"); }));
+
+	// Add Bus: input, output and child, whose title, formats and channel mapping Lua writes.
+	run(app, "bus.addInput");
+	auditAndCancel(app, "add-bus", "#add-bus");
+	run(app, "bus.addOutput");
+	auditAndCancel(app, "add-bus", "#add-bus");
+	const Json surround = app.call("bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus");
+	const std::optional<std::string> error = app.lua().run(
+		"gnubase.ui.addChildBus{parent=" + std::to_string(surround.at("id").get<uint64_t>()) + "}", "child-bus");
+	INFO(error.value_or(""));
+	REQUIRE(!error.has_value());
+	auditAndCancel(app, "add-bus", "#add-bus");
+
+	// Add Rack Instrument, from the instrument rack.
+	run(app, "window.instrumentRack");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json button = app.ui().dom(std::nullopt, "#instrument-add-rack", 0).at("elements");
+			return !button.empty() && button[0].at("visible") == true;
+		}));
+	click(app, std::nullopt, "#instrument-add-rack");
+	auditAndCancel(app, "add-rack-instrument");
+}
+
+TEST_CASE("the track preset, import and conversion dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+
+	// Track Preset in Save, Load and Add mode, and with a MIDI track's choices.
+	const uint64_t audio =
+		app.call("track.add", {{"type", "audio"}, {"name", "Vocals"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, audio);
+	run(app, "track.saveTrackPreset");
+	auditAndCancel(app, "track-preset");
+	app.call("track.savePreset", {{"tracks", {audio}}, {"name", "Vox"}});
+	run(app, "track.loadTrackPreset");
+	auditAndCancel(app, "track-preset");
+	run(app, "project.addTrackFromPreset");
+	auditAndCancel(app, "track-preset");
+	const uint64_t midi =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, midi);
+	run(app, "track.saveTrackPreset");
+	auditAndCancel(app, "track-preset");
+	app.call("track.savePreset", {{"tracks", {midi}}, {"name", "Lead"}, {"keep", "channel"}});
+	run(app, "track.loadTrackPreset");
+	auditAndCancel(app, "track-preset");
+
+	// Import Tracks: a saved project with an audio track and a track that can't be imported yet.
+	const fs::path source = dir.path() / "Band.dawproject";
+	app.call("track.add", {{"type", "vca"}, {"name", "Faders"}});
+	app.call("project.save", {{"path", source.u8string()}, {"embedMedia", false}});
+	run(app, "file.importTracks");
+	answer(app, source);
+	auditAndCancel(app, "track-import");
+
+	// Convert Tracks: Split Multi-Channel to Mono and Merge Mono to Multi-Channel.
+	app.call("track.add", {{"type", "audio"}, {"name", "Stereo"}, {"format", "stereo"}});
+	app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}});
+	run(app, "project.convertSplitToMono");
+	auditAndCancel(app, "split-to-mono");
+	run(app, "project.convertMergeToMultiChannel");
+	auditAndCancel(app, "merge-to-multichannel");
+}
+
+TEST_CASE("the freeze and unfreeze options dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}});
+	const fs::path file = dir.path() / "silence.wav";
+	test::writeWav(file, {std::vector<float>(48000, 0.0F), 1, 48000});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Ramp"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 1}, {"length", 48000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 48000}});
+	selectTrack(app, track);
+	run(app, "track.freezeSelectedSettings");
+	const ui::WindowId freeze = audit(app, "freeze-options");
+	click(app, freeze, "#freeze-options-ok");
+	REQUIRE(app.waitUntil([&app]
+		{ return !app.ui().dom(std::nullopt, "#track-list listitem.frozen", 0).at("elements").empty(); },
+		std::chrono::seconds(60)));
+	run(app, "track.freezeSelectedSettings");
+	auditAndCancel(app, "unfreeze-options");
 }

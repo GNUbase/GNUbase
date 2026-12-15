@@ -497,8 +497,9 @@ jobs:
           [ "$(grep -c ': success$' shards.txt)" = 2 ]
 
   clang-tidy:
-    # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). A job cancelled at its limit saves
-    # no clang-tidy passes, so its rerun starts over and is cancelled again.
+    # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). The build step has its own limit,
+    # below the job's, so that a build cut off at it still saves the passes it finished on main and the next run
+    # continues from there instead of starting over and being cut off again (Dec 2026: four main runs in a row).
     timeout-minutes: 150
     runs-on: ubuntu-24.04
     env:
@@ -538,6 +539,7 @@ jobs:
       # Keeps only the passes this build used, so the cache doesn't grow with every push. The folder is missing when no
       # file had a key (tools/clang-tidy-cache.sh).
       - name: Build with clang-tidy
+        timeout-minutes: 135
         run: |
           touch "$RUNNER_TEMP/build-start"
           ccache --zero-stats
@@ -547,13 +549,13 @@ jobs:
           find .tidy-cache -type f ! -newer "$RUNNER_TEMP/build-start" -delete
 
       - name: Save the caches
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: |
             .ccache
             .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}
+          key: ccache-clang-tidy-${{ github.sha }}-${{ github.run_attempt }}
 
   format:
     runs-on: ubuntu-24.04

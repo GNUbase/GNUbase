@@ -1593,6 +1593,36 @@ namespace gnubase::engine::midi
 			const bool insertsPlay = playing != effects.end() && !playing->second.inserts.empty();
 			const PressedNotes pressed(played, sourcePitches.trackChannel().has_value());
 			const std::map<const Controller*, const Controller*> rampFrom = rampSources(part);
+			// The values playback interpolates between a ramp's events, as MIDI file export writes them (reference
+			// manual pp. 1181-1182).
+			const auto rampPoints = [&](const Controller& event, const Controller& written, Ticks at)
+			{
+				std::vector<Controller> points;
+				if (written.curve != ControllerCurve::Ramp || !canCurve(written.type))
+					return points;
+				const auto source = rampFrom.find(&event);
+				if (source == rampFrom.end())
+					return points;
+				const Controller& from = *source->second;
+				const Ticks fromAt = partFrom + from.position;
+				uint32_t last = curveMidi1Value(written.type, from.value);
+				for (Ticks rampAt = fromAt + g_controllerRampStep; rampAt < at; rampAt += g_controllerRampStep)
+				{
+					if (!inRange(rampAt))
+						continue;
+					Controller point = written;
+					point.position = rampAt;
+					point.curve = ControllerCurve::Step;
+					point.value = rampValue(from.value, written.value,
+						static_cast<double>(rampAt - fromAt) / static_cast<double>(at - fromAt));
+					const uint32_t midi1 = curveMidi1Value(point.type, point.value);
+					if (midi1 == last)
+						continue;
+					last = midi1;
+					points.push_back(point);
+				}
+				return points;
+			};
 			for (const auto& [controllerId, controller] : part.controllers)
 			{
 				const Ticks at = partFrom + controller.position;
@@ -1624,37 +1654,17 @@ namespace gnubase::engine::midi
 				else if (inRange(at) && controller.type == ControllerType::PolyPressure && !insertsPlay)
 				{
 					const Note* note = pressed.find(controller);
-					pressures.push_back({written, &part, note != nullptr ? note->id : 0, at});
+					const ObjectId noteId = note != nullptr ? note->id : 0;
+					pressures.push_back({written, &part, noteId, at});
+					for (const Controller& point : rampPoints(controller, written, at))
+						pressures.push_back({point, &part, noteId, point.position});
 				}
 				else if (inRange(at))
 				{
 					controllers.push_back(written);
-					// A ramp gets the values playback interpolates between its events, as MIDI file export writes
-					// them (reference manual pp. 1181-1182). The merged part keeps the ramp's end event, which now
-					// ramps from the last point.
-					if (written.curve == ControllerCurve::Ramp && canCurve(written.type))
-						if (const auto source = rampFrom.find(&controller); source != rampFrom.end())
-						{
-							const Controller& from = *source->second;
-							const Ticks fromAt = partFrom + from.position;
-							uint32_t last = curveMidi1Value(written.type, from.value);
-							for (Ticks rampAt = fromAt + g_controllerRampStep; rampAt < at;
-								rampAt += g_controllerRampStep)
-							{
-								if (!inRange(rampAt))
-									continue;
-								Controller point = written;
-								point.position = rampAt;
-								point.curve = ControllerCurve::Step;
-								point.value = rampValue(from.value, written.value,
-									static_cast<double>(rampAt - fromAt) / static_cast<double>(at - fromAt));
-								const uint32_t midi1 = curveMidi1Value(point.type, point.value);
-								if (midi1 == last)
-									continue;
-								last = midi1;
-								controllers.push_back(point);
-							}
-						}
+					// The merged part keeps the ramp's end event, which now ramps from the last point.
+					for (const Controller& point : rampPoints(controller, written, at))
+						controllers.push_back(point);
 					if (group >= 0)
 						groupEvents.push_back({at, true, static_cast<size_t>(group), written});
 				}

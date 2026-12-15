@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 4;
+	inline constexpr uint32_t g_protocolVersion = 5;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -50,6 +50,8 @@ namespace gnubase::plugin::remote
 		ContextMenuAction = 18,   // parameter id and action; Reply: 1 if the plugin performed it, 0 if not
 		TrackInfo = 19,           // TrackInfo; Reply: nothing. The plugin hears it through TrackInfoListener
 		Scan = 20,                // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
+		Presets = 21,             // Reply: a count, then each PresetInfo (Presets::presets)
+		LoadPreset = 22,          // a PresetInfo; Reply: PluginInfo after loading it
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -266,6 +268,8 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, std::vector<MenuItem>& items);
 	void write(Writer& writer, const TrackInfo& info);
 	bool read(Reader& reader, TrackInfo& info);
+	void write(Writer& writer, const PresetInfo& preset);
+	bool read(Reader& reader, PresetInfo& preset);
 
 	// The most entries a plugin's context menu may have. The menu is built for display, not for large data.
 	inline constexpr uint32_t g_maxMenuItems = 1024;

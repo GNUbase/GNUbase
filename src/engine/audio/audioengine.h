@@ -196,6 +196,22 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
+		// starts a background job.
+		struct PluginPresetList
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool pending = false;
+		};
+		PluginPresetList pluginPresets(const std::string& plugin);
+		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
+		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
+		// Command thread: starts saving the slot's plugin state on the plugin job thread.
+		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: identifies the slot's current plugin instance.
+		uint64_t slotGeneration(ObjectId slot) const;
+		// Command thread: the slot's plugin has this state now, so it needn't be made again.
+		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
@@ -785,8 +801,16 @@ namespace gnubase::engine
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
-		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
-		Transport m_transport;                          // advanced by the audio thread
+		// Cached plugin presets, by plugin id and file hash; command thread only.
+		struct PluginPresetEntry
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool ready = false;
+		};
+		std::map<std::pair<std::string, std::string>, PluginPresetEntry> m_pluginPresets;
+		void startPresetDiscovery(const std::string& plugin, const std::string& hash);
+		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
+		Transport m_transport;                 // advanced by the audio thread
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.

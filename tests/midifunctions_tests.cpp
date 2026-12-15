@@ -1112,6 +1112,52 @@ TEST_CASE("merge writes the values of controller ramps", "[unit]")
 	}
 }
 
+TEST_CASE("merge writes the values of poly pressure and parameter controller ramps", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: poly pressure at 0-127 and registered controllers at their 14-bit
+	// data entry, every sixteenth note.
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	MidiPart content = PartBuilder()
+						   .controller(1, 0, ControllerType::PolyPressure, 60, controllerFromMidi1(0))
+						   .controller(2, g_quarter, ControllerType::PolyPressure, 60, controllerFromMidi1(127))
+						   .controller(3, 0, ControllerType::Registered, 0, controllerFromMidi1(0))
+						   .controller(4, g_quarter, ControllerType::Registered, 0, controllerFromMidi1(127))
+						   .part;
+	content.controllers.at(2).curve = ControllerCurve::Ramp;
+	content.controllers.at(4).curve = ControllerCurve::Ramp;
+	addPart(project, piano, 0, 8 * g_quarter, content);
+	MergeSettings settings;
+	settings.start = 0;
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<std::pair<Ticks, int>> pressureRamp;
+	std::vector<std::pair<Ticks, int>> rpnRamp;
+	for (const auto& [id, controller] : project.midiParts.at(changes.addedParts[0]).controllers)
+	{
+		if (controller.type == ControllerType::PolyPressure && controller.number == 60)
+			pressureRamp.emplace_back(controller.position, controllerToMidi1(controller.value));
+		if (controller.type == ControllerType::Registered && controller.number == 0)
+			rpnRamp.emplace_back(controller.position, scaleDown(controller.value, 32, 14));
+	}
+	const auto check = [](std::vector<std::pair<Ticks, int>>& ramp, int last)
+	{
+		std::sort(ramp.begin(), ramp.end());
+		REQUIRE(ramp.size() == 5);
+		CHECK(ramp.front() == std::pair<Ticks, int>{0, 0});
+		CHECK(ramp.back() == std::pair<Ticks, int>{g_quarter, last});
+		for (size_t i = 1; i < ramp.size(); ++i)
+		{
+			CHECK(ramp[i].first == static_cast<Ticks>(i) * (g_quarter / 4));
+			CHECK(ramp[i].second > ramp[i - 1].second);
+		}
+	};
+	check(pressureRamp, 127);
+	check(rpnRamp, 16383);
+}
+
 TEST_CASE("merge ramps from the last event that plays, not from a muted one", "[unit]")
 {
 	// #737, reference manual pp. 1181-1182: playback leaves muted events out, so the merged part must show the ramp
