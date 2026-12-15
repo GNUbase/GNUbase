@@ -306,64 +306,6 @@ namespace gnubase::engine
 			return {{"slot", describe(project, findSlot(project, context.parameters()), status)}};
 		}
 
-		constexpr std::string_view g_base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-		std::string toBase64(const std::vector<uint8_t>& bytes)
-		{
-			std::string text;
-			text.reserve(((bytes.size() + 2) / 3) * 4);
-			for (size_t i = 0; i < bytes.size(); i += 3)
-			{
-				const uint32_t triple = (uint32_t{bytes[i]} << 16) |
-					(i + 1 < bytes.size() ? uint32_t{bytes[i + 1]} << 8 : 0) |
-					(i + 2 < bytes.size() ? uint32_t{bytes[i + 2]} : 0);
-				text += g_base64Chars[(triple >> 18) & 63];
-				text += g_base64Chars[(triple >> 12) & 63];
-				text += i + 1 < bytes.size() ? g_base64Chars[(triple >> 6) & 63] : '=';
-				text += i + 2 < bytes.size() ? g_base64Chars[triple & 63] : '=';
-			}
-			return text;
-		}
-
-		std::optional<std::vector<uint8_t>> fromBase64(std::string_view text)
-		{
-			if (text.size() % 4 != 0)
-				return std::nullopt;
-			std::vector<uint8_t> bytes;
-			bytes.reserve((text.size() / 4) * 3);
-			for (size_t i = 0; i < text.size(); i += 4)
-			{
-				int values[4] = {};
-				for (size_t j = 0; j < 4; ++j)
-				{
-					const char c = text[i + j];
-					if (c == '=' && i + 4 == text.size() && j >= 2)
-					{
-						values[j] = -1;
-					}
-					else
-					{
-						const size_t found = g_base64Chars.find(c);
-						if (found == std::string_view::npos)
-							return std::nullopt;
-						values[j] = static_cast<int>(found);
-					}
-				}
-				if (values[0] < 0 || values[1] < 0 || (values[2] < 0 && values[3] >= 0))
-					return std::nullopt;
-				const uint32_t triple = (static_cast<uint32_t>(values[0]) << 18) |
-					(static_cast<uint32_t>(values[1]) << 12) |
-					(static_cast<uint32_t>(values[2] < 0 ? 0 : values[2]) << 6) |
-					static_cast<uint32_t>(values[3] < 0 ? 0 : values[3]);
-				bytes.push_back(static_cast<uint8_t>((triple >> 16) & 0xff));
-				if (values[2] >= 0)
-					bytes.push_back(static_cast<uint8_t>((triple >> 8) & 0xff));
-				if (values[3] >= 0)
-					bytes.push_back(static_cast<uint8_t>(triple & 0xff));
-			}
-			return bytes;
-		}
-
 		const char* presetExtension(const std::string& plugin)
 		{
 			const size_t colon = plugin.find(':');
@@ -602,22 +544,27 @@ namespace gnubase::engine
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
 				"its flags (factory, user, favorite). A plugin preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
-				"settings folder.",
+				"settings folder. A plugin's presets are discovered once and cached by plugin id and file hash; "
+				"pending is true while the background discovery is still running, and plugin.presetsChanged with the "
+				"plugin id announces when the list is ready.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),
-				objectSchema({{"presets", {{"type", "array"}, {"items", preset}}}}, {"presets"}), true},
+				objectSchema({{"presets", {{"type", "array"}, {"items", preset}}}, {"pending", {{"type", "boolean"}}}},
+					{"presets", "pending"}),
+				true},
 			[this, &engine](CommandContext& context)
 			{
 				const Slot& slot = findSlot(m_project, context.parameters());
+				const ProjectModel::SlotPresets::List listed =
+					m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
 				Json list = Json::array();
-				if (m_slotPresets.list)
-					for (const plugin::PresetInfo& each : m_slotPresets.list(slot.id))
-						list.push_back(presetJson(each, "plugin"));
+				for (const plugin::PresetInfo& each : listed.presets)
+					list.push_back(presetJson(each, "plugin"));
 				for (const std::filesystem::path& file : userPresetFiles(engine, slot))
 				{
 					list.push_back({{"name", file.stem().u8string()}, {"location", file.u8string()}, {"key", ""},
 						{"category", ""}, {"source", "user"}, {"factory", false}, {"user", true}, {"favorite", false}});
 				}
-				return Json{{"presets", std::move(list)}};
+				return Json{{"presets", std::move(list)}, {"pending", listed.pending}};
 			});
 		addControl(engine,
 			{"plugin.loadPreset", 1,
@@ -641,22 +588,30 @@ namespace gnubase::engine
 				const bool userSource = source == "user" ||
 					(source.empty() && !parameters.contains("location") && !parameters.contains("key"));
 				const ObjectId slotId = slot.id;
+				const std::string plugin = slot.plugin;
+				const auto load = m_slotPresets.load;
+				require(static_cast<bool>(load), "plugin presets are not available");
 				if (userSource)
 				{
 					const std::filesystem::path file = presetFile(engine, slot, name);
-					const auto loadState = m_slotPresets.loadState;
-					require(static_cast<bool>(loadState), "plugin presets are not available");
-					return engine.startJob("plugin.loadPreset",
-						[slotId, name, file, loadState](JobContext& job)
+					plugins::SlotInstances::PendingLoad pending = load(slotId,
+						[file, name](plugins::PluginSlot& processor)
 						{
 							const std::vector<uint8_t> bytes = readPresetFile(file, name);
-							const plugins::SlotInstances::PresetResult result =
-								loadState(slotId, bytes, plugin::StateContext::Preset).get();
-							if (!result.ok)
+							return processor.loadState(bytes, plugin::StateContext::Preset);
+						});
+					const auto result =
+						std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(pending.result));
+					return engine.startJob("plugin.loadPreset",
+						[slotId, plugin, name, generation = pending.generation, result](JobContext& job)
+						{
+							const plugins::SlotInstances::PresetResult loaded = result->get();
+							if (!loaded.ok)
 								throw std::runtime_error("the plugin cannot load the preset " + name);
-							return job.command("plugin.presetApplied",
-								{{"slot", slotId}, {"state", toBase64(result.state)},
-									{"parameters", pluginParametersJson(result.parameters)}});
+							return job.command("plugin.finishPresetLoad",
+								{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+									{"state", toBase64(loaded.state)},
+									{"parameters", pluginParametersJson(loaded.parameters)}});
 						});
 				}
 				plugin::PresetInfo chosen;
@@ -666,32 +621,29 @@ namespace gnubase::engine
 				chosen.category = parameters.value("category", std::string());
 				if (chosen.location.empty() && chosen.key.empty())
 				{
-					if (m_slotPresets.list)
-					{
-						const std::vector<plugin::PresetInfo> list = m_slotPresets.list(slotId);
-						const auto found = std::find_if(list.begin(), list.end(),
-							[&name](const plugin::PresetInfo& each) { return each.name == name || each.key == name; });
-						if (found != list.end())
-							chosen = *found;
-						else
-							chosen.key = name;
-					}
+					const ProjectModel::SlotPresets::List listed =
+						m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
+					const auto found = std::find_if(listed.presets.begin(), listed.presets.end(),
+						[&name](const plugin::PresetInfo& each) { return each.name == name || each.key == name; });
+					if (found != listed.presets.end())
+						chosen = *found;
 					else
-					{
 						chosen.key = name;
-					}
 				}
-				const auto loadPreset = m_slotPresets.loadPreset;
-				require(static_cast<bool>(loadPreset), "plugin presets are not available");
+				plugins::SlotInstances::PendingLoad pending =
+					load(slotId, [chosen](plugins::PluginSlot& processor) { return processor.loadPreset(chosen); });
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::PresetResult>>(std::move(pending.result));
 				return engine.startJob("plugin.loadPreset",
-					[slotId, chosen, loadPreset](JobContext& job)
+					[slotId, plugin, chosen, generation = pending.generation, result](JobContext& job)
 					{
-						const plugins::SlotInstances::PresetResult result = loadPreset(slotId, chosen).get();
-						if (!result.ok)
+						const plugins::SlotInstances::PresetResult loaded = result->get();
+						if (!loaded.ok)
 							throw std::runtime_error("the plugin cannot load the preset " + chosen.name);
-						return job.command("plugin.presetApplied",
-							{{"slot", slotId}, {"state", toBase64(result.state)},
-								{"parameters", pluginParametersJson(result.parameters)}});
+						return job.command("plugin.finishPresetLoad",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+								{"state", toBase64(loaded.state)},
+								{"parameters", pluginParametersJson(loaded.parameters)}});
 					});
 			});
 		addControl(engine,
@@ -710,16 +662,36 @@ namespace gnubase::engine
 				const ObjectId slotId = slot.id;
 				const auto saveState = m_slotPresets.saveState;
 				require(static_cast<bool>(saveState), "plugin presets are not available");
+				plugins::SlotInstances::PendingSave pending = saveState(slotId, plugin::StateContext::Preset);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
 				return engine.startJob("plugin.savePreset",
-					[slotId, name, file, saveState](JobContext& /*job*/)
+					[slotId, name, file, result](JobContext& job)
 					{
-						plugins::SlotInstances::StateResult result =
-							saveState(slotId, plugin::StateContext::Preset).get();
-						if (!result.ok)
+						const plugins::SlotInstances::StateResult saved = result->get();
+						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its state");
-						files::writeAtomically(file, std::string(result.data.begin(), result.data.end()));
-						return Json{{"name", name}, {"file", file.u8string()}};
+						files::writeAtomically(file, std::string(saved.data.begin(), saved.data.end()));
+						return job.command(
+							"plugin.finishSavePreset", {{"slot", slotId}, {"name", name}, {"file", file.u8string()}});
 					});
+			});
+		addControl(engine,
+			{"plugin.finishSavePreset", 1,
+				"Internal save-preset job completion: announces plugin.presetsChanged with the slot and the preset "
+				"name, and returns name and file. Engine-posted work only.",
+				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}},
+					{"slot", "name", "file"}),
+				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
+				false},
+			[](CommandContext& context)
+			{
+				require(context.internal(), "only a preset save job can finish it");
+				const Json& parameters = context.parameters();
+				const ObjectId slot = parameters.at("slot").get<ObjectId>();
+				const std::string name = parameters.at("name").get<std::string>();
+				context.emit("plugin.presetsChanged", {{"slot", slot}, {"name", name}});
+				return Json{{"name", name}, {"file", parameters.at("file")}};
 			});
 		addControl(engine,
 			{"plugin.removePreset", 1,
@@ -750,20 +722,28 @@ namespace gnubase::engine
 			{"id", "name", "module", "minimum", "maximum", "default", "stepCount", "stepped", "automatable", "hidden",
 				"readOnly", "value"});
 		addEdit(engine,
-			{"plugin.presetApplied", 1,
-				"Applies the state and parameter values that plugin.loadPreset loaded into a slot's plugin, as the "
-				"completion of its background job: replaces the slot's state, clears the values set with parameter.set "
-				"and replaces the parameters plugin.parameters reported, in one undo step named Load plugin preset. "
-				"Emits plugin.changed with the slot and returns it.",
-				objectSchema(
-					{{"slot", idSchema}, {"state", {{"type", "string"}}}, {"parameters", arraySchema(pluginParameter)}},
-					{"slot", "state", "parameters"}),
+			{"plugin.finishPresetLoad", 1,
+				"Internal preset load job completion: applies the state and parameter values that plugin.loadPreset "
+				"loaded into a slot's plugin if the slot still hosts the same plugin instance (by plugin id and "
+				"generation); otherwise refuses it. Replaces the slot's state, clears the values set with "
+				"parameter.set and replaces the parameters plugin.parameters reported, in one undo step named Load "
+				"plugin preset. Emits plugin.changed with the slot and returns it. Engine-posted work only.",
+				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+								 {"generation", {{"type", "integer"}, {"minimum", 0}}}, {"state", {{"type", "string"}}},
+								 {"parameters", arraySchema(pluginParameter)}},
+					{"slot", "plugin", "generation", "state", "parameters"}),
 				slotResult, false},
 			"Load plugin preset",
 			[this](Project& project, CommandContext& context)
 			{
+				require(context.internal(), "only a preset load job can finish it");
 				const Json& parameters = context.parameters();
 				Slot& slot = findSlot(project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while the preset loaded");
+				require(m_slotPresets.generation &&
+						m_slotPresets.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while the preset loaded");
 				const std::optional<std::vector<uint8_t>> state = fromBase64(parameters.at("state").get<std::string>());
 				require(state.has_value(), "state isn't base64");
 				std::vector<PluginParameter> parsed;

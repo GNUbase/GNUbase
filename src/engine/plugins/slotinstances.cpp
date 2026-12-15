@@ -53,6 +53,16 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
+		// A temporary plugin's host while its presets are listed: it asks nothing of the engine.
+		class DiscoverHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
+		};
+
 		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot
 		// for which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host
 		// process
@@ -168,6 +178,7 @@ namespace gnubase::engine::plugins
 		std::string status = "loading";
 
 		// Command thread.
+		uint64_t generation = 0;
 		bool inGraph = false;
 		bool leaving = false;            // waits for retire
 		Action action = Action::Destroy; // what retire does with it
@@ -329,6 +340,7 @@ namespace gnubase::engine::plugins
 			if (!instance)
 			{
 				instance = std::make_shared<Instance>();
+				instance->generation = ++m_nextGeneration;
 				instance->plugin = slot.plugin;
 				instance->channels = want.channels;
 				instance->instrument = want.instrument;
@@ -437,15 +449,6 @@ namespace gnubase::engine::plugins
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
 	}
 
-	std::vector<plugin::PresetInfo> SlotInstances::pluginPresets(uint64_t slot) const
-	{
-		const auto found = m_instances.find(slot);
-		if (found == m_instances.end())
-			return {};
-		const std::scoped_lock lock(found->second->mutex);
-		return found->second->processor ? found->second->processor->presets() : std::vector<plugin::PresetInfo>{};
-	}
-
 	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
 	{
 		const auto found = m_instances.find(slot);
@@ -453,8 +456,7 @@ namespace gnubase::engine::plugins
 			found->second->state = std::move(state);
 	}
 
-	std::future<SlotInstances::PresetResult> SlotInstances::loadWith(
-		uint64_t slot, std::function<bool(PluginSlot&)> action)
+	SlotInstances::PendingLoad SlotInstances::load(uint64_t slot, std::function<bool(PluginSlot&)> action)
 	{
 		auto promise = std::make_shared<std::promise<PresetResult>>();
 		std::future<PresetResult> future = promise->get_future();
@@ -462,18 +464,19 @@ namespace gnubase::engine::plugins
 		if (found == m_instances.end())
 		{
 			promise->set_value({});
-			return future;
+			return {0, std::move(future)};
 		}
 		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
 		const std::shared_ptr<Shared> shared = m_shared;
 		try
 		{
 			static_cast<void>(shared->jobs.run(
 				[shared, instance, promise, action = std::move(action)]
 				{
-					PresetResult result;
 					try
 					{
+						PresetResult result;
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						if (processor && action(*processor))
@@ -482,35 +485,22 @@ namespace gnubase::engine::plugins
 							result.parameters = processor->parameters();
 							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
 						}
+						promise->set_value(std::move(result));
 					}
-					catch (const std::exception& error)
+					catch (...)
 					{
-						logging::warning("Plugin slot: loading a preset failed: {}", error.what());
+						promise->set_exception(std::current_exception());
 					}
-					promise->set_value(std::move(result));
 				}));
 		}
 		catch (...)
 		{
 			promise->set_exception(std::current_exception());
 		}
-		return future;
+		return {generation, std::move(future)};
 	}
 
-	std::future<SlotInstances::PresetResult> SlotInstances::loadPreset(uint64_t slot, plugin::PresetInfo preset)
-	{
-		return loadWith(
-			slot, [preset = std::move(preset)](PluginSlot& processor) { return processor.loadPreset(preset); });
-	}
-
-	std::future<SlotInstances::PresetResult> SlotInstances::loadState(
-		uint64_t slot, std::vector<uint8_t> state, plugin::StateContext context)
-	{
-		return loadWith(slot,
-			[state = std::move(state), context](PluginSlot& processor) { return processor.loadState(state, context); });
-	}
-
-	std::future<SlotInstances::StateResult> SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
+	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
 	{
 		auto promise = std::make_shared<std::promise<StateResult>>();
 		std::future<StateResult> future = promise->get_future();
@@ -518,26 +508,89 @@ namespace gnubase::engine::plugins
 		if (found == m_instances.end())
 		{
 			promise->set_value({});
-			return future;
+			return {0, std::move(future)};
 		}
 		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
 		const std::shared_ptr<Shared> shared = m_shared;
 		try
 		{
 			static_cast<void>(shared->jobs.run(
 				[shared, instance, promise, context]
 				{
-					StateResult result;
 					try
 					{
+						StateResult result;
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						if (processor)
 							result.ok = processor->saveState(result.data, context);
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	uint64_t SlotInstances::slotGeneration(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		return found != m_instances.end() ? found->second->generation : 0;
+	}
+
+	std::future<std::vector<plugin::PresetInfo>> SlotInstances::discoverPresets(const std::string& plugin)
+	{
+		auto promise = std::make_shared<std::promise<std::vector<plugin::PresetInfo>>>();
+		std::future<std::vector<plugin::PresetInfo>> future = promise->get_future();
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, plugin, promise]
+				{
+					std::vector<plugin::PresetInfo> result;
+					try
+					{
+						if (!shared->closing)
+						{
+							const auto [factory, remote] = shared->factories();
+							DiscoverHost host;
+							std::unique_ptr<plugin::Plugin> created;
+							if (factory)
+							{
+								created = factory(plugin, 2, host);
+							}
+							else
+							{
+								created = makeBuiltin(plugin, 2, host);
+								if (!created && remote)
+									created = remote(plugin, host);
+							}
+							if (created && !created->init())
+							{
+								logging::warning("Plugin presets: {} doesn't initialize", plugin);
+								created.reset();
+							}
+							if (created)
+							{
+								if (auto* presets = plugin::extension<plugin::Presets>(*created))
+									result = presets->presets();
+								created.reset();
+							}
+						}
 					}
 					catch (const std::exception& error)
 					{
-						logging::warning("Plugin slot: saving its state failed: {}", error.what());
+						logging::warning("Plugin presets: discovering {} failed: {}", plugin, error.what());
+						result.clear();
 					}
 					promise->set_value(std::move(result));
 				}));

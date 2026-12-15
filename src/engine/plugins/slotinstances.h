@@ -76,8 +76,6 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
 		// no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
-		// [command thread] The presets the slot's plugin reported when it was made and after it loaded a state.
-		std::vector<plugin::PresetInfo> pluginPresets(uint64_t slot) const;
 		// What loading a preset or a state into a slot's plugin left its parameters at.
 		struct PresetResult
 		{
@@ -91,14 +89,31 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
+		// [command thread] Starts an action on the slot's current plugin instance on the plugin job thread; the job
+		// gets only the instance handle and the action, never the slot table. generation identifies the instance for
+		// the completion command: it changes when the slot gets another plugin instance.
+		struct PendingLoad
+		{
+			uint64_t generation = 0;
+			std::future<PresetResult> result;
+		};
+		PendingLoad load(uint64_t slot, std::function<bool(PluginSlot&)> action);
+		// [command thread] The same, saving the slot's plugin state.
+		struct PendingSave
+		{
+			uint64_t generation = 0;
+			std::future<StateResult> result;
+		};
+		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
+		// slot's plugin instance is made again.
+		uint64_t slotGeneration(uint64_t slot) const;
 		// [command thread] A state the slot's plugin was just loaded with, which the slot's instance keeps so that the
 		// next graph build doesn't make the plugin again.
 		void adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state);
-		// [any thread] Loads a preset or a state into the slot's plugin on the plugin job thread.
-		std::future<PresetResult> loadPreset(uint64_t slot, plugin::PresetInfo preset);
-		std::future<PresetResult> loadState(uint64_t slot, std::vector<uint8_t> state, plugin::StateContext context);
-		// [any thread] Saves the slot's plugin state on the plugin job thread.
-		std::future<StateResult> saveState(uint64_t slot, plugin::StateContext context);
+		// [any thread] Lists a plugin's presets on the plugin job thread, making a temporary instance for it. Cached
+		// per plugin by the caller, so it runs once per plugin, not per slot instance.
+		std::future<std::vector<plugin::PresetInfo>> discoverPresets(const std::string& plugin);
 		// [command thread] "loading", "active", "inactive", "failed" (it couldn't be made or activated) or
 		// "unavailable" (this build has no such plugin); "" for no slot.
 		std::string status(uint64_t slot) const;
@@ -130,7 +145,6 @@ namespace gnubase::engine::plugins
 
 		void start(const std::shared_ptr<Instance>& instance, const Wanted& wanted);
 		void post(std::function<void()> job);
-		std::future<PresetResult> loadWith(uint64_t slot, std::function<bool(PluginSlot&)> action);
 		// [retirer thread] Queues the work of each retirement as a job once the audio thread can't process a graph
 		// older than its generation any more, or the slots close, and sleeps until the next wake in between.
 		static void retireWhenDue(Shared& shared);
@@ -138,6 +152,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<Shared> m_shared;
 		std::map<uint64_t, std::shared_ptr<Instance>> m_instances;
 		std::vector<std::shared_ptr<Instance>> m_leaving; // to retire: they leave or change
+		uint64_t m_nextGeneration = 0;
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;
 		std::thread m_retirer; // last: it uses m_shared

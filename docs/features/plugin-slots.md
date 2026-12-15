@@ -91,14 +91,21 @@ of processing threads.
 factory programs and format-native preset files, such as CLAP preset discovery providers and VST3 program lists) and
 GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
 settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
-`.state`). Each has its name, location, key, category and factory, user and favorite flags. `plugin.savePreset` saves
-the live plugin's state with the preset state context as a background job; the job's result has `name` and `file`.
-`plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged`. `plugin.loadPreset` loads either a user
-preset by `name` or a plugin preset by `name`, `location`, `key` and `category`, as a background job: the job loads it
-into the live plugin (with the preset state context or the plugin's `plugin::Presets::loadPreset`), saves the resulting
-project state, and completes with `plugin.presetApplied` in one undo step named Load plugin preset, which replaces
-`slot.state`, clears the parameter values set with `parameter.set`, replaces the reported parameters and emits
-`plugin.changed`. The slot's plugin instance keeps the state, so it is not made again.
+`.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
+plugin, so a plugin's list is discovered once and cached by plugin id and file hash: the first `plugin.presets` for a
+plugin starts a background job and answers `pending: true` with the user presets it knows already, and
+`plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance or loading
+a state into it never starts a discovery.
+
+`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
+command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
+`name` and `file`. `plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged` with the slot and name.
+`plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
+as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
+`plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
+replaces `slot.state`, clears the parameter values set with `parameter.set`, replaces the reported parameters and emits
+`plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
+(generation). The slot's plugin instance keeps the state, so it is not made again.
 
 ## Status and events
 
@@ -189,9 +196,12 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   preset list and loading a preset through a plugin host process in every hosting mode, and a plugin without presets
   having no preset extension.
 - `tests/pluginpresets_tests.cpp`: `plugin.savePreset` writes a GNUbase user preset in `Plugin Presets` in the settings
-  folder, `plugin.presets` lists it, `plugin.loadPreset` restores its state through a job and updates the parameter
-  values in one undo step that undoes and redoes, a missing user preset fails its job, `plugin.removePreset` deletes it
-  and announces `plugin.presetsChanged`, and invalid names and missing presets are refused.
+  folder and announces it with `plugin.presetsChanged`, `plugin.presets` lists it and reports `pending` with
+  `plugin.presetsChanged` when a plugin's discovery finishes, `plugin.loadPreset` restores its state through a job and
+  updates the parameter values in one undo step that undoes and redoes, a missing user preset fails its job, a load is
+  dropped when the slot's plugin instance changed meanwhile, 20 instances of a plugin cause one discovery and neither
+  creating them nor loading a state discovers presets, and `plugin.removePreset` deletes the preset and announces
+  `plugin.presetsChanged`; invalid names and missing presets are refused.
 
 ## Not yet
 

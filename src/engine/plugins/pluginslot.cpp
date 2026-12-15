@@ -41,35 +41,12 @@ namespace gnubase::engine::plugins
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
 		captureParameters();
-		capturePresets();
 	}
 
 	std::vector<PluginParameter> PluginSlot::parameters() const
 	{
 		const std::scoped_lock lock(m_parameterMutex);
 		return m_parameters;
-	}
-
-	std::vector<plugin::PresetInfo> PluginSlot::presets() const
-	{
-		const std::scoped_lock lock(m_parameterMutex);
-		return m_presets;
-	}
-
-	void PluginSlot::capturePresets()
-	{
-		std::vector<plugin::PresetInfo> presets;
-		try
-		{
-			if (auto* extension = plugin::extension<plugin::Presets>(*m_plugin))
-				presets = extension->presets();
-		}
-		catch (const std::exception&)
-		{
-			presets.clear();
-		}
-		const std::scoped_lock lock(m_parameterMutex);
-		m_presets = std::move(presets);
 	}
 
 	void PluginSlot::captureParameters()
@@ -156,10 +133,7 @@ namespace gnubase::engine::plugins
 		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
 		const bool loaded = extension != nullptr && extension->loadState(state.data(), state.size(), context);
 		if (loaded)
-		{
 			captureParameters(); // its values are the state's now, before setParameters goes on top
-			capturePresets();
-		}
 		return loaded;
 	}
 

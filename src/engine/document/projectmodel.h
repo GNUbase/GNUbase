@@ -333,16 +333,21 @@ namespace gnubase::engine
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
 		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
-		// The audio engine's plugin preset operations, wired here (AudioEngine::slotPresets and the slot instance
-		// jobs). The engine always wires them.
+		// The audio engine's plugin preset operations, wired here (AudioEngine::pluginPresets and the slot instance
+		// jobs). The engine always wires them; each runs on the command thread.
 		struct SlotPresets
 		{
-			std::function<std::vector<plugin::PresetInfo>(ObjectId)> list;
-			std::function<std::future<plugins::SlotInstances::PresetResult>(ObjectId, plugin::PresetInfo)> loadPreset;
-			std::function<std::future<plugins::SlotInstances::PresetResult>(
-				ObjectId, std::vector<uint8_t>, plugin::StateContext)>
-				loadState;
-			std::function<std::future<plugins::SlotInstances::StateResult>(ObjectId, plugin::StateContext)> saveState;
+			struct List
+			{
+				std::vector<plugin::PresetInfo> presets;
+				bool pending = false;
+			};
+			std::function<List(const std::string& plugin)> list;
+			std::function<plugins::SlotInstances::PendingLoad(
+				ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)>
+				load;
+			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
+			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }

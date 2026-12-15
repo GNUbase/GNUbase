@@ -175,12 +175,15 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
-		m_project->setSlotPresets({[this](ObjectId slot) { return m_audio->slotPresets(slot); },
-			[this](ObjectId slot, plugin::PresetInfo preset)
-			{ return m_audio->loadSlotPreset(slot, std::move(preset)); },
-			[this](ObjectId slot, std::vector<uint8_t> state, plugin::StateContext context)
-			{ return m_audio->loadSlotState(slot, std::move(state), context); },
+		m_project->setSlotPresets({[this](const std::string& plugin)
+			{
+				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
+				return ProjectModel::SlotPresets::List{listed.presets, listed.pending};
+			},
+			[this](ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
+			{ return m_audio->loadSlot(slot, std::move(action)); },
 			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
+			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played

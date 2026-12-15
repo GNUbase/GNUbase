@@ -75,6 +75,7 @@ namespace gnubase::engine::plugins
 		{
 			plugin::Descriptor descriptor;
 			std::string path;
+			std::string hash;
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;
