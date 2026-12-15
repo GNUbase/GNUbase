@@ -59,7 +59,7 @@ namespace
 		Json parameters = {{"type", type}, {"name", name}};
 		if (!format.empty())
 			parameters["format"] = format;
-		const Json added = app.call("track.add", std::move(parameters));
+		const Json added = app.call("track.add", parameters);
 		return {added.at("track").at("id").get<uint64_t>(), added.at("channel").at("id").get<uint64_t>()};
 	}
 

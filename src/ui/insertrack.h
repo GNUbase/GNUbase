@@ -33,7 +33,7 @@ namespace gnubase::ui
 	public:
 		// idPrefix names the selector and context menu in the document; stepOwner begins the names of its undo steps;
 		// showAgain asks the host to show the project again, e.g. once processor.list arrives or a command is refused.
-		InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string idPrefix,
+		InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root, const std::string& idPrefix,
 			std::string stepOwner, std::function<void()> showAgain);
 		~InsertRack() override;
 		InsertRack(const InsertRack&) = delete;
@@ -72,7 +72,7 @@ namespace gnubase::ui
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
 		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
-		std::string panelRml(const std::string& slot, const engine::Json& plugin) const;
+		static std::string panelRml(const std::string& slot, const engine::Json& plugin);
 		std::string quickSlotsMenuRml() const;
 
 		EngineBinding& m_binding;

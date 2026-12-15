@@ -114,8 +114,8 @@ namespace gnubase::ui
 		}
 	}
 
-	InsertRack::InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string idPrefix,
-		std::string stepOwner, std::function<void()> showAgain)
+	InsertRack::InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+		const std::string& idPrefix, std::string stepOwner, std::function<void()> showAgain)
 		: m_binding(binding), m_strings(strings), m_stepOwner(std::move(stepOwner)),
 		  m_effectMenuId(idPrefix + "-effect-menu"), m_insertMenuId(idPrefix + "-insert-menu"),
 		  m_root(root.GetObserverPtr()), m_showAgain(std::move(showAgain)), m_reset(binding.on("project.reset",
@@ -206,10 +206,15 @@ namespace gnubase::ui
 		std::string rml = R"(<menuitem class="insert-menu-add-qc"><span class="qc-label"/></menuitem>)"
 						  R"(<menuitem class="insert-menu-qc-slot" submenu="qc-slot"><span class="qc-label"/><menu>)";
 		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
-			rml += R"(<menuitem qc-insert-slot=")" + std::to_string(slot) + R"(">)" +
-				localizedRml(m_strings, "inserts.quickControlSlot", {{"number", std::to_string(slot + 1)}}) +
-				"</menuitem>";
-		return rml + "</menu></menuitem>";
+		{
+			rml += R"(<menuitem qc-insert-slot=")";
+			rml += std::to_string(slot);
+			rml += R"(">)";
+			rml += localizedRml(m_strings, "inserts.quickControlSlot", {{"number", std::to_string(slot + 1)}});
+			rml += "</menuitem>";
+		}
+		rml += "</menu></menuitem>";
+		return rml;
 	}
 
 	std::string InsertRack::rowsRml() const
@@ -220,33 +225,63 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxSlots; ++slot)
 		{
 			const std::string name = "inserts-" + std::to_string(slot);
-			rml += R"(<div class="insert" slot=")" + std::to_string(slot) + R"(" contextmenu=")" + menu +
-				R"("><div class="inspector-row"><button type="toggle" class="toggle insert-bypass" control=")" + name +
-				R"(-bypass" title=")" + text("inserts.bypass") + R"(">)" + text("inserts.bypassShort") +
-				R"(</button><button class="insert-name" title=")" + text("inserts.nameTip") +
-				R"("/><button type="toggle" class="toggle insert-active" control=")" + name + R"(-active" title=")" +
-				text("inserts.activate") + R"(">)" + text("inserts.activateShort") +
-				R"(</button><button class="insert-edit" title=")" + text("inserts.editTip") + R"(">)" +
-				text("inserts.editShort") +
-				R"(</button></div><div class="insert-split"><div class="inspector-row">)"
-				R"(<button type="toggle" class="toggle text insert-split-on" control=")" +
-				name + R"(-split" title=")" + text("inserts.splitTip") + R"(">)" + text("inserts.splitOn") +
-				R"(</button><span class="inspector-label">)" + text("inserts.leftShort") +
-				R"(</span><select control=")" + name + R"(-split-left" title=")" + text("inserts.splitLeftTip") +
-				R"(" data-i18n-user=""/><span class="inspector-label">)" + text("inserts.rightShort") +
-				R"(</span><select control=")" + name + R"(-split-right" title=")" + text("inserts.splitRightTip") +
-				R"(" data-i18n-user=""/></div></div><div class="insert-panel"/></div>)";
+			rml += R"(<div class="insert" slot=")";
+			rml += std::to_string(slot);
+			rml += R"(" contextmenu=")";
+			rml += menu;
+			rml += R"("><div class="inspector-row"><button type="toggle" class="toggle insert-bypass" control=")";
+			rml += name;
+			rml += R"(-bypass" title=")";
+			rml += text("inserts.bypass");
+			rml += R"(">)";
+			rml += text("inserts.bypassShort");
+			rml += R"(</button><button class="insert-name" title=")";
+			rml += text("inserts.nameTip");
+			rml += R"("/><button type="toggle" class="toggle insert-active" control=")";
+			rml += name;
+			rml += R"(-active" title=")";
+			rml += text("inserts.activate");
+			rml += R"(">)";
+			rml += text("inserts.activateShort");
+			rml += R"(</button><button class="insert-edit" title=")";
+			rml += text("inserts.editTip");
+			rml += R"(">)";
+			rml += text("inserts.editShort");
+			rml += R"(</button></div><div class="insert-split"><div class="inspector-row">)"
+				   R"(<button type="toggle" class="toggle text insert-split-on" control=")";
+			rml += name;
+			rml += R"(-split" title=")";
+			rml += text("inserts.splitTip");
+			rml += R"(">)";
+			rml += text("inserts.splitOn");
+			rml += R"(</button><span class="inspector-label">)";
+			rml += text("inserts.leftShort");
+			rml += R"(</span><select control=")";
+			rml += name;
+			rml += R"(-split-left" title=")";
+			rml += text("inserts.splitLeftTip");
+			rml += R"(" data-i18n-user=""/><span class="inspector-label">)";
+			rml += text("inserts.rightShort");
+			rml += R"(</span><select control=")";
+			rml += name;
+			rml += R"(-split-right" title=")";
+			rml += text("inserts.splitRightTip");
+			rml += R"(" data-i18n-user=""/></div></div><div class="insert-panel"/></div>)";
 		}
 		return rml;
 	}
 
 	std::string InsertRack::sectionRml() const
 	{
-		return R"(<button class="section-header">)" + Rml::StringUtilities::EncodeRml(m_strings.text("inserts.title")) +
-			R"(</button><div class="section-body">)" + rowsRml() + "</div>";
+		std::string rml = R"(<button class="section-header">)";
+		rml += Rml::StringUtilities::EncodeRml(m_strings.text("inserts.title"));
+		rml += R"(</button><div class="section-body">)";
+		rml += rowsRml();
+		rml += "</div>";
+		return rml;
 	}
 
-	std::string InsertRack::panelRml(const std::string& slot, const Json& plugin) const
+	std::string InsertRack::panelRml(const std::string& slot, const Json& plugin)
 	{
 		std::string rml;
 		for (const Json& parameter : plugin.at("parameters"))
@@ -259,21 +294,37 @@ namespace gnubase::ui
 			std::string field;
 			if (!parameter.at("options").empty())
 			{
-				field = R"(<select control=")" + control + R"(" title=")" + label + R"("/>)";
+				field = R"(<select control=")";
+				field += control;
+				field += R"(" title=")";
+				field += label;
+				field += R"("/>)";
 			}
 			else
 			{
 				const bool stepped = parameter.at("stepped").get<bool>();
-				field = R"(<valuefield control=")" + control + R"(" min=")" +
-					widgets::format(parameter.at("minimum").get<float>()) + R"(" max=")" +
-					widgets::format(parameter.at("maximum").get<float>()) + R"(" default=")" +
-					widgets::format(parameter.at("default").get<float>()) +
-					(stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)") + R"(" unit=")" +
-					Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>()) + R"(" title=")" + label +
-					R"("/>)";
+				field = R"(<valuefield control=")";
+				field += control;
+				field += R"(" min=")";
+				field += widgets::format(parameter.at("minimum").get<float>());
+				field += R"(" max=")";
+				field += widgets::format(parameter.at("maximum").get<float>());
+				field += R"(" default=")";
+				field += widgets::format(parameter.at("default").get<float>());
+				field += stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)";
+				field += R"(" unit=")";
+				field += Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>());
+				field += R"(" title=")";
+				field += label;
+				field += R"("/>)";
 			}
-			rml += R"(<div class="inspector-row" row=")" + id +
-				R"(" data-i18n-user=""><span class="inspector-label">)" + label + "</span>" + field + "</div>";
+			rml += R"(<div class="inspector-row" row=")";
+			rml += id;
+			rml += R"(" data-i18n-user=""><span class="inspector-label">)";
+			rml += label;
+			rml += "</span>";
+			rml += field;
+			rml += "</div>";
 		}
 		return rml;
 	}
@@ -467,7 +518,7 @@ namespace gnubase::ui
 		Rml::Element* box = control.Closest(".insert");
 		if (box == nullptr)
 			return;
-		const std::string channelText = box->GetAttribute<Rml::String>("channel", "");
+		const auto channelText = box->GetAttribute<Rml::String>("channel", "");
 		if (channelText.empty())
 			return;
 		const uint64_t channelId = std::strtoull(channelText.c_str(), nullptr, 10);
@@ -566,7 +617,7 @@ namespace gnubase::ui
 			{"parameters",
 				{{"channel", channelJson}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}},
 					{"value", value}}}};
-		const std::string controlName = control.GetAttribute<Rml::String>("control", "");
+		const auto controlName = control.GetAttribute<Rml::String>("control", "");
 		const std::string key = stepKey(channelId, controlName);
 		m_binding.sendStep(
 			event.GetParameter<int>("gesture", 0), key, "Change Effect Parameter", Json::array({step}),
@@ -843,10 +894,10 @@ namespace gnubase::ui
 		{
 			if (event.GetParameter<int>("button", 0) != 1 || m_insertMenu == nullptr)
 				break;
-			Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
+			const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
 			if (box == nullptr)
 				break;
-			const std::string channelText = box->GetAttribute<Rml::String>("channel", "");
+			const auto channelText = box->GetAttribute<Rml::String>("channel", "");
 			if (channelText.empty())
 				break;
 			m_menuChannel = std::strtoull(channelText.c_str(), nullptr, 10);
@@ -894,15 +945,15 @@ namespace gnubase::ui
 				break;
 			}
 			{
-				Rml::Element* nameButton = target->IsClassSet("insert-name")
+				Rml::Element* nameButton = target->IsClassSet("insert-name") || target->IsClassSet("insert-edit")
 					? target
-					: (target->IsClassSet("insert-edit") ? target : target->Closest(".insert-name, .insert-edit"));
+					: target->Closest(".insert-name, .insert-edit");
 				if (nameButton == nullptr)
 					break;
 				Rml::Element* box = nameButton->IsClassSet("insert") ? nameButton : nameButton->Closest(".insert");
 				if (box == nullptr)
 					break;
-				const std::string channelText = box->GetAttribute<Rml::String>("channel", "");
+				const auto channelText = box->GetAttribute<Rml::String>("channel", "");
 				const uint64_t channelId = std::strtoull(channelText.c_str(), nullptr, 10);
 				const Json* channel = projectChannel(channelId);
 				if (channel == nullptr)
