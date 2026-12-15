@@ -193,6 +193,9 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   hosting mode`): the scanned VST3 latency test plugin inserted on a track delays its path by its reported latency,
   the graph compensates the other path, and the render matches the plain render delayed by that latency sample for
   sample in every hosting mode and at 8 processing threads.
+- `tests/pluginslots_tests.cpp` (`a scanned CLAP analyzer plugin is an effect that can be inserted and passes its
+  audio through unchanged`): a scanned CLAP analyzer with only the `analyzer` feature is listed as an effect, can be
+  inserted, and passes its audio through unchanged.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded

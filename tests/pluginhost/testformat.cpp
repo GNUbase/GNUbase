@@ -17,6 +17,8 @@
 // plugin's name for this library, so all of them link into one program.
 namespace gnubase::testplugins
 {
+	const Descriptor& analyzerPluginDescriptor();
+	std::unique_ptr<TestPlugin> analyzerCreatePlugin(Host& host);
 	const Descriptor& gainPluginDescriptor();
 	std::unique_ptr<TestPlugin> gainCreatePlugin(Host& host);
 	const Descriptor& synthPluginDescriptor();
@@ -148,6 +150,7 @@ namespace gnubase::testformat
 		}
 
 		const std::array g_entries{
+			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
 			Entry{"synth", testplugins::synthPluginDescriptor, testplugins::synthCreatePlugin},
 			Entry{"latency", testplugins::latencyPluginDescriptor, testplugins::latencyCreatePlugin},
@@ -171,7 +174,12 @@ namespace gnubase::testformat
 			descriptor.name = own.name;
 			descriptor.vendor = "GNUbase";
 			descriptor.version = "1";
-			descriptor.features = {own.instrument ? "instrument" : "audio-effect"};
+			if (own.instrument)
+				descriptor.features = {"instrument"};
+			else if (own.analyzer)
+				descriptor.features = {"analyzer"};
+			else
+				descriptor.features = {"audio-effect"};
 			return descriptor;
 		}
 

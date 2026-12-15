@@ -12,7 +12,7 @@ plugin fails twice in its host process (#65, [plugin-recovery.md](plugin-recover
 
 `plugins.get` returns the window's whole state: `formats`, the formats of the known plugins, and `plugins`, each with
 its `id` (`<format>:<format id>`), `format`, `formatId`, `name`, `vendor`, `version`, `path` (empty for a built-in),
-`kind` (`effect`, `instrument`, `note-effect` or `other`, from the descriptor's features), `features`, `hidden`,
+`kind` (`effect`, `instrument`, `note-effect` or `other`; `analyzer` counts as an effect), `features`, `hidden`,
 `blocklisted` and the `collections` of its kind it is in, sorted by format, then name. `plugins.info` takes one
 `plugin` id and returns the same, plus `instances`, how many of it run in plugin host processes. An unknown id fails
 with `no plugin <id>`.
