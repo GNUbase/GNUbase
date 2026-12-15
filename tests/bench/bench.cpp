@@ -383,7 +383,7 @@ namespace
 				desc.audio.push_back({0, i + 1});
 				desc.audio.push_back({i + 1, instances + 1});
 			}
-			gnubase::engine::graph::CompiledGraph graph(desc, sampleRate, maxFrames);
+			const gnubase::engine::graph::CompiledGraph graph(desc, sampleRate, maxFrames);
 			float* const* input = graph.audio(0);
 			std::vector<float> inputLeft(maxFrames);
 			for (uint32_t i = 0; i < maxFrames; ++i)
