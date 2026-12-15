@@ -907,7 +907,7 @@ namespace gnubase::engine::plugins
 		const Json cache = m_store.value(g_scanCacheKey);
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
-		std::atomic<bool>* stop = &m_scanStopping;
+		const std::atomic<bool>* stop = &m_scanStopping;
 		std::function<void()> job = [stop, pending, engine, executable, paths = std::move(paths), timeout, useCache,
 										cache, reportEmpty, folders = std::move(folders)]
 		{
