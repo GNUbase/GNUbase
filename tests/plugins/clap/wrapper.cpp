@@ -425,6 +425,17 @@ namespace gnubase::testplugins
 				return true;
 			}
 
+			// The preset-discovery factory names plugin-internal presets; loading one applies it to the plugin.
+			static bool fromLocation(
+				const clap_plugin_t* plugin, uint32_t locationKind, const char* location, const char* loadKey)
+			{
+				if (locationKind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location != nullptr ||
+					loadKey == nullptr || !self(plugin)->m_core->loadPreset(loadKey))
+					return false;
+				self(plugin)->rescanValues();
+				return true;
+			}
+
 			static uint32_t latency(const clap_plugin_t* plugin) { return self(plugin)->m_core->latency(); }
 
 			// The longest tail at the sample rate of the activation: the synth's longest release.
@@ -459,6 +470,7 @@ namespace gnubase::testplugins
 		const clap_plugin_params_t g_params = {ClapPlugin::paramCount, ClapPlugin::paramInfo, ClapPlugin::paramValue,
 			ClapPlugin::valueToText, ClapPlugin::textToValue, ClapPlugin::flush};
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
+		const clap_plugin_preset_load_t g_presetLoad = {ClapPlugin::fromLocation};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
@@ -477,6 +489,8 @@ namespace gnubase::testplugins
 				return &g_params;
 			if (std::strcmp(id, CLAP_EXT_STATE) == 0)
 				return &g_state;
+			if (std::strcmp(id, CLAP_EXT_PRESET_LOAD) == 0 || std::strcmp(id, CLAP_EXT_PRESET_LOAD_COMPAT) == 0)
+				return &g_presetLoad;
 			if (std::strcmp(id, CLAP_EXT_LATENCY) == 0)
 				return &g_latency;
 			if (std::strcmp(id, CLAP_EXT_TAIL) == 0)
@@ -507,6 +521,113 @@ namespace gnubase::testplugins
 
 		const clap_plugin_factory_t g_factory = {factoryCount, factoryDescriptor, factoryCreate};
 
+		// A preset provider for the test plugins' built-in presets, which live inside the plugin.
+		class NoPresetHost final : public Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestValuesRescan() override {}
+		};
+
+		struct TestPresetProvider
+		{
+			const clap_preset_discovery_indexer_t* indexer = nullptr;
+			clap_preset_discovery_provider_t provider{};
+		};
+
+		const clap_preset_discovery_provider_descriptor_t& presetProviderDescriptor()
+		{
+			static const clap_preset_discovery_provider_descriptor_t descriptor{
+				CLAP_VERSION, "org.gnubase.test.presets", "GNUbase test presets", "GNUbase"};
+			return descriptor;
+		}
+
+		TestPresetProvider* presetProviderSelf(const clap_preset_discovery_provider_t* provider)
+		{
+			return static_cast<TestPresetProvider*>(provider->provider_data);
+		}
+
+		bool presetProviderInit(const clap_preset_discovery_provider_t* provider)
+		{
+			TestPresetProvider* self = presetProviderSelf(provider);
+			if (self->indexer != nullptr && self->indexer->declare_location != nullptr)
+			{
+				clap_preset_discovery_location_t location{};
+				location.flags = CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT;
+				location.name = "Factory";
+				location.kind = CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN;
+				location.location = nullptr;
+				self->indexer->declare_location(self->indexer, &location);
+			}
+			return true;
+		}
+
+		void presetProviderDestroy(const clap_preset_discovery_provider_t* provider)
+		{
+			delete presetProviderSelf(provider);
+		}
+
+		bool presetProviderMetadata(const clap_preset_discovery_provider_t* /*provider*/, uint32_t locationKind,
+			const char* location, const clap_preset_discovery_metadata_receiver_t* receiver)
+		{
+			if (locationKind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location != nullptr || receiver == nullptr ||
+				receiver->begin_preset == nullptr)
+				return false;
+			NoPresetHost host;
+			const std::unique_ptr<TestPlugin> plugin = createPlugin(host);
+			const clap_universal_plugin_id_t pluginId{"clap", pluginDescriptor().id};
+			for (const Preset& preset : plugin->presets())
+			{
+				if (!receiver->begin_preset(receiver, preset.name, preset.key))
+					return false;
+				if (receiver->add_plugin_id != nullptr)
+					receiver->add_plugin_id(receiver, &pluginId);
+				if (receiver->set_flags != nullptr)
+					receiver->set_flags(receiver,
+						preset.factory ? CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT
+									   : CLAP_PRESET_DISCOVERY_IS_USER_CONTENT);
+				if (receiver->add_feature != nullptr && preset.category != nullptr && *preset.category != 0)
+					receiver->add_feature(receiver, preset.category);
+			}
+			return true;
+		}
+
+		const void* presetProviderExtension(const clap_preset_discovery_provider_t* /*provider*/, const char* /*id*/)
+		{
+			return nullptr;
+		}
+
+		uint32_t presetFactoryCount(const clap_preset_discovery_factory_t* /*factory*/)
+		{
+			return 1;
+		}
+
+		const clap_preset_discovery_provider_descriptor_t* presetFactoryDescriptor(
+			const clap_preset_discovery_factory_t* /*factory*/, uint32_t index)
+		{
+			return index == 0 ? &presetProviderDescriptor() : nullptr;
+		}
+
+		const clap_preset_discovery_provider_t* presetFactoryCreate(const clap_preset_discovery_factory_t* /*factory*/,
+			const clap_preset_discovery_indexer_t* indexer, const char* providerId)
+		{
+			if (indexer == nullptr || providerId == nullptr ||
+				std::strcmp(providerId, presetProviderDescriptor().id) != 0)
+				return nullptr;
+			auto created = std::make_unique<TestPresetProvider>();
+			created->indexer = indexer;
+			created->provider.desc = &presetProviderDescriptor();
+			created->provider.provider_data = created.get();
+			created->provider.init = presetProviderInit;
+			created->provider.destroy = presetProviderDestroy;
+			created->provider.get_metadata = presetProviderMetadata;
+			created->provider.get_extension = presetProviderExtension;
+			return &created.release()->provider;
+		}
+
+		const clap_preset_discovery_factory_t g_presetDiscovery = {
+			presetFactoryCount, presetFactoryDescriptor, presetFactoryCreate};
+
 		bool entryInit(const char* /*path*/)
 		{
 			return true;
@@ -518,7 +639,12 @@ namespace gnubase::testplugins
 
 		const void* entryFactory(const char* id)
 		{
-			return std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &g_factory : nullptr;
+			if (std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0)
+				return &g_factory;
+			if (std::strcmp(id, CLAP_PRESET_DISCOVERY_FACTORY_ID) == 0 ||
+				std::strcmp(id, CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT) == 0)
+				return &g_presetDiscovery;
+			return nullptr;
 		}
 	}
 }
