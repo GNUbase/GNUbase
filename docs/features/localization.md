@@ -73,8 +73,9 @@ bus dialogs and the export and render dialogs are migrated. The rest of the UI f
   acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
   tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
-  their text from the table (`quickControls.*`). Parameter names and values come from the engine and stay as supplied:
-  the name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
+  their text from the table (`quickControls.*`); the instrument panel's parameter quick control menu takes its items
+  from the inserts entries (`inserts.*`). Parameter names and values come from the engine and stay as supplied: the
+  name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
   `tests/instrumentrack_ui_tests.cpp` audit the new surfaces in pseudo mode.
 - **Track and bus dialogs.** Add Track on all its pages, Add Input/Output Bus (also Add Child Bus), Add Rack
   Instrument, Track Preset (Save, Load and Add), Import Options for tracks, Split Multi-Channel to Mono, Merge Mono to
