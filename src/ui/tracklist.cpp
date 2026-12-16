@@ -444,13 +444,13 @@ namespace gnubase::ui
 		}
 	}
 
-	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_userFrames(binding,
-													  [this](int)
-													  {
-														  if (alive())
-															  showState();
-													  }),
+	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
+																		  [this](int)
+																		  {
+																			  if (alive())
+																				  showState();
+																		  }),
 		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument())
 	{
@@ -3155,7 +3155,7 @@ namespace gnubase::ui
 			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
-				title->SetInnerRML("Render Selection");
+				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.selectionTitle")));
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
 					std::make_pair("render-source-events-row", !selection)})
