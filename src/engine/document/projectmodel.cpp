@@ -6490,8 +6490,10 @@ namespace gnubase::engine
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
 				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
-				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
-				"Names. pitchbendGrid, for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), device for the "
+				"patch names of the MIDI device the track plays through (channel.set device), by program from the "
+				"bank Bank Assignment gives its MIDI channel and else all banks, none for No Names. pitchbendGrid, "
+				"for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
@@ -6516,7 +6518,7 @@ namespace gnubase::engine
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"nameList", enumSchema({"none", "gm", "pads"})},
+						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},

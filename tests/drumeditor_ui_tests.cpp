@@ -1262,6 +1262,38 @@ TEST_CASE("Pitch Visibility shows the drum sounds with events, Solo Instrument a
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("tracks").at(0).at("nameList") == "pads"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-names").at(0).at("text") == "Pad Names"; }));
 	CHECK(f.elements(".drum-sound-name").empty());
+
+	// A MIDI device's patch names for the device the track plays (p. 1239), following changes of the device.
+	const Json banks = Json::array({Json{{"name", "Kit"},
+		{"patches",
+			Json::array(
+				{Json{{"name", "Deep Kick"}, {"program", 36}}, Json{{"name", "Tight Snare"}, {"program", 38}}})}}});
+	f.app.call("midiDevice.install", {{"name", "Drum Module"}});
+	f.app.call("midiDevice.set", {{"name", "Drum Module"}, {"banks", banks}});
+	uint64_t channel = 0;
+	const Json project = f.app.call("project.get");
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == f.track)
+			channel = track.at("channel").get<uint64_t>();
+	f.app.call("channel.set", {{"channel", channel}, {"device", "Drum Module"}});
+	f.click(of("#drum-names"));
+	f.click(of("#drum-names-menu menuitem[name-list=device]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("tracks").at(0).at("nameList") == "device"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-names").at(0).at("text") == "Device Names"; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(sound(36) + " .drum-sound-name").empty(); }));
+	CHECK(f.elements(sound(36) + " .drum-sound-name").at(0).at("text") == "Deep Kick");
+	CHECK(f.elements(sound(38) + " .drum-sound-name").at(0).at("text") == "Tight Snare");
+	CHECK(f.elements(sound(37) + " .drum-sound-name").empty());
+	const Json renamed = Json::array({Json{{"name", "Kit"},
+		{"patches",
+			Json::array({Json{{"name", "Boom"}, {"program", 36}}, Json{{"name", "Tight Snare"}, {"program", 38}}})}}});
+	f.app.call("midiDevice.set", {{"name", "Drum Module"}, {"banks", renamed}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json names = f.elements(sound(36) + " .drum-sound-name");
+			return !names.empty() && names.at(0).at("text") == "Boom";
+		}));
 }
 
 TEST_CASE("with the grid type Adapt to Zoom the drumstick snaps to a note value the zoom chooses", "[ui]")
