@@ -180,6 +180,9 @@ namespace gnubase::ui
 		// so that the quit question is next. Further quit requests while the question is coming or open do nothing,
 		// so that one question answers them; once it is answered or gone, the next one asks again.
 		void quit(Window& window);
+		// Quits GNUbase when a signal asks it to (SIGINT or SIGTERM): it doesn't ask, as nobody may answer, but auto
+		// saves unsaved changes first, as a timed auto save does, never over the project file.
+		void quitOnSignal();
 		void open(Window& window);
 		void saveAs(Window& window);
 		// Asks for the backup's options in the window (backup-project.rml) and backs the project up into folder.
@@ -284,6 +287,7 @@ namespace gnubase::ui
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
 		bool m_quitting = false;  // a quit request waits for the engine to say whether to ask
+		bool m_signalQuitting = false;                 // a signal's auto save is on its way, and GNUbase quits after it
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in
 		std::vector<std::string> m_templates;          // the start screen's templates, by name

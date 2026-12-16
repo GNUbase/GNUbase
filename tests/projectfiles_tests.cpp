@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -2114,6 +2115,39 @@ TEST_CASE("closing the main window or quitting through the OS asks before unsave
 		click(app, "#discard-changes");
 		REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
 	}
+}
+
+TEST_CASE("a signal quits without the unsaved changes question, after auto saving the unsaved changes", "[ui]")
+{
+	const int signal = GENERATE(SIGINT, SIGTERM);
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}, {"name", "Saved"}});
+	app.call("project.save", {{"path", file.u8string()}});
+	const std::string saved = test::readText(file);
+	app.call("track.add", {{"type", "audio"}, {"name", "Unsaved"}});
+	REQUIRE(app.call("project.revision").at("modified").get<bool>());
+
+	REQUIRE(std::raise(signal) == 0);
+	bool asked = false;
+	REQUIRE(app.waitUntil(
+		[&app, &asked]
+		{
+			if (app.shell().running() && question(app) != nullptr)
+				asked = true;
+			return !app.shell().running();
+		},
+		std::chrono::seconds(30)));
+	CHECK(!asked);
+	const fs::path autoSave = dir.path() / "Auto Saves" / "Song-01.bak";
+	REQUIRE(fs::is_regular_file(autoSave));
+	CHECK(test::readText(file) == saved); // the project file isn't overwritten
+	Engine verify(gnubase::audio::makeBackends(), dir.path() / "verify");
+	Client client(verify);
+	run(client, "project.load", {{"path", autoSave.u8string()}});
+	CHECK(run(client, "project.get").at("tracks").size() == 2);
 }
 
 TEST_CASE(

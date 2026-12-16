@@ -686,6 +686,7 @@ namespace gnubase::ui
 		keys.enableWhen("file.revert", [this](Window&, Rml::Element*) { return !m_file.empty(); });
 		keys.add({"file.quit", "Quits GNUbase.", [this](Window& window, Rml::Element*) { quit(window); }});
 		m_shell.onQuitRequest([this](Window& main) { quit(main); });
+		m_shell.onSignalQuit([this](Window&) { quitOnSignal(); });
 
 		// The reference's keys (manual pp. 1564-1565).
 		keys.bind({"Mod+N", "file.new"});
@@ -699,6 +700,7 @@ namespace gnubase::ui
 	ProjectFiles::~ProjectFiles()
 	{
 		m_shell.onQuitRequest({});
+		m_shell.onSignalQuit({});
 		dropWaitingError();
 		if (Rml::Element* dialog = m_dialog.get())
 		{
@@ -2235,6 +2237,18 @@ namespace gnubase::ui
 				if (question != nullptr)
 					m_shell.raise(id);
 			});
+	}
+
+	void ProjectFiles::quitOnSignal()
+	{
+		// SIGINT and SIGTERM don't wait for an answer: nobody may be there to give one (OS shutdown, a service
+		// manager). A copy of unsaved changes goes into an auto save, never over the project file, and GNUbase quits.
+		if (m_signalQuitting)
+			return;
+		m_signalQuitting = true;
+		endTyping(m_shell);
+		m_binding.send("project.autoSave", Json::object(),
+			[this](const engine::Result&) { m_shell.post([this] { m_shell.quit(); }); });
 	}
 
 	void ProjectFiles::open(Window& window)
