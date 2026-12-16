@@ -612,13 +612,16 @@ namespace gnubase::engine
 	inline constexpr double g_minHitpointThreshold = -60.0; // dBFS
 
 	// The Hitpoints section's filters (p. 638): the hitpoints that count are those that aren't disabled and are
-	// locked, or have a peak of threshold dBFS or more and an intensity of intensity (0 to 1) or more, and start
-	// minimumLength clip frames or more after the one before that counts.
+	// locked, or have a peak of threshold dBFS or more and an intensity of intensity (0 to 1) or more, start
+	// minimumLength clip frames or more after the one before that counts, and are within beatsTolerance percent of a
+	// chosen beat value of their musical position (#753); without beats (off) that last filter is off.
 	struct HitpointFilter
 	{
 		double threshold = g_minHitpointThreshold; // g_minHitpointThreshold to 0
 		double intensity = 0.0;
 		time::Samples minimumLength = 0;
+		std::optional<midi::NoteValue> beats; // none: off
+		double beatsTolerance = 25.0;         // percent of the beat value, 1 to 50
 	};
 
 	// A beat of a clip's definition grid that isn't where the clip's tempo puts it (#144, Auto Adjust and Manual
@@ -681,8 +684,11 @@ namespace gnubase::engine
 		ClipWarp warp;
 	};
 
-	// Which of a clip's hitpoints count, as its filters leave them (hitpoints.cpp): one for each of them.
-	std::vector<bool> activeHitpoints(const Clip& clip);
+	struct Project;
+
+	// Which of a clip's hitpoints count, as its filters leave them (hitpoints.cpp): one for each of them. The beats
+	// filter needs the project's tempo and signature, or the clip's warp grid.
+	std::vector<bool> activeHitpoints(const Project& project, const Clip& clip);
 
 	// A folder of the pool that clips are organized in (#93, reference manual p. 757). It only organizes the pool:
 	// the files stay where they are.
@@ -2439,8 +2445,8 @@ namespace gnubase::engine
 
 	inline bool operator==(const HitpointFilter& a, const HitpointFilter& b)
 	{
-		return std::tie(a.threshold, a.intensity, a.minimumLength) ==
-			std::tie(b.threshold, b.intensity, b.minimumLength);
+		return std::tie(a.threshold, a.intensity, a.minimumLength, a.beats, a.beatsTolerance) ==
+			std::tie(b.threshold, b.intensity, b.minimumLength, b.beats, b.beatsTolerance);
 	}
 
 	inline bool operator==(const BeatEdit& a, const BeatEdit& b)

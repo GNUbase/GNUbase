@@ -102,7 +102,7 @@ namespace gnubase::engine
 			const std::vector<WarpMarker> unchanged = markers;
 			if (std::none_of(markers.begin(), markers.end(), inside))
 			{
-				const std::vector<bool> active = activeHitpoints(clip);
+				const std::vector<bool> active = activeHitpoints(project, clip);
 				for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 					if (active[i] && clip.hitpoints[i].position > first && clip.hitpoints[i].position < last)
 						addNeutralMarker(clip, length, clip.hitpoints[i].position);
@@ -270,7 +270,7 @@ namespace gnubase::engine
 				if (priority == 0)
 					continue;
 				const Clip& clip = project.clips.at(event.clip);
-				const std::vector<bool> active = activeHitpoints(clip);
+				const std::vector<bool> active = activeHitpoints(project, clip);
 				for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 				{
 					const time::Samples frame = clip.hitpoints[i].position;
@@ -440,7 +440,7 @@ namespace gnubase::engine
 					clips.push_back(clip.id);
 			}
 			for (const ObjectId id : clips)
-				context.emit("clip.changed", {{"clip", toJson(project.clips.at(id))}});
+				context.emit("clip.changed", {{"clip", toJson(project, project.clips.at(id))}});
 			return {{"clips", clips}, {"positions", positions}};
 		}
 
@@ -700,7 +700,7 @@ namespace gnubase::engine
 				}
 				warp.created.clear();
 				clips.push_back(event.clip);
-				context.emit("clip.changed", {{"clip", toJson(project.clips.at(event.clip))}});
+				context.emit("clip.changed", {{"clip", toJson(project, project.clips.at(event.clip))}});
 			}
 			return {{"clips", std::move(clips)}};
 		}

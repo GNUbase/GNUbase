@@ -513,7 +513,7 @@ namespace gnubase::engine
 			if (event.part != 0)
 				input["audioParts"].push_back(toJson(project.audioParts.at(event.part)));
 			const Clip& clip = project.clips.at(event.clip);
-			input["clips"].push_back(toJson(clip));
+			input["clips"].push_back(toJson(project, clip));
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
 		for (const auto& [id, part] : project.midiParts)

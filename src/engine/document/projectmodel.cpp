@@ -3644,7 +3644,7 @@ namespace gnubase::engine
 			clip.name = parameters.value("name", std::filesystem::path(media.path).stem().string());
 			clip.id = project.newId();
 			project.clips[clip.id] = clip;
-			Json result = {{"clip", toJson(clip)}};
+			Json result = {{"clip", toJson(project, clip)}};
 			context.emit("clip.added", result);
 			return result;
 		}
@@ -4384,8 +4384,16 @@ namespace gnubase::engine
 
 		// Announces undone or redone objects with the same events as the commands that change them; a track and
 		// its channel come as separate track and channel events.
-		template <typename T> void announceObjects(const std::vector<ObjectChange<T>>& changes, Direction direction,
-			const std::string& kind, const char* key, CommandContext& context)
+		template <typename T> Json objectJson(const Project&, const T& value)
+		{
+			return toJson(value);
+		}
+		inline Json objectJson(const Project& project, const Clip& clip)
+		{
+			return toJson(project, clip);
+		}
+		template <typename T> void announceObjects(const Project& project, const std::vector<ObjectChange<T>>& changes,
+			Direction direction, const std::string& kind, const char* key, CommandContext& context)
 		{
 			for (const ObjectChange<T>& change : changes)
 			{
@@ -4394,7 +4402,7 @@ namespace gnubase::engine
 				if (!current)
 					context.emit(kind + ".removed", {{key, change.id}});
 				else
-					context.emit(kind + (previous ? ".changed" : ".added"), {{key, toJson(*current)}});
+					context.emit(kind + (previous ? ".changed" : ".added"), {{key, objectJson(project, *current)}});
 			}
 		}
 
@@ -4438,18 +4446,18 @@ namespace gnubase::engine
 			for (const ObjectChange<Track>& track : change.tracks)
 				reordered = reordered || !track.before || !track.after || track.before->parent != track.after->parent ||
 					track.before->children != track.after->children;
-			announceObjects(change.tracks, direction, "track", "track", context);
-			announceObjects(change.channels, direction, "channel", "channel", context);
-			announceObjects(change.media, direction, "media", "media", context);
-			announceObjects(change.poolFolders, direction, "poolFolder", "folder", context);
-			announceObjects(change.clips, direction, "clip", "clip", context);
-			announceObjects(change.audioParts, direction, "audioPart", "part", context);
-			announceObjects(change.audioEvents, direction, "audioEvent", "event", context);
-			announceObjects(change.markers, direction, "marker", "marker", context);
-			announceObjects(change.linkGroups, direction, "linkGroup", "group", context);
-			announceObjects(change.drumMaps, direction, "drumMap", "map", context);
-			announceObjects(change.articulationMaps, direction, "articulationMap", "map", context);
-			announceObjects(change.patterns, direction, "pattern", "pattern", context);
+			announceObjects(project, change.tracks, direction, "track", "track", context);
+			announceObjects(project, change.channels, direction, "channel", "channel", context);
+			announceObjects(project, change.media, direction, "media", "media", context);
+			announceObjects(project, change.poolFolders, direction, "poolFolder", "folder", context);
+			announceObjects(project, change.clips, direction, "clip", "clip", context);
+			announceObjects(project, change.audioParts, direction, "audioPart", "part", context);
+			announceObjects(project, change.audioEvents, direction, "audioEvent", "event", context);
+			announceObjects(project, change.markers, direction, "marker", "marker", context);
+			announceObjects(project, change.linkGroups, direction, "linkGroup", "group", context);
+			announceObjects(project, change.drumMaps, direction, "drumMap", "map", context);
+			announceObjects(project, change.articulationMaps, direction, "articulationMap", "map", context);
+			announceObjects(project, change.patterns, direction, "pattern", "pattern", context);
 			// Slots as plugin.insert, plugin.remove and the other plugin.* commands announce them. Those of a channel
 			// that came or went are in its events.
 			std::set<ObjectId> channels; // that came or went
