@@ -437,6 +437,9 @@ TEST_CASE("MIDI > Dissolve Part separates channels or pitches onto new tracks or
 TEST_CASE("MIDI > Merge MIDI in Loop merges between the locators, and Bounce MIDI combines parts", "[ui]")
 {
 	Fixture f;
+	// The fixture's MIDI track plays to a MIDI output port, so that it is heard.
+	f.app.call("channel.set",
+		{{"channel", f.app.call("project.get").at("tracks")[0].at("channel")}, {"midiPort", "dummy/out/Synth"}});
 	f.app.call("transport.set", {{"left", 0}, {"right", 480000}});
 
 	// Without a selected track, onto a new MIDI track.

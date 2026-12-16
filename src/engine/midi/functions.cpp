@@ -1392,13 +1392,13 @@ namespace gnubase::engine::midi
 		}
 	}
 
-	std::vector<ObjectId> playingTracks(const Project& project)
+	std::vector<ObjectId> playingTracks(const Project& project, const MidiDeviceOutputs& deviceOutputs)
 	{
 		const std::unique_ptr<const RenderSnapshot> snapshot = compile(project, 0);
 		std::map<ObjectId, size_t> channelIndex;
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
 			channelIndex[snapshot->channels[i].id] = i;
-		const auto heard = [&snapshot](size_t index)
+		const auto heard = [&snapshot, &deviceOutputs](size_t index)
 		{
 			// Outputs form no loops; the count only guards against one.
 			for (size_t steps = 0; steps <= snapshot->channels.size(); ++steps)
@@ -1406,9 +1406,22 @@ namespace gnubase::engine::midi
 				const RenderChannel& channel = snapshot->channels[index];
 				if (channel.silent)
 					return false;
-				if (channel.output.kind != RenderTarget::Kind::Channel)
+				if (channel.output.kind == RenderTarget::Kind::Channel)
+				{
+					index = static_cast<size_t>(channel.output.index);
+					continue;
+				}
+				if (channel.output.kind == RenderTarget::Kind::Bus)
 					return true;
-				index = static_cast<size_t>(channel.output.index);
+				// An output that goes nowhere is heard only on a MIDI track that plays to a MIDI output port.
+				if (channel.type != TrackType::Midi)
+					return false;
+				if (!channel.midiOutputPort.empty())
+					return true;
+				if (channel.device.empty())
+					return false;
+				const auto device = deviceOutputs.find(channel.device);
+				return device != deviceOutputs.end() && !device->second.empty();
 			}
 			return false;
 		};
@@ -1435,7 +1448,8 @@ namespace gnubase::engine::midi
 		};
 		Ticks start = project.tempo.toTicks(settings.start, project.sampleRate); // or the first event's, if earlier
 		const Ticks end = project.tempo.toTicks(settings.end, project.sampleRate);
-		const std::vector<ObjectId> tracks = settings.tracks.empty() ? playingTracks(project) : settings.tracks;
+		const std::vector<ObjectId> tracks =
+			settings.tracks.empty() ? playingTracks(project, settings.deviceOutputs) : settings.tracks;
 
 		// What plays in the range, in project ticks, and the last value of every controller before it. A note waits
 		// as a candidate until the new part's root key and Global Transpose setting is known, which the parts its
@@ -1496,7 +1510,7 @@ namespace gnubase::engine::midi
 		// A send to another instrument track counts where that one is heard, as nothing else plays what it sent.
 		std::set<ObjectId> heardChannels;
 		if (settings.includeSends)
-			for (const ObjectId track : playingTracks(project))
+			for (const ObjectId track : playingTracks(project, settings.deviceOutputs))
 				heardChannels.insert(project.trackById.at(track).channel);
 		for (const ObjectId track : tracks)
 		{

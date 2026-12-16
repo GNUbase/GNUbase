@@ -22,19 +22,20 @@ Functions that edit MIDI parts as a whole (#133, #838).
   on some tracks into a new part, leaving out muted parts (p. 1119). Without `tracks` it takes the MIDI and instrument
   tracks that play, which `playingTracks` finds by playback's rules: it compiles a render snapshot, and a track plays if
   neither its channel nor a channel its output leads into is silent there (muted, silenced by another channel's solo, or
-  on a disabled track); sends aren't followed, so a track heard only through a send doesn't count. With none, it
-  refuses. The merged notes get their parts' transpose and velocity, which the new part doesn't have, as playback
-  applies them, and with `includeInserts` (Include Inserts, pp. 1096 and 1120) also their tracks' MIDI modifiers
-  ([midi-modifiers.md](midi-modifiers.md)), with the random values playback draws for them; notes the modifiers filter
-  out or move out of the range are left out. Merged onto a track whose modifiers are on, they play twice: turn them off
-  or merge onto another track. Merged notes are written as their tracks' drum maps and the chord track play them:
-  playback transposes a note after its track's drum map has played its O-note and after the chord track has mapped its
-  pitch, so the notes get the O-notes and channels of their sounds (those of muted sounds are left out) and the chord
-  track's pitches, which a new track, without either, plays the same. Notes and controllers of a MIDI track set to a
-  MIDI channel are written on that channel, as it played them (a drum sound's own channel still wins), so they play
-  there on a track set to Any or to that channel ([mixer.md](mixer.md)). A destination set to a channel plays every
-  channel on its own, so there they keep their own channels, as a destination's drum map keeps a note's own pitch: a
-  track merged onto itself keeps the channels its events were recorded with, and set back to Any plays them so (pp.
+  on a disabled track) and its output reaches an output bus or, on a MIDI track with no output, a MIDI output port (its
+  own `midiPort`, or an installed MIDI device's `output`); sends aren't followed, so a track heard only through a send
+  doesn't count. With none, it refuses. The merged notes get their parts' transpose and velocity, which the new part
+  doesn't have, as playback applies them, and with `includeInserts` (Include Inserts, pp. 1096 and 1120) also their
+  tracks' MIDI modifiers ([midi-modifiers.md](midi-modifiers.md)), with the random values playback draws for them; notes
+  the modifiers filter out or move out of the range are left out. Merged onto a track whose modifiers are on, they play
+  twice: turn them off or merge onto another track. Merged notes are written as their tracks' drum maps and the chord
+  track play them: playback transposes a note after its track's drum map has played its O-note and after the chord track
+  has mapped its pitch, so the notes get the O-notes and channels of their sounds (those of muted sounds are left out)
+  and the chord track's pitches, which a new track, without either, plays the same. Notes and controllers of a MIDI
+  track set to a MIDI channel are written on that channel, as it played them (a drum sound's own channel still wins), so
+  they play there on a track set to Any or to that channel ([mixer.md](mixer.md)). A destination set to a channel plays
+  every channel on its own, so there they keep their own channels, as a destination's drum map keeps a note's own pitch:
+  a track merged onto itself keeps the channels its events were recorded with, and set back to Any plays them so (pp.
   1120-1121). A destination with a drum map or following the chord track gets a pitch that plays them (a note's own, if
   it does, so that a track merged onto itself keeps its pitches), or if none does what played, which it then maps. The
   new part gets the root key and Global Transpose setting ([transpose.md](transpose.md)) the parts its notes come from
@@ -157,52 +158,54 @@ with the expected starts and unchanged ends, leaves single notes, notes on anoth
 window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales notes,
 their expression and the given controllers linearly, as a ritardando and as an accelerando, and `midi.stretch` over two
 parts from either end, refusing a note before its part, undone and redone exactly — including `playingTracks` with solo,
-mute, a muted group channel and a disabled track, merge with and without `includeInserts`, merge with the MIDI insert
-effects (an arpeggio in time, a second insert on what the first played, after the modifiers; slots above the divider,
-off, bypassed or unknown left out; the same every time), merge through a transformer insert and a send keeping the
-per-note expression and attributes of the notes they play, which then play as before, merge through inserts playing a
-transposed part's controllers and poly pressure as before, also a transformer that moves the pressure of its notes
-(`tests/midieffects_tests.cpp`), and with `includeSends` (with and without the inserts, Pre before the modifiers and the
-inserts, each send on its own, a bypassed section; a track with only a send keeping its notes' expression, attributes
-and release velocity), only what the effects play before the right locator, the notes of a track with effects with its
-parts' setting or on an Independent part, merge writing the channels a MIDI track set to a channel plays on (a drum
-sound's own one winning) and keeping the events' own channels on a destination set to a MIDI channel, dissolve's new
-tracks with the track's MIDI modifiers and set to their channel or the track's, Extract MIDI Automation on a shared
-copy, Bounce MIDI of shared copies, Merge with Erase Destination on a shared copy, and the pitches that play before and
-after a bounce or a merge on tracks with a drum map or following the chord track: bounce across a chord change, a pitch
-the transpose takes beyond 0-127 whose sound plays, notes that play nowhere, a merge onto another track that follows the
-chord track through the nearest pitch it maps to what played or, for a pitch it maps nothing to, the pitch itself.
-Bounce is also compared before and after with the track's MIDI modifiers' transpose, their velocity compression and
-shift, parts that keep different transposes on overlapping lanes and past a part that stays, parts whose root key alone
-stays on the part, and, with merge, the root key and Global Transpose setting the new part keeps or plays into the
-notes, of parts whose root key differs from the project's, that are Independent under a transpose event or that differ
-from one another, including the part for each root key a bounce makes where a drum map or the chord track keeps them out
-of the notes; bounce a pitch the global transpose brings back or takes out of 0-127, merge with Include Inserts' Note
-Filter and Note Limit on the pitch that plays, a note the new part's global transpose can't hold, notes above 127 and
-below 0 with the global transpose that the track's modifiers bring back, merged without Include Inserts onto the track
-itself, a transpose event within a part, and, with dissolve, a part's own transpose that Keep Transpose in Octave Range
-folds with the transpose event; merge keeping on a part of its own a pitch that plays and that the new part's global
-transpose or the part's transpose takes beyond 0-127, with and without Include Inserts, a note's velocity variance going
-into the note with the part's velocity, and without Include Inserts onto the track itself a pitch the part's transpose
-takes beyond 127 that the track's modifiers bring back and the part's velocity under their compression; merge with
-Include Inserts putting the part's velocity into the notes where a velocity range of the track (Velocity Filter or
-Velocity Limit) that the part's velocity changes puts it in the notes; merge applying the notes' play probability and
-velocity variance, with and without Include Inserts; a part of its own that no note goes into left out, also where it
-would have come first, which leaves the first lane and the controllers to the next (#1521); without Include Inserts onto
-a new track, a pitch that only the source track's modifiers bring back left out; parts of their own on a destination
-with a drum map or following the chord track; the first new part being the earliest part's where none goes into the one
-with the shared setting, and the one with the shared setting first, before a part of its own whose source part starts
-earlier, with two parts of their own after it in the order of their starts, not their settings; undo and redo of a merge
-into several parts, and Erase Destination with a part that stays on a higher lane; merge and bounce taking the global
-transpose at each note's position (an Independent part, then one that follows the transpose track across an event, with
-a Note Filter in merge), and merge with Include Inserts taking the new part's where a random position moves a note
-across a transpose event; the new part's setting coming only from parts with notes (in merge's range); bounce with a
-Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60 under a compression, a note that plays
-nowhere with its part's transpose in it and one that keeps it on the part under a drum map, the one new part moving past
-a part that stays, and undo and redo of a bounce into parts with different root keys; dissolve to lanes and to tracks of
-a part in another root key and an Independent part under a transpose event, playing as before; with random pitch and
-velocity and with velocity variance, which draw anew, it checks what stays on the part. Merge leaves poly pressure ramp
-values in the gap between notes of its pitch out (#2550).
+mute, a muted group channel, a disabled track, an output that goes nowhere and MIDI port outputs (its own and its
+device's), merge with and without `includeInserts`, merge with the MIDI insert effects (an arpeggio in time, a second
+insert on what the first played, after the modifiers; slots above the divider, off, bypassed or unknown left out; the
+same every time), merge through a transformer insert and a send keeping the per-note expression and attributes of the
+notes they play, which then play as before, merge through inserts playing a transposed part's controllers and poly
+pressure as before, also a transformer that moves the pressure of its notes (`tests/midieffects_tests.cpp`), and with
+`includeSends` (with and without the inserts, Pre before the modifiers and the inserts, each send on its own, a bypassed
+section; a track with only a send keeping its notes' expression, attributes and release velocity), only what the effects
+play before the right locator, the notes of a track with effects with its parts' setting or on an Independent part,
+merge writing the channels a MIDI track set to a channel plays on (a drum sound's own one winning) and keeping the
+events' own channels on a destination set to a MIDI channel, dissolve's new tracks with the track's MIDI modifiers and
+set to their channel or the track's, Extract MIDI Automation on a shared copy, Bounce MIDI of shared copies, Merge with
+Erase Destination on a shared copy, and the pitches that play before and after a bounce or a merge on tracks with a drum
+map or following the chord track: bounce across a chord change, a pitch the transpose takes beyond 0-127 whose sound
+plays, notes that play nowhere, a merge onto another track that follows the chord track through the nearest pitch it
+maps to what played or, for a pitch it maps nothing to, the pitch itself. Bounce is also compared before and after with
+the track's MIDI modifiers' transpose, their velocity compression and shift, parts that keep different transposes on
+overlapping lanes and past a part that stays, parts whose root key alone stays on the part, and, with merge, the root
+key and Global Transpose setting the new part keeps or plays into the notes, of parts whose root key differs from the
+project's, that are Independent under a transpose event or that differ from one another, including the part for each
+root key a bounce makes where a drum map or the chord track keeps them out of the notes; bounce a pitch the global
+transpose brings back or takes out of 0-127, merge with Include Inserts' Note Filter and Note Limit on the pitch that
+plays, a note the new part's global transpose can't hold, notes above 127 and below 0 with the global transpose that the
+track's modifiers bring back, merged without Include Inserts onto the track itself, a transpose event within a part,
+and, with dissolve, a part's own transpose that Keep Transpose in Octave Range folds with the transpose event; merge
+keeping on a part of its own a pitch that plays and that the new part's global transpose or the part's transpose takes
+beyond 0-127, with and without Include Inserts, a note's velocity variance going into the note with the part's velocity,
+and without Include Inserts onto the track itself a pitch the part's transpose takes beyond 127 that the track's
+modifiers bring back and the part's velocity under their compression; merge with Include Inserts putting the part's
+velocity into the notes where a velocity range of the track (Velocity Filter or Velocity Limit) that the part's velocity
+changes puts it in the notes; merge applying the notes' play probability and velocity variance, with and without Include
+Inserts; a part of its own that no note goes into left out, also where it would have come first, which leaves the first
+lane and the controllers to the next (#1521); without Include Inserts onto a new track, a pitch that only the source
+track's modifiers bring back left out; parts of their own on a destination with a drum map or following the chord track;
+the first new part being the earliest part's where none goes into the one with the shared setting, and the one with the
+shared setting first, before a part of its own whose source part starts earlier, with two parts of their own after it in
+the order of their starts, not their settings; undo and redo of a merge into several parts, and Erase Destination with a
+part that stays on a higher lane; merge and bounce taking the global transpose at each note's position (an Independent
+part, then one that follows the transpose track across an event, with a Note Filter in merge), and merge with Include
+Inserts taking the new part's where a random position moves a note across a transpose event; the new part's setting
+coming only from parts with notes (in merge's range); bounce with a Velocity Limit, a Velocity Filter and a Note Filter
+that leaves out pitch 60 under a compression, a note that plays nowhere with its part's transpose in it and one that
+keeps it on the part under a drum map, the one new part moving past a part that stays, and undo and redo of a bounce
+into parts with different root keys; dissolve to lanes and to tracks of a part in another root key and an Independent
+part under a transpose event, playing as before; with random pitch and velocity and with velocity variance, which draw
+anew, it checks what stays on the part. Merge leaves poly pressure ramp values in the gap between notes of its pitch out
+(#2550). Without tracks, `midi.merge` counts only a track whose output reaches a bus or a MIDI output port, its own or
+its device's.
 `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every item of MIDI > Functions without a
 dialog, once each, run on a part through the menu and the engine's command with the expected settings on a copy of it on
 another track, comparing notes, controllers and automation, so that a wrong command or mode fails; the item list is

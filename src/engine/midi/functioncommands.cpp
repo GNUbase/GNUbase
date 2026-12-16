@@ -178,9 +178,13 @@ namespace gnubase::engine::midi
 				noteTrack(project, id, "track " + std::to_string(id));
 				settings.tracks.push_back(id);
 			}
+			const Json devices = context.call("settings.get", {{"key", "midi.devices"}}).at("value");
+			for (const auto& [name, device] : devices.items())
+				if (std::string output = device.value("output", std::string()); !output.empty())
+					settings.deviceOutputs.emplace(name, std::move(output));
 			if (settings.tracks.empty())
 			{
-				settings.tracks = playingTracks(project);
+				settings.tracks = playingTracks(project, settings.deviceOutputs);
 				require(!settings.tracks.empty(), "no MIDI or instrument track plays");
 			}
 			settings.destination = parameters.value("destination", ObjectId{0});
@@ -656,7 +660,9 @@ namespace gnubase::engine::midi
 				"end, named "
 				"name (default: the track's name). Without tracks, the MIDI and instrument tracks that play, by "
 				"playback's solo and mute rules: neither their channel nor one it plays into is muted, silenced by a "
-				"solo or on a disabled track (sends aren't followed); it refuses if none does. Muted parts are left "
+				"solo or on a disabled track, and its output reaches an output bus or, on a MIDI track whose output "
+				"is none, a MIDI output port (its own midiPort or its installed device's output); sends aren't "
+				"followed; it refuses if none does. Muted parts are left "
 				"out. Notes keep their "
 				"length, cut where their part ends, and get their parts' transpose and velocity as playback applies "
 				"them, after their tracks' drum maps and the chord track, so they are written as played; a destination "

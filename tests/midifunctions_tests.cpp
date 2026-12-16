@@ -108,7 +108,8 @@ namespace
 		track.type = type;
 		track.name = name;
 		const Channel channel{project.newId(), track.id,
-			type == TrackType::Midi ? ChannelFormat::None : ChannelFormat::Stereo, 0, 0, {}, 0.0, 0.0};
+			type == TrackType::Midi ? ChannelFormat::None : ChannelFormat::Stereo, 0,
+			type == TrackType::Midi ? ObjectId{0} : mainMix(project), {}, 0.0, 0.0};
 		track.channel = channel.id;
 		project.channels[channel.id] = channel;
 		project.tracks.push_back(track.id);
@@ -2104,6 +2105,30 @@ TEST_CASE("merge leaves out muted parts and, by default, the tracks that don't p
 		project.trackById.at(organ).enabled = false;
 		CHECK(playingTracks(project) == std::vector<ObjectId>{piano});
 	}
+	SECTION("a track whose output goes nowhere")
+	{
+		// An instrument track with no output plays nothing, and a MIDI track that plays into it is heard with it.
+		channel(piano).output = 0;
+		CHECK(playingTracks(project) == std::vector<ObjectId>{organ, strings});
+		channel(strings).output = channel(piano).id;
+		CHECK(playingTracks(project) == std::vector<ObjectId>{organ});
+	}
+	SECTION("a MIDI track that plays to a MIDI port")
+	{
+		// A MIDI track with no output is heard when it plays to a port of its own, or to its device's output.
+		channel(strings).output = 0;
+		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ});
+		channel(strings).midiPort = "dummy/out/Synth";
+		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ, strings});
+		channel(strings).midiPort.clear();
+		channel(strings).device = "Synth";
+		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ});
+		CHECK(playingTracks(project, {{"Synth", "dummy/out/Synth"}}) == std::vector<ObjectId>{piano, organ, strings});
+		// A device without an output plays nothing.
+		CHECK(playingTracks(project, {{"Other", "dummy/out/Synth"}}) == std::vector<ObjectId>{piano, organ});
+		channel(strings).mute = true;
+		CHECK(playingTracks(project, {{"Synth", "dummy/out/Synth"}}) == std::vector<ObjectId>{piano, organ});
+	}
 }
 
 TEST_CASE("velocity adds, compresses, limits, fixes and varies the velocities of the selected notes", "[unit]")
@@ -3975,6 +4000,42 @@ TEST_CASE("merge and bounce keep the parts' root key and Global Transpose settin
 		// follows, plays them where they played; the following part's note keeps its pitch.
 		CHECK(storedPitches(part) == std::vector<int>{57, 61, 61, 67});
 	}
+}
+
+TEST_CASE("merge counts a track only when its output reaches a bus or a MIDI output port", "[integration]")
+{
+	Fixture fixture;
+	Client& client = fixture.client;
+	// The fixture's instrument track plays to the main bus; muted, only a MIDI track whose output goes somewhere
+	// remains.
+	const ObjectId instrumentChannel = run(client, "project.get").at("tracks")[0].at("channel").get<ObjectId>();
+	run(client, "channel.set", {{"channel", instrumentChannel}, {"mute", true}});
+	const Json added = run(client, "track.add", {{"type", "midi"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const Json range = {{"start", 0}, {"end", 48000}};
+	CHECK_THAT(reject(client, "midi.merge", range), ContainsSubstring("plays"));
+
+	// A port of its own.
+	run(client, "channel.set", {{"channel", channel}, {"midiPort", "dummy/out/Synth"}});
+	CHECK(run(client, "midi.merge", range).at("parts").size() == 1);
+	run(client, "history.undo");
+
+	// Its installed device's output.
+	run(client, "channel.set", {{"channel", channel}, {"midiPort", ""}});
+	run(client, "midiDevice.install", {{"name", "Synth"}});
+	run(client, "midiDevice.set", {{"name", "Synth"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	run(client, "channel.set", {{"channel", channel}, {"device", "Synth"}});
+	CHECK(run(client, "midi.merge", range).at("parts").size() == 1);
+	run(client, "history.undo");
+	run(client, "midiDevice.set", {{"name", "Synth"}, {"banks", Json::array()}, {"output", ""}});
+	CHECK_THAT(reject(client, "midi.merge", range), ContainsSubstring("plays"));
 }
 
 TEST_CASE("merge refuses when no MIDI track plays; extract MIDI automation announces lanes and parts", "[integration]")
