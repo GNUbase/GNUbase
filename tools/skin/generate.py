@@ -722,6 +722,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector-row.quick-control.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
         ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
+        # The line under a table's header and above its footer: the shared style sheet gives them their hairline width
+        ("th", {"border-bottom-color": c["border"]}),
+        ("tfoot td", {"border-top-color": c["border"]}),
         # Tabs
         ("tabset tabs", {"decorator": skin("tabbar")}),
         ("tabset tab", {"decorator": skin("tab-normal"), "color": c["textMuted"]}),

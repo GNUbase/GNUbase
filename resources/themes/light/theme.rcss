@@ -161,6 +161,14 @@
 	{
 		decorator: svg(dropdown-arrow.svg);
 	}
+	th
+	{
+		border-bottom-color: #b9c1cc;
+	}
+	tfoot td
+	{
+		border-top-color: #b9c1cc;
+	}
 	tabset tabs
 	{
 		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
