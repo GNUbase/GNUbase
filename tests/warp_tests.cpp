@@ -4,6 +4,8 @@
 // saving.
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "engine/dsp/warp.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
@@ -17,6 +19,7 @@
 
 #include <pugixml.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -1354,6 +1357,110 @@ TEST_CASE("project.get reports each clip's definition tempo", "[integration]")
 	// Its own tempo wins.
 	run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}, {"tempo", 120.0}});
 	CHECK(definitionTempo() == 120.0);
+}
+
+TEST_CASE("project.get reports each clip's definition tempo as definitionTempo does", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 100.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", 4 * g_ticksPerQuarter}, {"bpm", 140.0}, {"ramp", false}});
+	const Loop loop = addLoop(client, dir, clicks({1000}, 48000));
+	const ObjectId media = run(client, "project.get").at("media").at(0).at("id").get<ObjectId>();
+	const auto addClip = [&]
+	{ return run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>(); };
+	// A clip with its own tempo.
+	const ObjectId own = addClip();
+	run(client, "clip.setWarp", {{"clip", own}, {"musical", true}, {"tempo", 120.0}});
+	run(client, "audioEvent.add",
+		{{"track", loop.track}, {"clip", own}, {"position", 12 * g_ticksPerQuarter}, {"offset", 0}, {"length", 48000}});
+	// A clip without one, used by two events at different tempos: the earliest playing one decides.
+	const ObjectId shared = addClip();
+	run(client, "audioEvent.add",
+		{{"track", loop.track}, {"clip", shared}, {"position", 8 * g_ticksPerQuarter}, {"offset", 0},
+			{"length", 48000}});
+	run(client, "audioEvent.add",
+		{{"track", loop.track}, {"clip", shared}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	// An unused clip: the project's tempo at its start.
+	const ObjectId unused = addClip();
+	const Json projectJson = run(client, "project.get");
+	const engine::Project project = engine::projectFromJson(projectJson);
+	REQUIRE(project.clips.size() == 4);
+	const auto reportedTempo = [&](ObjectId id)
+	{
+		for (const Json& clip : projectJson.at("clips"))
+			if (clip.at("id") == id)
+				return clip.at("definitionTempo").get<double>();
+		return 0.0;
+	};
+	for (const Json& clip : projectJson.at("clips"))
+	{
+		const ObjectId id = clip.at("id").get<ObjectId>();
+		INFO("clip " << id);
+		CHECK(clip.at("definitionTempo").get<double>() == engine::definitionTempo(project, project.clips.at(id)));
+	}
+	CHECK(reportedTempo(own) == 120.0);
+	CHECK(reportedTempo(shared) == 100.0);
+	CHECK(reportedTempo(unused) == 100.0);
+}
+
+TEST_CASE("definitionTempos walks the events once rather than once per clip", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	addLoop(client, dir, clicks({1000}, 48000));
+	Json json = run(client, "project.get");
+	const Json clipTemplate = json.at("clips").at(0);
+	const Json eventTemplate = json.at("audioEvents").at(0);
+	Json clips = Json::array();
+	Json events = Json::array();
+	constexpr int64_t count = 3000;
+	for (int64_t i = 0; i < count; ++i)
+	{
+		Json clip = clipTemplate;
+		clip["id"] = 100000 + i;
+		clips.push_back(std::move(clip));
+		Json event = eventTemplate;
+		event["id"] = 200000 + i;
+		event["clip"] = 100000 + i;
+		event["position"] = (i % 8) * g_ticksPerQuarter;
+		events.push_back(std::move(event));
+	}
+	json["clips"] = std::move(clips);
+	json["audioEvents"] = std::move(events);
+	const engine::Project project = engine::projectFromJson(json);
+	REQUIRE(project.clips.size() == static_cast<size_t>(count));
+
+	// Calling definitionTempo per clip walks the events once per clip, quadratically; definitionTempos must be much
+	// faster on the same project. Each takes its best of three, so a runner that is busy for a moment doesn't count.
+	double sum = 0.0;
+	std::map<ObjectId, double> tempos;
+	std::chrono::microseconds perClip{std::chrono::hours(1)};
+	std::chrono::microseconds all{std::chrono::hours(1)};
+	for (int round = 0; round < 3; ++round)
+	{
+		const auto perClipStarted = std::chrono::steady_clock::now();
+		for (const auto& entry : project.clips)
+			sum += engine::definitionTempo(project, entry.second);
+		perClip = std::min(perClip,
+			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - perClipStarted));
+		const auto allStarted = std::chrono::steady_clock::now();
+		tempos = engine::definitionTempos(project);
+		all = std::min(
+			all, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - allStarted));
+	}
+	CHECK(sum > 0.0);
+	REQUIRE(tempos.size() == project.clips.size());
+	for (const auto& [id, clip] : project.clips)
+	{
+		INFO("clip " << id);
+		CHECK(tempos.at(id) == engine::definitionTempo(project, clip));
+	}
+	WARN("per clip: " << perClip.count() << " us, definitionTempos: " << all.count() << " us");
+	CHECK(all < perClip / 2);
 }
 
 TEST_CASE("warped events reach other applications through DAWproject's Warps", "[integration]")

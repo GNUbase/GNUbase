@@ -5967,10 +5967,13 @@ namespace gnubase::engine
 			{
 				Json json = toJson(project);
 				// Derived, so not in the project file.
+				const std::map<ObjectId, double> clipTempos = definitionTempos(project);
 				for (Json& clip : json.at("clips"))
-					if (const auto found = project.clips.find(clip.at("id").get<ObjectId>());
-						found != project.clips.end())
-						clip["definitionTempo"] = definitionTempo(project, found->second);
+				{
+					const auto found = clipTempos.find(clip.at("id").get<ObjectId>());
+					if (found != clipTempos.end())
+						clip["definitionTempo"] = found->second;
+				}
 				for (Json& part : json.at("midiParts"))
 					if (const auto found = project.midiParts.find(part.at("id").get<ObjectId>());
 						found != project.midiParts.end())

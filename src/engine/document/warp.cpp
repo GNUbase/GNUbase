@@ -421,26 +421,64 @@ namespace gnubase::engine
 		return clip.warp.musical || !clip.warp.markers.empty();
 	}
 
+	namespace
+	{
+		void noteEventStart(ClipEventStarts& starts, time::Ticks at, bool plays)
+		{
+			std::optional<time::Ticks>& first = plays ? starts.playing : starts.inactive;
+			first = std::min(first.value_or(at), at);
+		}
+	}
+
+	double definitionTempo(const ClipWarp& warp, const time::TempoMap& tempo, const ClipEventStarts& starts)
+	{
+		if (warp.tempo > 0.0)
+			return warp.tempo;
+		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
+		// they play the clip as soon as their version is active (#1461, #1534).
+		return tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+	}
+
 	double definitionTempo(const Project& project, const Clip& clip)
 	{
 		if (clip.warp.tempo > 0.0)
 			return clip.warp.tempo;
-		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
-		// they play the clip as soon as their version is active (#1461, #1534).
-		std::optional<time::Ticks> playing;
-		std::optional<time::Ticks> inactive;
+		ClipEventStarts starts;
 		forEveryEventAndPart(
 			project,
 			[&](const AudioEvent& event, bool plays)
 			{
-				if (event.clip != clip.id)
-					return;
-				const time::Ticks at = time::toTicks(event.position, project.tempo, project.sampleRate);
-				std::optional<time::Ticks>& first = plays ? playing : inactive;
-				first = std::min(first.value_or(at), at);
+				if (event.clip == clip.id)
+					noteEventStart(starts, time::toTicks(event.position, project.tempo, project.sampleRate), plays);
 			},
 			[](const AudioPart&, bool) {}, [](const MidiPart&, bool) {});
-		return project.tempo.bpmAt(playing.value_or(inactive.value_or(0)));
+		return definitionTempo(clip.warp, project.tempo, starts);
+	}
+
+	std::map<ObjectId, double> definitionTempos(const Project& project)
+	{
+		std::map<ObjectId, ClipEventStarts> starts;
+		for (const auto& [id, clip] : project.clips)
+			if (clip.warp.tempo <= 0.0)
+				starts[id];
+		forEveryEventAndPart(
+			project,
+			[&](const AudioEvent& event, bool plays)
+			{
+				const auto found = starts.find(event.clip);
+				if (found == starts.end())
+					return;
+				noteEventStart(found->second, time::toTicks(event.position, project.tempo, project.sampleRate), plays);
+			},
+			[](const AudioPart&, bool) {}, [](const MidiPart&, bool) {});
+		std::map<ObjectId, double> tempos;
+		for (const auto& [id, clip] : project.clips)
+		{
+			const auto found = starts.find(id);
+			tempos[id] =
+				definitionTempo(clip.warp, project.tempo, found != starts.end() ? found->second : ClipEventStarts{});
+		}
+		return tempos;
 	}
 
 	double warpedOffset(const Project& project, const AudioEvent& event, double frame)

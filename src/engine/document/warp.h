@@ -5,6 +5,8 @@
 #include "engine/dsp/warp.h"
 #include "engine/schema.h"
 
+#include <map>
+#include <optional>
 #include <vector>
 
 // Tempo matching and warping (#144, docs/features/warp.md): musical mode, a clip's definition grid (Auto Adjust and
@@ -24,10 +26,25 @@ namespace gnubase::engine
 	// was checked may have such sections, and an edit elsewhere in the clip doesn't make them its problem (#1129).
 	void checkMarkers(ClipWarp& warp, time::Samples length, const std::vector<WarpMarker>& unchanged);
 
+	// The earliest positions in ticks of the events that play a clip, and of those on inactive track versions.
+	struct ClipEventStarts
+	{
+		std::optional<time::Ticks> playing;
+		std::optional<time::Ticks> inactive;
+	};
+
+	// The clip's tempo in musical mode: its own, or without one the project's at the start of the first event that
+	// plays it on the active track versions, without one there on an inactive version (at the project start without
+	// any), from the starts of its events.
+	double definitionTempo(const ClipWarp& warp, const time::TempoMap& tempo, const ClipEventStarts& starts);
+
 	// The clip's tempo in musical mode: its own, or without one the project's at the start of the first event that
 	// plays it on the active track versions, without one there on an inactive version (at the project start without
 	// any).
 	double definitionTempo(const Project& project, const Clip& clip);
+
+	// The definition tempo of every clip in the project, walking the events once rather than once per clip.
+	std::map<ObjectId, double> definitionTempos(const Project& project);
 
 	// Where an audio event's clip frames play through its clip's warp, relative to the event's start: through the warp
 	// markers and, in musical mode, its definition and the project's tempo. It is made from the clip's warp, its
