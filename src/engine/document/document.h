@@ -300,6 +300,28 @@ namespace gnubase::engine
 		}
 	};
 
+	// A plugin or hosted instrument has at most this many side-chain sources (#74).
+	inline constexpr size_t g_maxSideChainSources = 8;
+
+	// The most side-chain input buses a plugin can have (#74).
+	inline constexpr uint32_t g_maxSideChainInputs = 64;
+
+	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
+	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
+	struct SideChainSource
+	{
+		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
+		ObjectId channel = 0;  // the channel its audio comes from
+		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		bool preFader = false; // from before the channel's fader
+
+		bool operator==(const SideChainSource& other) const
+		{
+			return input == other.input && channel == other.channel && level == other.level &&
+				preFader == other.preFader;
+		}
+	};
+
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
 	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -358,6 +380,10 @@ namespace gnubase::engine
 		// the members above with default values.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::map<uint32_t, double> instrumentParameters = {};
+		// The sources of the hosted instrument's side-chain inputs (#74), each a send from a channel, summed in this
+		// order.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see above
+		std::vector<SideChainSource> instrumentSideChain = {};
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
@@ -405,28 +431,6 @@ namespace gnubase::engine
 
 	// A channel has at most this many plugin slots (reference manual p. 544).
 	inline constexpr size_t g_maxSlots = 16;
-
-	// A plugin slot has at most this many side-chain sources (#74).
-	inline constexpr size_t g_maxSideChainSources = 8;
-
-	// The most side-chain input buses a plugin can have (#74).
-	inline constexpr uint32_t g_maxSideChainInputs = 64;
-
-	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
-	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
-	struct SideChainSource
-	{
-		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
-		ObjectId channel = 0;  // the channel its audio comes from
-		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
-		bool preFader = false; // from before the channel's fader
-
-		bool operator==(const SideChainSource& other) const
-		{
-			return input == other.input && channel == other.channel && level == other.level &&
-				preFader == other.preFader;
-		}
-	};
 
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
@@ -2347,12 +2351,12 @@ namespace gnubase::engine
 	bool midiEventLoops(const Project& project, ObjectId channel, ObjectId to,
 		const std::set<std::pair<ObjectId, ObjectId>>& ignored = {});
 
-	// Whether audio from a channel to another one, through an output, a send, a slot's split output or an input, would
-	// come back to it: whether channel is to or is reached from it through outputs, the destinations of sends, on or
-	// off, the destinations of slots' split outputs, and the inputs of the audio tracks that record a channel or a
-	// bus. Routing never closes a loop, so the processing graph has no feedback. changed: a channel as a command would
-	// leave it, which counts in place of the one in the project, so that an input and an output the same command
-	// changes are checked together.
+	// Whether audio from a channel to another one, through an output, a send, a slot's split output, a side-chain
+	// source or an input, would come back to it: whether channel is to or is reached from it through outputs, the
+	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, and the inputs of
+	// the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph has no
+	// feedback. changed: a channel as a command would leave it, which counts in place of the one in the project, so
+	// that an input and an output the same command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
@@ -2381,13 +2385,13 @@ namespace gnubase::engine
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
-				   a.instrumentActive) ==
+				   a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
-				b.instrumentActive);
+				b.instrumentActive, b.instrumentSideChain);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

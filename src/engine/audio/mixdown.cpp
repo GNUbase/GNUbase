@@ -183,6 +183,19 @@ namespace gnubase::engine
 					}
 					event.media = index;
 				}
+				const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
+				{
+					for (RenderSideChainSource& source : sources)
+						if (source.channel >= 0)
+							source.channel = channels.at(static_cast<size_t>(source.channel));
+					sources.erase(std::remove_if(sources.begin(), sources.end(),
+									  [](const RenderSideChainSource& source) { return source.channel < 0; }),
+						sources.end());
+				};
+				for (RenderSlot& slot : channel.slots)
+					remapSideChain(slot.sideChain);
+				if (channel.instrumentSlot)
+					remapSideChain(channel.instrumentSlot->sideChain);
 			}
 			return result;
 		}

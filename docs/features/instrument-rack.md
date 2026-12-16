@@ -299,12 +299,12 @@ Third-party instrument selection and native editors are waiting on M05 plugin co
 the first-release delegation. The current engine accepts built-in instruments and instrument plugin ids in
 `channel.set` (#73), and built-in effects in the slot API.
 
-Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
-Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted
-instruments waits on M05. Global quick controls are the instrument's own and shown on each loaded instrument; MIDI
-Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel selector yet. Preset
-attributes are the instrument presets' own; track presets don't have them yet, and nothing searches or filters by them
-before the media browser.
+Built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and Side-Chaining
+controls (reference manual pp. 987–988) do not apply to them; a hosted instrument's side-chain sources are set with
+`instrument.setSideChain` through the engine API ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global
+quick controls are the instrument's own and shown on each loaded instrument; MIDI Channel follows track selection
+(p. 986) is not in the rack because it has no MIDI channel selector yet. Preset attributes are the instrument presets'
+own; track presets don't have them yet, and nothing searches or filters by them before the media browser.
 
 ## Checks
 

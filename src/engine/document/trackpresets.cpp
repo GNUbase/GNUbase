@@ -346,6 +346,8 @@ namespace gnubase::engine
 				channel.mute = false;
 				channel.solo = false;
 				channel.listen = false;
+				// The instrument's side-chain connections to the source project's channels stay there (#74).
+				channel.instrumentSideChain.clear();
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
 					{

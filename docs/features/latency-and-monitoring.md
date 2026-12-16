@@ -47,21 +47,21 @@ How recorded input lines up with what played, and how input is heard while it is
   shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and
   busses sum aligned inputs. Tracks (their source and slots too), sends, group, effect and output channels, busses and
   the listen bus are all nodes and are compensated alike, and so are plugin side-chain inputs (#74), each another audio
-  input of its slot's node ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). The main mix is late by its
-  longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the output is
-  bit-identical for any number of processing threads. A graph built to replace a playing one takes over the delay lines
-  of the input paths whose compensation stayed the same, matched by node and input and, for sends, by the send's number,
-  so a routing change, a plugin inserted or removed, or a reported latency change does not make those paths drop out
-  (#2510). What to take over is chosen on the audio thread at the swap: the new graph reads the state of the graph that
-  actually played, following any graphs compiled in between that never processed a block, and continues its hold,
-  crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line is also
-  crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for the
-  whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into the
-  undelayed input over at most a block instead of jumping forward. The take-over happens on the audio thread, moving or
-  copying into storage allocated at compile, so nothing allocates, locks or blocks. A plugin that reports a new latency
-  asks for a restart as before: the engine builds the graph again off the audio thread and reads the new latency, which
-  sizes the delay lines anew; tails are handled as they were. Adjusting a recording for the plugin latency on its path
-  ("Adjust for Record Latency") is not done yet (#71).
+  input of its slot's or instrument's node ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). The main mix is
+  late by its longest path, and everything in it keeps its relative timing. The sums stay in a fixed order, so the
+  output is bit-identical for any number of processing threads. A graph built to replace a playing one takes over the
+  delay lines of the input paths whose compensation stayed the same, matched by node and input and, for sends, by the
+  send's number, so a routing change, a plugin inserted or removed, or a reported latency change does not make those
+  paths drop out (#2510). What to take over is chosen on the audio thread at the swap: the new graph reads the state of
+  the graph that actually played, following any graphs compiled in between that never processed a block, and continues
+  its hold, crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line
+  is also crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for
+  the whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into
+  the undelayed input over at most a block instead of jumping forward. The take-over happens on the audio thread, moving
+  or copying into storage allocated at compile, so nothing allocates, locks or blocks. A plugin that reports a new
+  latency asks for a restart as before: the engine builds the graph again off the audio thread and reads the new
+  latency, which sizes the delay lines anew; tails are handled as they were. Adjusting a recording for the plugin
+  latency on its path ("Adjust for Record Latency") is not done yet (#71).
 - **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
   render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its
   file, so the file's first frame is the range's start (or the project's start for a freeze or preview) and it lines up

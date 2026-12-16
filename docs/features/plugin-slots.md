@@ -70,27 +70,33 @@ Many effects and instruments have side-chain inputs beside their main input: `Au
 (reference manual pp. 558-561, 996-997). `plugin.set` `sideChain` gives the sources of a slot's side-chain inputs as
 a list of `{input, channel, level, preFader}`: a send from `channel` into the plugin's side-chain input `input` (0
 for the first), at `level` in dB, after the source channel's fader, or before it with `preFader`. Sources into one
-input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. The routing is
-refused if the source channel would come back to the slot's channel (a loop; `routingLoops` follows side-chain edges
-as it follows sends), if the source is a MIDI channel, or if the level is outside the fader's range. The sources are
-saved with the project in GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range,
-or one that would close a loop is dropped on load, as a send's destination is. A removed source channel removes the
-source, and a copy of a slot (track duplication, pasted channel settings, a track preset) loses its side-chain
-connections, as the reference's do when an effect is copied to another channel (p. 558).
+input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. `instrument.setSideChain`
+gives the same list for the hosted instrument of an instrument track or rack return, saved as the channel's
+`instrumentSideChain`; loading another instrument clears it. The routing is refused if the source channel would come
+back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends), if
+the source is a MIDI channel, or if the level is outside the fader's range. The sources are saved with the project in
+GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range, or one that would close a
+loop is dropped on load, as a send's destination is. A removed source channel removes the source, and a copy of a slot
+(track duplication, pasted channel settings, a track preset) loses its side-chain connections, as the reference's do
+when an effect is copied to another channel (p. 558); duplicating a track or saving it as a track preset loses the
+instrument's sources too.
 
-In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`). `graph::describe` adds a
-`Send` node per source, after the source channel's other sends, whichever channel the slot is on: a post-fader source
-receives the source channel's output in its output format, a pre-fader one the source channel's pre-fader tap and
-follows it by an event connection, as a send does. `SideChainStrip` glides the source's gain over a block, as a
-send's does; the slot's channel keeps the gain, by the slot's index there and the source's. The send node reaches the
-slot's node by a connection whose `port` is the side-chain input index; the graph orders the source before the slot
-and counts the edge in its cycle check, and `graph.get` lists those sources apart from the node's audio inputs, each
-with its input's index. `CompiledGraph` sums each side-chain input's sources in node order into a bus of the node's
-format, and `PluginSlot` copies each bus into the plugin's input ports after the main one, so a remote plugin gets
-them through its audio connection too. A side-chain input counts in the node's path latency like any other input: the
-longest path into the node sets its latency, and every input whose path is shorter, main or side-chain, gets a delay
-line of the difference, so the main and side-chain signals line up and the output stays bit-identical for any number
-of processing threads.
+In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
+its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
+whichever channel the slot or instrument is on: a post-fader source receives the source channel's output in its output
+format, a pre-fader one the source channel's pre-fader tap and follows it by an event connection, as a send does.
+`SideChainStrip` glides the source's gain over a block, as a send's does; the destination channel keeps the gain, by
+the slot's index there and the source's, or by the instrument slot's index for the channel's instrument. The send node
+reaches the slot's node, or the node that runs the instrument (its channel source node when it has slots, else its
+channel node), by a connection whose `port` is the side-chain input index; the graph orders the source before the
+destination and counts the edge in its cycle check, and `graph.get` lists those sources apart from the node's audio
+inputs, each with its input's index. `CompiledGraph` sums each side-chain input's sources in node order into a bus of
+the node's format; `InstrumentChannel` passes the node's side-chain buses to its instrument, and `PluginSlot` copies
+each bus into the plugin's input ports after the main one, or into every input port when the plugin has no main input
+(an instrument with only side-chain inputs), so a remote plugin gets them through its audio connection too. A
+side-chain input counts in the node's path latency like any other input: the longest path into the node sets its
+latency, and every input whose path is shorter, main or side-chain, gets a delay line of the difference, so the main
+and side-chain signals line up and the output stays bit-identical for any number of processing threads.
 
 ## Presets (#72)
 
@@ -234,6 +240,14 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   plugin, whose output is what its side-chain input got, plays the source channel's signal and falls silent when the
   side-chain is turned off; the audio engine renders a project whose side-chain comes from another channel without
   closing a cycle.
+- `tests/plugincommands_tests.cpp` (`instrument.setSideChain routes side-chain sources into a hosted instrument`,
+  `a side-chain source reaches a hosted instrument's side-chain input`): a hosted instrument's side-chain source is
+  set, announced, undone and redone, saved in the project and in a DAWproject file and loaded back; `graph.get` shows
+  its send from the source channel into the channel's instrument node (the channel source node when it has insert
+  slots); MIDI sources, levels out of range, loops and the other checks match `plugin.set`; an empty array or null
+  turns it off and another instrument clears it; a hand-edited source that is missing or loops is dropped; a mixdown
+  with an instrument whose only audio input is a side-chain port plays the source channel's signal and falls silent
+  with the side-chain off.
 - `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
@@ -269,6 +283,10 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
+- The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
+  987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
+  `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
+  manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
 - The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan
   knows can be inserted through the engine API and MCP, but the selector does not offer them yet.
 - FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and

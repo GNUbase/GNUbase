@@ -1490,12 +1490,14 @@ namespace gnubase::engine
 					else
 						require(isPluginId(changed.instrument), "no built-in processor " + changed.instrument);
 				}
-				// Another loaded instrument starts active, with its parameters at their defaults.
+				// Another loaded instrument starts active, with its parameters at their defaults, and loses the
+				// side-chain connections of the instrument it replaces.
 				if (changed.instrument != channel.instrument)
 				{
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
 					changed.instrumentParameters.clear();
+					changed.instrumentSideChain.clear();
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
@@ -1846,11 +1848,17 @@ namespace gnubase::engine
 						slot.output = 0;
 						send = true;
 					}
+				const size_t sideChains = channel.instrumentSideChain.size();
+				channel.instrumentSideChain.erase(
+					std::remove_if(channel.instrumentSideChain.begin(), channel.instrumentSideChain.end(),
+						[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+					channel.instrumentSideChain.end());
+				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
 					channel.input = 0;
 				if (output)
 					channel.output = 0;
-				if (input || output || send)
+				if (input || output || send || sideChain)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2077,6 +2085,8 @@ namespace gnubase::engine
 				Channel channel = project.channels.at(copy.channel);
 				channel.id = project.newId();
 				channel.track = copy.id;
+				// The copy's instrument side-chain connections stay with the source channel (#74).
+				channel.instrumentSideChain.clear();
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
@@ -4250,6 +4260,7 @@ namespace gnubase::engine
 			{"quickControl.clear", "Remove all quick control assignments"},
 			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
+			{"instrument.setSideChain", "Change instrument side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},

@@ -1709,6 +1709,21 @@ namespace gnubase::engine
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.
+			const auto resolveSideChain =
+				[&](const std::vector<SideChainSource>& sources, std::vector<RenderSideChainSource>& sideChain)
+			{
+				for (const SideChainSource& source : sources)
+				{
+					const auto found = channelIndex.find(source.channel);
+					if (found == channelIndex.end())
+						continue;
+					sideChain.push_back(
+						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
+					feeds[static_cast<size_t>(found->second)].push_back(
+						static_cast<size_t>(channelIndex.at(render.id)));
+				}
+			};
 			for (RenderSlot& slot : render.slots)
 			{
 				const Slot& source = project.slots.at(slot.id);
@@ -1720,18 +1735,11 @@ namespace gnubase::engine
 					slot.splitRight = right->second;
 				}
 				// Its side-chain sources, by their channels' indices and levels, now that every channel is indexed.
-				for (const SideChainSource& sideChain : source.sideChain)
-				{
-					const auto found = channelIndex.find(sideChain.channel);
-					if (found == channelIndex.end())
-						continue;
-					slot.sideChain.push_back({sideChain.input, found->second,
-						static_cast<float>(volumeGain(sideChain.level)), sideChain.preFader});
-					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
-					feeds[static_cast<size_t>(found->second)].push_back(
-						static_cast<size_t>(channelIndex.at(render.id)));
-				}
+				resolveSideChain(source.sideChain, slot.sideChain);
 			}
+			// The hosted instrument's side-chain sources, by their channels' indices and levels.
+			if (render.instrumentSlot)
+				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
 			// together.
 			for (const RenderSlot& slot : render.slots)

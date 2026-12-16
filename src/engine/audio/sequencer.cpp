@@ -2315,7 +2315,7 @@ namespace gnubase::engine
 		}
 
 		if (m_instrument)
-			m_instrument->process(
-				{context.audio, context.channels, context.frames, m_events, context.eventsOut, context.transport});
+			m_instrument->process({context.audio, context.channels, context.frames, m_events, context.eventsOut,
+				context.transport, context.sideChain, context.sideChainCount});
 	}
 }

@@ -192,6 +192,7 @@ namespace gnubase::engine::plugins
 		std::vector<int> m_inputSideChain; // per input port, its side-chain index or -1
 		uint32_t m_mainInput = 0;
 		uint32_t m_mainOutput = 0;
+		bool m_hasMainInput = false;
 		plugin::EventList m_eventsIn;
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;

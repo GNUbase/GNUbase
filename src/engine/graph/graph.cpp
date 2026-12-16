@@ -225,24 +225,33 @@ namespace gnubase::engine::graph
 			// it is pre-fader, as those do. Its identity continues past the sends' numbers, so it doesn't collide
 			// with them.
 			uint32_t sideChainIdentity = static_cast<uint32_t>(g_maxSends) * 3;
-			for (const RenderChannel& destination : snapshot.channels)
+			const auto addSideChain = [&](const std::vector<RenderSideChainSource>& sources, int target)
+			{
+				for (const RenderSideChainSource& source : sources)
+				{
+					if (source.channel != static_cast<int>(i))
+						continue;
+					const int node = static_cast<int>(graph.nodes.size());
+					graph.nodes.push_back({NodeKind::Send, channel.id,
+						source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr,
+						ChannelFormat::None, sideChainIdentity++});
+					(source.preFader ? graph.events : graph.audio).push_back({from, node});
+					graph.audio.push_back({node, target, static_cast<int>(source.input)});
+				}
+			};
+			for (size_t d = 0; d < snapshot.channels.size(); ++d)
+			{
+				const RenderChannel& destination = snapshot.channels[d];
 				for (const RenderSlot& slot : destination.slots)
 				{
 					const auto target = slotNodes.find(slot.id);
 					if (target == slotNodes.end())
 						continue;
-					for (const RenderSideChainSource& source : slot.sideChain)
-					{
-						if (source.channel != static_cast<int>(i))
-							continue;
-						const int node = static_cast<int>(graph.nodes.size());
-						graph.nodes.push_back({NodeKind::Send, channel.id,
-							source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr,
-							ChannelFormat::None, sideChainIdentity++});
-						(source.preFader ? graph.events : graph.audio).push_back({from, node});
-						graph.audio.push_back({node, target->second, static_cast<int>(source.input)});
-					}
+					addSideChain(slot.sideChain, target->second);
 				}
+				if (destination.instrumentSlot)
+					addSideChain(destination.instrumentSlot->sideChain, entry[d]);
+			}
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
