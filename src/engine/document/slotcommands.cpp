@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtin.h"
@@ -103,21 +104,34 @@ namespace gnubase::engine
 				"a channel has at most " + std::to_string(g_maxSlots) + " plugin slots");
 		}
 
-		// The built-in plugin a plugin id names, or nullptr. Other formats come with the plugin scan (#66).
-		const processors::BuiltinInfo* knownPlugin(const std::string& plugin)
+		// What the plugin manager knows of a plugin that plugin.insert can put into a slot: a built-in effect or one
+		// the scan found (#66, #282).
+		struct KnownPlugin
 		{
-			return processors::findBuiltinPlugin(plugin);
+			std::string name;
+			std::string kind;
+			bool builtin = false;
+		};
+
+		KnownPlugin knownPlugin(const std::string& plugin, const plugins::PluginManager& manager)
+		{
+			const Json entry = manager.entry(plugin);
+			require(!entry.is_null(), "no plugin " + plugin);
+			return KnownPlugin{entry.at("name").get<std::string>(), entry.at("kind").get<std::string>(),
+				processors::findBuiltinPlugin(plugin) != nullptr};
 		}
 
-		Json insertPlugin(
-			Project& project, CommandContext& context, const SlotStatus& status, const plugins::PluginManager& manager)
+		Json insertPlugin(Project& project, CommandContext& context, const SlotStatus& status,
+			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
 			const auto plugin = parameters.at("plugin").get<std::string>();
-			const processors::BuiltinInfo* info = knownPlugin(plugin);
-			require(info != nullptr, "no plugin " + plugin);
-			require(!info->instrument, plugin + " is an instrument, not an effect");
+			const KnownPlugin known = knownPlugin(plugin, manager);
+			require(known.kind != "instrument", plugin + " is an instrument, not an effect");
+			require(known.kind == "effect", plugin + " is not an effect");
+			if (!known.builtin)
+				require(!hosts.deactivated(), "third-party plugins are deactivated: GNUbase started in safe mode");
 			// The selectors only offer plugins that are neither hidden nor outside their kind's active collection.
 			require(!manager.hidden(plugin), plugin + " is hidden");
 			require(manager.inActiveCollection(plugin), plugin + " is not in the active collection");
@@ -129,7 +143,7 @@ namespace gnubase::engine
 			slot.id = project.newId();
 			slot.channel = channel.id;
 			slot.plugin = plugin;
-			slot.name = info->name;
+			slot.name = known.name;
 			channel.slots.insert(channel.slots.begin() + index, slot.id);
 			const ObjectId id = slot.id;
 			project.slots[id] = std::move(slot);
@@ -449,25 +463,27 @@ namespace gnubase::engine
 			return [this, handler](Project& project, CommandContext& context)
 			{ return handler(project, context, m_slotStatus); };
 		};
-		// plugin.insert also needs the plugin manager, for what the selectors offer.
+		// plugin.insert also needs the plugin manager and host manager, for what the selectors offer and safe mode.
 		const plugins::PluginManager& manager = engine.pluginManager();
+		const plugins::HostManager& hosts = engine.pluginHosts();
 
 		add(engine,
 			{"plugin.insert", 1,
 				"Puts a plugin into a slot of a channel with audio (not a MIDI channel), at index or else below the "
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
 				"audio passes through the slots from top to bottom before the fader. plugin is a built-in effect, "
-				"\"builtin:<id>\" with an id from processor.list that isn't an instrument; plugins of other formats "
-				"come with the plugin scan. The plugin must be one the selectors offer: not hidden "
-				"(plugins.setHidden) and in its kind's active collection (plugins.collectionActivate). The plugin "
-				"starts with its parameters at their defaults, active and not "
+				"\"builtin:<id>\" with an id from processor.list that isn't an instrument, or an effect of another "
+				"format the plugin scan knows (\"<format>:<id>\", see plugins.get). The plugin must be one the "
+				"selectors offer: not hidden (plugins.setHidden) and in its kind's active collection "
+				"(plugins.collectionActivate); in the safe mode third-party plugins are refused. The plugin starts "
+				"with its parameters at their defaults, active and not "
 				"bypassed. Emits plugin.added with the slot. Returns the slot. " +
 					slotText,
 				objectSchema({{"channel", idSchema}, {"plugin", {{"type", "string"}}}, {"index", indexSchema}},
 					{"channel", "plugin"}),
 				slotResult, false},
-			[this, &manager](Project& project, CommandContext& context)
-			{ return insertPlugin(project, context, m_slotStatus, manager); });
+			[this, &manager, &hosts](Project& project, CommandContext& context)
+			{ return insertPlugin(project, context, m_slotStatus, manager, hosts); });
 		add(engine,
 			{"plugin.remove", 1,
 				"Removes a slot and its plugin; the slots below it move up. Emits plugin.removed with the slot's id. "
@@ -544,7 +560,8 @@ namespace gnubase::engine
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
 				"its flags (factory, user, favorite). A plugin preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
-				"settings folder. A plugin's presets are discovered once and cached by plugin id and file hash; "
+				"settings folder. A plugin's presets are discovered once and cached by plugin id and its file's "
+				"modification time and size; "
 				"pending is true while the background discovery is still running, and plugin.presetsChanged with the "
 				"plugin id announces when the list is ready.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),

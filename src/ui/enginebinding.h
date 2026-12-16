@@ -69,6 +69,10 @@ namespace gnubase::ui
 	// a fader, panner or send drag changes it (#1881). False if either isn't a channel.
 	bool levelsOnly(const engine::Json& before, const engine::Json& after);
 
+	// Whether a freeze locks a track's monitor and record enable buttons: the track is frozen, or it is a MIDI track
+	// that plays into a channel whose track is frozen (reference manual p. 220, the engine's lockedByFreeze).
+	bool lockedByFreeze(const engine::Json& project, uint64_t track);
+
 	// For a view that shows no channel, but what comes from channels: the pool shows which clips the sampler tracks
 	// and drum pads play, a drum editor which pitches the drum pads play. It keeps each step's channel.changed and
 	// the channels as they were, and tells at the step's history.changed whether the step changed only channels, and

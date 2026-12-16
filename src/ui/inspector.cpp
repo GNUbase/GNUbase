@@ -7,6 +7,7 @@
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/cursors.h"
+#include "ui/insertrack.h"
 #include "ui/midipatches.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
@@ -391,19 +392,6 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
-		// A plugin parameter's Add to Quick Controls, into the next empty slot, and Add to Quick Controls Slot, with a
-		// submenu of the slots (p. 1009), on the insert slots' context menu; their labels name the parameter.
-		std::string quickSlotsMenuRml()
-		{
-			std::string rml =
-				R"(<menuitem class="insert-menu-add-qc"><span class="qc-label"/></menuitem>)"
-				R"(<menuitem class="insert-menu-qc-slot" submenu="qc-slot"><span class="qc-label"/><menu>)";
-			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
-				rml += R"(<menuitem qc-insert-slot=")" + std::to_string(slot) + R"(">Quick Control )" +
-					std::to_string(slot + 1) + "</menuitem>";
-			return rml + "</menu></menuitem>";
-		}
-
 		// The MIDI Inserts and MIDI Sends sections (pp. 1104-1106): their controls are named after the channel's
 		// midiInserts and midiSends in channel.set, the section, then the slot's index and its field or "parameter-"
 		// and a parameter's key ("midiInserts-0-effect", "midiSends-1-parameter-rate"), or the section's own field
@@ -514,123 +502,6 @@ namespace gnubase::ui
 			return path;
 		}
 
-		// The Inserts section (pp. 541-548, #113): one row per slot, whose controls are named after the slot's index
-		// in channel.slots, "inserts-" then the index and the field ("inserts-0-bypass", "inserts-2-active",
-		// "inserts-1-parameter-3"). A slot's name opens the effect selector when the slot is empty, else its control
-		// panel; its edit button opens and closes the panel too; the slot's context menu selects or removes. A loaded
-		// slot's split row (#638) has the switch that routes its stereo output to two mono tracks, one per side, and
-		// the two destination lists ("inserts-0-split", "inserts-0-split-left", "inserts-0-split-right").
-		std::string insertsRml()
-		{
-			std::string rml = R"(<button class="section-header">Inserts</button><div class="section-body">)";
-			for (size_t slot = 0; slot < engine::g_maxSlots; ++slot)
-			{
-				const std::string name = "inserts-" + std::to_string(slot);
-				rml += R"(<div class="insert" slot=")";
-				rml += std::to_string(slot);
-				rml += R"(" contextmenu="inspector-insert-menu"><div class="inspector-row">)"
-					   R"(<button type="toggle" class="toggle insert-bypass" control=")";
-				rml += name;
-				rml += R"(-bypass" title="Bypass Effect">B</button>)"
-					   R"(<button class="insert-name" title="Select Effect, or open the Effect Control Panel"/>)"
-					   R"(<button type="toggle" class="toggle insert-active" control=")";
-				rml += name;
-				rml += R"(-active" title="Activate Effect">A</button>)"
-					   R"(<button class="insert-edit" title="Open/Close Effect Control Panel">e</button></div>)"
-					   R"(<div class="insert-split"><div class="inspector-row">)"
-					   R"(<button type="toggle" class="toggle text insert-split-on" control=")";
-				rml += name;
-				rml += R"(-split" title="Split the slot's Stereo Output to Two Mono Tracks">Split</button>)"
-					   R"(<span class="inspector-label">L</span><select control=")";
-				rml += name;
-				rml += R"(-split-left" title="Left Side's Mono Track"/>)"
-					   R"(<span class="inspector-label">R</span><select control=")";
-				rml += name;
-				rml += R"(-split-right" title="Right Side's Mono Track"/></div></div>)"
-					   R"(<div class="insert-panel"/></div>)";
-			}
-			return rml + "</div>";
-		}
-
-		// A slot's control panel (p. 563): a drop-down list for a parameter with options, a value field for the
-		// others, named "inserts-<slot>-parameter-<id>".
-		std::string insertPanelRml(const std::string& slot, const Json& plugin)
-		{
-			std::string rml;
-			for (const Json& parameter : plugin.at("parameters"))
-			{
-				const std::string id = parameter.at("id").dump();
-				const std::string label = Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>());
-				std::string control = slot;
-				control += "-parameter-";
-				control += id;
-				std::string field;
-				if (!parameter.at("options").empty())
-				{
-					field = R"(<select control=")";
-					field += control;
-					field += R"(" title=")";
-					field += label;
-					field += R"("/>)";
-					rml += row(id, label, field);
-					continue;
-				}
-				const bool stepped = parameter.at("stepped").get<bool>();
-				field = R"(<valuefield control=")";
-				field += control;
-				field += R"(" min=")";
-				field += widgets::format(parameter.at("minimum").get<float>());
-				field += R"(" max=")";
-				field += widgets::format(parameter.at("maximum").get<float>());
-				field += R"(" default=")";
-				field += widgets::format(parameter.at("default").get<float>());
-				field += stepped ? R"(" step="1" decimals="0)" : R"(" step="0.5" decimals="1)";
-				field += R"(" unit=")";
-				field += Rml::StringUtilities::EncodeRml(parameter.at("unit").get<std::string>());
-				field += R"(" title=")";
-				field += label;
-				field += R"("/>)";
-				rml += row(id, label, field);
-			}
-			return rml;
-		}
-
-		// The built-in effect a plugin id names, in processor.list's answer: nullptr for another format or an
-		// instrument.
-		const Json* builtinEffect(const Json& processors, const std::string& plugin)
-		{
-			const std::string prefix = "builtin:";
-			if (plugin.compare(0, prefix.size(), prefix) != 0)
-				return nullptr;
-			const auto found = std::find_if(processors.begin(), processors.end(), [&](const Json& each)
-				{ return each.at("id") == plugin.substr(prefix.size()) && each.at("instrument") == false; });
-			return found != processors.end() ? &*found : nullptr;
-		}
-
-		// The mono tracks a slot's split output may be routed to (#638): every track whose channel is mono with
-		// audio, except the slot's own channel and the ones whose audio comes back to it (routesTo), which would
-		// close a loop. The engine refuses the rest.
-		widgets::Options splitDestinations(const Json& project, uint64_t own)
-		{
-			widgets::Options options;
-			const Json channels = project.value("channels", Json::array());
-			for (const Json& track : project.at("tracks"))
-			{
-				if (track.at("channel") == 0)
-					continue;
-				const uint64_t id = track.at("channel").get<uint64_t>();
-				if (id == own)
-					continue;
-				const auto channel = std::find_if(
-					channels.begin(), channels.end(), [id](const Json& each) { return each.at("id") == id; });
-				if (channel == channels.end() || channel->at("format") != "mono")
-					continue;
-				if (!routesTo(project, id, own))
-					options.emplace_back(std::to_string(id), track.at("name").get<std::string>());
-			}
-			return options;
-		}
-
 		bool showsTicks(const Json& random)
 		{
 			return random.at("target") == "position" || random.at("target") == "length";
@@ -706,8 +577,8 @@ namespace gnubase::ui
 		}
 	}
 
-	Inspector::Inspector(EngineBinding& binding, Rml::Element& root, std::function<void(uint64_t track)> editChannel,
-		std::function<void(uint64_t track)> setupArticulations,
+	Inspector::Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
 		: m_binding(binding), m_stepOwner(binding.stepOwner("inspector")), m_root(root.GetObserverPtr()),
 		  m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
@@ -720,7 +591,6 @@ namespace gnubase::ui
 				  dropEdits();
 				  // The in-place editors closed without an editor.changed, and the new project's ids start again.
 				  m_inPlace.clear();
-				  m_openPanels.clear();
 				  m_sendChannel = 0;
 				  readInPlace();
 			  })),
@@ -746,19 +616,7 @@ namespace gnubase::ui
 					  hideControllers(*hidden);
 					  m_hiddenKnown = true;
 				  }
-				  if (const auto favorites = values.find("ui.effectFavorites"); favorites != values.end())
-				  {
-					  // An event from before the last change we sent ourselves: our own answer brings the value.
-					  if (m_effectFavoritesSent && *favorites != *m_effectFavoritesSent)
-						  return;
-					  m_effectFavoritesSent.reset();
-					  m_effectFavorites = *favorites;
-					  m_favoritesKnown = true;
-					  m_stale = true; // a favorite shows in the selector when it next opens
-				  }
 			  })),
-		  // Hidden and collection changes turn processor.list's offered flags off and on: the selector follows.
-		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { readProcessors(); })),
 		  m_inPlaceChanged(binding.on("editor.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -841,6 +699,8 @@ namespace gnubase::ui
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
 		root.SetAttribute("contextmenu", "inspector-setup");
 		root.SetInnerRML(g_rml);
+		m_insertRack = std::make_unique<InsertRack>(
+			m_binding, strings, root, "inspector", m_stepOwner, [this] { m_stale = true; });
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
@@ -871,7 +731,7 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=noteExpression]"))
 			section->SetInnerRML(noteExpressionRml());
 		if (Rml::Element* section = root.QuerySelector("[section=inserts]"))
-			section->SetInnerRML(insertsRml());
+			section->SetInnerRML(m_insertRack->sectionRml());
 		if (Rml::Element* section = root.QuerySelector("[section=quickControls]"))
 			section->SetInnerRML(quickControlsRml());
 		Rml::ElementList controls;
@@ -881,7 +741,7 @@ namespace gnubase::ui
 		// The insert slots' controls open the slot's context menu instead, also within its control panel.
 		root.QuerySelectorAll(controls, "[section=inserts] [control]");
 		for (Rml::Element* control : controls)
-			control->SetAttribute("contextmenu", "inspector-insert-menu");
+			control->SetAttribute("contextmenu", m_insertRack->insertMenuId());
 		root.QuerySelectorAll(controls, "[section=sends] [control]");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", "inspector-send-menu");
@@ -907,15 +767,6 @@ namespace gnubase::ui
 				R"(<menuitem class="expression-controller-setup")"
 				R"( onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">MIDI Controller Setup</menuitem>)"
 				R"(</menu>)"
-				// The insert slots' effect selector (pp. 544, 563, #113), filled when it opens, with its search
-				// field on top; and a slot's context menu.
-				R"(<menu id="inspector-effect-menu">)"
-				R"(<input type="text" class="insert-search" placeholder="Search"/></menu>)"
-				R"(<menu id="inspector-insert-menu">)"
-				R"(<menuitem class="insert-menu-select">Select Effect...</menuitem>)"
-				R"(<menuitem class="insert-menu-remove">Remove Insert</menuitem>)" +
-				quickSlotsMenuRml() +
-				R"(</menu>)"
 				R"(<menu id="inspector-quickcontrols-menu">)"
 				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
 				R"(<menuitem class="quickcontrols-show-automated">Show Automated QC Assignments</menuitem>)"
@@ -924,8 +775,8 @@ namespace gnubase::ui
 				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
 				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
-			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu,
-					 &m_effectMenu, &m_insertMenu, &m_quickMenu, &m_quickTargetMenu, &m_sendMenu})
+			for (Rml::ObserverPtr<Rml::Element>* kept :
+				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_quickMenu, &m_quickTargetMenu, &m_sendMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
@@ -989,16 +840,6 @@ namespace gnubase::ui
 					return;
 				m_midiEffects = result.value.at("effects");
 				m_stale = true;
-			});
-		// The effects the insert slots' selector offers, with their parameters (processor.list), and the favorites
-		// the user setting ui.effectFavorites marks.
-		readProcessors();
-		m_binding.send("settings.get", {{"key", "ui.effectFavorites"}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok() || m_favoritesKnown) // gone, or newer changes win
-					return;
-				m_effectFavorites = result.value.at("value");
 			});
 		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
 			m_binding.send("settings.get", {{"key", key}},
@@ -1148,7 +989,7 @@ namespace gnubase::ui
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
 		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_effectMenu.get(), m_insertMenu.get(), m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get()})
+				 m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -1195,7 +1036,7 @@ namespace gnubase::ui
 		if (track != m_track)
 		{
 			learn(false);
-			m_openPanels.clear(); // another channel's slots have other ids
+			m_insertRack->closePanels(); // another channel's slots have other ids
 		}
 		m_track = track;
 		m_selected = tracks;
@@ -1532,6 +1373,7 @@ namespace gnubase::ui
 		if (track == nullptr)
 			return;
 		m_showing = true;
+		const bool frozenLocked = lockedByFreeze(*m_project, m_track);
 		const std::string type = track->at("type").get<std::string>();
 		const bool vca = channel != nullptr && type == "vca";            // a VCA fader: a fader and buttons
 		const bool audio = channel != nullptr && type != "midi" && !vca; // a MIDI channel has no audio
@@ -1751,6 +1593,15 @@ namespace gnubase::ui
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
+					const bool disabled = frozenLocked &&
+						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					if (disabled != button->HasAttribute("disabled"))
+					{
+						if (disabled)
+							button->SetAttribute("disabled", "");
+						else
+							button->RemoveAttribute("disabled");
+					}
 				}
 			// S and L, which take their clicks themselves (Click), as the mixer's do.
 			for (const char* control : {"solo", "listen"})
@@ -1874,19 +1725,14 @@ namespace gnubase::ui
 
 			// The inserts: the channel's plugin slots, with their control panels, bypass and deactivate.
 			if (audio)
-				showInserts(*channel);
+				if (Rml::Element* section = element("[section=inserts]"))
+					m_insertRack->show(*m_project, *channel, *section, m_read);
 
 			// The notepad, unless the user is typing in it.
 			auto* notes = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(element("textarea.notepad"));
 			Rml::Context* context = root.GetContext();
 			if (notes != nullptr && (context == nullptr || context->GetFocusElement() != notes))
 				notes->SetValue(channel->value("notes", std::string()));
-		}
-		if (m_refillEffectMenu)
-		{
-			m_refillEffectMenu = false;
-			if (m_effectMenu.get() != nullptr && m_effectMenu->IsClassSet("open"))
-				fillEffectMenu();
 		}
 		m_showing = false;
 	}
@@ -2585,19 +2431,6 @@ namespace gnubase::ui
 		sendChannelChoice(std::move(parameters), std::move(commands));
 	}
 
-	void Inspector::readProcessors()
-	{
-		m_binding.send("processor.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				m_processors = result.value.at("processors");
-				m_stale = true;
-				m_refillEffectMenu = true; // an open selector lists the entries again
-			});
-	}
-
 	void Inspector::showMidiEffects(const std::string& section, const Json& rack)
 	{
 		Rml::Element* root = m_root->QuerySelector("[section=" + section + "]");
@@ -2794,402 +2627,14 @@ namespace gnubase::ui
 		sendChannel({{section, std::move(rack)}});
 	}
 
-	void Inspector::showInserts(const Json& channel)
+	void Inspector::setMidiParameterMenu(const Rml::Element& target)
 	{
-		Rml::Element* section = m_root->QuerySelector("[section=inserts]");
-		if (section == nullptr)
-			return;
-		const auto element = [section](const std::string& selector) { return section->QuerySelector(selector); };
-		const Json& slotIds = channel.value("slots", Json::array());
-		// The mono tracks a slot's split output may go to (#638), asked once for all the slots.
-		const widgets::Options destinations =
-			m_project != nullptr ? splitDestinations(*m_project, channel.at("id").get<uint64_t>()) : widgets::Options();
-		for (size_t index = 0; index < engine::g_maxSlots; ++index)
-		{
-			const std::string name = "inserts-" + std::to_string(index);
-			Rml::Element* box = element(".insert[slot=" + std::to_string(index) + "]");
-			if (box == nullptr)
-				continue;
-			const Json* slot = index < slotIds.size() ? findIn(m_project, "slots", slotIds.at(index)) : nullptr;
-			const bool loaded = slot != nullptr;
-			setClass(*box, "empty", !loaded);
-			setClass(*box, "bypassed", loaded && slot->at("bypass") == true);
-			setClass(*box, "inactive", loaded && slot->at("active") == false);
-			setClass(*box, "open", loaded && m_openPanels.count(slot->at("id").get<uint64_t>()) != 0);
-			const bool split = loaded && slot->contains("split");
-			setClass(*box, "split", split);
-			if (Rml::Element* nameButton = box->QuerySelector(".insert-name"))
-				nameButton->SetInnerRML(loaded ? Rml::StringUtilities::EncodeRml(slot->at("name").get<std::string>())
-											   : std::to_string(index + 1));
-			if (Rml::Element* bypass = box->QuerySelector("button[control=" + name + "-bypass]"))
-				checked(*bypass, loaded && slot->at("bypass") == true);
-			if (Rml::Element* active = box->QuerySelector("button[control=" + name + "-active]"))
-				checked(*active, !loaded || slot->at("active") != false);
-			if (Rml::Element* edit = box->QuerySelector(".insert-edit"))
-				setClass(*edit, "unavailable", !loaded);
-			// The split row (#638): hidden while the slot is empty; while the split is off, its lists are disabled and
-			// show the destinations they would get.
-			if (Rml::Element* splitRow = box->QuerySelector(".insert-split"))
-			{
-				setClass(*splitRow, "unavailable", !loaded);
-				if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-split]"))
-					checked(*on, split);
-				if (loaded)
-				{
-					std::string leftValue;
-					std::string rightValue;
-					if (split)
-					{
-						leftValue = slot->at("split").at("left").dump();
-						rightValue = slot->at("split").at("right").dump();
-					}
-					else if (!destinations.empty())
-					{
-						leftValue = destinations.front().first;
-						rightValue = destinations.size() > 1 ? destinations.at(1).first : destinations.front().first;
-					}
-					for (const bool left : {true, false})
-					{
-						const std::string side = left ? "left" : "right";
-						std::string splitControl = name + "-split-";
-						splitControl += side;
-						if (Rml::Element* select = box->QuerySelector("select[control=" + splitControl + "]"))
-						{
-							widgets::fill(*select, destinations, left ? leftValue : rightValue);
-							if (split)
-								select->RemoveAttribute("disabled");
-							else
-								select->SetAttribute("disabled", "");
-						}
-					}
-				}
-			}
-			// The control panel of the slot's plugin, made again when the plugin changes (p. 563).
-			Rml::Element* panel = box->QuerySelector(".insert-panel");
-			if (panel == nullptr)
-				continue;
-			const std::string pluginId = loaded ? slot->at("plugin").get<std::string>() : std::string();
-			const Json* plugin = loaded ? builtinEffect(m_processors, pluginId) : nullptr;
-			if (panel->GetAttribute<Rml::String>("plugin", "") != pluginId || panel->GetNumChildren() == 0)
-			{
-				panel->SetInnerRML(plugin != nullptr ? insertPanelRml(name, *plugin) : std::string());
-				panel->SetAttribute("plugin", pluginId);
-				Rml::ElementList controls;
-				panel->QuerySelectorAll(controls, "[control]");
-				for (Rml::Element* control : controls)
-					control->SetAttribute("contextmenu", "inspector-insert-menu");
-			}
-			if (plugin == nullptr)
-				continue;
-			for (const Json& parameter : plugin->at("parameters"))
-			{
-				const std::string id = parameter.at("id").dump();
-				std::string control = name;
-				control += "-parameter-";
-				control += id;
-				double value = parameter.at("default").get<double>();
-				if (loaded)
-					for (const Json& set : slot->at("parameters"))
-						if (set.at("parameter") == parameter.at("id"))
-							value = set.at("value").get<double>();
-				if (Rml::Element* select = panel->QuerySelector("select[control=" + control + "]"))
-				{
-					Options options;
-					const Json& names = parameter.at("options");
-					for (size_t option = 0; option < names.size(); ++option)
-						options.emplace_back(std::to_string(option), names[option].get<std::string>());
-					widgets::fill(*select, options, std::to_string(std::lround(value)));
-				}
-				else if (Rml::Element* field = panel->QuerySelector("valuefield[control=" + control + "]"))
-				{
-					setAttribute(*field, "value",
-						fieldValue(stepKey(m_stepOwner, channel.at("id"), control),
-							widgets::format(static_cast<float>(value))));
-				}
-			}
-		}
-	}
-
-	void Inspector::changeInsert(const std::string& control, const Rml::Event& event)
-	{
-		// "inserts-<slot>-<field>", or "inserts-<slot>-parameter-<id>" for a parameter of the slot's plugin.
-		const std::vector<std::string> path = midiEffectPath(control);
-		if (path.size() < 3 || path[0] != "inserts" || !m_channel.is_object())
-			return;
-		const size_t index = std::strtoul(path[1].c_str(), nullptr, 10);
-		const Json& slotIds = m_channel.value("slots", Json::array());
-		if (index >= slotIds.size())
-			return;
-		const Json slot = slotIds.at(index);
-		const std::string& field = path[2];
-		if (field == "bypass" || field == "active")
-		{
-			const bool on = event.GetParameter<bool>("value", false);
-			const Json* current = findIn(m_project, "slots", slot);
-			if (current == nullptr || (current->at(field) == on))
-				return;
-			m_binding.send("plugin.set", {{"slot", slot}, {field, on}}, whenRefused());
-			return;
-		}
-		// The split (#638): the switch sends split with the two mono destinations, null turns it off, and a
-		// destination list changes its side and keeps the other. The lists' own values give the destinations,
-		// since the project read may lag behind what they already show.
-		if (field == "split")
-		{
-			const Json* current = findIn(m_project, "slots", slot);
-			const std::string base = path[0] + "-" + path[1];
-			const auto selectValue = [this, &base](const char* side) -> std::string
-			{
-				std::string splitControl = base + "-split-";
-				splitControl += side;
-				if (Rml::Element* select = m_root->QuerySelector("select[control=" + splitControl + "]"))
-					if (const auto* form = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(select))
-						return form->GetValue();
-				return {};
-			};
-			if (path.size() == 3)
-			{
-				if (!event.GetParameter<bool>("value", false))
-				{
-					m_binding.send("plugin.set", {{"slot", slot}, {"split", nullptr}}, whenRefused());
-					return;
-				}
-				// Turning it on: the destinations the lists show, which the defaults fill while it was off.
-				std::string left = selectValue("left");
-				std::string right = selectValue("right");
-				if (left.empty() || right.empty())
-				{
-					const widgets::Options destinations = m_project != nullptr
-						? splitDestinations(*m_project, m_channel.at("id").get<uint64_t>())
-						: widgets::Options();
-					if (destinations.empty())
-					{
-						m_stale = true; // no mono track to route to: leave the switch off
-						return;
-					}
-					if (left.empty())
-						left = destinations.front().first;
-					if (right.empty())
-						right = destinations.size() > 1 ? destinations.at(1).first : destinations.front().first;
-				}
-				m_binding.send("plugin.set",
-					{{"slot", slot}, {"split", {{"left", std::stoull(left)}, {"right", std::stoull(right)}}}},
-					whenRefused());
-				return;
-			}
-			if (path.size() == 4 && (path[3] == "left" || path[3] == "right"))
-			{
-				const char* otherSide = path[3] == "left" ? "right" : "left";
-				std::string other = selectValue(otherSide);
-				if (other.empty() && current != nullptr && current->contains("split"))
-					other = current->at("split").at(otherSide).dump();
-				if (other.empty())
-					return;
-				Json split = Json::object();
-				split[path[3]] = std::stoull(event.GetParameter<Rml::String>("value", "0"));
-				split[otherSide] = std::stoull(other);
-				m_binding.send("plugin.set", {{"slot", slot}, {"split", std::move(split)}}, whenRefused());
-			}
-			return;
-		}
-		if (field != "parameter" || path.size() != 4)
-			return;
-		const auto parameter = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
-		const bool select = event.GetTargetElement() != nullptr && event.GetTargetElement()->GetTagName() == "select";
-		const double value = select ? std::strtod(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr)
-									: static_cast<double>(event.GetParameter<float>("value", 0.0F));
-		const Json* current = findIn(m_project, "slots", slot);
-		if (current == nullptr)
-			return;
-		for (const Json& set : current->at("parameters"))
-			if (set.at("parameter") == parameter && std::abs(set.at("value").get<double>() - value) < 1e-6 &&
-				event.GetParameter<int>("gesture", 0) == 0)
-				return;
-		const Json channelId = m_channel.at("id");
-		const Json step = {{"command", "parameter.set"},
-			{"parameters",
-				{{"channel", channelId}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}},
-					{"value", value}}}};
-		// A drag, wheel turns or a held arrow key: one undo step.
-		sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channelId, control),
-			static_cast<float>(value), "Change Effect Parameter", Json::array({step}));
-	}
-
-	void Inspector::openEffectMenu(Rml::Element& name)
-	{
-		// The slot the name button is in: the selector inserts into it.
-		const Rml::Element* box = name.Closest(".insert");
-		if (box == nullptr || m_effectMenu == nullptr)
-			return;
-		m_effectMenuSlot = box->GetAttribute<int>("slot", -1);
-		fillEffectMenu();
-		openMenu(*m_effectMenu.get(), {name.GetAbsoluteLeft(), name.GetAbsoluteTop() + name.GetOffsetHeight()});
-	}
-
-	void Inspector::fillEffectMenu()
-	{
-		if (m_effectMenu == nullptr)
-			return;
-		std::string rml = R"(<input type="text" class="insert-search" placeholder="Search"/>)";
-		// A loaded slot's selector offers No Effect at its top, which removes the slot's effect (p. 548).
-		if (m_channel.is_object())
-		{
-			const Json& slotIds = m_channel.value("slots", Json::array());
-			if (m_effectMenuSlot >= 0 && static_cast<size_t>(m_effectMenuSlot) < slotIds.size())
-				rml += R"(<menuitem class="no-effect">No Effect</menuitem><menuseparator/>)";
-		}
-		// The favorites first, under their own header, then all the effects the build has.
-		std::vector<const Json*> favorites;
-		for (const Json& plugin : m_effectFavorites)
-			if (const Json* effect = builtinEffect(m_processors, plugin.get<std::string>()))
-				if (effect->value("offered", true)) // the selector offers only what the plugin manager offers
-					favorites.push_back(effect);
-		if (!favorites.empty())
-		{
-			rml += R"(<menuitem class="effect-header" disabled>Favorites</menuitem>)";
-			for (const Json* effect : favorites)
-				rml += R"(<menuitem class="favorite" effect="builtin:)" +
-					Rml::StringUtilities::EncodeRml(effect->at("id").get<std::string>()) + R"(">)" +
-					Rml::StringUtilities::EncodeRml(effect->at("name").get<std::string>()) +
-					R"(<svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
-			rml += "<menuseparator/>";
-		}
-		for (const Json& effect : m_processors)
-		{
-			if (effect.at("instrument") == true || !effect.value("offered", true))
-				continue; // not an effect, or the plugin manager doesn't offer it
-			const bool favorite = std::any_of(favorites.begin(), favorites.end(),
-				[&effect](const Json* each) { return each->at("id") == effect.at("id"); });
-			if (favorite) // listed under Favorites above
-				continue;
-			rml += R"(<menuitem effect="builtin:)" +
-				Rml::StringUtilities::EncodeRml(effect.at("id").get<std::string>()) + R"(">)" +
-				Rml::StringUtilities::EncodeRml(effect.at("name").get<std::string>()) +
-				R"(<svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
-		}
-		m_effectMenu->SetInnerRML(rml);
-	}
-
-	void Inspector::effectMenuClick(Rml::Event& event)
-	{
-		const Rml::Element* target = event.GetTargetElement();
-		if (target == nullptr || m_effectMenu == nullptr)
-			return;
-		// A star marks or unmarks a favorite, without choosing the effect: the menu stays open.
-		if (const Rml::Element* star =
-				target->IsClassSet("effect-favorite") ? target : target->Closest(".effect-favorite");
-			star != nullptr)
-		{
-			const Rml::Element* item = star->Closest("menuitem");
-			if (item == nullptr)
-				return;
-			const auto plugin = item->GetAttribute<Rml::String>("effect", "");
-			Json favorites = m_effectFavorites;
-			const auto found = std::find(favorites.begin(), favorites.end(), plugin);
-			if (found != favorites.end())
-				favorites.erase(found);
-			else
-				favorites.push_back(plugin);
-			m_effectFavorites = favorites;
-			m_effectFavoritesSent = favorites;
-			m_binding.send("settings.set", {{"key", "ui.effectFavorites"}, {"value", std::move(favorites)}},
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
-				{
-					if (!alive.expired())
-						m_effectFavoritesSent.reset(); // its event, if any, came before this answer
-				});
-			// The star and the Favorites header change: the menu is filled again on the next update, not now,
-			// while the click's target is still being dispatched.
-			m_refillEffectMenu = true;
-			m_stale = true;
-			event.StopPropagation();
-			return;
-		}
-		// No Effect removes the loaded slot's effect (p. 548).
-		if (const Rml::Element* none = target->IsClassSet("no-effect") ? target : target->Closest("menuitem.no-effect");
-			none != nullptr)
-		{
-			if (m_effectMenuSlot < 0 || !m_channel.is_object())
-				return;
-			const Json& slotIds = m_channel.value("slots", Json::array());
-			if (static_cast<size_t>(m_effectMenuSlot) >= slotIds.size())
-				return;
-			m_binding.send("plugin.remove", {{"slot", slotIds.at(m_effectMenuSlot)}}, whenRefused());
-			return;
-		}
-		// An effect chosen goes into the slot the selector opened for (p. 544).
-		const Rml::Element* item = target->HasAttribute("effect") ? target : target->Closest("menuitem[effect]");
-		if (item == nullptr || m_effectMenuSlot < 0 || !m_channel.is_object())
-			return;
-		const Json& slotIds = m_channel.value("slots", Json::array());
-		const auto plugin = item->GetAttribute<Rml::String>("effect", "");
-		const Json channelId = m_channel.at("id");
-		if (static_cast<size_t>(m_effectMenuSlot) < slotIds.size())
-		{
-			// The slot is loaded: the chosen effect replaces its effect, as one undo step (p. 548).
-			const Json commands = Json::array(
-				{Json{{"command", "plugin.remove"}, {"parameters", {{"slot", slotIds.at(m_effectMenuSlot)}}}},
-					Json{{"command", "plugin.insert"},
-						{"parameters", {{"channel", channelId}, {"plugin", plugin}, {"index", m_effectMenuSlot}}}}});
-			m_binding.send("history.transaction", {{"description", "Replace Insert Effect"}, {"commands", commands}},
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-				{
-					if (alive.expired())
-						return;
-					if (!result.ok())
-					{
-						m_stale = true; // a refused answer is not ignored: show the engine's state again
-						return;
-					}
-					// The control panel of the new effect opens (p. 563).
-					m_openPanels.insert(result.value.at("results").at(1).at("slot").at("id").get<uint64_t>());
-				});
-			return;
-		}
-		// The row is empty and past the last plugin: the effect goes at the end of the packed slot list, which
-		// is plugin.insert's default index (the engine refuses the row's own index).
-		m_binding.send("plugin.insert", {{"channel", channelId}, {"plugin", plugin}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired())
-					return;
-				if (!result.ok())
-				{
-					m_stale = true; // a refused answer is not ignored: show the engine's state again
-					return;
-				}
-				// The control panel of the new effect opens (p. 563).
-				m_openPanels.insert(result.value.at("slot").at("id").get<uint64_t>());
-			});
-	}
-
-	void Inspector::menuParameter(const Rml::Element& target, bool loaded)
-	{
-		// The plugin parameter whose control in the slot's panel was right-clicked, for Add to Quick Controls (p.
-		// 1009).
-		m_menuParameter = Json();
-		std::string name;
 		const Rml::Element* control = target.HasAttribute("control") ? &target : target.Closest("[control]");
 		const std::vector<std::string> path = control != nullptr
 			? midiEffectPath(control->GetAttribute<Rml::String>("control", ""))
 			: std::vector<std::string>();
-		if (loaded && path.size() == 4 && path[0] == "inserts" && path[2] == "parameter")
-		{
-			const Json slot = m_channel.at("slots").at(m_menuSlot);
-			const auto id = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
-			const Json* current = findIn(m_project, "slots", slot);
-			if (const Json* plugin = current != nullptr
-					? builtinEffect(m_processors, current->at("plugin").get<std::string>())
-					: nullptr)
-				for (const Json& parameter : plugin->at("parameters"))
-					if (parameter.at("id") == id)
-					{
-						name = parameter.at("name").get<std::string>();
-						m_menuParameter = {{"type", "plugin"}, {"slot", slot}, {"parameter", id}};
-					}
-		}
-		// Or a MIDI effect's, in a MIDI insert or send slot's panel ("midiSends-1-parameter-rate"): its target names
-		// the slot as number, the sends after the 4 inserts.
+		Json parameter;
+		std::string name;
 		const bool sends = !path.empty() && path[0] == "midiSends";
 		if (path.size() == 4 && (sends || path[0] == "midiInserts") && path[2] == "parameter")
 		{
@@ -3198,66 +2643,17 @@ namespace gnubase::ui
 			const std::string effect = index < slots.size() ? slots.at(index).value("effect", std::string()) : "";
 			for (const Json& info : m_midiEffects)
 				if (info.at("id") == effect)
-					for (const Json& parameter : info.at("parameters"))
-						if (parameter.at("key") == path[3])
+					for (const Json& each : info.at("parameters"))
+						if (each.at("key") == path[3])
 						{
-							name = parameter.at("name").get<std::string>();
-							m_menuParameter = {{"type", "midiEffect"},
+							name = each.at("name").get<std::string>();
+							parameter = {{"type", "midiEffect"},
 								{"number", index + (sends ? engine::midi::g_effectSlots : 0)},
-								{"parameter", parameter.at("id")}};
+								{"parameter", each.at("id")}};
 						}
 		}
-		const std::string quoted =
-			name.empty() ? std::string(" ") : " \"" + Rml::StringUtilities::EncodeRml(name) + "\" ";
-		for (const auto& [item, label] : {std::make_pair(".insert-menu-add-qc", "Add" + quoted + "to Quick Controls"),
-				 std::make_pair(".insert-menu-qc-slot", "Add" + quoted + "to Quick Controls Slot")})
-			if (Rml::Element* found = m_insertMenu->QuerySelector(item))
-			{
-				if (Rml::Element* text = found->QuerySelector(".qc-label"))
-					text->SetInnerRML(label);
-				if (m_menuParameter.is_null())
-					found->SetAttribute("disabled", "");
-				else
-					found->RemoveAttribute("disabled");
-			}
-	}
-
-	void Inspector::assignMenuParameter(int slot)
-	{
-		// Into the slot given, or the next empty one (-1): none when all 8 are taken.
-		if (m_menuParameter.is_null() || m_track == 0)
-			return;
-		for (size_t each = 0; slot < 0 && each < m_quickControls.size(); ++each)
-			if (m_quickControls.at(each).value("target", Json()).is_null())
-				slot = static_cast<int>(each);
-		if (slot >= 0)
-			m_binding.send("quickControl.assign", {{"track", m_track}, {"slot", slot}, {"target", m_menuParameter}},
-				whenRefused());
-	}
-
-	void Inspector::insertMenuClick(Rml::Element& target)
-	{
-		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
-		{
-			assignMenuParameter(-1);
-			return;
-		}
-		if (m_insertMenu == nullptr || m_menuSlot < 0)
-			return;
-		if (target.IsClassSet("insert-menu-select"))
-		{
-			if (Rml::Element* box = m_root->QuerySelector(
-					".inspector [section=inserts] .insert[slot=" + std::to_string(m_menuSlot) + "] .insert-name");
-				box != nullptr)
-				openEffectMenu(*box);
-			return;
-		}
-		if (!target.IsClassSet("insert-menu-remove") || !m_channel.is_object())
-			return;
-		const Json& slotIds = m_channel.value("slots", Json::array());
-		if (static_cast<size_t>(m_menuSlot) >= slotIds.size())
-			return;
-		m_binding.send("plugin.remove", {{"slot", slotIds.at(m_menuSlot)}}, whenRefused());
+		if (m_insertRack)
+			m_insertRack->setParameterMenu(m_track, parameter, name);
 	}
 
 	namespace
@@ -3386,26 +2782,11 @@ namespace gnubase::ui
 							else
 								found->RemoveAttribute("disabled");
 						}
-				// A right click on an insert slot: its context menu's items act on that slot. On a MIDI effect's panel
-				// the same menu only adds the parameter to the quick controls (p. 1009).
+				// A right click on a MIDI effect's panel: the shared insert menu adds its parameter to the quick
+				// controls (p. 1009). The insert slots' menu is the InsertRack's.
 				const Rml::Element* box = target->IsClassSet("insert") ? target : target->Closest(".insert");
-				const bool midiEffect = box == nullptr && target->Closest(".midi-effect-panel") != nullptr;
-				if ((box != nullptr || midiEffect) && m_insertMenu.get() != nullptr)
-				{
-					m_menuSlot = box != nullptr ? box->GetAttribute<int>("slot", -1) : -1;
-					const bool loaded = m_menuSlot >= 0 &&
-						static_cast<size_t>(m_menuSlot) < m_channel.value("slots", Json::array()).size();
-					menuParameter(*target, loaded);
-					for (const auto& [item, off] : {std::make_pair(".insert-menu-select", midiEffect),
-							 std::make_pair(".insert-menu-remove", !loaded)})
-						if (Rml::Element* found = m_insertMenu->QuerySelector(item))
-						{
-							if (off)
-								found->SetAttribute("disabled", "");
-							else
-								found->RemoveAttribute("disabled");
-						}
-				}
+				if (box == nullptr && target->Closest(".midi-effect-panel") != nullptr)
+					setMidiParameterMenu(*target);
 			}
 			break;
 		case Rml::EventId::Click:
@@ -3567,9 +2948,6 @@ namespace gnubase::ui
 				learn(false);
 				showNoteExpression(m_channel.at("noteExpression"));
 			}
-			// Add "x" to Quick Controls Slot (p. 1009), from an insert slot's context menu: the slot of its submenu.
-			if (target->HasAttribute("qc-insert-slot") && !target->HasAttribute("disabled"))
-				assignMenuParameter(target->GetAttribute<int>("qc-insert-slot", -1));
 			// Show Automated QC Assignments (pp. 1012-1013) and Remove All QC Assignments (p. 1010), from the Quick
 			// Controls section header's context menu.
 			if (target->IsClassSet("quickcontrols-show-automated") && m_track != 0)
@@ -3606,38 +2984,6 @@ namespace gnubase::ui
 				Rml::Element& slot = *target->GetParentNode()->GetParentNode();
 				slot.SetClass("open", !slot.IsClassSet("open"));
 			}
-			// An insert slot's name: an empty slot opens the effect selector, a loaded one its control panel (pp.
-			// 544, 563); the edit button does the same as the name.
-			if (auto* box = (target->IsClassSet("insert-name") || target->IsClassSet("insert-edit"))
-					? target->Closest(".insert")
-					: nullptr;
-				box != nullptr && m_channel.is_object())
-			{
-				const int slotIndex = box->GetAttribute<int>("slot", -1);
-				const Json& slotIds = m_channel.value("slots", Json::array());
-				const Json* slot = slotIndex >= 0 && static_cast<size_t>(slotIndex) < slotIds.size()
-					? findIn(m_project, "slots", slotIds.at(slotIndex))
-					: nullptr;
-				if (slot == nullptr)
-				{
-					if (target->IsClassSet("insert-name") && m_effectMenu.get() != nullptr)
-						openEffectMenu(*target);
-				}
-				else
-				{
-					const uint64_t id = slot->at("id").get<uint64_t>();
-					if (m_openPanels.count(id) != 0)
-						m_openPanels.erase(id);
-					else
-						m_openPanels.insert(id);
-					setClass(*box, "open", m_openPanels.count(id) != 0);
-				}
-			}
-			// The effect selector's and a slot's context menu's items.
-			if (m_effectMenu.get() != nullptr && target->Closest("menu") == m_effectMenu.get())
-				effectMenuClick(event);
-			if (m_insertMenu.get() != nullptr && target->Closest("menu") == m_insertMenu.get())
-				insertMenuClick(*target);
 			// A section's header opens and closes it; an Alt-click on the Basics header opens the Choose Track Color
 			// pane instead (ui::ColorMenu, reference manual p. 113).
 			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
@@ -3679,21 +3025,6 @@ namespace gnubase::ui
 			if (!m_showing && !m_dropping && target->HasAttribute("control"))
 			{
 				change(*target, event);
-			}
-			else if (!m_showing && target->IsClassSet("insert-search") && m_effectMenu.get() != nullptr &&
-				target->Closest("menu") == m_effectMenu.get())
-			{
-				// The search narrows the selector to the effects whose name has the text, in any case. Matched
-				// against the names, not the items' RML, where & < > are entities.
-				const std::string search = text::asciiLower(target->GetAttribute<Rml::String>("value", ""));
-				for (int i = 0; i < m_effectMenu->GetNumChildren(); ++i)
-					if (Rml::Element* item = m_effectMenu->GetChild(i); item->HasAttribute("effect"))
-					{
-						const Json* effect = builtinEffect(m_processors, item->GetAttribute<Rml::String>("effect", ""));
-						const std::string name =
-							effect != nullptr ? text::asciiLower(effect->at("name").get<std::string>()) : "";
-						setClass(*item, "hidden", name.find(search) == std::string::npos);
-					}
 			}
 			break;
 		case Rml::EventId::Blur:
@@ -4019,8 +3350,7 @@ namespace gnubase::ui
 		}
 		if (name.rfind("inserts-", 0) == 0)
 		{
-			changeInsert(name, event);
-			return;
+			return; // the shared insert rack handles its own controls
 		}
 		if (name == "noteExpression-bypass")
 		{
@@ -4084,6 +3414,11 @@ namespace gnubase::ui
 		Json value;
 		if (name == "mute" || name == "monitor" || name == "record")
 		{
+			if (control.HasAttribute("disabled"))
+			{
+				m_stale = true; // shows the channel's state again
+				return;
+			}
 			key = name == "record" ? "recordEnable" : name;
 			value = event.GetParameter<bool>("value", false);
 		}

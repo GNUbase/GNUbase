@@ -1119,6 +1119,7 @@ TEST_CASE("merge writes the values of poly pressure and parameter controller ram
 	Project project = newProject();
 	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
 	MidiPart content = PartBuilder()
+						   .note(9, 0, 2 * g_quarter, 60)
 						   .controller(1, 0, ControllerType::PolyPressure, 60, controllerFromMidi1(0))
 						   .controller(2, g_quarter, ControllerType::PolyPressure, 60, controllerFromMidi1(127))
 						   .controller(3, 0, ControllerType::Registered, 0, controllerFromMidi1(0))
@@ -1156,6 +1157,35 @@ TEST_CASE("merge writes the values of poly pressure and parameter controller ram
 	};
 	check(pressureRamp, 127);
 	check(rpnRamp, 16383);
+}
+
+TEST_CASE("merge leaves poly pressure ramp values in the gap between notes of its pitch out", "[unit]")
+{
+	// #2550: a poly pressure ramp only writes values while a note of its pitch plays.
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	MidiPart content = PartBuilder()
+						   .note(1, 0, g_quarter / 2, 60)
+						   .note(2, 2 * g_quarter, g_quarter / 2, 60)
+						   .controller(3, 0, ControllerType::PolyPressure, 60, controllerFromMidi1(0))
+						   .controller(4, (2 * g_quarter) + (g_quarter / 4), ControllerType::PolyPressure, 60,
+							   controllerFromMidi1(127))
+						   .part;
+	content.controllers.at(4).curve = ControllerCurve::Ramp;
+	addPart(project, piano, 0, 8 * g_quarter, content);
+	MergeSettings settings;
+	settings.start = 0;
+	settings.end = project.tempo.toSamples(8 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<Ticks> positions;
+	for (const auto& [id, controller] : project.midiParts.at(changes.addedParts[0]).controllers)
+		if (controller.type == ControllerType::PolyPressure && controller.number == 60)
+			positions.push_back(controller.position);
+	std::sort(positions.begin(), positions.end());
+	// The notes run 0 to g_quarter / 2 and 2 * g_quarter to 5 * g_quarter / 2; the ramp is every sixteenth note.
+	CHECK(positions == std::vector<Ticks>{0, g_quarter / 4, 2 * g_quarter, (2 * g_quarter) + (g_quarter / 4)});
 }
 
 TEST_CASE("merge ramps from the last event that plays, not from a muted one", "[unit]")

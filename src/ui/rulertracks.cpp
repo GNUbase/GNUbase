@@ -50,7 +50,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired())
 					return;
-				if (m_display.answers() != m_loads)
+				if (m_display.answers() != m_loads || m_display.time().userFramesPerSecond != m_userFramesPerSecond)
 					build();
 				place();
 			});
@@ -69,6 +69,7 @@ namespace gnubase::ui
 	void RulerLanes::build()
 	{
 		m_loads = m_display.answers();
+		m_userFramesPerSecond = m_display.time().userFramesPerSecond;
 		const Json& project = m_display.project();
 		if (!project.is_object())
 			return;
@@ -77,7 +78,7 @@ namespace gnubase::ui
 			if (ruler && ruler->GetParentNode() != nullptr)
 				ruler->GetParentNode()->RemoveChild(ruler.get());
 		m_rulers.clear();
-		TimeContext time;
+		TimeContext time = m_display.time();
 		readTimeContext(project, time);
 		for (const Json& track : project.at("tracks"))
 		{

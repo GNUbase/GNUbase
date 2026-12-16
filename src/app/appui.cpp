@@ -460,15 +460,18 @@ namespace gnubase::app
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
 		constexpr std::array<ProjectCommand, 40> g_trackCommands{{
 			{"track.selectPrevious",
-				"Selects the track above the selected one, and its first event while an event is selected (unless "
-				"ui.upDownSelectsTracksOnly).",
+				"Selects the track above the topmost selected track, and its first event while an event is selected "
+				"(unless ui.upDownSelectsTracksOnly).",
 				"Up"},
 			{"track.selectNext",
-				"Selects the track below the selected one, and its first event while an event is selected (unless "
-				"ui.upDownSelectsTracksOnly).",
+				"Selects the track below the bottommost selected track, and its first event while an event is "
+				"selected (unless ui.upDownSelectsTracksOnly).",
 				"Down"},
 			{"track.rename", "Renames the first selected track.", "Alt+F2"},
-			{"track.removeSelected", "Removes the selected tracks.", nullptr},
+			{"track.removeSelected",
+				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
+				"is off.",
+				nullptr},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
@@ -779,6 +782,8 @@ namespace gnubase::app
 			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
 		  m_pluginReloadFailedEvent(m_binding.on(
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
+		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
+			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
@@ -1851,6 +1856,38 @@ namespace gnubase::app
 		addScripts();
 		addKeyCommandsDialog();
 		addWorkspaces();
+		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
+		// event for the binding to hear: show what audio.get says failed, if anything.
+		m_binding.send("audio.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.at("failed").is_object())
+					showAudioFallback(result.value.at("failed"), result.value.at("device"));
+			});
+	}
+
+	void AppUi::showAudioFallback(const engine::Json& failure, const engine::Json& device)
+	{
+		if (!failure.is_object())
+			return;
+		// Studio Setup's message line already says which device couldn't be used and what plays instead.
+		if (auto* setup = dynamic_cast<Rml::ElementDocument*>(m_studioSetup.get());
+			setup != nullptr && setup->GetParentNode() != nullptr)
+			return;
+		const std::string backend = failure.value("backend", std::string());
+		const std::string id = failure.value("device", std::string());
+		const std::string reason = failure.value("reason", std::string());
+		std::string instead = "the dummy device";
+		if (device.is_object() && device.value("backend", std::string()) != "dummy")
+		{
+			std::string name = device.value("name", std::string());
+			if (name.empty())
+				name = device.value("id", std::string());
+			instead = device.value("backend", std::string()) + " - " + name;
+		}
+		const std::string message = "Cannot use " + backend + (id.empty() ? "" : " - " + id) + ": " + reason + "; " +
+			instead + " plays instead";
+		m_files.showNotice(m_main.id(), "Audio Device", message);
 	}
 
 	void AppUi::showKeyCommandsError(ui::WindowId window, const std::string& title, const std::string& error)
@@ -2981,8 +3018,8 @@ namespace gnubase::app
 		// The mixer in the lower zone (reference manual pp. 434-436), with a view of its own.
 		m_docking.add({"mixer", "Mixer", "project", "lower", [this](Rml::Element& element)
 			{
-				auto mixer = std::make_shared<ui::Mixer>(
-					m_binding, m_meters, m_docking, element, "lower", ui::MixerKind::LowerZone, mixerActions());
+				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
+					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				return mixer;
 			}});
@@ -3231,8 +3268,8 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the channel settings window from " + file.u8string());
 			}
 			document->Show();
-			shown->mixer = std::make_unique<ui::Mixer>(
-				m_binding, m_meters, m_docking, *root, std::string(), ui::MixerKind::ChannelSettings, mixerActions());
+			shown->mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root, std::string(),
+				ui::MixerKind::ChannelSettings, mixerActions());
 			m_docking.attach(name, *document);
 		}
 		shown->mixer->showTrack(track);
@@ -3699,7 +3736,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the mixer window from " + file.u8string());
 		}
 		document->Show();
-		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root,
+		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root,
 			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
 		m_docking.attach("mixer" + std::to_string(number), *document);
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
@@ -3958,7 +3995,8 @@ namespace gnubase::app
 	std::shared_ptr<void> AppUi::createInspector(Rml::Element& element)
 	{
 		auto inspector = std::make_shared<ui::Inspector>(
-			m_binding, element, [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
+			m_binding, m_strings, element,
+			[this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
 			[this](uint64_t track) { m_shell.post([this, track] { openArticulationMaps(m_main, track); }); },
 			[this](uint64_t track, bool project)
 			{

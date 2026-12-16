@@ -7,7 +7,8 @@ in [add-track.md](add-track.md).
 ## Engine
 
 - A ruler track (`type` `ruler`) has a `timeFormat`: `barsBeats` (the default), `seconds`, `timecode`, `samples` or
-  `userFrames`, the event display ruler's formats ([event-display.md](event-display.md)).
+  `userFrames`, the event display ruler's formats ([event-display.md](event-display.md)); `userFrames` uses
+  `transport.userFramesPerSecond` and follows changes to it.
 - **Time offset** (p. 159): `timeOffset` is a position in the track's time base, ticks on a musical track (a new
   ruler track's) and samples on a linear one, or `"cursor"`, the project cursor's position (Set Time Offset to Project
   Cursor Position); `timeOffsetOn` switches it on. Both default to off at the project start. `track.add` and

@@ -24,24 +24,23 @@ slopes and EQ band types; `parameter.list`, where mute is a parameter too) have 
 steps, with whole values or the values of the parameter's step count. A mute lane that plays overrides the mute button,
 which mutes again when the lane stops reading or has no points; solo works as before. A file's points of mute and
 stepped-parameter lanes (from builds before #621, other applications or changed by hand) load as steps with those
-values. A built-in plugin's lanes have the values set
-for its parameters as static values, and for parameters not set those of the plugin's state, so its state keeps the
-values it holds (the reference manual, p. 872: a parameter without automation keeps its value). A plugin's lanes go with
-it when it is removed or moves to another channel, and stay when it moves to another slot of its channel (the reference
-manual, p. 872), in the same undo step; a duplicated track's lanes automate the copies of its plugins. A plugin that
-isn't built in is automated once the engine has made it and it reported its parameters (plugin.parameters, #70), which
-`parameter.list` and the lanes then know; `plugin.insert` still offers built-in plugins only until the scan (#66) and
-hosted-plugin slots land. Like the track's events, points are in
-ticks on musical tracks, so automation follows the tempo map, and in samples on linear ones, so it keeps its time when
-the tempo changes; switching the time base or the sample rate keeps their time. Points at one position play in the order
-they were added: the last one is the value from there on, which makes jumps. Before the first point a lane has the first
-point's value and after the last point the last one's, unless the project uses virgin territory; a terminator point ends
-the curve up to the next point ([virgin-territory.md](virgin-territory.md), #124). With `automation.set` `followsEvents`
-(a setting, off by default, not part of the project or undo) moving an audio event or a MIDI part moves the points in
-its range with it and replaces the points where it lands, in the same undo step; the toolbar's Automation Follows
-Events toggle sets it, as the Global Automation Mode menu sets `writeMode` ([automation-panel.md](automation-panel.md)).
-Besides `read`, a lane has `write`,
-`suspendRead` and `suspendWrite` (below, #122).
+values. A built-in plugin's lanes have the values set for its parameters as static values, and for parameters not set
+those of the plugin's state, so its state keeps the values it holds (the reference manual, p. 872: a parameter without
+automation keeps its value). A plugin's lanes go with it when it is removed or moves to another channel, and stay when
+it moves to another slot of its channel (the reference manual, p. 872), in the same undo step; a duplicated track's
+lanes automate the copies of its plugins. A plugin that isn't built in is automated once the engine has made it and it
+reported its parameters (plugin.parameters, #70), which `parameter.list` and the lanes then know; `plugin.insert` takes
+scanned effects of other formats too, and their plugins run in host processes, unlike built-in effects. Like the
+track's events, points are in ticks on musical tracks, so automation follows the tempo map, and in samples on linear
+ones, so it keeps its time when the tempo changes; switching the time base or the sample rate keeps their time. Points
+at one position play in the order they were added: the last one is the value from there on, which makes jumps. Before
+the first point a lane has the first point's value and after the last point the last one's, unless the project uses
+virgin territory; a terminator point ends the curve up to the next point ([virgin-territory.md](virgin-territory.md),
+#124). With `automation.set` `followsEvents` (a setting, off by default, not part of the project or undo) moving an
+audio event or a MIDI part moves the points in its range with it and replaces the points where it lands, in the same
+undo step; the toolbar's Automation Follows Events toggle sets it, as the Global Automation Mode menu sets `writeMode`
+([automation-panel.md](automation-panel.md)). Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite`
+(below, #122).
 
 - **A MIDI track's instrument lanes** (#639, which the reference lacks: there the instrument's own track or rack return
 has them). A MIDI track routed to an instrument track or a rack return (`channel.set` `output`) has `instrument` lanes
@@ -185,7 +184,8 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
 - **MIDI controller input** (#2502, reference manual pp. 1183-1185). The CC Automation Setup dialog (`ccAutomation.get`
   and `ccAutomation.set`) says where the controller data goes that a record-enabled MIDI or instrument track receives
   while it records and writes automation. `recordDestinationOnConflict` is `midiPart` (the default) or
-  `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller number.
+  `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller number,
+  each listed only once: a repeated controller is refused.
   `globalMergeMode` and each controller's merge mode say how its part and automation track data combine on playback:
   Replace 1 - Part Range, Replace 2 - Last Value Continues, Average or Modulation, and for an individual setting also
   Use Global Settings. The settings are saved with the project and are no undo step. While the transport records and the
@@ -204,6 +204,22 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   recorded there instead, not in both; input from before recording started, which the catch range takes, stays in the
   part, because the audio thread only queues controller input while the transport records
   ([midi-recording.md](midi-recording.md)); without writing or without recording the input records as before.
+
+- **CC Automation Setup dialog** (MIDI > CC Automation Setup, `midi.ccAutomationSetup`,
+  `resources/ui/cc-automation-setup.rml`, reference manual pp. 1183-1185, #2542). Its Lua reads the settings with
+  `ccAutomation.get` and sends every change with `ccAutomation.set`, so the dialog applies at once and closes with
+  Close: the global Record Destination on Conflict and Automation Merge Mode, and a table of individual controller
+  settings, each a controller (CC 0 to CC 127), its record destination and its merge mode (Use Global Settings or one of
+  the four modes). Add Individual Setting adds the first unused controller as MIDI Part and Use Global Settings, Remove
+  Individual Setting removes the selected row, and choosing a controller that already has an individual setting is
+  refused with a message. While it is open the dialog follows `ccAutomation.changed` and `project.reset`, so changes
+  made elsewhere and a project that opens show in it, keeping the selected row while its controller is still there; it
+  unsubscribes when it closes. Save As Default runs `ccAutomation.saveDefault`, which saves the project's current
+  settings as the user setting `editing.defaultCcAutomation`; Load Default runs `ccAutomation.loadDefault`, which gives
+  the project the default settings, or the factory settings while none was saved. Both are no undo step, and new empty
+  projects (`project.new`) get the saved default while templates keep theirs. The setting refuses a `controllers` list
+  that names a controller twice, and a stored default that doesn't parse anyway, e.g. edited by hand, leaves
+  `project.new` the factory settings with a warning. The dialog's text is in the string table (`ccAutomation.*`).
 
 ## Playback
 
@@ -235,30 +251,37 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 
 ## Not yet
 
-The CC Automation Setup dialog's UI (MIDI > CC Automation Setup) and Save As Default and Load Default for its
-settings.
+Nothing of the CC automation input (#2502, #2542) is left open.
 
 ## Checks
 
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
-  of a global Use Global Settings and of a controller number out of range, and their round trip through the project
-  file; controller input that a record-enabled track receives while it records and writes automation going to the
-  automation track or the MIDI part by the record destination, an individual controller's setting choosing for its
-  controller only, and no lane when the track doesn't write; input kept across cycle laps and after a locate, a stop
-  writing the queue before it punches out, input before the punch in left out, the catch range keeping input from before
-  the start in the part, a mid-take destination change sending a controller to one place, a punch out after the device
-  reopened keeping the stop's place, a call that writes nothing leaving the project unchanged, controller input queued
-  before a locate and written after it leaving the lane's points at its old position alone, and the merge modes
-  rendering part and lane data combined for each mode against golden WAV files (Replace 1, Replace 2, Average and
-  Modulation, the last with a ramp lane). - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`)
-  writing `channel.set`'s volume and a `parameter.set` into new lanes that read, only while playback runs, its write
-  turned off punching them out, undo taking the lanes away, the flag saved with the project, `automation.writing`
-  announcing each change of the lanes that write; `channel.set`'s eq and strip keys writing only the section parameters
-  they change, into write-enabled lanes or, on a write-enabled track, a new lane with a step for a switch, and
-  `released` with the eq key punching out only the eq's lanes in touch mode, and the pre, eq and strip keys released on
-  a track without their lanes keeping a held fader's pass; a lane removed while it writes (`automationLane.remove`,
-  `track.remove`) taking its pass with it, and a project reset ending the announced passes. -
-  `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
+  of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
+  a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a stored
+  default is invalid, their round trip through the project file, saving them as defaults, loading them into a project
+  and new projects getting them, also after a restart; controller input that a record-enabled track receives while it
+  records and writes automation going to the automation track or the MIDI part by the record destination, an individual
+  controller's setting choosing for its controller only, and no lane when the track doesn't write; input kept across
+  cycle laps and after a locate, a stop writing the queue before it punches out, input before the punch in left out, the
+  catch range keeping input from before the start in the part, a mid-take destination change sending a controller to one
+  place, a punch out after the device reopened keeping the stop's place, a call that writes nothing leaving the project
+  unchanged, controller input queued before a locate and written after it leaving the lane's points at its old position
+  alone, and the merge modes rendering part and lane data combined for each mode against golden WAV files (Replace 1,
+  Replace 2, Average and Modulation, the last with a ramp lane).
+- `tests/ccautomation_ui_tests.cpp`: the CC Automation Setup dialog opened from the MIDI menu, its global settings,
+  adding, editing and removing individual controller settings, refusing a controller that already has an individual
+  setting, Save As Default, Load Default, a new project getting the saved defaults, and the dialog following changes
+  made elsewhere and a project that opens. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode, with
+  an individual setting added.
+- `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
+  `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
+  taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
+  write; `channel.set`'s eq and strip keys writing only the section parameters they change, into write-enabled lanes or,
+  on a write-enabled track, a new lane with a step for a switch, and `released` with the eq key punching out only the
+  eq's lanes in touch mode, and the pre, eq and strip keys released on a track without their lanes keeping a held
+  fader's pass; a lane removed while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a
+  project reset ending the announced passes.
+- `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at
   the pass's first write, and a mute lane always latches whatever the mode), a lane without write recording nothing,

@@ -161,6 +161,14 @@
 	{
 		decorator: svg(dropdown-arrow.svg);
 	}
+	th
+	{
+		border-bottom-color: #b9c1cc;
+	}
+	tfoot td
+	{
+		border-top-color: #b9c1cc;
+	}
 	tabset tabs
 	{
 		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
@@ -1132,6 +1140,7 @@
 		color: #17202d;
 		border-bottom-width: 1px;
 		border-bottom-color: #566273;
+		font-size: 8dp;
 	}
 	.key-editor-key.black
 	{
@@ -1192,6 +1201,7 @@
 	.key-editor-velocity
 	{
 		color: #17202d;
+		font-size: 8dp;
 	}
 	.key-editor-grid .tool-rectangle
 	{
@@ -1219,6 +1229,10 @@
 		height: 1px;
 		background-color: #17202d;
 	}
+	.key-expression-type
+	{
+		font-size: 9dp;
+	}
 	.key-expression-editor
 	{
 		background-color: #f7f9fc;
@@ -1239,11 +1253,28 @@
 	{
 		background-color: #f7f9fc;
 		color: #17202d;
+		font-size: 10dp;
 	}
 	.key-editor-key.drum-sound.selected
 	{
 		background-color: #0969da;
 		color: #eef1f5;
+	}
+	.drum-sound-mute
+	{
+		font-size: 9dp;
+	}
+	select.drum-sound-field
+	{
+		font-size: 9dp;
+	}
+	.controller-lane-type
+	{
+		font-size: 8dp;
+	}
+	.controller-lane-value
+	{
+		font-size: 8dp;
 	}
 	.controller-lane-area
 	{
@@ -1298,6 +1329,7 @@
 	.articulation-name
 	{
 		color: #566273;
+		font-size: 8dp;
 	}
 	.articulation-row.sound-slots
 	{
@@ -1308,6 +1340,11 @@
 	{
 		background-color: #f7f9fc;
 		color: #17202d;
+		font-size: 8dp;
+	}
+	.articulation-row.collapsed .articulation-item
+	{
+		font-size: 8dp;
 	}
 	.sound-slot.light
 	{
@@ -1366,6 +1403,15 @@
 	.semitone-label
 	{
 		color: #566273;
+		font-size: 8dp;
+	}
+	.poly-pressure-pitch
+	{
+		font-size: 8dp;
+	}
+	.pitchbend-control
+	{
+		font-size: 8dp;
 	}
 	.pitchbend-control.on
 	{
@@ -1829,11 +1875,11 @@
 	{
 		color: #566273;
 	}
-	.inspector .insert.bypassed, .inspector .insert.inactive
+	.insert.bypassed, .insert.inactive
 	{
 		color: #566273;
 	}
-	.inspector .insert.empty .insert-name
+	.insert.empty .insert-name
 	{
 		color: #566273;
 	}

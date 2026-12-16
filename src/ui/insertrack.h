@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/engine.h"
+#include "ui/enginebinding.h"
+
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+
+namespace Rml
+{
+	class Element;
+}
+
+// The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
+// docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
+// the effect selector for an empty slot or the control panel for a loaded one, its edit button, the split row, and the
+// slot's context menu, plus the effect selector #<prefix>-effect-menu and slot context menu #<prefix>-insert-menu in
+// the document's body. Use it on the UI thread; the binding, the strings and the root must outlive it.
+namespace gnubase::ui
+{
+	class StringTable;
+
+	class InsertRack final : private Rml::EventListener
+	{
+	public:
+		// idPrefix names the selector and context menu in the document; stepOwner begins the names of its undo steps;
+		// showAgain asks the host to show the project again, e.g. once processor.list arrives or a command is refused.
+		InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root, const std::string& idPrefix,
+			std::string stepOwner, std::function<void()> showAgain);
+		~InsertRack() override;
+		InsertRack(const InsertRack&) = delete;
+		InsertRack& operator=(const InsertRack&) = delete;
+		InsertRack(InsertRack&&) = delete;
+		InsertRack& operator=(InsertRack&&) = delete;
+
+		// The body rows of a sixteen-slot rack, each with the slot context menu set.
+		std::string rowsRml() const;
+		// An inspector-style section: the Inserts header and the rows.
+		std::string sectionRml() const;
+		// Shows channel's slots in the rack inside container, with read the project read count of the host's view.
+		void show(const engine::Json& project, const engine::Json& channel, Rml::Element& container, uint64_t read);
+		// Closes the open control panels.
+		void closePanels() { m_openPanels.clear(); }
+		// For a parameter context menu outside the rack (the inspector's MIDI effects): sets what the quick control
+		// items add and turns the slot items off.
+		void setParameterMenu(uint64_t track, const engine::Json& target, const std::string& name);
+		const std::string& effectMenuId() const { return m_effectMenuId; }
+		const std::string& insertMenuId() const { return m_insertMenuId; }
+
+	private:
+		void ProcessEvent(Rml::Event& event) override;
+		void readProcessors();
+		void fillEffectMenu();
+		void openEffectMenu(Rml::Element& name, uint64_t channel, int slot);
+		void effectMenuClick(Rml::Event& event);
+		void insertMenuClick(Rml::Element& target);
+		void changeInsert(Rml::Element& control, const Rml::Event& event);
+		void assignQuickControl(int slot);
+		void setMenuLabels(bool select, bool remove);
+		void showAgain();
+		std::function<void(const engine::Result&)> whenRefused();
+		const engine::Json* projectChannel(uint64_t id) const;
+		const engine::Json* slotAt(const engine::Json& channel, int index) const;
+		uint64_t trackOfChannel(uint64_t channel) const;
+		std::string stepKey(uint64_t channel, const std::string& name) const;
+		std::string fieldValue(const std::string& key, const std::string& value, uint64_t read) const;
+		static std::string panelRml(const std::string& slot, const engine::Json& plugin);
+		std::string quickSlotsMenuRml() const;
+
+		EngineBinding& m_binding;
+		const StringTable& m_strings;
+		std::string m_stepOwner;
+		std::string m_effectMenuId;
+		std::string m_insertMenuId;
+		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_effectMenu;
+		Rml::ObserverPtr<Rml::Element> m_insertMenu;
+		std::function<void()> m_showAgain;
+		engine::Json m_processors = engine::Json::array();
+		engine::Json m_effectFavorites = engine::Json::array();
+		std::optional<engine::Json> m_effectFavoritesSent;
+		bool m_favoritesKnown = false;
+		const engine::Json* m_project = nullptr;
+		uint64_t m_effectMenuChannel = 0;
+		int m_effectMenuSlot = -1;
+		uint64_t m_menuChannel = 0;
+		uint64_t m_menuTrack = 0;
+		int m_menuSlot = -1;
+		engine::Json m_menuParameter;
+		std::string m_menuName;
+		std::set<uint64_t> m_openPanels;
+		bool m_showing = false; // while show sets the controls, whose changes aren't the user's
+		Subscription m_reset;
+		Subscription m_settingsChanged;
+		Subscription m_pluginsChanged;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+	};
+}

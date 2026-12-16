@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility>
@@ -1465,4 +1466,49 @@ TEST_CASE("every earlier version of the quantize presets file still loads", "[in
 		++found;
 	}
 	CHECK(found == quantizePresetsFormat().version);
+}
+
+// #1258: a set that gives the project the quantize settings it has changes nothing: no event, no revision, no
+// history.
+TEST_CASE("quantize.set with the settings the project has changes nothing", "[integration]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "quantize.changed")
+				++changes;
+		});
+	const Json set = {{"preset", "1/8 Triplet"}, {"settings", {{"strength", 0.75}}}, {"autoQuantize", true}};
+	const Json result = run(f.client, "quantize.set", set);
+	const auto revision = [&f] { return run(f.client, "project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const size_t steps = f.historySteps();
+	int count = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		count = changes;
+	}
+
+	CHECK(run(f.client, "quantize.set", set) == result);
+	CHECK(run(f.client, "quantize.set", {{"settings", {{"strength", 0.75}}}}) == result);
+	CHECK(run(f.client, "quantize.set", {{"autoQuantize", true}}) == result);
+	CHECK(run(f.client, "quantize.set", Json::object()) == result);
+	CHECK(revision() == first);
+	CHECK(f.historySteps() == steps);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// A change still advances the revision and announces it.
+	run(f.client, "quantize.set", {{"autoQuantize", false}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count + 1);
+	}
 }

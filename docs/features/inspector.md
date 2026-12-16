@@ -205,7 +205,9 @@ no editor is displayed in the lower zone.
   The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the
   volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
   are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
-  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)).
+  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a
+  freeze locks them, on a frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
+  [render-in-place.md](render-in-place.md)).
 - **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
   mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
   in its `shown` record as volume and pan do. An older project read that answers after a choice cannot put the control
@@ -290,29 +292,29 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
-- **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row
-  per slot, top to bottom. A click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its
-  search field narrows the list to the effects whose name has the text, in any case, a star on an item marks the effect
-  as a favorite (the user setting `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above
-  all the others. Only the effects `processor.list` marks `offered` show: not hidden ones, nor ones outside their kind's
-  active collection ([plugin-manager.md](plugin-manager.md)), and `plugins.changed` takes them out of the open selector
-  and brings them back. A click on an effect goes to the slot the selector opened for: an empty row past the last plugin
-  takes it at the end of the packed slot list (`plugin.insert` without an index, which the engine refuses past the last
-  slot), and a loaded slot's effect is replaced as one undo step (`plugin.remove` and `plugin.insert` in one
-  `history.transaction`); the selector of a loaded slot offers No Effect at its top, which removes the slot's effect
-  (`plugin.remove`). The new effect's control panel opens (p. 563). A loaded slot's name or its edit button opens and
-  closes its control panel below it: a drop-down list for each parameter with options, a value field for the others,
-  sent with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step). Bypass and
-  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's
-  context menu selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it
-  (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick controls
-  (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row
-  (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and
-  the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the lists show (the
-  first two of the offered ones while the split was off) or `split: null` to turn it off, and a list sends
-  `plugin.set` `split` for its side, keeping the other; the lists are disabled while the split is off and offer the
-  project's mono tracks except the slot's own channel and the ones whose audio comes back to it, which would close
-  a loop.
+- **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
+  slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
+  click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
+  the effects whose name has the text, in any case, a star on an item marks the effect as a favorite (the user setting
+  `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only the effects
+  `processor.list` marks `offered` show: not hidden ones, nor ones outside their kind's active collection
+  ([plugin-manager.md](plugin-manager.md)), and `plugins.changed` takes them out of the open selector and brings them
+  back. A click on an effect goes to the slot the selector opened for: an empty row past the last plugin takes it at the
+  end of the packed slot list (`plugin.insert` without an index, which the engine refuses past the last slot), and a
+  loaded slot's effect is replaced as one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`);
+  the selector of a loaded slot offers No Effect at its top, which removes the slot's effect (`plugin.remove`). The new
+  effect's control panel opens (p. 563). A loaded slot's name or its edit button opens and closes its control panel
+  below it: a drop-down list for each parameter with options, a value field for the others, sent with `parameter.set` (a
+  drag, wheel turns or a held arrow key on a value are one undo step). Bypass and Activate per slot are `plugin.set`
+  `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu`
+  selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it (`plugin.remove`);
+  on a parameter of the control panel it also adds that parameter to the track's quick controls (p. 1009,
+  [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the
+  Split switch and the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the
+  lists show (the first two of the offered ones while the split was off) or `split: null` to turn it off, and a list
+  sends `plugin.set` `split` for its side, keeping the other; the lists are disabled while the split is off and offer
+  the project's mono tracks except the slot's own channel and the ones whose audio comes back to it, which would close a
+  loop.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project
@@ -403,6 +405,10 @@ MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the inspector in a
   channel, another client's assignments and values showing, R and W, Show Automated QC Assignments, QC Learn Mode, an
   effect parameter's Add to Quick Controls and Get Default QCs from Plug-in.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
+
+The freeze test in `tests/inspector_tests.cpp` freezes a track through the inspector's Freeze Channel button, unfreezes
+it through its Unfreeze Channel Options dialog, and checks that Record Enable and Monitor are disabled on the frozen
+track and on a MIDI track that plays into it, while a track the freeze doesn't lock keeps them.
 
 The channel-choice regression test in `tests/inspector_tests.cpp` holds the engine before an older project read and
 again before the choice, then lets the read answer. Each listed control keeps its choice, also after another track shows

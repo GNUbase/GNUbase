@@ -30,7 +30,7 @@ THEMES = {
         },
         "radii": {"small": 3, "control": 5, "panel": 6, "round": 999},
         "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
+        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
         "timeDisplaySizes": [32, 48, 64, 96, 128],
         "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
         "glow": True,
@@ -61,7 +61,7 @@ THEMES = {
         },
         "radii": {"small": 3, "control": 4, "panel": 5, "round": 999},
         "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
+        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
         "timeDisplaySizes": [32, 48, 64, 96, 128],
         "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
         "glow": False,
@@ -83,7 +83,7 @@ THEMES = {
         },
         "radii": {"small": 3, "control": 5, "panel": 6, "round": 999},
         "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
+        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
         "timeDisplaySizes": [32, 48, 64, 96, 128],
         "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
         "glow": False,
@@ -108,7 +108,7 @@ THEMES = {
         },
         "radii": {"small": 2, "control": 3, "panel": 3, "round": 999},
         "borderWidths": {"hairline": 1, "control": 1, "focus": 3, "focusRing": 2},
-        "fontSizes": {"small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
+        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
         "timeDisplaySizes": [32, 48, 64, 96, 128],
         "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
         "glow": False,
@@ -722,6 +722,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector-row.quick-control.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
         ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
+        # The line under a table's header and above its footer: the shared style sheet gives them their hairline width
+        ("th", {"border-bottom-color": c["border"]}),
+        ("tfoot td", {"border-top-color": c["border"]}),
         # Tabs
         ("tabset tabs", {"decorator": skin("tabbar")}),
         ("tabset tab", {"decorator": skin("tab-normal"), "color": c["textMuted"]}),
@@ -1077,7 +1080,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                          else mix(c["border"], c["background"], .75)}),
         (".mixer-clip.clipped", {"background-color": c["danger"]}),
         # The meter scales' marks, small enough that each fits between its neighbors
-        (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": "8dp"}),
+        (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": f"{sizes['micro']}dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part
         # and track lit, and the Visibility tab's checks: a check mark, or a rectangle while some parts show
         (".midi-editor .editor-part, .in-place-editor .editor-part",
@@ -1096,7 +1099,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # outside the part editing mode dimmed, the note being drawn with its velocity, and the step input cursor
         (".key-editor-key", {"background-color": mix(c["surfaceRaised"], ivory, .8), "color": ebony,
                              "border-bottom-width": f"{widths['hairline']}px",
-                             "border-bottom-color": c["textMuted"]}),
+                             "border-bottom-color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-key.black", {"background-color": ebony, "color": ivory, "border-bottom-color": ebony}),
         (".key-editor-key.selected", {"background-color": c["accent"]}),
         (".key-editor-key.black.selected", {"border-bottom-color": c["accent"]}),
@@ -1114,7 +1117,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
                              "border-color": c["textMuted"]}),
         (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
-        (".key-editor-velocity", {"color": c["text"]}),
+        (".key-editor-velocity", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),
         (".key-editor-grid .key-editor-range", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
@@ -1125,6 +1128,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
         (".key-expression-step", {"height": f"{widths['hairline']}px", "background-color": c["text"]}),
+        (".key-expression-type", {"font-size": f"{sizes['tiny']}dp"}),
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
         (".key-expression-editor .key-expression-step", {"background-color": c["accent2"]}),
@@ -1133,11 +1137,16 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                               "border-bottom-color": c["border"]}),
         # The drum editor's sound list (docs/features/drum-editor.md): rows like a list, the sounds of selected
         # notes lit
-        (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"]}),
+        (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"],
+                                       "font-size": f"{sizes['extraSmall']}dp"}),
         (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": c["background"]}),
+        (".drum-sound-mute", {"font-size": f"{sizes['tiny']}dp"}),
+        ("select.drum-sound-field", {"font-size": f"{sizes['tiny']}dp"}),
         # The controller lanes (docs/features/controller-lanes.md): the lanes' areas like the note display, a line
         # between lanes, the bars, steps and ramp lines in the notes' colors, selected ones in the second accent,
         # those outside the part editing mode dimmed
+        (".controller-lane-type", {"font-size": f"{sizes['micro']}dp"}),
+        (".controller-lane-value", {"font-size": f"{sizes['micro']}dp"}),
         (".controller-lane-area", {"background-color": c["surface"], "border-bottom-width": f"{widths['hairline']}px",
                                    "border-bottom-color": c["border"]}),
         (".controller-bar, .controller-step, .controller-ramp",
@@ -1163,10 +1172,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # rows, a line under the sound slots lane, whose slots are raised unless the code gives them their slot's
         # color, directions lighter than the attributes, which have the notes' color, resets in the muted text color,
         # selected ones in the second accent, those outside the part editing mode dimmed
-        (".articulation-name", {"color": c["textMuted"]}),
+        (".articulation-name", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         (".articulation-row.sound-slots", {"border-bottom-width": f"{widths['hairline']}px",
                                            "border-bottom-color": c["border"]}),
-        (".sound-slot", {"background-color": c["surfaceRaised"], "color": c["text"]}),
+        (".sound-slot", {"background-color": c["surfaceRaised"], "color": c["text"],
+                         "font-size": f"{sizes['micro']}dp"}),
+        (".articulation-row.collapsed .articulation-item", {"font-size": f"{sizes['micro']}dp"}),
         # On a slot color of the user's, light or dark (#1498), the name is in the darker or the lighter of the text
         # and background colors
         (".sound-slot.light", {"color": ebony}),
@@ -1188,7 +1199,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # buttons beside the lane's name, the snap one lit while it is on
         (".semitone-line", {"height": f"{widths['hairline']}px", "background-color": mix(c["surface"], c["border"], .5)}),
         (".semitone-line.zero", {"background-color": mix(mix(c["surface"], c["border"], .5), c["text"], .35)}),
-        (".semitone-label", {"color": c["textMuted"]}),
+        (".semitone-label", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
+        (".poly-pressure-pitch", {"font-size": f"{sizes['micro']}dp"}),
+        (".pitchbend-control", {"font-size": f"{sizes['micro']}dp"}),
         (".pitchbend-control.on", {"background-color": c["accent"], "color": c["background"]}),
         # The selection rectangle on a lane and the controller event editor that opens over it (p. 1187), framed in
         # the accents, the rectangle filled faintly, its smart controls' handles in the second accent
@@ -1345,8 +1358,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # several events selected, bypassed and deactivated inserts dimmed
         (".info-line.multiple .info-field", {"color": c["accent"]}),
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
-        (".inspector .insert.bypassed, .inspector .insert.inactive", {"color": c["textMuted"]}),
-        (".inspector .insert.empty .insert-name", {"color": c["textMuted"]}),
+        (".insert.bypassed, .insert.inactive", {"color": c["textMuted"]}),
+        (".insert.empty .insert-name", {"color": c["textMuted"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

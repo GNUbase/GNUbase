@@ -59,64 +59,66 @@ Functions that edit MIDI parts as a whole (#133, #838).
   ([midi-effects.md](midi-effects.md)) below the divider, each playing what the one before it played, and with
   `includeSends` (Include Sends, p. 1120) through each of its MIDI send effects, which get the notes before the
   modifiers and the inserts with Pre, else after them; what the sends play is added, as playback plays both, that of a
-  send to another instrument track only where that track is heard (`playingTracks`). Without `includeInserts` the
-  sends get the notes without the modifiers, which stay on the track. A track whose notes no insert plays (it has only
-  sends, or without `includeInserts`) has its own notes written as those of a track without effects, with their
-  expression, attributes and release velocity, and only what its sends play is added. The effects run in time (the
-  arpeggiator follows the tempo) and make notes of their own, so they run offline over the notes in the range: as the
-  track's sequencer plays them into the effects (with their play probability and velocity variance drawn, in the order
-  of their starts and pitches, a note shorter than a sample left out without ending another, and a note that starts where one of its channel
-  and pitch sounds ending that one), from the first one on, as playback from the left locator without note chase plays
-  them (notes held from before the range don't reach the effects), with the slots' values and the project's tempo map, in blocks of a fixed size, so that the same notes
-  give the same result every time (rule 6), until the notes that start in the range have ended. The notes' per-note
-  expression plays into the effects as the sequencer sends it (none with the track's expression bypass), which move it
-  with the notes (#2000). What the effects play that starts in the range is written as it played, the new part's global
-  transpose taken off, or, where that takes a pitch beyond 0-127, on an Independent part of its own, as it played. It
-  gets the expression points that reach it while it sounds and the attributes of the note whose note-on played it (an
-  event after each note-on, which goes where the note's expression goes, tells which that is), so that the new track's
-  articulation map plays their sound slots: after the effects, where playback played them before them, which is the
-  same for effects that move notes by pitch, channel or velocity. The first new part, with the controllers, is on the first lane: the one with the setting
-  the parts share, else the one of the earliest source part. The others, in the order of their earliest source parts as
-  bounce orders its parts, with the articulation events only (playback resolves directions per part and never sends
-  them), are on new lanes below the destination's parts. Playback sends a sound slot's output events across a track's
-  parts ([articulation-maps.md](articulation-maps.md)), so the new parts play the slots the source parts did. A part of
-  its own that no note goes into (all of them left out, or playing nowhere) is left out (#1491). With
-  `eraseDestination`, a shared copy that loses events leaves its copies, which keep theirs; its events get new ids, so
-  the play probability, velocity variance and random MIDI modifier values of the notes that stay draw anew.
-  `midi.dissolve` copies events by channel or pitch into new parts at the same place and mutes the parts (pp.
-  1121-1122): `to: tracks` puts them on new MIDI tracks routed to the same instrument, `to: lanes` on new lanes of the
-  track below the lanes its parts are on (`optimize` only works with tracks). Events of no channel or pitch go with the
-  first new part of their part, so none is lost; new parts keep their part's mute, transpose, velocity, root key and
-  Global Transpose setting, and new tracks get the track's MIDI modifiers, so that they play as the part did, and are
-  set to the MIDI channel they hold by channel (p. 1122), on which they play even where the track was set to one channel
-  and played them all on it, or to the track's (`channel.set` `midiChannel`) by pitch. The copied events get new ids, so
-  play probability and velocity variance, drawn from part and note ids, draw anew. `midi.bounce` combines a track's
-  parts into one on the lowest of their lanes, removes muted parts and writes the parts' transpose and velocity into the
-  notes (p. 1123), as playback applies them. The new part gets the root key and Global Transpose setting the parts with
-  notes share, or, when they differ, the project root key and follow, as merge does (#954, #1240), and each part's
-  difference in global transpose goes into its notes with its transpose, as Keep Transpose in Octave Range folds the two
-  (#1453), so that it keeps the pitch it played with. Playback checks the range after the track's MIDI modifiers'
-  transpose and random pitch, so a pitch that the part's transpose takes beyond 0-127 and the track's brings back plays;
-  a note that plays nowhere, also so, stays, transposed, where the track's drum map or chord track following make of
-  that what they make of the note, so that it comes back alike when the modifiers change; where they don't, its part
-  keeps its transpose (#1240), and a pitch beyond 0-127 is left out. What the notes can't hold stays on a part, for each
-  part on its own. Its transpose: where a pitch that plays would go beyond 0-127, or where the track's drum map or chord
-  track following, which map a note before its part's transpose and the global transposition, would play another pitch,
-  asked at each note's position; such a part keeps its root key and Global Transpose setting, with its transpose in the
-  notes if they hold that alone, else on the part. Its velocity: where the track's MIDI modifiers, which compress a
-  note's velocity before playback adds the part's, or a velocity beyond 1-127 that their shift or random velocity brings
-  back, would play another velocity (checked for every random value), and where a note has velocity variance, which
-  playback applies before the part's velocity. Parts with the same settings make one new part; a new part that overlaps
-  another one, or a part of the track that stays, on its lane moves to the next lane free of them. So everything plays
-  as before. The track's MIDI modifiers stay on the track, and the copied notes get new ids, so play probability and
-  velocity variance, drawn from part and note ids, draw anew. A controller event that ramps gets the values between it
-  and the event before it written too, as playback interpolates them, unless the track's MIDI inserts play its
-  controllers. Merge MIDI in Loop and Bounce MIDI write poly pressure,
-  which presses the key of its note as playback does (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)),
-  on the merged or bounced note it presses, in that note's part, leave it out with a note that is left out, and move
-  pressure without such a note by the transposition (#2158). On a track whose MIDI inserts play its notes, merge plays
-  the controllers in the range into the inserts with the notes, as the sequencer sends them, poly pressure on the key
-  playback presses, and writes what the inserts play of them (#2186); SysEx and directions stay as stored.
+  send to another instrument track only where that track is heard (`playingTracks`). Without `includeInserts` the sends
+  get the notes without the modifiers, which stay on the track. A track whose notes no insert plays (it has only sends,
+  or without `includeInserts`) has its own notes written as those of a track without effects, with their expression,
+  attributes and release velocity, and only what its sends play is added. The effects run in time (the arpeggiator
+  follows the tempo) and make notes of their own, so they run offline over the notes in the range: as the track's
+  sequencer plays them into the effects (with their play probability and velocity variance drawn, in the order of their
+  starts and pitches, a note shorter than a sample left out without ending another, and a note that starts where one of
+  its channel and pitch sounds ending that one), from the first one on, as playback from the left locator without note
+  chase plays them (notes held from before the range don't reach the effects), with the slots' values and the project's
+  tempo map, in blocks of a fixed size, so that the same notes give the same result every time (rule 6), until the notes
+  that start in the range have ended. The notes' per-note expression plays into the effects as the sequencer sends it
+  (none with the track's expression bypass), which move it with the notes (#2000). What the effects play that starts in
+  the range is written as it played, the new part's global transpose taken off, or, where that takes a pitch beyond
+  0-127, on an Independent part of its own, as it played. It gets the expression points that reach it while it sounds
+  and the attributes of the note whose note-on played it (an event after each note-on, which goes where the note's
+  expression goes, tells which that is), so that the new track's articulation map plays their sound slots: after the
+  effects, where playback played them before them, which is the same for effects that move notes by pitch, channel or
+  velocity. The first new part, with the controllers, is on the first lane: the one with the setting the parts share,
+  else the one of the earliest source part. The others, in the order of their earliest source parts as bounce orders its
+  parts, with the articulation events only (playback resolves directions per part and never sends them), are on new
+  lanes below the destination's parts. Playback sends a sound slot's output events across a track's parts
+  ([articulation-maps.md](articulation-maps.md)), so the new parts play the slots the source parts did. A part of its
+  own that no note goes into (all of them left out, or playing nowhere) is left out (#1491). With `eraseDestination`, a
+  shared copy that loses events leaves its copies, which keep theirs; its events get new ids, so the play probability,
+  velocity variance and random MIDI modifier values of the notes that stay draw anew. `midi.dissolve` copies events by
+  channel or pitch into new parts at the same place and mutes the parts (pp. 1121-1122): `to: tracks` puts them on new
+  MIDI tracks routed to the same instrument, `to: lanes` on new lanes of the track below the lanes its parts are on
+  (`optimize` only works with tracks). Events of no channel or pitch go with the first new part of their part, so none
+  is lost; new parts keep their part's mute, transpose, velocity, root key and Global Transpose setting, and new tracks
+  get the track's MIDI modifiers, so that they play as the part did, and are set to the MIDI channel they hold by
+  channel (p. 1122), on which they play even where the track was set to one channel and played them all on it, or to the
+  track's (`channel.set` `midiChannel`) by pitch. The copied events get new ids, so play probability and velocity
+  variance, drawn from part and note ids, draw anew. `midi.bounce` combines a track's parts into one on the lowest of
+  their lanes, removes muted parts and writes the parts' transpose and velocity into the notes (p. 1123), as playback
+  applies them. The new part gets the root key and Global Transpose setting the parts with notes share, or, when they
+  differ, the project root key and follow, as merge does (#954, #1240), and each part's difference in global transpose
+  goes into its notes with its transpose, as Keep Transpose in Octave Range folds the two (#1453), so that it keeps the
+  pitch it played with. Playback checks the range after the track's MIDI modifiers' transpose and random pitch, so a
+  pitch that the part's transpose takes beyond 0-127 and the track's brings back plays; a note that plays nowhere, also
+  so, stays, transposed, where the track's drum map or chord track following make of that what they make of the note, so
+  that it comes back alike when the modifiers change; where they don't, its part keeps its transpose (#1240), and a
+  pitch beyond 0-127 is left out. What the notes can't hold stays on a part, for each part on its own. Its transpose:
+  where a pitch that plays would go beyond 0-127, or where the track's drum map or chord track following, which map a
+  note before its part's transpose and the global transposition, would play another pitch, asked at each note's
+  position; such a part keeps its root key and Global Transpose setting, with its transpose in the notes if they hold
+  that alone, else on the part. Its velocity: where the track's MIDI modifiers, which compress a note's velocity before
+  playback adds the part's, or a velocity beyond 1-127 that their shift or random velocity brings back, would play
+  another velocity (checked for every random value), and where a note has velocity variance, which playback applies
+  before the part's velocity. Parts with the same settings make one new part; a new part that overlaps another one, or a
+  part of the track that stays, on its lane moves to the next lane free of them. So everything plays as before. The
+  track's MIDI modifiers stay on the track, and the copied notes get new ids, so play probability and velocity variance,
+  drawn from part and note ids, draw anew. A controller event that ramps gets the values between it and the event before
+  it written too, as playback interpolates them, unless the track's MIDI inserts play its controllers. A poly pressure
+  ramp's values are written only while a note of its pitch plays, so none fall in a gap between such notes (#2550).
+  Merge MIDI in Loop and Bounce MIDI write poly pressure, which presses the key of its note as playback does
+  (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)), on the merged or bounced note it presses, in that
+  note's part, leave it out with a note that is left out, and move pressure without such a note by the transposition
+  (#2158). On a track whose MIDI inserts play its notes, merge plays the controllers in the range into the inserts with
+  the notes, as the sequencer sends them, poly pressure on the key playback presses, and writes what the inserts play of
+  them (#2186); SysEx and directions stay as stored.
 - **Extract MIDI Automation** (`midi.extractAutomation`, p. 1129) moves the continuous controllers of parts into controller automation lanes of their tracks (`automationLane.*`, [automation.md](automation.md)), one per controller and channel: a step point where each event plays, its value scaled to 0-1. An existing lane loses its points in the part's range first, except those an earlier part of the same call added, so overlapping parts keep each other's, and reads from then on, so that what was moved plays. The points play at the part's place only, so a shared copy leaves its copies, which keep their controllers; all its events get new ids, so the play probability, velocity variance and random MIDI modifier values of its notes, drawn from part and note ids, draw anew. Pitch bend, pressure, switches such as the sustain pedal, muted events, events past a part's end and muted parts stay, as on p. 1129: a muted event plays nothing.
 - **The MIDI menu** (`resources/ui/project.rml`, `src/app/appmidifunctions.cpp`, reference manual pp. 1118-1131) runs
   them in the app. As in the reference, they work on what the Edit menu's quantize commands take
@@ -152,14 +154,14 @@ Functions that edit MIDI parts as a whole (#133, #838).
 ## Checks
 `tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and alternating
 with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside the chord
-window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales notes, their expression and the given
-controllers linearly, as a ritardando and as an accelerando, and `midi.stretch` over two parts from either end, refusing
-a note before its part, undone and redone exactly — including `playingTracks`
-with solo, mute, a muted group channel and a disabled track, merge with and without `includeInserts`, merge with the
-MIDI insert effects (an arpeggio in time, a second insert on what the first played, after the modifiers; slots above the
-divider, off, bypassed or unknown left out; the same every time), merge through a transformer insert and a send keeping
-the per-note expression and attributes of the notes they play, which then play as before, merge through inserts playing
-a transposed part's controllers and poly pressure as before, also a transformer that moves the pressure of its notes
+window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales notes,
+their expression and the given controllers linearly, as a ritardando and as an accelerando, and `midi.stretch` over two
+parts from either end, refusing a note before its part, undone and redone exactly — including `playingTracks` with solo,
+mute, a muted group channel and a disabled track, merge with and without `includeInserts`, merge with the MIDI insert
+effects (an arpeggio in time, a second insert on what the first played, after the modifiers; slots above the divider,
+off, bypassed or unknown left out; the same every time), merge through a transformer insert and a send keeping the
+per-note expression and attributes of the notes they play, which then play as before, merge through inserts playing a
+transposed part's controllers and poly pressure as before, also a transformer that moves the pressure of its notes
 (`tests/midieffects_tests.cpp`), and with `includeSends` (with and without the inserts, Pre before the modifiers and the
 inserts, each send on its own, a bypassed section; a track with only a send keeping its notes' expression, attributes
 and release velocity), only what the effects play before the right locator, the notes of a track with effects with its
@@ -199,7 +201,8 @@ Velocity Limit, a Velocity Filter and a Note Filter that leaves out pitch 60 und
 nowhere with its part's transpose in it and one that keeps it on the part under a drum map, the one new part moving past
 a part that stays, and undo and redo of a bounce into parts with different root keys; dissolve to lanes and to tracks of
 a part in another root key and an Independent part under a transpose event, playing as before; with random pitch and
-velocity and with velocity variance, which draw anew, it checks what stays on the part.
+velocity and with velocity variance, which draw anew, it checks what stays on the part. Merge leaves poly pressure ramp
+values in the gap between notes of its pitch out (#2550).
 `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every item of MIDI > Functions without a
 dialog, once each, run on a part through the menu and the engine's command with the expected settings on a copy of it on
 another track, comparing notes, controllers and automation, so that a wrong command or mode fails; the item list is

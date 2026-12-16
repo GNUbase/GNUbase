@@ -365,6 +365,15 @@ namespace gnubase::engine::midifile
 					notes.push_back(&note);
 				std::stable_sort(notes.begin(), notes.end(), [](const Note* a, const Note* b)
 					{ return std::tie(a->position, a->pitch) < std::tie(b->position, b->pitch); });
+				// The notes that play, for poly pressure ramps to sound only while a note of their pitch plays (#2550).
+				struct HeldNote
+				{
+					Ticks start;
+					Ticks end;
+					uint8_t pitch;
+					uint8_t channel;
+				};
+				std::vector<HeldNote> held;
 				for (const Note* note : notes)
 				{
 					// With its mute, play probability and velocity variance applied, as merge does (pp. 1171, 1173):
@@ -378,7 +387,19 @@ namespace gnubase::engine::midifile
 						{on, std::max(toFile(ends), on + 1), static_cast<uint8_t>(note->channel & 0x0FU), note->pitch,
 							midi::noteOnVelocityToMidi1(midi::playedVelocity(*note, part.id)),
 							midi::velocityToMidi1(note->releaseVelocity)});
+					held.push_back({at, ends, note->pitch, static_cast<uint8_t>(note->channel & 0x0FU)});
 				}
+				const auto heldAt = [&held](const Controller& controller, Ticks at)
+				{
+					if (controller.type != ControllerType::PolyPressure)
+						return true;
+					return std::any_of(held.begin(), held.end(),
+						[&controller, at](const HeldNote& note)
+						{
+							return static_cast<uint16_t>(note.pitch) == controller.number &&
+								note.channel == (controller.channel & 0x0FU) && note.start <= at && at < note.end;
+						});
+				};
 
 				std::vector<const Controller*> ordered;
 				ordered.reserve(part.controllers.size());
@@ -406,14 +427,15 @@ namespace gnubase::engine::midifile
 							uint32_t last = midi::curveMidi1Value(controller->type, from.value);
 							for (Ticks rampAt = fromAt + g_rampStep; rampAt < at; rampAt += g_rampStep)
 							{
-								if (rampAt >= partEnd || !inRange(rampAt))
+								if (rampAt >= partEnd || !inRange(rampAt) || !heldAt(*controller, rampAt))
 									continue;
 								Controller point = *controller;
 								point.value = midi::rampValue(from.value, controller->value,
 									static_cast<double>(rampAt - fromAt) / static_cast<double>(span));
-								if (midi::curveMidi1Value(point.type, point.value) == last)
+								const uint32_t midi1 = midi::curveMidi1Value(point.type, point.value);
+								if (midi1 == last)
 									continue;
-								last = midi::curveMidi1Value(point.type, point.value);
+								last = midi1;
 								addController(point, toFile(rampAt), content.events);
 							}
 						}

@@ -920,6 +920,57 @@ TEST_CASE(
 		}));
 }
 
+TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	LocalHost host;
+	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
+	auto* localControls = plugin::extension<plugin::RemoteControls>(*local);
+	REQUIRE(localControls != nullptr);
+	const std::vector<plugin::RemoteControlsPage> expected = localControls->remoteControlsPages();
+	REQUIRE(expected.size() == 1);
+	CHECK(expected[0].section == "Main");
+	CHECK(expected[0].name == "Macros");
+	CHECK(expected[0].pageId == 7);
+	CHECK(!expected[0].forPreset);
+	CHECK(expected[0].params[0] == g_gain);
+	for (size_t i = 1; i < expected[0].params.size(); ++i)
+		CHECK(expected[0].params[i] == plugin::g_noParam);
+
+	const auto check = [&]
+	{
+		auto* controls = plugin::extension<plugin::RemoteControls>(*remote);
+		REQUIRE(controls != nullptr);
+		const std::vector<plugin::RemoteControlsPage> pages = controls->remoteControlsPages();
+		REQUIRE(pages.size() == expected.size());
+		for (size_t i = 0; i < pages.size(); ++i)
+		{
+			CHECK(pages[i].section == expected[i].section);
+			CHECK(pages[i].name == expected[i].name);
+			CHECK(pages[i].pageId == expected[i].pageId);
+			CHECK(pages[i].forPreset == expected[i].forPreset);
+			CHECK(pages[i].params == expected[i].params);
+		}
+	};
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+
+	// Reading the pages comes from the proxy's cache: it still answers after the host process is gone.
+	const uint32_t process = remote->host()->processId();
+	REQUIRE(manager.kill(process));
+	CHECK(eventually([&] { return !platform::processExists(process); }));
+	auto* controls = plugin::extension<plugin::RemoteControls>(*remote);
+	REQUIRE(controls != nullptr);
+	CHECK(controls->remoteControlsPages().size() == expected.size());
+}
+
 TEST_CASE("voices, context menus and track info pass through a host process in every hosting mode", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());
@@ -1219,6 +1270,36 @@ TEST_CASE("a checked plugin checks the note ports, note names and render extensi
 	CHECK(!render->hasHardRealtimeRequirement());
 	CHECK(checked.violations() == violations + 4);
 	CHECK(handled == 4);
+	threads.audio = false;
+}
+
+TEST_CASE("a checked plugin checks the remote controls extension", "[unit]")
+{
+	LocalHost host;
+	CheckThreads threads;
+	int handled = 0;
+	std::unique_ptr<plugin::Plugin> core = testformat::createTestPlugin("test:synth", host);
+	REQUIRE(core);
+	plugin::CheckedPlugin checked(std::move(core), threads, &countCheckedViolation, &handled);
+	REQUIRE(checked.init());
+
+	auto* controls = plugin::extension<plugin::RemoteControls>(checked);
+	REQUIRE(controls != nullptr);
+	const std::vector<plugin::RemoteControlsPage> pages = controls->remoteControlsPages();
+	REQUIRE(pages.size() == 1);
+	CHECK(pages[0].section == "Main");
+	CHECK(pages[0].name == "Macros");
+	CHECK(pages[0].pageId == 7);
+	CHECK(pages[0].params[0] == 1);
+	CHECK(pages[0].params[1] == 2);
+	CHECK(pages[0].params[2] == plugin::g_noParam);
+
+	// On the audio thread the call is refused and reported, in place of the plugin's own.
+	const uint32_t violations = checked.violations();
+	threads.audio = true;
+	CHECK(controls->remoteControlsPages().empty());
+	CHECK(checked.violations() == violations + 1);
+	CHECK(handled == 1);
 	threads.audio = false;
 }
 

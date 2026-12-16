@@ -113,6 +113,8 @@ first of them. Without either selected, Open/Close Editor closes it.
       .se-regions                 #se-add-region, #se-remove-region, #se-select-region, #se-play-region and
                                   .se-region-list with a .se-region[region] per region (.selected): .se-region-name,
                                   -start and -end [field], and input.se-region-field while one is typed in
+#se-toolbox                       menu.toolbox with a menuitem[se-tool] per tool, as icons with their titles
+                                  (Scrub as text), [checked] for the current one; in the document, outside the editor
 ```
 
 The display's time axis is the clip's frames: `start` and `scale` (frames per dp) on the waveform, as for every canvas
@@ -127,6 +129,12 @@ frames per pixel they show the samples in each column, including when zoomed in 
 | Zoom | A click zooms in around the frame clicked, with Alt out, at most to the whole clip | p. 630 |
 | Play | Auditions the clip with its fades from the frame pressed until the release, also outside the event and past its end (`audition.start` with the `clip`, [audition.md](audition.md)) | p. 630 |
 | Scrub | A drag scrubs the clip (`audition.scrub` with the `clip`) and moves the project cursor to where the frame plays | p. 634 |
+
+- **Toolbox** (p. 65). A right click in the waveform display opens `#se-toolbox`, the toolbar's tools at the mouse, by
+  the user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click
+  without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
+  yet, as the sample editor has no context menu: the display's `contextmenu` or `modifiercontextmenu` is empty. A right
+  click doesn't change the selection range.
 
 At coarse zoom, Draw (reference manual, pp. 399-400) adds a volume point with a click and moves a point pressed within 6
 dp. Ctrl/Cmd and a drag draw several points, replacing the curve between the stroke's ends. Positions stay inside the
@@ -154,12 +162,13 @@ themes.
   Region. Detect Silence, Spectrum Analyzer and Statistics open separate windows on the captured range, or the event
   without one ([audio-functions.md](audio-functions.md)).
 - **Layout and axes** (pp. 621-622): the ruler stays above the waveform and follows its horizontal zoom and scroll,
-  using the project's time format, tempo, sample rate and the event's clip-to-project mapping. The level scale beside
-  each channel shows percentages or dB, chosen from its Level menu, and follows vertical waveform zoom. Its labels use
-  the design system's `text-small` class, whose font size belongs to the theme. The regions list occupies the zone to
-  the right of the waveform. Show Half Level Axis in the Level menu toggles guides halfway between each channel's center
-  and its top and bottom. The bottom sliders scroll and zoom horizontally; the vertical slider zooms in when dragged
-  down. The controls follow the zoom menu and overview.
+  using the project's time format, tempo, sample rate and the event's clip-to-project mapping; fps (User) uses
+  `transport.userFramesPerSecond` and follows changes to it. The level scale beside each channel shows percentages or
+  dB, chosen from its Level menu, and follows vertical waveform zoom. Its labels use the design system's `text-small`
+  class, whose font size belongs to the theme. The regions list occupies the zone to the right of the waveform. Show
+  Half Level Axis in the Level menu toggles guides halfway between each channel's center and its top and bottom. The
+  bottom sliders scroll and zoom horizontally; the vertical slider zooms in when dragged down. The controls follow the
+  zoom menu and overview.
 - **Zoom menu** (p. 623): Zoom In/Out, Full, Selection, Selection (Horiz.), Event, vertical zoom and waveform vertical
   zoom, Undo/Redo Zoom. Zoom In and Out center the display on the project cursor, mapped to clip frames and clamped to
   the clip. Full and Selection show the whole clip, as clip-based zoom does without pitch analysis; Selection (Horiz.)
@@ -192,10 +201,10 @@ Escape, a removed region, a release inside the editor, or a drop outside audio l
 
 The editor in the lower zone and its inspector in the left zone; Keep Editor Contents and following the project window's
 selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); the grid and
-snapping to it; Solo Editor, Audition, auto-scroll, the independent track loop and the toolbar's context menu; positions
-in the project's time format on the info line, and typing them; the clip's snap point when opened from the pool. Hooks
-for other tickets: offline processing (#141) and making a sampler track of the range; what warping doesn't have yet is
-in [warp.md](warp.md).
+snapping to it; Solo Editor, Audition, auto-scroll, the independent track loop, the toolbar's context menu and the
+waveform display's context menu; positions in the project's time format on the info line, and typing them; the clip's
+snap point when opened from the pool. Hooks for other tickets: offline processing (#141) and making a sampler track of
+the range; what warping doesn't have yet is in [warp.md](warp.md).
 
 ## Checks
 
@@ -254,6 +263,8 @@ within its visible range instead of repeating cached block peaks.
   the overview, the play and scrub tools auditioning the clip past the event's end, `audition.changed` naming the clip
   and its media file, the cursor following the scrub, Play Region and the window layout's switches; Open/Close
   Editor without a selection closing it.
+- `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
+  choosing a tool without changing the selection range.
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades
   ([audition.md](audition.md)).
 - `tests/eventediting_tests.cpp`: a double click on an audio event opens it in the sample editor.
