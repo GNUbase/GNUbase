@@ -123,9 +123,10 @@ result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `h
 tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
 nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
 the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
-a slot with no editor open is a no-op without an event. When a slot's plugin goes away (removal, replacement, a host
-crash or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both commands require the
-same plugin instance that made the request, as their internal completion commands check by plugin id and generation.
+a slot with no editor open is a no-op without an event. Both commands take effect in the order they are sent, also
+when a client sends them without waiting between. When a slot's plugin goes away (removal, replacement, a host crash
+or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both commands require the same
+plugin instance that made the request, as their internal completion commands check by plugin id and generation.
 Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
 calls and its size so tests run without a window.
 
@@ -265,8 +266,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   open closes the editor and leaves GNUbase running.
 - `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
-  event, and that removing or replacing the slot's plugin, a host crash or a reload closes the editor once, in every
-  hosting mode.
+  event, that open then close and close then open sent without waiting take effect in that order, and that removing
+  or replacing the slot's plugin, a host crash or a reload closes the editor once, in every hosting mode.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 

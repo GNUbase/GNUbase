@@ -1279,6 +1279,14 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 		CHECK(closedEvent->at("slot") == slot);
 		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
 	};
+	const auto expectEvent = [&](const std::string& name)
+	{
+		const std::optional<Json> event = test::waitForEvent(client, name, matchesSlot);
+		if (!event.has_value())
+			throw std::runtime_error("no " + name + " event");
+		CHECK(event->at("slot") == slot);
+		return *event;
+	};
 
 	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
 			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
@@ -1310,6 +1318,68 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 			REQUIRE(done.at("state") == "done");
 			CHECK(done.at("result").at("slot") == slot);
 			CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+		}
+
+		// Commands sent without waiting take effect in the order they were sent.
+		{
+			// Open then close: the editor opens and closes, and ends closed.
+			const Json openedFirst = run("plugin.openEditor", {{"slot", slot}, {"floating", true}, {"scale", 1.0}});
+			const Json closedSecond = run("plugin.closeEditor", {{"slot", slot}});
+			const Json openedEvent = expectEvent("plugin.editorOpened");
+			CHECK(openedEvent.at("floating") == true);
+			expectEvent("plugin.editorClosed");
+			const Json openDone = test::waitForJob(client, openedFirst.at("job").at("id").get<uint64_t>());
+			INFO(openDone.dump());
+			REQUIRE(openDone.at("state") == "done");
+			CHECK(openDone.at("result").at("slot") == slot);
+			CHECK(openDone.at("result").at("floating") == true);
+			CHECK(openDone.at("result").at("width") == 640);
+			CHECK(openDone.at("result").at("height") == 480);
+			CHECK(openDone.at("result").at("canResize") == true);
+			const Json closeDone = test::waitForJob(client, closedSecond.at("job").at("id").get<uint64_t>());
+			INFO(closeDone.dump());
+			REQUIRE(closeDone.at("state") == "done");
+			CHECK(closeDone.at("result").at("slot") == slot);
+			// It ends closed: another close is a no-op without an event.
+			const Json probe = run("plugin.closeEditor", {{"slot", slot}});
+			const Json probeDone = test::waitForJob(client, probe.at("job").at("id").get<uint64_t>());
+			INFO(probeDone.dump());
+			REQUIRE(probeDone.at("state") == "done");
+			CHECK(probeDone.at("result").at("slot") == slot);
+			CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+		}
+		{
+			// Close then open: the editor closes and opens, and ends open.
+			open(true);
+			const Json closedFirst = run("plugin.closeEditor", {{"slot", slot}});
+			const Json openedSecond = run("plugin.openEditor", {{"slot", slot}, {"floating", false}, {"scale", 1.0}});
+			expectEvent("plugin.editorClosed");
+			const Json openedEvent = expectEvent("plugin.editorOpened");
+			CHECK(openedEvent.at("floating") == false);
+			const Json closeDone = test::waitForJob(client, closedFirst.at("job").at("id").get<uint64_t>());
+			INFO(closeDone.dump());
+			REQUIRE(closeDone.at("state") == "done");
+			CHECK(closeDone.at("result").at("slot") == slot);
+			const Json openDone = test::waitForJob(client, openedSecond.at("job").at("id").get<uint64_t>());
+			INFO(openDone.dump());
+			REQUIRE(openDone.at("state") == "done");
+			CHECK(openDone.at("result").at("slot") == slot);
+			CHECK(openDone.at("result").at("floating") == false);
+			CHECK(openDone.at("result").at("width") == 640);
+			CHECK(openDone.at("result").at("height") == 480);
+			CHECK(openDone.at("result").at("canResize") == true);
+			// It ends open: opening again answers the current editor without an event.
+			const Json probe = run("plugin.openEditor", {{"slot", slot}, {"floating", true}, {"scale", 1.0}});
+			const Json probeDone = test::waitForJob(client, probe.at("job").at("id").get<uint64_t>());
+			INFO(probeDone.dump());
+			REQUIRE(probeDone.at("state") == "done");
+			CHECK(probeDone.at("result").at("slot") == slot);
+			CHECK(probeDone.at("result").at("floating") == false);
+			CHECK(probeDone.at("result").at("width") == 640);
+			CHECK(probeDone.at("result").at("height") == 480);
+			CHECK(probeDone.at("result").at("canResize") == true);
+			CHECK(noEvent("plugin.editorOpened", slot, std::chrono::milliseconds(100)));
+			close();
 		}
 
 		// Removing the slot closes its editor once.

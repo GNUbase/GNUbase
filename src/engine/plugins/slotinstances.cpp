@@ -610,21 +610,6 @@ namespace gnubase::engine::plugins
 		}
 		const std::shared_ptr<Instance> instance = found->second;
 		const uint64_t generation = instance->generation;
-		{
-			const std::scoped_lock lock(instance->mutex);
-			if (instance->editor)
-			{
-				EditorResult existing;
-				existing.ok = true;
-				existing.floating = instance->editor->floating;
-				existing.width = instance->editor->width;
-				existing.height = instance->editor->height;
-				existing.canResize = instance->editor->canResize;
-				existing.changed = false;
-				promise->set_value(std::move(existing));
-				return {generation, std::move(future)};
-			}
-		}
 		const std::shared_ptr<Shared> shared = m_shared;
 		try
 		{
@@ -730,16 +715,6 @@ namespace gnubase::engine::plugins
 		}
 		const std::shared_ptr<Instance> instance = found->second;
 		const uint64_t generation = instance->generation;
-		{
-			const std::scoped_lock lock(instance->mutex);
-			if (!instance->editor)
-			{
-				EditorResult closed;
-				closed.ok = true;
-				promise->set_value(std::move(closed));
-				return {generation, std::move(future)};
-			}
-		}
 		const std::shared_ptr<Shared> shared = m_shared;
 		try
 		{
