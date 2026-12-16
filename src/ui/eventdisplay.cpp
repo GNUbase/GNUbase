@@ -751,9 +751,9 @@ namespace gnubase::ui
 			const Json& own = event.at("color");
 			return own.is_string() ? spanColor(own.get<std::string>()) : colors[event.at("track").get<uint64_t>()];
 		};
-		// With onTrackLane false, the track's lane gets no span for it: audio events show there where they are in
+		// With wholeSpan false, the track's lane gets no span for it: audio events show there where they are in
 		// front.
-		const auto addEvent = [&](const Json& event, double start, double end, bool onTrackLane = true)
+		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const TimeSpan span{start, end - start, colorOf(event)};
@@ -768,19 +768,19 @@ namespace gnubase::ui
 				m_locked.insert(event.at("id").get<uint64_t>());
 			if (event.value("shared", uint64_t{0}) != 0)
 				m_shared.insert(event.at("id").get<uint64_t>());
-			if (onTrackLane)
+			if (wholeSpan)
 			{
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
 			}
 			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !onTrackLane, !onTrackLane, {}});
+				std::nullopt, !wholeSpan, !wholeSpan, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
 				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !onTrackLane, {}});
+					std::nullopt, false, !wholeSpan, {}});
 			}
 			m_end = std::max(m_end, end);
 		};

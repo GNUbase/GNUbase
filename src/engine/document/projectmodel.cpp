@@ -5939,7 +5939,9 @@ namespace gnubase::engine
 				"(-5 to 6; 0 for an independent one and unless both have a root key). Each audio event of a warped "
 				"clip has "
 				"playedLength, the project samples from its start to where it ends through the warp, and fadeRoom, "
-				"the frames its fades may take together; audioEvent.changed announces them when they change.",
+				"the frames its fades may take together; audioEvent.changed announces them when they change. Each "
+				"marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in the "
+				"project's samples (null for position markers), as marker.list gives them.",
 				objectSchema({}), {{"type", "object"}}, true},
 			[](Project& project, CommandContext&)
 			{
@@ -5955,6 +5957,16 @@ namespace gnubase::engine
 					{
 						event["rootKeyTranspose"] = rootKeyTranspose(project, found->second);
 						addWarpedLengths(event, project, found->second);
+					}
+				for (Json& marker : json.at("markers"))
+					if (const auto found = project.markers.find(marker.at("id").get<ObjectId>());
+						found != project.markers.end())
+					{
+						marker["positionSamples"] =
+							time::toSamples(found->second.position, project.tempo, project.sampleRate);
+						marker["endSamples"] = found->second.type == MarkerType::Cycle
+							? Json(time::toSamples(found->second.end, project.tempo, project.sampleRate))
+							: Json(nullptr);
 					}
 				return json;
 			});

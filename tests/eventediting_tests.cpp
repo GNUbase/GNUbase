@@ -1405,6 +1405,56 @@ TEST_CASE("with snap to events, the markers of a marker track that isn't active 
 	REQUIRE(f.waitUntil([&f, &onEnd] { return f.audioEvents()[0].at("position") == onEnd.at("position"); }));
 }
 
+// #790: events of tracks inside a folded folder are hidden, in a drag and in snap.position alike.
+TEST_CASE("an event on a track in a folded folder attracts neither a drag nor snap.position", "[unit]")
+{
+	Fixture f;
+	const uint64_t folder = f.call("track.add", {{"type", "folder"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t hidden = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.call("track.move", {{"track", hidden}, {"parent", folder}, {"index", 0}});
+	// A part inside the folder from 4 to 6 seconds.
+	f.call("midiPart.add", {{"track", hidden}, {"position", 8 * g_quarter}, {"length", 4 * g_quarter}});
+	f.call("trackLayout.set", {{"folded", {folder}}});
+	f.display.setHiddenTracks({hidden});
+	f.call("snap.set", {{"on", true}, {"type", "events"}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().on && f.display.snap().type == engine::SnapType::Events &&
+				f.display.project().at("trackLayout").at("folded").size() == 1;
+		}));
+	// Candidate 3.95 seconds: the audio event from 2 to 2.5 seconds dragged there, near the hidden part's start at 4.
+	const Json onHidden = f.call("snap.position", {{"position", 189600}, {"range", 3840}, {"events", {f.event}}});
+	CHECK(onHidden.at("position") == 189600);
+	f.drag(225, 20, 420, 20);
+	REQUIRE(f.waitUntil([&f, &onHidden] { return f.audioEvents()[0].at("position") == onHidden.at("position"); }));
+	CHECK(f.audioEvents()[0].at("position") == 189600);
+}
+
+// #790: a musical marker after a tempo change attracts a drag where snap.position puts it.
+TEST_CASE("a marker after a tempo change attracts a drag where snap.position puts it", "[unit]")
+{
+	Fixture f;
+	f.call("project.set", {{"tempoTrackActive", true}});
+	f.call("tempo.add", {{"position", g_quarter}, {"bpm", 60.0}, {"ramp", false}});
+	// 6 quarters: the first at 120 BPM (0.5 s), the other five at 60 BPM (5 s): 5.5 seconds.
+	f.call("marker.add", {{"position", 6 * g_quarter}});
+	f.call("snap.set", {{"on", true}, {"type", "events"}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().on && f.display.snap().type == engine::SnapType::Events &&
+				f.display.project().at("markers").size() == 1;
+		}));
+	CHECK(f.call("project.get").at("markers").at(0).at("positionSamples") == 264000);
+	// Candidate 5.45 seconds (261600 samples): within 8 dp of the marker at 5.5 seconds.
+	const Json onMarker = f.call("snap.position", {{"position", 261600}, {"range", 3840}, {"events", {f.event}}});
+	CHECK(onMarker.at("position") == 264000);
+	f.drag(225, 20, 570, 20);
+	REQUIRE(f.waitUntil([&f, &onMarker] { return f.audioEvents()[0].at("position") == onMarker.at("position"); }));
+	CHECK(f.audioEvents()[0].at("position") == 264000);
+}
+
 // Reference manual pp. 107-109: the grid types depend on the ruler's time format.
 TEST_CASE("the ruler's time format chooses the grid that moves snap to", "[unit]")
 {
