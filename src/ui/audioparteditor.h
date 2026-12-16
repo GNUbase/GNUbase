@@ -198,6 +198,7 @@ namespace gnubase::ui
 		void editInfo(const std::string& field, const std::string& text);
 
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		AudioPartTool m_tool = AudioPartTool::ObjectSelection;

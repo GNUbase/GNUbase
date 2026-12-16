@@ -79,10 +79,10 @@ namespace gnubase::ui
 		return track.linear ? positionSamples(seconds, time.sampleRate) : time.tempo.toTicks(seconds);
 	}
 
-	ProjectMarkers readMarkers(const Json& project)
+	ProjectMarkers readMarkers(const Json& project, int userFramesPerSecond)
 	{
 		ProjectMarkers result;
-		result.time = projectTime(project);
+		result.time = projectTime(project, userFramesPerSecond);
 		result.active = project.value("activeMarkerTrack", uint64_t{0});
 		std::map<uint64_t, bool> linear;
 		for (const Json& track : project.at("tracks"))
@@ -222,7 +222,7 @@ namespace gnubase::ui
 				m_loading = false;
 				if (result.ok())
 				{
-					m_markers = readMarkers(result.value);
+					m_markers = readMarkers(result.value, m_display.time().userFramesPerSecond);
 					if (m_drag == Drag::None)
 						m_preview.reset(); // a drag released shows where it went
 					show();

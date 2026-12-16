@@ -1287,6 +1287,30 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	CHECK(shows(app, "#left-locator") == "2.1.1.0");
 }
 
+TEST_CASE("user frames in the transport's time displays use the user frame rate setting", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	showBar(app);
+	app.call("settings.set",
+		{{"key", "ui.timeFormats"}, {"value", {{"secondary", "userFrames"}, {"timeDisplay", "barsBeats"}}}});
+	app.call("transport.locate", {{"position", 72000}}); // 1.5 seconds: 45 frames at 30 fps, 36 at 24
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "00:00:01:15"; }));
+	app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "00:00:01:12"; }));
+	// A wheel turn moves by a frame at that rate: 2000 samples at 24 fps.
+	app.ui().wheel(std::nullopt, at("#secondary-time"), 0, -1);
+	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 74000; }));
+	// Typed at that rate too.
+	type(app, "#secondary-time", "00:00:00:12");
+	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 24000; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "00:00:00:12"; }));
+	// A change of the rate redraws the display and steps by the new frame: 800 samples at 60 fps.
+	app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}});
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "00:00:00:30"; }));
+	app.ui().wheel(std::nullopt, at("#secondary-time"), 0, -1);
+	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 24800; }));
+}
+
 TEST_CASE("the time displays keep their width while the cursor moves, and their format's width after a change, in "
 		  "every theme",
 	"[ui][slow]")

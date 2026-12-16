@@ -18,7 +18,8 @@
 // (id 7) renames its note port to "Notes B", so tests can see that the engine reads them again. Voices (id 8) sets
 // what its Voices extension reports and asks for a voice-info rescan, Track Channels (id 9) is written by its
 // TrackInfoListener, and Side-chain (id 10) shows whether its side-chain is active. Its audio ports accept mono and
-// stereo layouts, it has a context menu whose actions change Value, and it can switch ports while processing. Its
+// stereo layouts, it has a context menu whose actions change Value, its remote controls are one page of its first
+// parameters, and it can switch ports while processing. Its
 // state shows what reached it. The format has no files: it ignores plugin paths.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
