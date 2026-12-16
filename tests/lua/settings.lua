@@ -6,7 +6,7 @@ test.before(function() gnubase.settings.reset() end)
 
 test.case("settings start with their defaults", function()
 	test.equal(gnubase.settings.get{key = "ui.scale"}.value, 1)
-	test.equal(gnubase.settings.get{key = "audio.blockSize"}.value, 256)
+	test.equal(gnubase.settings.get{key = "audio.blockSize"}.value, 0)
 end)
 
 test.case("a changed setting is announced and kept", function()

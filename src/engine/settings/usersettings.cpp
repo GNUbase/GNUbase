@@ -770,8 +770,10 @@ namespace gnubase::engine::settings
 					"with remember saves it, as Studio Setup does; a backend this build doesn't have opens the dummy "
 					"device instead.",
 					Json{{"type", "string"}}, ""},
-				{"audio.blockSize", "Frames per audio block.",
-					Json{{"type", "integer"}, {"minimum", 16}, {"maximum", 8192}}, 256},
+				{"audio.blockSize",
+					"The block size in frames that audio.set last set, which the windowed app opens its audio device "
+					"with when it starts; 0 for none, so the device uses the driver's preferred size.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 8192}}, 0},
 				{"audio.busPresets",
 					"The user's own bus presets, per direction (input, output) by name: each a list of busses with "
 					"their name, format, ports and child busses (bus.savePreset).",
@@ -865,9 +867,11 @@ namespace gnubase::engine::settings
 					"only applications that support RF64 open; split goes on in a new file, as file systems such as "
 					"FAT32 need. AIFF files are always split at 4 GB.",
 					Json{{"type", "string"}, {"enum", {"rf64", "split"}}}, "rf64", true},
-				{"audio.sampleRate", "The audio device's sample rate in Hz.",
-					Json{{"type", "number"}, {"minimum", g_lowestSampleRate}, {"maximum", g_highestSampleRate}},
-					48000.0},
+				{"audio.sampleRate",
+					"The sample rate in Hz that audio.set last set, which the windowed app opens its audio device with "
+					"when it starts; 0 for none, so the device uses the project's rate where it can, otherwise the "
+					"driver's.",
+					Json{{"type", "number"}, {"minimum", 0}, {"maximum", g_highestSampleRate}}, 0.0},
 				{"chordPads.presets",
 					"The user's own chord pads presets by name (chordPads.savePreset): each with pads (chord, voicings "
 					"and adaptive of each pad), rootKey, scale, players (without their tracks), player, mode and "
