@@ -731,7 +731,7 @@ namespace gnubase::engine::plugins
 							uint32_t adjustedHeight = height;
 							if (!gui->guiAdjustSize(adjustedWidth, adjustedHeight))
 							{
-								result.error = "the plugin's editor has no size";
+								result.error = "the plugin cannot adjust the editor's size";
 							}
 							else if (!gui->guiSetSize(adjustedWidth, adjustedHeight))
 							{
