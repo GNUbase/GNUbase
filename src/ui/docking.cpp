@@ -414,9 +414,12 @@ namespace gnubase::ui
 			attached.strips.push_back(strip->GetObserverPtr());
 		for (Rml::Element* container : elements(document, "[fit=room]"))
 			attached.fits.push_back(container->GetObserverPtr());
+		SizeNames& names = m_sizeNames[name];
+		names = SizeNames{};
 		for (Rml::Element* zone : elements(document, "[zone]"))
 		{
 			const std::string zoneName = attribute(*zone, "zone");
+			names.zones.insert(zoneName);
 			if (zoneName != "main" && zone->QuerySelector("tabset") == nullptr)
 			{
 				Rml::Element* tabset = zone->AppendChild(document.CreateElement("tabset"));
@@ -425,6 +428,8 @@ namespace gnubase::ui
 			if (zone->QuerySelector(".zone-frame") == nullptr)
 				zone->AppendChild(document.CreateElement("div"))->SetClass("zone-frame", true);
 		}
+		for (Rml::Element* sized : elements(document, "[resizable]"))
+			names.resizables.insert(attribute(*sized, "resizable"));
 		// Each strip's default place, from where it is in the document: above the zones "top", below them "bottom".
 		if (const Rml::Element* zones = document.QuerySelector(".zones"))
 			for (const Rml::Element* strip : elements(document, "[strip]"))
@@ -933,15 +938,33 @@ namespace gnubase::ui
 		return json;
 	}
 
-	Json& Docking::size(const std::string& window, const std::string& name)
+	Json* Docking::size(const std::string& window, const std::string& name)
 	{
-		// A zone's, also before the window is attached.
-		if (element(window, "[resizable=" + name + "]") == nullptr)
-			return zone(window, name)["size"];
-		Json& sizes = m_layout["windows"][window]["sizes"];
-		if (!sizes.is_object())
-			sizes = Json::object();
-		return sizes[name];
+		const auto attached = m_windows.find(window);
+		const bool open = attached != m_windows.end() && attached->second.document.get() != nullptr;
+		bool resizable = false;
+		bool isZone = false;
+		if (open)
+		{
+			resizable = element(window, "[resizable=" + name + "]") != nullptr;
+			isZone = !resizable && element(window, "[zone=" + name + "]") != nullptr;
+		}
+		else if (const auto names = m_sizeNames.find(window); names != m_sizeNames.end())
+		{
+			resizable = names->second.resizables.count(name) != 0;
+			isZone = !resizable && names->second.zones.count(name) != 0;
+		}
+		if (resizable)
+		{
+			Json& sizes = m_layout["windows"][window]["sizes"];
+			if (!sizes.is_object())
+				sizes = Json::object();
+			return &sizes[name];
+		}
+		if (isZone)
+			return &zone(window, name)["size"];
+		logging::warning("The docking system doesn't know {} in window {}: no zone or resizable element", name, window);
+		return nullptr;
 	}
 
 	Rml::Element* Docking::element(const std::string& window, const std::string& selector) const
@@ -995,7 +1018,10 @@ namespace gnubase::ui
 
 	void Docking::setSize(const std::string& window, const std::string& name, double dp)
 	{
-		size(window, name) = std::max(dp, 0.0);
+		Json* entry = size(window, name);
+		if (entry == nullptr)
+			return;
+		*entry = std::max(dp, 0.0);
 		save();
 		apply();
 	}
@@ -2307,7 +2333,10 @@ namespace gnubase::ui
 				later([this, id = attribute(*target, "tab"), on = event.GetParameter("value", false)]
 					{ setTabHidden(id, !on); });
 			else if (target->GetTagName() == "splitter" && target->HasAttribute("for") && !window.empty())
-				size(window, attribute(*target, "for")) = event.GetParameter("value", 0.0F); // saved on dragend
+			{
+				if (Json* entry = size(window, attribute(*target, "for")))
+					*entry = event.GetParameter("value", 0.0F); // saved on dragend
+			}
 			break;
 		case Rml::EventId::Dragstart:
 		case Rml::EventId::Drag:

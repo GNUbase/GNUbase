@@ -162,7 +162,8 @@ namespace gnubase::ui
 		// Docks the strip at the window's top or bottom, or floats it in a window of its own: "top", "bottom" or
 		// "floating"; anything else does nothing.
 		void setStripPlace(const std::string& window, const std::string& name, const std::string& place);
-		// name is a zone, or a resizable element.
+		// name is a zone, or a resizable element. Before a window is attached, only names seen when it was attached
+		// before are known; other names are refused and logged.
 		void setSize(const std::string& window, const std::string& name, double dp);
 		void showTab(const std::string& id);
 		void stepTab(const std::string& window, const std::string& name, int step); // +1 the next, -1 the previous
@@ -253,6 +254,14 @@ namespace gnubase::ui
 			bool hidden = false; // by default
 		};
 
+		// The zone and resizable names a docking window's last attached document had, so that a size set before it
+		// is attached again knows where it goes.
+		struct SizeNames
+		{
+			std::set<std::string> zones;
+			std::set<std::string> resizables;
+		};
+
 		struct Attached
 		{
 			Rml::ObserverPtr<Rml::Element> document;
@@ -297,8 +306,9 @@ namespace gnubase::ui
 		// The strip's entry in ui.layout as an object, keeping what a boolean there said about its visibility.
 		engine::Json& stripEntry(const std::string& window, const std::string& name);
 		engine::Json& zone(const std::string& window, const std::string& zone);
-		// Where ui.layout has the size of a zone or a resizable element.
-		engine::Json& size(const std::string& window, const std::string& name);
+		// Where ui.layout has the size of a zone or a resizable element, or null if the name is neither or can't be
+		// told before the window is attached.
+		engine::Json* size(const std::string& window, const std::string& name);
 		Rml::Element* element(const std::string& window, const std::string& selector) const;
 		std::string windowOf(const Rml::Element& element) const; // the docking window it is in
 		// Section setup also belongs to the owner while a panel floats; other panel controls keep their own context.
@@ -376,6 +386,7 @@ namespace gnubase::ui
 		engine::Json m_layout = engine::Json::object();
 		engine::Json m_presets = engine::Json::object(); // ui.setupPresets
 		Rml::ObserverPtr<Rml::Element> m_presetDialog;   // Save Preset's, while it is open
+		std::map<std::string, SizeNames> m_sizeNames;    // each window's zone and resizable names as last attached
 		std::string m_presetWindow;                      // and the window and set it saves
 		std::string m_presetSet;
 		std::vector<Panel> m_panels;
