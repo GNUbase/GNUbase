@@ -112,7 +112,6 @@ namespace gnubase::ui
 		OwnColors ownColors();
 		// event-inset in pixels.
 		float eventInset();
-
 		void OnRender() override;
 		void OnAttributeChange(const Rml::ElementAttributes& changed) override;
 		void OnPropertyChange(const Rml::PropertyIdSet& changed) override;

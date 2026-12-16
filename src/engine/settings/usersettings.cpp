@@ -147,10 +147,10 @@ namespace gnubase::engine::settings
 			const Json keys = {{"type", "string"},
 				{"enum", {"", "ctrl", "alt", "shift", "ctrl+alt", "ctrl+shift", "alt+shift", "ctrl+alt+shift"}}};
 			Json properties = Json::object();
-			for (const char* action :
-				{"dragDrop.copy", "dragDrop.sharedCopy", "erase.deleteLaterEvents", "glue.glueAllFollowing",
-					"range.audioSegmentEditing", "range.selectFullVertical", "select.setCursorPosition",
-					"select.splitEvent", "sizeObjects.disableSnapping", "split.splitRepeated"})
+			for (const char* action : {"dragDrop.constraintDirection", "dragDrop.copy", "dragDrop.sharedCopy",
+					 "erase.deleteLaterEvents", "glue.glueAllFollowing", "range.audioSegmentEditing",
+					 "range.selectFullVertical", "select.setCursorPosition", "select.splitEvent",
+					 "sizeObjects.disableSnapping", "split.splitRepeated"})
 				properties[action] = keys;
 			return {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
 		}
@@ -951,6 +951,10 @@ namespace gnubase::engine::settings
 					"timeFormat) is barsBeats, linear with any other. Folder, ruler, tempo and signature tracks, "
 					"which hold no events of their own, are musical.",
 					Json{{"type", "string"}, {"enum", {"musical", "linear", "followTimeFormat"}}}, "musical", true},
+				{"editing.dragDelay",
+					"Drag Delay (reference manual p. 256): how long a press on events and parts in the project window "
+					"is held before dragging them moves them, in milliseconds, 0 to 1000; 0 moves them at once.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}, 200, true},
 				{"editing.importAudioConvert",
 					"Use Settings imports audio files with Convert to Project Sample Rate (audioFile.import convert; "
 					"see editing.onImportAudio).",
@@ -1731,10 +1735,10 @@ namespace gnubase::engine::settings
 					Json{{"secondary", "timecode"}, {"timeDisplay", "barsBeats"}}},
 				{"ui.toolModifiers",
 					"The modifier keys of the project window's tools, by action (docs/features/tools.md), each ctrl "
-					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.copy (default alt), "
-					"dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents (alt), glue.glueAllFollowing (alt), "
-					"range.audioSegmentEditing (ctrl+shift), range.selectFullVertical (alt+shift), "
-					"select.setCursorPosition (alt+shift), select.splitEvent "
+					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.constraintDirection "
+					"(default ctrl), dragDrop.copy (alt), dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents "
+					"(alt), glue.glueAllFollowing (alt), range.audioSegmentEditing (ctrl+shift), "
+					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.splitEvent "
 					"(alt), sizeObjects.disableSnapping (ctrl) and split.splitRepeated (alt). What it leaves out has "
 					"its default.",
 					toolModifiersSchema(), Json::object(), true},
