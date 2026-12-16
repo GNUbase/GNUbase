@@ -891,6 +891,53 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
 		CHECK(follower.clips.at(clip) == projectClip(clip));
 	}
+	SECTION("edits of the filtered clip itself announce it once")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("clip.addHitpoint", {{"clip", clip}, {"position", 36000}, {"peak", -3.0}, {"intensity", 1.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000, 36000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 50.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({0, 12000, 24000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
 }
 
 TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI notes are made of hitpoints", "[unit]")
