@@ -39,7 +39,7 @@ namespace gnubase::ui
 	{
 		using engine::Json;
 
-		constexpr double g_edge = 6.0;          // dp at an event's left and right edge that resize it
+		constexpr double g_edge = 6.0; // dp at an event's left and right edge that resize it at its lower corner
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
 		constexpr double g_magnet = 8.0;        // dp from which events, markers and the cursor attract
 		constexpr double g_minGridWidth = 12.0; // dp: adapt to zoom's finest note value is at least this wide
@@ -1155,6 +1155,11 @@ namespace gnubase::ui
 		return right - x <= g_edge ? 1 : 0;
 	}
 
+	int EventDisplay::cornerEdgeAt(const Shown& shown, double x, double y) const
+	{
+		return inLowerHalf(shown.lane, y) ? edgeAt(shown, x) : 0;
+	}
+
 	bool EventDisplay::repeatHandleAt(const Shown& shown, double x, double y, const std::string& keys) const
 	{
 		const double top = m_laneTops[shown.lane];
@@ -1259,7 +1264,7 @@ namespace gnubase::ui
 			m_drag = Drag::Repeat;
 			return;
 		}
-		const int edge = edgeAt(*shown, x);
+		const int edge = cornerEdgeAt(*shown, x, y);
 		const bool atStart = edge < 0;
 		const bool atEnd = edge > 0;
 		// The tool modifiers for a press on an event (Set Cursor Position, Split Event, Copy, Shared Copy, and Disable
@@ -1346,7 +1351,7 @@ namespace gnubase::ui
 			return split && lane && takesParts(*lane) ? toolName(Tool::Draw) : toolName(tool);
 		if (repeatHandleAt(*shown, x, y, keys)) // a pointing hand, as in the reference (p. 271)
 			return "repeat";
-		const int edge = edgeAt(*shown, x);
+		const int edge = cornerEdgeAt(*shown, x, y);
 		const bool add = keys.find("ctrl") != std::string::npos || keys.find("shift") != std::string::npos;
 		const bool toolModifier = modifiers("select.setCursorPosition", keys) || split || copyKeys(keys) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", keys)) ||

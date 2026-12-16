@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -39,13 +40,14 @@ namespace gnubase::audio
 			return (static_cast<uint64_t>(blockSize) << 32U) | bufferSize;
 		}
 
-		// A connection to the server as client "gnubase" (or "gnubase-2" and so on, if that name is taken).
+		// A connection to the server as client "gnubase" or another name (or "gnubase-2" and so on, if that name is
+		// taken).
 		class Client
 		{
 		public:
-			explicit Client(const JackLibrary& jack) : m_jack(jack)
+			explicit Client(const JackLibrary& jack, const char* name = "gnubase") : m_jack(jack)
 			{
-				m_client = jack.clientOpen("gnubase", JackNoStartServer, nullptr);
+				m_client = jack.clientOpen(name, JackNoStartServer, nullptr);
 				if (m_client == nullptr)
 					throw DeviceError("JACK: no server to connect to");
 			}
@@ -92,6 +94,59 @@ namespace gnubase::audio
 			}
 			return info;
 		}
+
+		// The client that lists a jackd2 server's ports: one per libjack for the rest of the run, opened by the first
+		// listing and closed only once its server is gone. jackd2's jack_client_close cancels the client's notification
+		// thread, which may be handling another client that comes or goes just then while it holds a lock of libjack's;
+		// the close then waits for that lock forever, and so does every later call into libjack. A listing that opened
+		// and closed a client of its own froze the command thread, and the studio setup dialog that waits on it,
+		// whenever another JACK client came or went at that moment. PipeWire's libjack has no such lock, and a client
+		// that opens sees the ports added just before, so there each listing opens a client of its own.
+		class Lister
+		{
+		public:
+			// The library's lister, made by the first call. The listers and their map are never destroyed, so that the
+			// end of the run doesn't close a client either: the server drops the client when the process ends. A map
+			// that static destruction freed would leave them unreachable, and LeakSanitizer would report them.
+			static Lister& of(const JackLibrary& jack)
+			{
+				static std::mutex mutex;
+				static auto& listers =
+					*std::make_unique<std::map<const JackLibrary*, std::unique_ptr<Lister>>>().release();
+				const std::scoped_lock lock(mutex);
+				std::unique_ptr<Lister>& lister = listers[&jack];
+				if (!lister)
+					lister = std::make_unique<Lister>(jack);
+				return *lister;
+			}
+
+			explicit Lister(const JackLibrary& jack) : m_jack(jack) {}
+
+			DeviceInfo list()
+			{
+				const std::scoped_lock lock(m_mutex);
+				if (m_client && m_shutdown) // no client comes or goes on a server that is gone
+					m_client.reset();
+				if (!m_client)
+				{
+					m_shutdown = false;
+					m_client = std::make_unique<Client>(m_jack, "gnubase-devices");
+					m_jack.onInfoShutdown(m_client->get(), &Lister::onShutdown, this);
+				}
+				return makeInfo(m_jack, *m_client);
+			}
+
+		private:
+			static void onShutdown(jack_status_t /*code*/, const char* /*reason*/, void* lister)
+			{
+				static_cast<Lister*>(lister)->m_shutdown = true;
+			}
+
+			const JackLibrary& m_jack;
+			std::mutex m_mutex;
+			std::unique_ptr<Client> m_client;
+			std::atomic<bool> m_shutdown{false};
+		};
 
 		class JackDevice : public Device
 		{
@@ -471,6 +526,8 @@ namespace gnubase::audio
 			std::vector<DeviceInfo> devices() override
 			{
 				const JackLibrary& jack = JackLibrary::get(m_library);
+				if (!jack.pipeWire)
+					return {Lister::of(jack).list()};
 				const Client client(jack);
 				return {makeInfo(jack, client)};
 			}
