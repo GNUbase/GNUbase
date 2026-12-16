@@ -846,3 +846,56 @@ TEST_CASE("a track inside a hidden folder from a file from before stays hidden w
 	moveGuitar(0);
 	CHECK(f.hidden() == Json{folder});
 }
+
+// #1258: a set that gives the visibility the project has changes nothing: no event, no revision, no history.
+TEST_CASE("trackVisibility.set with the visibility the project has changes nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int visibilityChanges = 0;
+	int mixerChanges = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "trackVisibility.changed")
+				++visibilityChanges;
+			if (event.name == "mixer.changed")
+				++mixerChanges;
+		});
+	const uint64_t a = f.track("audio").first;
+	const uint64_t b = f.track("audio").first;
+	const Json set = {{"hidden", {b, a, b}}, {"sync", "window1"}};
+	const Json result = f.call("trackVisibility.set", set);
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int visibilityCount = 0;
+	int mixerCount = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		visibilityCount = visibilityChanges;
+		mixerCount = mixerChanges;
+	}
+
+	// The same set, its parts and an empty set return the visibility and change nothing.
+	CHECK(f.call("trackVisibility.set", set) == result);
+	CHECK(f.call("trackVisibility.set", {{"hidden", sorted({a, b})}}) == result);
+	CHECK(f.call("trackVisibility.set", {{"sync", "window1"}}) == result);
+	CHECK(f.call("trackVisibility.set", Json::object()) == result);
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(visibilityChanges == visibilityCount);
+		CHECK(mixerChanges == mixerCount);
+	}
+
+	// A change still advances the revision and announces it.
+	f.call("trackVisibility.set", {{"hidden", {a}}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(visibilityChanges == visibilityCount + 1);
+	}
+}

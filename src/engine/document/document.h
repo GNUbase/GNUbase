@@ -1896,6 +1896,13 @@ namespace gnubase::engine
 		// hide, their filter and their fader section's zoom, and scroll as one. The lower zone's mixer is never
 		// linked.
 		bool linked = false;
+
+		bool operator==(const MixerView& other) const
+		{
+			return hidden == other.hidden && hiddenTypes == other.hiddenTypes && channelWidth == other.channelWidth &&
+				sectionHeight == other.sectionHeight && channelCount == other.channelCount &&
+				lockedLeft == other.lockedLeft && lockedRight == other.lockedRight && linked == other.linked;
+		}
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
@@ -1912,6 +1919,13 @@ namespace gnubase::engine
 		ChannelSections sections = {};
 		std::array<Send, g_maxSends> sends = {};
 		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+
+		bool operator==(const SnapshotChannel& other) const
+		{
+			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
+				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
+				sections == other.sections && sends == other.sends && slots == other.slots;
+		}
 	};
 
 	// A mixer snapshot (reference manual pp. 444, 451-454): a name, notes and the settings of the channels and busses.
@@ -1920,6 +1934,11 @@ namespace gnubase::engine
 		std::string name;
 		std::string notes;
 		std::vector<SnapshotChannel> channels;
+
+		bool operator==(const MixerSnapshot& other) const
+		{
+			return name == other.name && notes == other.notes && channels == other.channels;
+		}
 	};
 
 	inline constexpr size_t g_maxMixerSnapshots = 10;
@@ -1950,6 +1969,8 @@ namespace gnubase::engine
 	{
 		std::map<ObjectId, double> heights; // in dp, before vertical zoom; tracks without one have the default
 		std::vector<ObjectId> folded;       // folder tracks, sorted
+
+		bool operator==(const TrackLayout& other) const { return heights == other.heights && folded == other.folded; }
 	};
 
 	// A workspace (#163, docs/features/workspaces.md, reference manual pp. 1576-1578): a name for a window layout, the

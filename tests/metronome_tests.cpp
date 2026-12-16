@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -758,6 +759,86 @@ TEST_CASE("metronome.set changes the given settings, checks them and is no undo 
 	CHECK(run(client, "metronome.get") == before);
 }
 
+// #1258: a set that gives the project the metronome settings it has changes nothing: no event, no revision, no history.
+TEST_CASE("metronome.set with the settings the project has changes nothing", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::mutex mutex;
+	int changes = 0;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "metronome.changed")
+				++changes;
+		});
+	const Json settings = run(client, "metronome.get");
+	const auto revision = [&client] { return run(client, "project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = run(client, "history.get");
+
+	CHECK(run(client, "metronome.set", settings) == settings);
+	CHECK(run(client, "metronome.set", Json::object()) == settings);
+	CHECK(run(client, "metronome.set", {{"whilePlaying", true}, {"countIn", {{"bars", 1}}}}) == settings);
+	CHECK(revision() == first);
+	CHECK(run(client, "project.revision").at("modified") == false);
+	CHECK(run(client, "history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == 0);
+	}
+
+	// A change still advances the revision and announces it.
+	run(client, "metronome.set", {{"whilePlaying", false}});
+	CHECK(revision() == first + 1);
+	CHECK(run(client, "project.revision").at("modified") == true);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == 1);
+	}
+}
+
+// #1258: a pattern set that gives the project the pattern it has changes nothing: no event, no revision, no history.
+TEST_CASE("metronome.setPattern with the pattern the project has changes nothing", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	std::mutex mutex;
+	int changes = 0;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "metronome.changed")
+				++changes;
+		});
+	const auto revision = [&client] { return run(client, "project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+
+	// Clearing a pattern that isn't there changes nothing.
+	CHECK(run(client, "metronome.setPattern", {{"numerator", 4}, {"denominator", 4}}).at("patterns") == Json::array());
+	CHECK(revision() == first);
+	CHECK(run(client, "project.revision").at("modified") == false);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == 0);
+	}
+
+	// Setting a pattern changes the project; setting it again changes nothing.
+	const Json parameters = {{"numerator", 7}, {"denominator", 8}, {"accents", {1, 3, 3, 2, 3, 2, 3}}};
+	const Json result = run(client, "metronome.setPattern", parameters);
+	CHECK(revision() == first + 1);
+	const Json history = run(client, "history.get");
+	CHECK(run(client, "metronome.setPattern", parameters) == result);
+	CHECK(revision() == first + 1);
+	CHECK(run(client, "history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == 1);
+	}
+}
+
 TEST_CASE("the MIDI click accepts zero to clear its instrument destination from Lua", "[unit]")
 {
 	Engine engine;
@@ -1456,7 +1537,7 @@ TEST_CASE("sample files are click sounds; a missing one plays the beep", "[integ
 	louder.samples.resize(50);
 	test::writeWav(rampFile, louder);
 	std::filesystem::last_write_time(rampFile, std::filesystem::last_write_time(rampFile) + std::chrono::seconds(2));
-	run(client, "metronome.set", {{"audio", {{"level", 0.0}}}}); // any change compiles the click again
+	run(client, "metronome.set", {{"whileRecording", false}}); // any change compiles the click again
 	run(client, "transport.locate", {{"position", 0}});
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 8000}});

@@ -36,7 +36,9 @@ and panners' engine side is in [mixer.md](mixer.md).
   one undoes it in them all. A window that joins takes the chain's history, so undo and redo in any of them act on
   the chain's last change, not on the join.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
-  project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
+  project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before. A `mixer.set`,
+  `mixer.showTracksWithData`, `mixer.showConnected`, `mixer.undoVisibility` or `mixer.redoVisibility` that leaves the
+  view as it is changes nothing: no event, and the project's revision stays (#1258).
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
   views before its last 10 visibility changes, `mixer.set` calls that change `hidden` or `hiddenTypes` and
   `mixer.showTracksWithData` or `mixer.showConnected` calls that change `hidden` (`Project::mixerHistory`), and those it undid until the next change. A mixer that follows the track list (below)
@@ -327,12 +329,13 @@ Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.la
 
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
-  loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's
-  number of channels, turned off by a width step unless given with it, refused outside 0 to 64 and saved; each mixer's
-  Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while hidden,
-  kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last
-  ten visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the
-  lower mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
+  loaded; a set or visibility command that leaves the view as it is changes nothing, leaving the revision, the history
+  and the events alone; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each
+  mixer's number of channels, turned off by a width step unless given with it, refused outside 0 to 64 and saved; each
+  mixer's Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while
+  hidden, kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last ten
+  visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the lower
+  mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.

@@ -75,18 +75,18 @@ the project (#491).
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
   vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the list, and refuses tracks that aren't folders. Like the track visibility they
-  are settings, not undo steps, and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`),
-  empty for files from before; tracks that are gone are left out of what `trackLayout.get` returns, though the
-  project keeps their heights and fold states for undo, until the next `trackLayout.set` with `folded` replaces the
-  folded folders (a set of heights keeps them), so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131). Every change
-  emits `trackLayout.changed`; a set that gives the layout the project has changes nothing: no event, the project's
-  revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a number
-  (a NaN from an in-process client) is refused like one out of range: the schema check's `minimum` and `maximum`
-  hold for every command. A file's heights are brought into the range, its heights of tracks that aren't in the
-  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out,
-  as are heights that aren't finite (#991, #1131).
+  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
+  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
+  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
+  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
+  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
+  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
+  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
+  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
+  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
+  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
+  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
+  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 
@@ -345,11 +345,14 @@ events refresh the choices, without adding project reads on level changes. The c
   chase in its events; `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from
   `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
-  tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without
-  tracks that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing
-  the layout when a removed folder with a fold state comes back or goes; a set that changes nothing leaving the
-  revision and the events alone; `trackLayoutFromJson` with heights that aren't finite. `tests/engine_tests.cpp`: a
-  NaN outside every minimum and maximum.
+  tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without tracks
+  that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing the
+  layout when a removed folder with a fold state comes back or goes, and a folded set keeping the fold states of removed
+  folders for undo; `track.remove` announcing the layout when a removed track has a height or fold state, alone and in a
+  transaction; a set that changes nothing leaving the revision and the events alone, and a transaction of only a no-op
+  set changing nothing while one with a track command keeps its undo step and revision; `trackLayoutFromJson` with
+  heights that aren't finite. `tests/engine_tests.cpp`: a NaN outside every minimum and maximum, and every number that
+  isn't finite refused, bounded or not.
 - `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
   type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
   shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching
