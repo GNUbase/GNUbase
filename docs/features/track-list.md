@@ -138,10 +138,12 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp, except
   marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit on one line, and chord and arranger at
   160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default for that type, in both the track list
-  and its settings dialog (#857). The name and controls area are as wide as that, and controls go onto more lines when
-  they don't fit, as many as the track's height shows. In a row too narrow for both, such as deep in folders or in a
-  narrow track list, the name gives way; what still doesn't fit is hidden at the row's right. The dialog keeps what the
-  setting has that it doesn't know, such as another type's width from a later GNUbase.
+  and its settings dialog (#857). Widths outside the limits, such as those a later GNUbase widened them to, are held at
+  the limits when the settings file is read. The name and controls area are as wide as that, and controls go onto more
+  lines when they don't fit, as many as the track's height shows. A track type with no controls shown has a controls
+  area 0 dp wide, so its name keeps the room. In a row too narrow for both, such as deep in folders or in a narrow track
+  list, the name gives way; what still doesn't fit is hidden at the row's right. The dialog keeps what the setting has
+  that it doesn't know, such as another type's width from a later GNUbase.
 - **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
@@ -291,11 +293,12 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
 
 `resources/ui/track-controls.rml` (pp. 189–191), opened by `#track-controls-settings`, the context menu or the UI
 command `track.controlsSettings`: the track types with controls on the left (audio, instrument, MIDI, group, effect,
-folder and tempo), the hidden and the visible controls of the selected
-type, Add, Remove (not for mute and solo), Move Up, Move Down and Reset (the type's controls and controls area width,
-from `settings.list`), and below them Controls Area Width (`#controls-area-width`, the selected type's) and Track Name
-Width (`#track-name-width`, global), held at the setting's limits. OK saves every type with `settings.set`
-`ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the changes.
+folder and tempo), the hidden and the visible controls of the selected type, Add, Remove (not for mute and solo), Move
+Up, Move Down and Reset (the type's controls and controls area width, from `settings.list`), and below them Controls
+Area Width (`#controls-area-width`, the selected type's) and Track Name Width (`#track-name-width`, global), held at the
+setting's limits. Ctrl-click on a width field sets its default from `settings.list`. OK saves every type with
+`settings.set` `ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the
+changes.
 
 ## Not yet
 
@@ -378,19 +381,23 @@ events refresh the choices, without adding project reads on level changes. The c
   tracks as one undo step and reselecting the current port, an unselected row routed alone with no MIDI track selected
   or another MIDI track selected; the divider dragged both ways and to both limits, with the rows, the event display and
   its lanes following, its double click, the width in `ui.layout`, from another client and `Docking::setSize`, a size
-  too large for the window, a narrow window, a side zone squeezing the main zone, a larger UI scale and the dragged
-  width after a restart; and the track name and each type's controls area width from the dialog, its limits, Ctrl-click
-  to the default and Reset, from another client and with defaults for what the setting leaves out, the setting's unknown
-  keys kept, the controls on more lines in a narrow controls area at any track list width, and the name giving way deep
-  in folders and in a narrow track list; heights, folded folders and the selection not taken into a new project's tracks
-  with the same ids, and heights and folded folders back after saving and loading the project; sending only the changes;
-  Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after another
-  client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose release
-  never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
-  showing the project's heights and folded folders again; a folded folder that undo brings back being folded in the
-  list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation tracks
-  enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
+  set before its window is attached refused, a size too large for the window, a narrow window, a side zone squeezing the
+  main zone, a larger UI scale and the dragged width after a restart; and the track name and each type's controls area
+  width from the dialog, its limits, Ctrl-click to the type's default and Reset, from another client and with defaults
+  for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a narrow controls area
+  at any track list width, and the name giving way deep in folders and in a narrow track list, and an empty controls
+  area taking no room in a narrow track list; heights, folded folders and the selection not taken into a new project's
+  tracks with the same ids, and heights and folded folders back after saving and loading the project; sending only the
+  changes; Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after
+  another client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose
+  release never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed
+  meanwhile) showing the project's heights and folded folders again; a folded folder that undo brings back being folded
+  in the list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation
+  tracks enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
   (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and
   2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar when the selected
   track's color is removed, and the 4 dp strip in the other themes and the default theme's look again after switching
   back.
+
+- `tests/settings_tests.cpp`: track widths from a later GNUbase outside the limits are held at the limits when the
+  settings file is read, and the held values are written back once the setting changes.

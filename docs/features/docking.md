@@ -193,7 +193,9 @@ the drag ends. A double click on a splitter collapses its zone; showing the zone
 A splitter also sizes a resizable element inside a zone, which isn't a zone itself: the project window's track list,
 whose divider sits between it and the event display in the main zone ([track-list.md](track-list.md)). Its size goes
 into `sizes` in the layout, and a double click leaves it alone. Sizes from the layout are held at 100,000 dp, so that a
-hand-edited or foreign value can't reach the layout as infinity.
+hand-edited or foreign value can't reach the layout as infinity. A size set through `Docking::setSize` before a window
+is attached is refused and logged unless the window was attached before and had that name, since it can't be told from
+the DOM then.
 
 ## Moving strips (#1322)
 
@@ -396,6 +398,9 @@ any section, and it stays gone while the quantize section shows; narrowing on in
 section before the quantize section goes too, the room checks hold at every step, so the room the toggle frees goes to
 the quantize section only (#1382). `tests/shell_tests.cpp` checks that the shell lays a window out again before drawing
 it when the fit changed it, and fits only windows it draws.
+
+`tests/tracklist_tests.cpp` also checks that a size set before its window is attached is refused rather than stored as a
+zone's.
 
 `tests/docking_tests.cpp` checks that a menu opened in a floating strip's window of one row grows the window down,
 or up at its monitor's bottom, shows whole where it opened, also on a window system that sizes windows later, and gives
