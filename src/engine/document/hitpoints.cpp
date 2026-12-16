@@ -191,14 +191,17 @@ namespace gnubase::engine
 		return states;
 	}
 
-	void announceBeatFilterChanges(
-		const std::map<ObjectId, std::vector<bool>>& before, const Project& project, CommandContext& context)
+	void announceBeatFilterChanges(const std::map<ObjectId, std::vector<bool>>& before,
+		const std::map<ObjectId, Clip>& beforeClips, const Project& project, CommandContext& context)
 	{
 		for (const auto& [id, active] : before)
 		{
 			const auto found = project.clips.find(id);
 			if (found == project.clips.end() || !found->second.hitpointFilter.beats)
 				continue;
+			const auto old = beforeClips.find(id);
+			if (old == beforeClips.end() || !(old->second == found->second))
+				continue; // the edit itself announces the clip, with its new active flags
 			if (activeHitpoints(project, found->second) == active)
 				continue;
 			context.emit("clip.changed", {{"clip", toJson(project, found->second)}});

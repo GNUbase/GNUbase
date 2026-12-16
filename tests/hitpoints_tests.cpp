@@ -907,7 +907,13 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 		REQUIRE(follower.clips.at(clip) == projectClip(clip));
 		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
 
-		call("clip.addHitpoint", {{"clip", clip}, {"position", 36000}, {"peak", -3.0}, {"intensity", 1.0}});
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 36000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
 		follower.drain();
 		REQUIRE(follower.clipChanges.size() == 1);
 		CHECK(follower.clipChanges.back().at("id") == clip);

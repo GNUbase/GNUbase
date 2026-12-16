@@ -59,7 +59,8 @@ markers, with bars of its beats per bar; otherwise the project's tempo and signa
 it, at the clip's sample rate. Locked (manual) hitpoints count regardless, and the filter never removes hitpoints.
 Clients get `active` with each hitpoint; the project file has them in `gnubase.json`, which DAWproject has no place for.
 Each command is one undo step and emits `clip.changed`; so does an edit, undo or redo that changes the grid of a clip
-with a Beats filter set, when its hitpoints that count change (a tempo, time signature or event move).
+with a Beats filter set, when its hitpoints that count change (a tempo, time signature or event move), once for each
+clip.
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -301,5 +302,6 @@ flams) are yet to come.
 - `tests/hitpoints_ui_tests.cpp`: the Beats pop-up and tolerance slider in the Hitpoints section, Off shown with the
   tolerance row hidden, choosing a beat value filtering the shown hitpoints, the tolerance drag as one undo step and
   undo, and Off again showing every hitpoint.
-- `tests/hitpoints_tests.cpp`: an event-following client gets `clip.changed` with updated counts when a tempo,
-  signature or event move changes a Beats filter's grid, also on undo, matching `project.get`.
+- `tests/hitpoints_tests.cpp`: an event-following client gets `clip.changed` with updated counts when a tempo, signature
+  or event move changes a Beats filter's grid, also on undo, matching `project.get`, and once for a hitpoint
+  or tolerance edit of the clip itself and its undo.

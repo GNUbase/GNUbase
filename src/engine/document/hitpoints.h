@@ -54,10 +54,11 @@ namespace gnubase::engine
 	// The hitpoints that count of the clips that have a Beats filter, by clip id.
 	std::map<ObjectId, std::vector<bool>> beatFilterStates(const Project& project);
 
-	// Announces clip.changed for the clips that still have a Beats filter and whose hitpoints that count differ from
-	// before (beatFilterStates), as when a tempo, time signature or event move changes their grid.
-	void announceBeatFilterChanges(
-		const std::map<ObjectId, std::vector<bool>>& before, const Project& project, CommandContext& context);
+	// Announces clip.changed for the clips that still have a Beats filter, were not themselves edited, and whose
+	// hitpoints that count differ from before (beatFilterStates), as when a tempo, time signature or event move
+	// changes their grid.
+	void announceBeatFilterChanges(const std::map<ObjectId, std::vector<bool>>& before,
+		const std::map<ObjectId, Clip>& beforeClips, const Project& project, CommandContext& context);
 
 	// clip.detectHitpoints (a job), clip.setHitpoints, clip.setHitpointFilter, clip.addHitpoint, clip.setHitpoint,
 	// clip.removeHitpoints, event.fromHitpoints, event.closeGaps, event.deleteOverlaps, track.divideAtHitpoints and
