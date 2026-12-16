@@ -1182,8 +1182,9 @@ namespace gnubase::engine
 		ObjectId drumMap = 0;         // MIDI and instrument tracks: the drum map their notes play through, or 0 (#129)
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
-		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names, or
-		// "pads" for the names of the pads of the drum machine they play (#1838).
+		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
+		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
+		// MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.

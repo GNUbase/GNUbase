@@ -2914,7 +2914,8 @@ namespace gnubase::engine
 			track.articulationMap = item.value("articulationMap", ObjectId{0}); // and before #175 none
 			// Before #1838 the name list was gmNames, before #1493 No Names.
 			track.nameList = item.value("nameList", std::string(item.value("gmNames", false) ? "gm" : "none"));
-			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
+			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads" &&
+				track.nameList != "device")
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
