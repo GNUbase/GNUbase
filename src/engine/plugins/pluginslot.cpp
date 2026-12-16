@@ -49,6 +49,32 @@ namespace gnubase::engine::plugins
 		return m_parameters;
 	}
 
+	std::optional<std::string> PluginSlot::paramValueToText(uint32_t param, double value) const
+	{
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return std::nullopt;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return std::nullopt;
+		std::string text;
+		if (!params->paramValueToText(param, value, text))
+			return std::nullopt;
+		return text;
+	}
+
+	std::optional<double> PluginSlot::paramTextToValue(uint32_t param, std::string_view text) const
+	{
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return std::nullopt;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		double value = 0.0;
+		if (params == nullptr || !params->paramTextToValue(param, text, value))
+			return std::nullopt;
+		return value;
+	}
+
 	void PluginSlot::captureParameters()
 	{
 		std::vector<PluginParameter> parameters;
@@ -113,6 +139,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::destroy()
 	{
+		const std::scoped_lock lock(m_pluginMutex);
 		if (!m_plugin)
 			return;
 		deactivate();

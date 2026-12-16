@@ -303,6 +303,17 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// The plugin's own value texts (Params::paramValueToText and paramTextToValue), wired by Engine to
+		// AudioEngine::slotParameterValueToText and slotParameterTextToValue. Optional for commands without a live
+		// plugin: then the generic number texts are used.
+		struct SlotParameterText
+		{
+			std::function<std::optional<std::string>(ObjectId slot, uint32_t parameter, double value)> valueToText;
+			std::function<std::optional<double>(ObjectId slot, uint32_t parameter, const std::string& text)>
+				textToValue;
+		};
+		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
+		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }
 		// Engine wires the audio engine's queue of controller input here: the command thread drains it and writes the
 		// controllers onto their automation tracks (automation.writeInput, reference manual pp. 1183-1185).
 		void setControllerAutomationInput(std::function<std::vector<ControllerAutomationInput>()> take)
@@ -645,6 +656,7 @@ namespace gnubase::engine
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
+		SlotParameterText m_slotParameterText;
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

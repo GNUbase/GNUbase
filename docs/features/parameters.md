@@ -8,13 +8,44 @@ Listing, reading and setting a channel's automatable parameters by value or disp
 on: the mute button, stepped; also on MIDI tracks, where its automation silences the track's notes and controllers,
 [automation.md](automation.md)), on instrument tracks the parameters of their built-in instrument
 ([processors.md](processors.md)), on channels with audio the channel strip's sections (`{"type": "strip", "parameter":
-0}` is the pre gain; [channel-strip.md](channel-strip.md)), and the parameters of the built-in plugins in the slots. The
+0}` is the pre gain; [channel-strip.md](channel-strip.md)), and the parameters of the plugins in the slots: the built-in
+ones, and those a plugin reported when the engine made it (`plugin.parameters`, [automation.md](automation.md)). The
 sections' values are the channel's `pre`, `eq` and `strip` settings, which `parameter.set` and `channel.set` both
 change. MIDI channels have only `mute`: their volume and pan are MIDI controllers (`channel.set` `midiVolume` and
 `midiPan`). A built-in plugin's static values are the values set, then those of its state (a project's `Slot::state`),
 then its defaults.
-- `parameter.list` returns a channel's parameters, `parameter.get` one of them, named by the same `target` object `automationLane.add` takes (`{"type": "volume"}`, `{"type": "instrument", "parameter": 1}`). Each comes with its range, default, unit, whether it is stepped, the names of a stepped parameter's values, its static value and its display text.
-- `parameter.set` takes a `value` or a `text`, one undo step, and `linked` (true by default). Text is the name of one of the parameter's options, or a number optionally followed by the unit, in any case and with any spacing (`"-6 dB"`, `"2.5s"`, `"rms"`). Values beyond the range stop at its ends; stepped parameters round to whole numbers. Display text is the option's name, or the number with two decimals (whole for stepped parameters) and the unit, the same in every locale (`processors::valueToText` and `textToValue`, which the built-in plugins use as well). On a channel in a link group, a change of the fader's `volume`, `pan` or `mute` or of the strip's equalizer or dynamics goes on to the group's other channels as `channel.set` passes it on, by as much as it moved for the fader, the pan and the section parameters, in the same undo step, unless `linked` is false ([link-groups.md](link-groups.md)).
+- `parameter.list` returns a channel's parameters, `parameter.get` one of them, named by the same `target` object
+  `automationLane.add` takes (`{"type": "volume"}`, `{"type": "instrument", "parameter": 1}`). Each comes with its
+  range, default, unit, whether it is stepped, the names of a stepped parameter's values, its `module` (the group path a
+  plugin reported for the parameter, empty for the others), its static value and its display text. For a parameter a
+  plugin reported, the text comes from the plugin's `Params::paramValueToText` when it converts the value, and from the
+  generic number text otherwise.
+- `parameter.set` takes a `value` or a `text`, one undo step, and `linked` (true by default). Text is the name of one of
+  the parameter's options, or a number optionally followed by the unit, in any case and with any spacing (`"-6 dB"`,
+  `"2.5s"`, `"rms"`); for a parameter a plugin reported, the plugin's own `Params::paramTextToValue` is tried first,
+  then the generic number and unit text. Values beyond the range stop at its ends; stepped parameters round to their
+  steps (whole numbers, or the step count's values when it has one). Display text is the option's name, or the number
+  with two decimals (whole for stepped parameters) and the unit, the same in every locale (`processors::valueToText` and
+  `textToValue`, which the built-in plugins use as well), or the plugin's `Params::paramValueToText` for a parameter it
+  reported. On a channel in a link group, a change of the fader's `volume`, `pan` or `mute` or of the strip's equalizer
+  or dynamics goes on to the group's other channels as `channel.set` passes it on, by as much as it moved for the fader,
+  the pan and the section parameters, in the same undo step, unless `linked` is false
+  ([link-groups.md](link-groups.md)).
+- **Plugin groups.** A parameter a plugin reported keeps the plugin's `module` path (`"Oscillators/Osc 1"`), which
+  `parameter.list`, `parameter.get` and `automationLane.targets` report as `module`; `automationLane.targets` sets the
+  parameter's `group` to that path when it is not empty, else to the plugin's name (the slot's name for a plugin that
+  isn't built in). A built-in plugin's own parameters have no module.
 - **Values.** The fader's parameters are the channel's `volume`, `pan`, `panLeft` and `panRight`, so `parameter.set` and `channel.set` change the same values and glide over 5 ms. An instrument's values are in the channel's `instrumentParameters`, only those that were set; the others are at their defaults. A channel that gets another instrument starts with none. Playback takes them as the static values of the instrument's automation lanes ([automation.md](automation.md)): the strip sends them as parameter events when they change, the processors glide to them like to any parameter change ([processors.md](processors.md)), and a lane that reads overrides them while it plays.
 - **Programs** (reference manual p. 194). `instrument.loadProgram` loads a program of an instrument track's built-in instrument by name, as `processor.list` lists them with the values they give some parameters: the instrument loads it through the plugin wrapper's presets extension (`plugin::Presets`, [plugin-api.md](../plugin-api.md)), and the channel's `instrumentParameters` get its values, those at their defaults left out, replacing the values set before, in one undo step "Load program". The channel keeps no program name: the track list's Programs shows the program whose values the parameters have, and No Program once one of them changes (GNUbase's choice, so undo and files need nothing of their own). Only the test synth has programs so far (Pluck and Pad, for tests); instrument plugins' programs and presets come with them (#73, #72).
 - **Files.** `instrumentParameters` is saved in GNUbase's entry of the project file, as a list of `{parameter, value}`. Files from before it have none. Values beyond the parameter's range, e.g. from a build that widened it, stop at its ends, and stepped ones round; values that aren't finite numbers, or given twice, refuse the file. Values of parameters the instrument doesn't have, e.g. from a newer build, and of instruments this build doesn't have are left out. DAWproject itself has no built-in instruments, so other applications don't see them.
+
+## Checks
+
+- `tests/parameter_tests.cpp`: the channel's parameters and their ranges, defaults, units, options, values and display
+  texts; `parameter.set` by value and text, its clamping, step rounding and single undo step; the channel strip's
+  parameters; instrument parameters, programs and files; built-in plugin parameters and state values; and
+  `automationLane.targets` groups, values and lanes.
+- `tests/pluginparameters_tests.cpp`: a plugin's gestures write touch automation at their samples, its reported
+  parameters use its own value and text conversion with the generic fallback, its `module` groups them in
+  `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), and the same texts reach
+  the engine through a plugin host process.

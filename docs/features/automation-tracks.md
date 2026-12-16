@@ -16,11 +16,11 @@ the project or its undo history.
   parameters (#639, [automation.md](automation.md)), then on MIDI and instrument tracks Pitch Bend, Channel Pressure,
   Controller 0 to 127 and Poly Pressure of each pitch, named as the editors name it, Poly Pressure C-2 to G8 (#637; MIDI
   channel 0, from 0 to 1; pitch bend's static value is 0.5; a MIDI track set to a MIDI channel plays them on that one,
-  [mixer.md](mixer.md)). Each comes with `group` (`Channel`, `Sends`, the instrument's or plugin's name, or `MIDI`) and
-  `lane`, the id of the track's lane for it, or 0. Tracks without a channel have none. Its result schema describes the
-  items' fields. The event display asks for a track's targets again only when the track, its channel, the channel's
-  plugins, the track's lanes (not their points), a MIDI track's instrument channel or the project's maximum volume
-  change.
+  [mixer.md](mixer.md)). Each comes with `group` (`Channel`, `Sends`, the instrument's or plugin's name, a plugin
+  parameter's `module` path when it has one, or `MIDI`) and `lane`, the id of the track's lane for it, or 0. Tracks
+  without a channel have none. Its result schema describes the items' fields. The event display asks for a track's
+  targets again only when the track, its channel, the channel's plugins, the track's lanes (not their points), a MIDI
+  track's instrument channel or the project's maximum volume change.
 
 ## Automation tracks
 

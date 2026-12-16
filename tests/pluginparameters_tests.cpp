@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -33,6 +37,7 @@
 #endif
 
 using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using gnubase::test::waitForPlugin;
 
@@ -271,6 +276,7 @@ namespace
 			{
 				info.name = "Reported";
 				info.id = g_reported;
+				info.module = "Oscillators/Osc 1";
 			}
 			else if (index == 1)
 			{
@@ -300,13 +306,37 @@ namespace
 			return true;
 		}
 		bool paramValue(uint32_t /*param*/, double& /*value*/) const override { return false; }
-		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		bool paramValueToText(uint32_t param, double value, std::string& text) const override
 		{
-			return false;
+			if (param != g_reported)
+				return false;
+			if (std::abs(value) < 1e-9)
+				text = "Silent";
+			else if (std::abs(value - 0.25) < 1e-9)
+				text = "Quarter";
+			else if (std::abs(value - 0.5) < 1e-9)
+				text = "Half";
+			else if (std::abs(value - 0.75) < 1e-9)
+				text = "Three quarters";
+			else
+				text = "Other";
+			return true;
 		}
-		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override
 		{
-			return false;
+			if (param != g_reported)
+				return false;
+			if (text == "Silent")
+				value = 0.0;
+			else if (text == "Quarter")
+				value = 0.25;
+			else if (text == "Half")
+				value = 0.5;
+			else if (text == "Three quarters")
+				value = 0.75;
+			else
+				return false;
+			return true;
 		}
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
@@ -330,7 +360,8 @@ namespace
 		ScriptedPlugin* plugin = nullptr;
 	};
 
-	ScriptedSetup setUpScripted(Engine& engine, Client& client)
+	ScriptedSetup setUpScripted(Engine& engine, Client& client, const std::string& plugin = "builtin:eq",
+		const std::filesystem::path& pluginFile = {})
 	{
 		auto first = std::make_shared<std::atomic<ScriptedPlugin*>>(nullptr);
 		engine.setRenderPluginFactory(
@@ -342,11 +373,18 @@ namespace
 				return std::unique_ptr<gnubase::plugin::Plugin>(plugin.release());
 			});
 		ScriptedSetup setup;
+		if (!pluginFile.empty())
+		{
+			std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+			run(client, "plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+			const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+			REQUIRE(scanned.has_value());
+		}
 		run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
 		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
 		setup.track = added.at("track").at("id").get<ObjectId>();
 		setup.channel = added.at("channel").at("id").get<ObjectId>();
-		setup.slot = insert(client, setup.channel, "builtin:eq");
+		setup.slot = insert(client, setup.channel, plugin.c_str());
 		waitForPlugin(client, setup.slot, "active");
 		setup.plugin = first->load();
 		return setup;
@@ -957,6 +995,13 @@ TEST_CASE("a stepped plugin parameter with fractional steps keeps its steps", "[
 			{"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_stepped}}},
 			{"value", 0.6}});
 	CHECK_THAT(set.at("parameter").at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	// Text input rounds to the same step, through the generic parser when the plugin doesn't parse texts.
+	const Json byText = run(client, "parameter.set",
+		{{"channel", setup.channel},
+			{"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_stepped}}},
+			{"text", "0.6"}});
+	CHECK_THAT(byText.at("parameter").at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	CHECK(byText.at("parameter").at("text") == "0.50");
 	// A gesture's write rounds the same way.
 	const ObjectId lane = run(client, "automationLane.add",
 		{{"track", setup.track},
@@ -976,4 +1021,141 @@ TEST_CASE("a stepped plugin parameter with fractional steps keeps its steps", "[
 	const Json* written = pointAt(points, 25);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(0.25, 1e-9));
+}
+
+TEST_CASE("a plugin's reported parameters use its own texts and module group", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const gnubase::test::TempDir dir;
+	const ScriptedSetup setup = setUpScripted(engine, client, "test:gain", dir.path() / "gain.test");
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	const Json target = {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_reported}};
+
+	// The plugin's own value text names the value, and its module path is the parameter's group.
+	const Json reported = parameterOf(client, setup.channel, "Reported");
+	CHECK(reported.at("text") == "Silent");
+	CHECK(reported.at("module") == "Oscillators/Osc 1");
+	// A parameter the plugin doesn't convert keeps the generic number text; its module stays empty.
+	const Json bell = parameterOf(client, setup.channel, "Bell");
+	REQUIRE(!bell.is_null());
+	CHECK(bell.at("text") == "0.00");
+	CHECK(bell.at("module") == "");
+
+	// Text the plugin parses sets its value, and the result is the plugin's own text again.
+	const Json half = run(client, "parameter.set", {{"channel", setup.channel}, {"target", target}, {"text", "Half"}})
+						  .at("parameter");
+	CHECK_THAT(half.at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	CHECK(half.at("text") == "Half");
+	const Json got = run(client, "parameter.get", {{"channel", setup.channel}, {"target", target}}).at("parameter");
+	CHECK_THAT(got.at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	CHECK(got.at("text") == "Half");
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(received(*setup.plugin, ScriptedPlugin::g_reported, 0, 0.5));
+
+	// A value the plugin doesn't name still gets the plugin's text for it.
+	const Json quarter =
+		run(client, "parameter.set", {{"channel", setup.channel}, {"target", target}, {"value", 0.25}}).at("parameter");
+	CHECK(quarter.at("text") == "Quarter");
+
+	// Text the plugin refuses falls back to the generic number parser and display.
+	const Json other =
+		run(client, "parameter.set", {{"channel", setup.channel}, {"target", target}, {"text", "0.3"}}).at("parameter");
+	CHECK_THAT(other.at("value").get<double>(), WithinAbs(0.3, 1e-9));
+	CHECK(other.at("text") == "Other");
+	const Result bad = client.call("parameter.set", {{"channel", setup.channel}, {"target", target}, {"text", "Loud"}});
+	CHECK(!bad.ok());
+	CHECK_THAT(bad.error, ContainsSubstring("Loud"));
+
+	// Quick controls describe the parameter with the same plugin text and module.
+	run(client, "quickControl.assign", {{"track", setup.track}, {"slot", 0}, {"target", target}});
+	const Json quick = run(client, "quickControl.list", {{"track", setup.track}}).at("quickControls").at(0);
+	CHECK(quick.at("text") == "Other");
+	CHECK(quick.at("module") == "Oscillators/Osc 1");
+}
+
+TEST_CASE("a plugin's texts reach the engine through a host process", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& hosts = engine.pluginHosts();
+	hosts.setExecutable(GNUBASE_PLUGINHOST);
+	gnubase::plugin::remote::Deadlines deadlines;
+	deadlines.realtimeMinimum = deadlines.offline;
+	deadlines.realtimeMaximum = deadlines.offline;
+	deadlines.query = std::chrono::seconds(10);
+	hosts.setDeadlines(deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:gain")
+				return nullptr;
+			return engine.pluginHosts().loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host);
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "gain.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:gain");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Gain").is_null(); }));
+	const Json gain = parameterOf(client, channel, "Gain");
+	const Json target = gain.at("target");
+	CHECK(gain.at("module") == "");
+	CHECK(gain.at("text") == "0.000 dB");
+
+	// The value reaches the plugin and its own text comes back through the host process.
+	const Json set =
+		run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"text", "-6 dB"}}).at("parameter");
+	CHECK_THAT(set.at("value").get<double>(), WithinAbs(-6.0, 1e-9));
+	CHECK(set.at("text") == "-6.000 dB");
+	const Json got = run(client, "parameter.get", {{"channel", channel}, {"target", target}}).at("parameter");
+	CHECK_THAT(got.at("value").get<double>(), WithinAbs(-6.0, 1e-9));
+	CHECK(got.at("text") == "-6.000 dB");
+
+	// With no module, the automation targets group the parameter under the plugin's name.
+	const Json targets = run(client, "automationLane.targets", {{"track", track}}).at("targets");
+	bool found = false;
+	for (const Json& each : targets)
+		if (each.at("target") == target)
+		{
+			found = true;
+			CHECK(each.at("group") == "GNUbase Test Gain");
+		}
+	CHECK(found);
+}
+
+TEST_CASE("a plugin's reported parameters are grouped by module in automation targets", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const gnubase::test::TempDir dir;
+	const ScriptedSetup setup = setUpScripted(engine, client, "test:gain", dir.path() / "gain.test");
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	const Json targets = run(client, "automationLane.targets", {{"track", setup.track}}).at("targets");
+	const auto targetNamed = [&targets](uint32_t parameter) -> const Json*
+	{
+		for (const Json& target : targets)
+			if (target.at("target").at("type") == "plugin" && target.at("target").at("parameter") == parameter)
+				return &target;
+		return nullptr;
+	};
+	const Json* reported = targetNamed(ScriptedPlugin::g_reported);
+	REQUIRE(reported != nullptr);
+	CHECK(reported->at("group") == "Oscillators/Osc 1");
+	CHECK(reported->at("module") == "Oscillators/Osc 1");
+	const Json* stepped = targetNamed(ScriptedPlugin::g_stepped);
+	REQUIRE(stepped != nullptr);
+	CHECK(stepped->at("group") == "GNUbase Test Gain");
+	CHECK(stepped->at("module") == "");
 }

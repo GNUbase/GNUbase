@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -100,6 +101,12 @@ namespace gnubase::engine::plugins
 		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
 		// copy.
 		std::vector<PluginParameter> parameters() const;
+		// [main] The plugin's own text for a parameter value, or nullopt if it has no text conversion or doesn't
+		// convert this value (Params::paramValueToText).
+		std::optional<std::string> paramValueToText(uint32_t param, double value) const;
+		// [main] The value the plugin's own text names, or nullopt if it has no text conversion or doesn't parse it
+		// (Params::paramTextToValue).
+		std::optional<double> paramTextToValue(uint32_t param, std::string_view text) const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
@@ -210,6 +217,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		mutable std::mutex m_pluginMutex; // guards m_plugin's lifetime against main-thread queries and destroy
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;

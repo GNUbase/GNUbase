@@ -202,6 +202,10 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
+		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
+			{ return m_audio->slotParameterValueToText(slot, parameter, value); },
+			[this](ObjectId slot, uint32_t parameter, const std::string& text)
+			{ return m_audio->slotParameterTextToValue(slot, parameter, text); }});
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
