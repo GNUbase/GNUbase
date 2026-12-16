@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -77,6 +78,7 @@ namespace
 	constexpr uint32_t g_voiceCount = 8;    // test:stall, the voices its Voices extension reports
 	constexpr uint32_t g_trackChannels = 9; // test:stall, set by its TrackInfoListener to the track's channels
 	constexpr uint32_t g_sidechain = 10;    // test:stall, 1 while its side-chain is active
+	constexpr uint32_t g_lowLatency = 11;   // test:stall, 1 while its low-latency mode is on
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -892,6 +894,78 @@ TEST_CASE("presets pass through a host process in every hosting mode", "[integra
 	}
 }
 
+TEST_CASE("low-latency mode passes through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	auto* low = plugin::extension<plugin::LowLatency>(*remote);
+	REQUIRE(low != nullptr);
+	CHECK(!low->lowLatency());
+	CHECK(savedValue(*remote, "test:stall", g_lowLatency) == 0.0);
+	REQUIRE(low->setLowLatency(true));
+	CHECK(low->lowLatency());
+	CHECK(savedValue(*remote, "test:stall", g_lowLatency) == 1.0);
+
+	// The mode reaches the new instance when the plugin moves to another host process.
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		low = plugin::extension<plugin::LowLatency>(*remote);
+		REQUIRE(low != nullptr);
+		CHECK(low->lowLatency());
+		CHECK(savedValue(*remote, "test:stall", g_lowLatency) == 1.0);
+	}
+
+	// It only changes while inactive, and can be turned off again.
+	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!low->setLowLatency(false));
+	remote->deactivate();
+	REQUIRE(low->setLowLatency(false));
+	CHECK(!low->lowLatency());
+	CHECK(savedValue(*remote, "test:stall", g_lowLatency) == 0.0);
+
+	// The same through the plugin in process.
+	LocalHost host;
+	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:stall", host);
+	auto* localLow = plugin::extension<plugin::LowLatency>(*local);
+	REQUIRE(localLow != nullptr);
+	CHECK(!localLow->lowLatency());
+	REQUIRE(localLow->setLowLatency(true));
+	CHECK(localLow->lowLatency());
+	CHECK(valueOf(*local, g_lowLatency) == 1.0);
+	REQUIRE(localLow->setLowLatency(false));
+	CHECK(!localLow->lowLatency());
+	CHECK(valueOf(*local, g_lowLatency) == 0.0);
+}
+
+TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
+{
+	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine.
+	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
+		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
+		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
+		plugin::Latency::extensionId(), plugin::Tail::extensionId(), plugin::Render::extensionId(),
+		plugin::KeySwitches::extensionId(), plugin::Voices::extensionId(), plugin::ContextMenu::extensionId(),
+		plugin::RemoteControls::extensionId(), plugin::Gui::extensionId(), plugin::TrackInfoListener::extensionId(),
+		plugin::LowLatency::extensionId()};
+	LocalHost host;
+	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
+	for (const std::string_view id : ids)
+	{
+		CAPTURE(id);
+		CHECK(local->extension(id) != nullptr);
+	}
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	for (const std::string_view id : ids)
+	{
+		CAPTURE(id);
+		CHECK(remote->extension(id) != nullptr);
+	}
+}
+
 TEST_CASE(
 	"a remote plugin's note port and note name rescans reach the engine, and the ports are read again", "[integration]")
 {
@@ -1606,6 +1680,81 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	CHECK(checked.violations() == violations + 1);
 	CHECK(static_cast<uint32_t>(handled) == violations + 1);
 	checked.deactivate();
+}
+
+TEST_CASE("a checked plugin checks the presets, key switches, low-latency and core extensions", "[unit]")
+{
+	LocalHost host;
+	CheckThreads threads;
+	int handled = 0;
+	std::unique_ptr<plugin::Plugin> core = testformat::createTestPlugin("test:gain", host);
+	REQUIRE(core);
+	plugin::CheckedPlugin checked(std::move(core), threads, &countCheckedViolation, &handled);
+	REQUIRE(checked.init());
+
+	auto* ports = plugin::extension<plugin::AudioPorts>(checked);
+	REQUIRE(ports != nullptr);
+	plugin::AudioPortInfo portInfo;
+	CHECK(ports->audioPortInfo(false, 0, portInfo));
+	auto* params = plugin::extension<plugin::Params>(checked);
+	REQUIRE(params != nullptr);
+	CHECK(params->paramCount() == 1);
+	auto* state = plugin::extension<plugin::State>(checked);
+	REQUIRE(state != nullptr);
+	std::vector<uint8_t> data;
+	CHECK(state->saveState(data, plugin::StateContext::Project));
+	CHECK(!data.empty());
+	auto* presets = plugin::extension<plugin::Presets>(checked);
+	REQUIRE(presets != nullptr);
+	CHECK(presets->presets().size() == 3);
+	auto* keys = plugin::extension<plugin::KeySwitches>(checked);
+	REQUIRE(keys != nullptr);
+	CHECK(keys->keySwitches().empty());
+	auto* low = plugin::extension<plugin::LowLatency>(checked);
+	REQUIRE(low != nullptr);
+	CHECK(!low->lowLatency());
+	CHECK(low->setLowLatency(true));
+	CHECK(low->lowLatency());
+	CHECK(low->setLowLatency(false));
+	auto* tail = plugin::extension<plugin::Tail>(checked);
+	REQUIRE(tail != nullptr);
+	CHECK(tail->tail() == 0);
+	auto* latency = plugin::extension<plugin::Latency>(checked);
+	REQUIRE(latency != nullptr);
+	uint32_t violations = checked.violations();
+	CHECK(latency->latency() == 0); // only while active
+	CHECK(checked.violations() == violations + 1);
+
+	// On the audio thread the main-thread calls are refused and reported.
+	violations = checked.violations();
+	threads.audio = true;
+	CHECK(ports->audioPortCount(true) == 0);
+	CHECK(params->paramCount() == 0);
+	data.clear();
+	CHECK(!state->saveState(data, plugin::StateContext::Project));
+	CHECK(presets->presets().empty());
+	CHECK(!presets->loadPreset({}));
+	CHECK(keys->keySwitches().empty());
+	CHECK(!low->setLowLatency(true));
+	CHECK(!low->lowLatency());
+	CHECK(checked.violations() == violations + 8);
+	threads.audio = false;
+	CHECK(static_cast<uint32_t>(handled) == violations + 8);
+
+	// LowLatency only changes while inactive, latency is read while active, and flushParams follows the lifecycle.
+	REQUIRE(checked.activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!low->setLowLatency(true));
+	CHECK(latency->latency() == 0);
+	plugin::EventList in(2);
+	plugin::EventList out(2);
+	params->flushParams(in, out);
+	threads.audio = true;
+	REQUIRE(checked.startProcessing());
+	params->flushParams(in, out);
+	checked.stopProcessing();
+	threads.audio = false;
+	checked.deactivate();
+	CHECK(checked.violations() == violations + 9);
 }
 
 TEST_CASE("plugins load as jobs, off the calling thread", "[integration]")
