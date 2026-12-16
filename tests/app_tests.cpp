@@ -491,9 +491,10 @@ TEST_CASE("the windowed app retries the saved audio device once, and announces t
 		CHECK(status.at("failed").at("device") == "fake-1");
 		const std::optional<Json> notice = gnubase::test::waitForEvent(watcher, "audio.fallback");
 		REQUIRE(notice.has_value());
-		CHECK(notice->at("failed") ==
+		const Json data = notice.value_or(Json::object());
+		CHECK(data.at("failed") ==
 			Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
-		CHECK(notice->at("device") == Json{{"backend", "dummy"}, {"id", "dummy"}, {"name", "Dummy device"}});
+		CHECK(data.at("device") == Json{{"backend", "dummy"}, {"id", "dummy"}, {"name", "Dummy device"}});
 	}
 }
 
