@@ -1745,7 +1745,7 @@ TEST_CASE("a checked plugin checks the presets, key switches, low-latency and co
 	REQUIRE(checked.activate(g_sampleRate, 1, g_maxFrames));
 	CHECK(!low->setLowLatency(true));
 	CHECK(latency->latency() == 0);
-	plugin::EventList in(2);
+	const plugin::EventList in(2);
 	plugin::EventList out(2);
 	params->flushParams(in, out);
 	threads.audio = true;

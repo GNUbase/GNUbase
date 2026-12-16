@@ -242,9 +242,12 @@ namespace gnubase::plugin::remote
 			const bool enabled = request.u8() != 0;
 			if (low == nullptr || !request.ok() || m_active)
 			{
-				error = m_active     ? "the plugin is active"
-					: low == nullptr ? "the plugin has no low-latency mode"
-									 : "invalid request";
+				if (m_active)
+					error = "the plugin is active";
+				else if (low == nullptr)
+					error = "the plugin has no low-latency mode";
+				else
+					error = "invalid request";
 				return false;
 			}
 			reply.u8(low->setLowLatency(enabled) ? 1 : 0);
