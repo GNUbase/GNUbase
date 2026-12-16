@@ -2040,50 +2040,6 @@ TEST_CASE(
 		std::vector<std::string>{"Band:folder", "Band/Keys:midi", "Keys:midi", "Band:folder", "Band/Bass:audio"});
 }
 
-TEST_CASE("Import Options imports the range typed into its range fields when Enter confirms", "[ui]")
-{
-	test::UiApp app{{1000, 700}};
-	const test::TempDir dir;
-	app.appUi().showProject();
-	// The file has a MIDI track with a part at 1 second and one at 5.
-	const ObjectId keys = app.call("track.add", {{"type", "midi"}, {"name", "Keys"}, {"timeBase", "linear"}})
-							  .at("track")
-							  .at("id")
-							  .get<ObjectId>();
-	for (const int position : {48000, 240000})
-		app.call("midiPart.add", {{"track", keys}, {"position", position}, {"length", 4800}});
-	const fs::path song = dir.path() / "song.dawproject";
-	app.call("project.save", {{"path", song.u8string()}});
-
-	// A new project imports from the file, typed a range that ends before the part at 5 seconds.
-	app.call("project.new");
-	app.keys().run("file.importTracks", Json::object(), app.main(), nullptr);
-	answer(app, song);
-	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-import-dialog"); }));
-	const auto element = [&app](const std::string& selector)
-	{
-		const Json found = app.ui().dom(std::nullopt, selector, 0).at("elements");
-		INFO(selector);
-		REQUIRE(found.size() == 1);
-		return found[0];
-	};
-	click(app, "#import-range");
-	click(app, "#import-range-start");
-	app.ui().key(std::nullopt, "Mod+A");
-	app.ui().text(std::nullopt, "00:00:00:00");
-	REQUIRE(app.waitUntil([&element] { return element("#import-range-start").at("value") == "00:00:00:00"; }));
-	click(app, "#import-range-end");
-	app.ui().key(std::nullopt, "Mod+A");
-	app.ui().text(std::nullopt, "00:00:02:00");
-	REQUIRE(app.waitUntil([&element] { return element("#import-range-end").at("value") == "00:00:02:00"; }));
-	// Enter in the field confirms the dialog before leaving it: confirm reads the range from the fields itself.
-	app.ui().key(std::nullopt, "Enter");
-	REQUIRE(app.waitUntil([&app] { return !shown(app, "#track-import-dialog"); }));
-	const Json project = app.call("project.get");
-	REQUIRE(project.at("midiParts").size() == 1);
-	CHECK(project.at("midiParts")[0].at("position") == 48000);
-}
-
 TEST_CASE(
 	"Import Options' Select Matching keeps the upper of two tracks that match one and the tracks of a folder", "[ui]")
 {

@@ -1833,8 +1833,10 @@ namespace gnubase::engine
 					const auto within = options.events ? range : std::nullopt;
 					const Project& project = model.project();
 					Project placed = file;
+					const Json none = Json::object();
+					CommandContext inner(none);
 					if (within && placed.sampleRate != project.sampleRate)
-						changeSampleRate(placed, project.sampleRate, nullptr);
+						changeSampleRate(placed, project.sampleRate, inner);
 					std::set<ObjectId> every;
 					for (const auto& [id, track] : placed.trackById)
 						every.insert(id);
@@ -1933,7 +1935,7 @@ namespace gnubase::engine
 				const Json none = Json::object();
 				CommandContext inner(none); // for the parts of the import, which announces what changed at the end
 				if (file.sampleRate != project.sampleRate) // linear positions are in samples: keep their time
-					changeSampleRate(file, project.sampleRate, nullptr);
+					changeSampleRate(file, project.sampleRate, inner);
 				const std::string position = parameters.value("position", "absolute");
 				time::Samples offset = 0;
 				if (position == "absolute")
