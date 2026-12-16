@@ -8,6 +8,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "plugin/remote/proxy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,20 @@ namespace gnubase::engine::plugins
 	{
 		return m_activeRate.load(std::memory_order_relaxed) == sampleRate &&
 			m_activeFrames.load(std::memory_order_relaxed) == maxFrames;
+	}
+
+	bool PluginSlot::failed() const noexcept
+	{
+		if (m_failed.load(std::memory_order_relaxed))
+			return true;
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote != nullptr && remote->failure() != plugin::remote::Failure::None;
+	}
+
+	uint64_t PluginSlot::epoch() const noexcept
+	{
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote != nullptr ? remote->epoch() : 0;
 	}
 
 	bool PluginSlot::loadState(const std::vector<uint8_t>& state, plugin::StateContext context)

@@ -631,7 +631,8 @@ namespace gnubase::plugin::remote
 	{
 		const uint8_t desired = static_cast<uint8_t>(failure) | (caused ? g_failureCaused : 0);
 		uint8_t expected = 0;
-		m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel);
+		if (m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel))
+			m_epoch.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::startProcessing() noexcept
@@ -1865,6 +1866,7 @@ namespace gnubase::plugin::remote
 		release(*old);
 		// After the state: a change the old instance hadn't heard of yet reaches the plugin's listener.
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 
@@ -1933,6 +1935,7 @@ namespace gnubase::plugin::remote
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
 		release(*old);
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 }

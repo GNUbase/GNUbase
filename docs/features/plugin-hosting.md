@@ -50,9 +50,10 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   plugin's remote control pages in process and through a host process in every hosting mode, and reads them from the
   proxy's cache after the host process is gone.
 - `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor and
-  plugin.closeEditor drive an editor in every hosting mode", "a checked plugin checks the gui extension"): compares
-  every `Gui` call in process and through the test plugin host in every hosting mode, drives the test format's fake
-  editor with `plugin.openEditor` and `plugin.closeEditor` and checks their events, and checks that a host crash while
-  an editor is open leaves GNUbase running.
+  plugin.closeEditor drive an editor in every hosting mode", "plugin editors follow their slot's plugin in every
+  hosting mode", "a checked plugin checks the gui extension"): compares every `Gui` call in process and through the
+  test plugin host in every hosting mode, drives the test format's fake editor with `plugin.openEditor` and
+  `plugin.closeEditor` and checks their events, checks that a host crash along with removal, replacement and reload
+  closes an open editor once, and checks that a host crash while an editor is open leaves GNUbase running.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.

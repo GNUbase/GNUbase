@@ -1140,7 +1140,7 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 		openAndClose(mode == plugins::HostingMode::PerInstance);
 	}
 
-	// A host crash while an editor is open leaves GNUbase running and able to close the editor.
+	// A host crash while an editor is open closes it, leaves GNUbase running and able to close a closed editor.
 	const Json opened = run("plugin.openEditor", {{"slot", slot}});
 	const uint64_t openJob = opened.at("job").at("id").get<uint64_t>();
 	REQUIRE(test::waitForEvent(client, "plugin.editorOpened",
@@ -1157,16 +1157,210 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 	const std::optional<Json> failed =
 		test::waitForEvent(client, "plugin.failed", [](const Json& data) { return data.at("plugin") == "test:gain"; });
 	REQUIRE(failed.has_value());
-	CHECK(!run("engine.version").at("version").get<std::string>().empty());
-
-	const Json closed = run("plugin.closeEditor", {{"slot", slot}});
-	const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
 	const std::optional<Json> closedEvent =
 		test::waitForEvent(client, "plugin.editorClosed", [slot](const Json& data) { return data.at("slot") == slot; });
 	REQUIRE(closedEvent.has_value());
-	const Json closeDone = test::waitForJob(client, closeJob);
+	CHECK(closedEvent->at("slot") == slot);
+	CHECK(!run("engine.version").at("version").get<std::string>().empty());
+
+	const Json closed = run("plugin.closeEditor", {{"slot", slot}});
+	const Json closeDone = test::waitForJob(client, closed.at("job").at("id").get<uint64_t>());
 	INFO(closeDone.dump());
 	REQUIRE(closeDone.at("state") == "done");
+	CHECK(closeDone.at("result").at("slot") == slot);
+}
+
+TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	manager.setDeadlines(patientOptions().deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "builtin:gainPan")
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			return engine.pluginHosts().loadHere(plugins::PluginRef{"test:gain", "", "GNUbase"}, &host);
+		});
+	const auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json track = run("track.add", {{"type", "audio"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot =
+		run("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id").get<ObjectId>();
+	const test::TempDir dir;
+	const std::string saved = (dir.path() / "editor.dawproject").u8string();
+	run("project.save", {{"path", saved}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(saved);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:gain";
+	entries["gnubase.json"] = extension.dump();
+	const std::string original = (dir.path() / "editor-original.dawproject").u8string();
+	test::writeZip(original, entries);
+	run("project.load", {{"path", original}});
+	run("audio.updatePlugins");
+	test::waitForPlugin(client, slot);
+
+	const std::string replacement = (dir.path() / "editor-replacement.dawproject").u8string();
+	Json replacedExtension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : replacedExtension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:gain2";
+	std::map<std::string, std::string> replacedEntries = entries;
+	replacedEntries["gnubase.json"] = replacedExtension.dump();
+	test::writeZip(replacement, replacedEntries);
+
+	const auto matchesSlot = [slot](const Json& data) { return data.contains("slot") && data.at("slot") == slot; };
+	const auto open = [&](bool floating)
+	{
+		const Json opened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
+		const std::optional<Json> openedEvent = test::waitForEvent(client, "plugin.editorOpened", matchesSlot);
+		REQUIRE(openedEvent.has_value());
+		CHECK(openedEvent->at("slot") == slot);
+		CHECK(openedEvent->at("floating") == floating);
+		CHECK(openedEvent->at("width") == 640);
+		CHECK(openedEvent->at("height") == 480);
+		CHECK(openedEvent->at("canResize") == true);
+		const Json done = test::waitForJob(client, opened.at("job").at("id").get<uint64_t>());
+		INFO(done.dump());
+		REQUIRE(done.at("state") == "done");
+		CHECK(done.at("result").at("floating") == floating);
+		CHECK(done.at("result").at("width") == 640);
+		CHECK(done.at("result").at("height") == 480);
+		CHECK(done.at("result").at("canResize") == true);
+		return done;
+	};
+	const auto close = [&]()
+	{
+		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
+		const std::optional<Json> closedEvent = test::waitForEvent(client, "plugin.editorClosed", matchesSlot);
+		REQUIRE(closedEvent.has_value());
+		CHECK(closedEvent->at("slot") == slot);
+		const Json done = test::waitForJob(client, closed.at("job").at("id").get<uint64_t>());
+		INFO(done.dump());
+		REQUIRE(done.at("state") == "done");
+		CHECK(done.at("result").at("slot") == slot);
+		return done;
+	};
+	// Whether no event named name for slot arrives within timeout, draining the messages up to it.
+	const auto noEvent = [&client](const std::string& name, ObjectId onlySlot, std::chrono::milliseconds timeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const std::optional<Message> message = client.wait(std::chrono::milliseconds(10));
+			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			if (event != nullptr && event->name == name && onlySlot != 0 && event->data.contains("slot") &&
+				event->data.at("slot") == onlySlot)
+				return false;
+		}
+		return true;
+	};
+	const auto waitForEditorClosed = [&]()
+	{
+		const std::optional<Json> closedEvent = test::waitForEvent(client, "plugin.editorClosed", matchesSlot);
+		REQUIRE(closedEvent.has_value());
+		CHECK(closedEvent->at("slot") == slot);
+		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+	};
+
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		test::waitForPlugin(client, slot);
+
+		// Opening an open editor is a no-op that answers with the current state, and calls neither create nor an
+		// event; closing a closed editor is a no-op without an event.
+		open(true);
+		{
+			const Json again = run("plugin.openEditor", {{"slot", slot}, {"floating", false}, {"scale", 1.0}});
+			const Json done = test::waitForJob(client, again.at("job").at("id").get<uint64_t>());
+			INFO(done.dump());
+			REQUIRE(done.at("state") == "done");
+			CHECK(done.at("result").at("slot") == slot);
+			CHECK(done.at("result").at("floating") == true);
+			CHECK(done.at("result").at("width") == 640);
+			CHECK(done.at("result").at("height") == 480);
+			CHECK(done.at("result").at("canResize") == true);
+			CHECK(noEvent("plugin.editorOpened", slot, std::chrono::milliseconds(100)));
+		}
+		close();
+		{
+			const Json again = run("plugin.closeEditor", {{"slot", slot}});
+			const Json done = test::waitForJob(client, again.at("job").at("id").get<uint64_t>());
+			INFO(done.dump());
+			REQUIRE(done.at("state") == "done");
+			CHECK(done.at("result").at("slot") == slot);
+			CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+		}
+
+		// Removing the slot closes its editor once.
+		open(false);
+		run("plugin.remove", {{"slot", slot}});
+		waitForEditorClosed();
+		run("history.undo");
+		test::waitForPlugin(client, slot);
+		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+
+		// Replacing the slot's plugin closes the old editor once and does not keep it open on the new plugin.
+		open(true);
+		run("project.load", {{"path", replacement}});
+		waitForEditorClosed();
+		CHECK(run("plugin.get", {{"slot", slot}}).at("slot").at("plugin") == "test:gain2");
+		test::waitForPlugin(client, slot);
+		open(false);
+		close();
+		run("project.load", {{"path", original}});
+		test::waitForPlugin(client, slot);
+		CHECK(run("plugin.get", {{"slot", slot}}).at("slot").at("plugin") == "test:gain");
+
+		// A host crash closes the editor once; a close afterwards is a no-op and a reload sends no second close.
+		open(false);
+		const Json hosts = run("pluginhost.get");
+		uint32_t process = 0;
+		uint64_t instance = 0;
+		for (const Json& host : hosts.at("hosts"))
+			for (const Json& entry : host.at("instances"))
+				if (entry.at("plugin") == "test:gain" && !entry.at("failed").get<bool>())
+				{
+					process = host.at("process").get<uint32_t>();
+					instance = entry.at("instance").get<uint64_t>();
+				}
+		REQUIRE(process != 0);
+		REQUIRE(instance != 0);
+		REQUIRE(manager.kill(process));
+		CHECK(eventually([&] { return !platform::processExists(process); }));
+		const std::optional<Json> failed = test::waitForEvent(
+			client, "plugin.failed", [](const Json& data) { return data.at("plugin") == "test:gain"; });
+		REQUIRE(failed.has_value());
+		waitForEditorClosed();
+		const Json closedAfterCrash = run("plugin.closeEditor", {{"slot", slot}});
+		const Json closedAfterCrashDone = test::waitForJob(client, closedAfterCrash.at("job").at("id").get<uint64_t>());
+		INFO(closedAfterCrashDone.dump());
+		REQUIRE(closedAfterCrashDone.at("state") == "done");
+		CHECK(closedAfterCrashDone.at("result").at("slot") == slot);
+		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+		REQUIRE(run("pluginhost.reload", {{"instance", instance}}).at("instance") == instance);
+		const std::optional<Json> recovered = test::waitForEvent(
+			client, "plugin.recovered", [instance](const Json& data) { return data.at("instance") == instance; });
+		REQUIRE(recovered.has_value());
+		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
+		test::waitForPlugin(client, slot);
+		open(true);
+		close();
+	}
 }
 
 TEST_CASE("voices, context menus and track info pass through a host process in every hosting mode", "[integration]")

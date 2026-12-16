@@ -800,9 +800,9 @@ namespace gnubase::engine
 				"scale "
 				"(1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, its "
 				"size "
-				"and whether it can be resized, and the job's result is the same editor. The job fails if the plugin "
-				"has "
-				"no editor or cannot open it.",
+				"and whether it can be resized, and the job's result is the same editor. If the slot's editor is "
+				"already open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the "
+				"job's result is the current editor. The job fails if the plugin has no editor or cannot open it.",
 				objectSchema({{"slot", idSchema}, {"floating", {{"type", "boolean"}}},
 								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
 					{"slot"}),
@@ -828,6 +828,10 @@ namespace gnubase::engine
 						if (!opened.ok)
 							throw std::runtime_error(
 								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
+						Json editor = {{"slot", slotId}, {"floating", opened.floating}, {"width", opened.width},
+							{"height", opened.height}, {"canResize", opened.canResize}};
+						if (!opened.changed)
+							return editor;
 						return job.command("plugin.finishOpenEditor",
 							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
 								{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
@@ -865,9 +869,10 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"plugin.closeEditor", 1,
-				"Closes a slot's plugin editor as a background job and returns its job. On success "
-				"plugin.editorClosed follows with the slot, and the job's result has the slot. The job fails if the "
-				"slot has no plugin with an editor.",
+				"Closes a slot's plugin editor as a background job and returns its job. If the slot has no editor open "
+				"this is a no-op that calls neither the plugin nor emits plugin.editorClosed, and the job's result "
+				"has the slot. On success plugin.editorClosed follows with the slot, and the job's result has the "
+				"slot.",
 				editorSlotSchema, jobResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -886,6 +891,8 @@ namespace gnubase::engine
 						if (!closed.ok)
 							throw std::runtime_error(
 								closed.error.empty() ? "the plugin cannot close its editor" : closed.error);
+						if (!closed.changed)
+							return Json{{"slot", slotId}};
 						return job.command("plugin.finishCloseEditor", {{"slot", slotId}});
 					});
 			});

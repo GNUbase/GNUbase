@@ -676,6 +676,8 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			for (const ObjectId slot : m_audio->takeClosedSlotEditors())
+				context.emit("plugin.editorClosed", {{"slot", slot}});
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);

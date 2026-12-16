@@ -119,13 +119,15 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
 host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
-result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`.
-`plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
-`plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
-internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
-plugin fails as usual, GNUbase keeps running and closing the editor still completes. Real OS windows, editor frames
-and embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
-without a window.
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`. The engine
+tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
+nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
+the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
+a slot with no editor open is a no-op without an event. When a slot's plugin goes away (removal, replacement, a host
+crash or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both commands require the
+same plugin instance that made the request, as their internal completion commands check by plugin id and generation.
+Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
+calls and its size so tests run without a window.
 
 ## Status and events
 
@@ -256,7 +258,11 @@ while the slot is empty, and follows the slot: a removed destination turns the s
 - `tests/pluginhost_tests.cpp` (`plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode`):
   opens and closes the test format's fake editor through both commands in every hosting mode, checks the job results
   and the `plugin.editorOpened` and `plugin.editorClosed` events, and checks that a host crash while the editor is
-  open leaves GNUbase running and able to close the editor.
+  open closes the editor and leaves GNUbase running.
+- `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
+  opening an open editor answers the current state without an event and closing a closed one is a no-op without an
+  event, and that removing or replacing the slot's plugin, a host crash or a reload closes the editor once, in every
+  hosting mode.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 
@@ -265,8 +271,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
 - Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor` and
   `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no OS window yet, and the
   MCP UI tools reach them later.
-- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
-  editor when its slot is removed or moved are follow-ups in #69.
+- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots and editor headers are follow-ups
+  in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
 - The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan

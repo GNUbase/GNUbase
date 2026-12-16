@@ -1387,6 +1387,14 @@ namespace gnubase::engine
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
 	}
 
+	std::vector<ObjectId> AudioEngine::takeClosedSlotEditors()
+	{
+		if (!m_slots)
+			return {};
+		const std::vector<uint64_t> closed = m_slots->takeClosedEditors();
+		return std::vector<ObjectId>(closed.begin(), closed.end());
+	}
+
 	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 	{
 		if (m_slots)
