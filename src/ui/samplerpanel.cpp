@@ -1389,8 +1389,8 @@ namespace gnubase::ui
 					static_cast<const Rml::Element*>(event.GetParameter<void*>("drag_element", nullptr));
 				dragged != nullptr && dragged->HasAttribute("phrase") && m_phraseDrop)
 			{
-				const float x = event.GetParameter<float>("mouse_x", 0.0F);
-				const float y = event.GetParameter<float>("mouse_y", 0.0F);
+				const auto x = event.GetParameter<float>("mouse_x", 0.0F);
+				const auto y = event.GetParameter<float>("mouse_y", 0.0F);
 				const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();
 				const Rml::Vector2i size = context != nullptr ? context->GetDimensions() : Rml::Vector2i(0, 0);
 				if (x < 0.0F || y < 0.0F || x >= static_cast<float>(size.x) || y >= static_cast<float>(size.y))
