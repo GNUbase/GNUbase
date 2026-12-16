@@ -203,19 +203,19 @@ doesn't have (#1580).
   when notes and controller events go together. A lone command still goes on its own, so that an edit that changes
   nothing counts as no change; several, for events of several parts or notes and controller events together, go in one
   `history.transaction` of that name, so a gesture keeps its name however many commands it sends.
-- **Gestures** (#722, #835). A move, a draw or a value display drag ends where the left button goes up, also outside
-  the list editor: the editor hears the mouseup in its whole document while the gesture goes on. Past the window's
-  edge RmlUi has no element to send the mouseup to, but while a gesture goes on the editor's body is an RmlUi drag
-  element (`drag: drag`, the class `in-gesture`), and a drag's end comes wherever the button goes up: a gesture dragged
-  out of the window ends there, with its effect. Only then, since RmlUi doesn't scroll on a touch move during a drag:
-  a finger pan from where a press starts no gesture, such as the type column, scrolls the list, also when that press
-  ends a gesture whose end never came or follows a mouseup within the same frame (#1012).
-  A draw released outside the event display draws where it was pressed. A gesture whose drag never started, as when
-  the window loses the focus before the mouse moved, gets no dragend: it ends without its effect as the mouse leaves
-  the window (the document's mouseout), so a value display drag doesn't follow the mouse back (#1756). One whose end
-  never comes at all ends without its effect at the next left press anywhere in that document, which the editor hears
-  in the capture phase, before anything else; the value display shows the events' values again at once. Other
-  buttons don't end a gesture.
+- **Gestures** (#722, #835). A move, a draw or a value display drag ends where the left button goes up, also outside the
+  list editor: the editor hears the mouseup in every document of the window while the gesture goes on (on the context's
+  root element, #864), so it ends also over a floating panel. Past the window's edge RmlUi has no element to send the
+  mouseup to, but while a gesture goes on the editor's body is an RmlUi drag element (`drag: drag`, the class
+  `in-gesture`), and a drag's end comes wherever the button goes up: a gesture dragged out of the window ends there,
+  with its effect. Only then, since RmlUi doesn't scroll on a touch move during a drag: a finger pan from where a press
+  starts no gesture, such as the type column, scrolls the list, also when that press ends a gesture whose end never came
+  or follows a mouseup within the same frame (#1012). A draw released outside the event display draws where it was
+  pressed. A gesture whose drag never started, as when the window loses the focus before the mouse moved, gets no
+  dragend: it ends without its effect as the mouse leaves the window (the document's mouseout), so a value display drag
+  doesn't follow the mouse back (#1756). One whose end never comes at all ends without its effect at the next left press
+  anywhere in the window, also in another document of the window, which the editor hears in the capture phase, before
+  anything else; the value display shows the events' values again at once. Other buttons don't end a gesture.
 - **Nudge** (pp. 1246, 62, 258, 267, #719). The Nudge Settings menu changes the project's nudge grid (`nudge.set`): the
   links Link to Grid (the snap grid's) and Link to Primary Time Format, at most one of them on, the nudge grid's own
   time format when both are off, and the step of the format the nudge grid follows, which under Link to Grid is the
