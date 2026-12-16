@@ -16,6 +16,25 @@ namespace gnubase::testplugins
 		public:
 			Gain() : TestPlugin({gainParam()}) {}
 
+			std::vector<Preset> presets() const override
+			{
+				return {
+					{"Unity", "unity", "Gain", true}, {"Loud", "loud", "Gain", true}, {"Quiet", "quiet", "Gain", true}};
+			}
+
+			bool loadPreset(std::string_view key) override
+			{
+				if (key == "unity")
+					setParam(g_gainId, 0.0);
+				else if (key == "loud")
+					setParam(g_gainId, 6.0);
+				else if (key == "quiet")
+					setParam(g_gainId, -12.0);
+				else
+					return false;
+				return true;
+			}
+
 		protected:
 			void render(const ProcessBlock& block, uint32_t from, uint32_t to) override
 			{

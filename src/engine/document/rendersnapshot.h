@@ -175,6 +175,20 @@ namespace gnubase::engine
 		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
+	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the
+	// channel's automation plays into the plugin (#70).
+	struct RenderPluginParameter
+	{
+		uint32_t id = 0;
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double defaultValue = 0.0;
+		double value = 0.0; // what the plugin had when it was made
+		bool stepped = false;
+		// Whether value is the plugin's own report; the automation then doesn't send it back (#70).
+		bool fromPlugin = true;
+	};
+
 	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.
 	struct RenderSideChainSource
 	{
@@ -194,6 +208,9 @@ namespace gnubase::engine
 		bool active = true;
 		std::map<uint32_t, double> parameters;             // the values set on top of its state
 		std::shared_ptr<const std::vector<uint8_t>> state; // its state from a file, or none
+		// The parameters the plugin reported when it was made, for plugins that aren't built in; a built-in plugin's
+		// are in processors::builtin.h, which the automation reads.
+		std::vector<RenderPluginParameter> parameterInfos;
 		// A stereo output treated as two mono ones (#638): the indices in RenderSnapshot::channels of the two mono
 		// channels the slot's left and right side are routed to, or -1 for none (the split off).
 		int splitLeft = -1;
@@ -258,11 +275,14 @@ namespace gnubase::engine
 		// graph.
 		RenderTarget inputMix;
 		RenderTarget output;
-		std::string instrument;                          // instrument tracks: a built-in instrument's id, or empty
+		std::string instrument; // instrument tracks: a built-in instrument's id or a plugin id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults
-		double volume = 1.0;                             // the fader's static value, a linear gain
-		double pan = 0.0;                                // the static pan, -1 to 1
-		Panner panner = Panner::None;                    // by its format and its destination's
+		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
+		// id; none for a built-in instrument.
+		std::optional<RenderSlot> instrumentSlot;
+		double volume = 1.0;          // the fader's static value, a linear gain
+		double pan = 0.0;             // the static pan, -1 to 1
+		Panner panner = Panner::None; // by its format and its destination's
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;
@@ -313,6 +333,9 @@ namespace gnubase::engine
 		std::vector<std::string> soundOutputs;
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
+		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
+		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
+		std::bitset<128> controllersToAutomation;
 		// MIDI and instrument tracks: they play what comes from all MIDI inputs (MIDI thru), since they monitor or
 		// are record-enabled and their MIDI input is all MIDI inputs.
 		bool midiThru = false;

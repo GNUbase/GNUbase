@@ -121,13 +121,16 @@ add_library(gnubase-engine STATIC
 	audio/syncinput.cpp audio/syncinput.h
 	audio/syncoutput.cpp audio/syncoutput.h
 	audio/transport.cpp audio/transport.h
+	audio/warploader.cpp audio/warploader.h
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
 	audiofile/reader.cpp
 	audiofile/resampler.cpp audiofile/resampler.h
 	audiofile/writer.cpp
+	automationstamp.h
 	clock.cpp clock.h
+	controllerautomation.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
 	document/arranger.cpp
 	document/audiofilecommands.cpp

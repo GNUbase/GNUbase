@@ -96,9 +96,10 @@ namespace gnubase::plugin::remote
 		uint32_t newInstance() noexcept { return m_nextInstance.fetch_add(1, std::memory_order_relaxed); }
 
 		// Sends a request and waits for its reply. Not real-time. A request larger than g_maxControlMessage fails at
-		// once without reaching the host.
-		Reply request(
-			Message type, uint32_t instance, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
+		// once without reaching the host. With cancel, the wait ends early while *cancel is true, and the reply is
+		// dropped when it comes late.
+		Reply request(Message type, uint32_t instance, const std::vector<uint8_t>& body,
+			std::chrono::milliseconds timeout, const std::atomic<bool>* cancel = nullptr);
 
 		// Sends a request without waiting for its reply, which is dropped when it comes: e.g. to destroy an instance
 		// whose Create timed out but may still succeed. False if it could not be sent.

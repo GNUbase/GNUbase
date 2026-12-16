@@ -50,8 +50,8 @@ namespace gnubase::ui
 		{
 			static const std::vector<Section> list = {
 				{"playback", "Playback",
-					{"Playback mode", "Quality", "Turntable", "Loop mode", "Start", "End", "Loop start", "Loop end",
-						"Loop crossfade", "Fade in", "Fade out"}},
+					{"Playback mode", "Quality", "Turntable", "Warp", "Sync", "Original tempo", "Speed", "Loop mode",
+						"Start", "End", "Loop start", "Loop end", "Loop crossfade", "Fade in", "Fade out"}},
 				{"voices", "",
 					{"Reverse", "One shot", "Monophonic", "Legato", "Slice mode", "Slices", "Sample tempo", "Grid",
 						"Slice fade in", "Slice fade out", "Sample gain"}},
@@ -554,6 +554,18 @@ namespace gnubase::ui
 				control->SetAttribute("value", widgets::format(static_cast<float>(shown)));
 			}
 		}
+		// Quality and Turntable are only available while Warp is off (p. 718); with Warp on, the engine transposes
+		// the stretched sample with Standard.
+		const bool warped = value("Warp") >= 0.5;
+		for (const Parameter& each : m_parameters)
+			if (each.name == "Quality" || each.name == "Turntable")
+				if (Rml::Element* control = find("sampler-parameter-" + std::to_string(each.id)))
+				{
+					if (warped)
+						control->SetAttribute("disabled", "");
+					else
+						control->RemoveAttribute("disabled");
+				}
 		setChecked(find("sampler-lock"), m_lock);
 		const bool settingsB = m_channel.is_object() && m_channel.value("settingsB", false);
 		setChecked(find("sampler-ab"), settingsB);

@@ -1263,6 +1263,11 @@
 	{
 		background-color: #4c4e51;
 	}
+	.controller-curve-handle
+	{
+		background-color: #7896bd;
+		border-color: #f3f4f5;
+	}
 	.controller-step.muted
 	{
 		background-color: #777b7f;

@@ -26,8 +26,8 @@ local to each rack window and adds no undo step.
 Show All Track QCs expands every slot's existing track quick controls; with all expanded it becomes Hide All Track QCs.
 When only some sections are open, Show All opens the others. Both actions keep the toolbar button alive while changing
 the sections, use the existing small quick-control queries and add no project reads or history steps. The control is
-disabled in an empty rack. These remain track assignments; global instrument quick-control defaults and remote focus are
-not exposed by the engine yet.
+disabled in an empty rack. These remain track assignments, and the rack has no section for the instrument's own
+global (VST) quick controls, which `quickControl.globalList` lists, or their remote-control focus yet.
 
 Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
 field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names
@@ -282,8 +282,8 @@ controls, which currently set static values. The automation engine, its write mo
 this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instrument selection and native editors are waiting on M05 plugin core (#64–#76, #282, #283) and are outside
-the first-release delegation. The current engine accepts built-in instruments in `channel.set` and effects in the slot
-API.
+the first-release delegation. The current engine accepts built-in instruments and instrument plugin ids in
+`channel.set` (#73), and built-in effects in the slot API.
 
 Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
 Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted

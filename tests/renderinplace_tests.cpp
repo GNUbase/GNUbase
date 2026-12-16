@@ -1854,6 +1854,40 @@ namespace
 	}
 }
 
+TEST_CASE("a render from a point starts with fresh effects and skips its path's latency", "[integration]")
+{
+	// A track plays into the main mix directly and into an effect channel that delays, so the main mix's direct path
+	// is delayed by the effect's latency. A render after playback must begin from an empty line, not the tail that
+	// playback left in the live one, and skip the path's latency to start at the range's first frame.
+	Session project;
+	const Session::Track audio = project.addTrack("Ramp");
+	const ObjectId effect =
+		run(project.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "channel.set",
+		{{"channel", audio.channel},
+			{"sends", Json::array({{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}})}});
+	const ObjectId slot = run(project.client, "plugin.insert", {{"channel", effect}, {"plugin", "builtin:limiter"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(project.client, slot);
+	// Play into the middle of the ramp, so the live line holds its samples.
+	run(project.client, "audio.render", {{"frames", 4096}});
+
+	const Json result = run(project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "afterPlayback"}, {"start", 1000}, {"end", 3000},
+			{"sampleFormat", "float32"}});
+	const std::vector<float> rendered = samplesOf(result.at("files").at(0).at("path").get<std::string>());
+	REQUIRE(rendered.size() == 4000);
+	for (size_t frame = 0; frame < 2000; ++frame)
+		for (size_t channel = 0; channel < 2; ++channel)
+		{
+			const float expected = 2.0f * (channel == 0 ? 1.0f : -0.5f) * static_cast<float>(frame + 1) / 8192.0f;
+			CAPTURE(frame, channel, rendered[(frame * 2) + channel], expected);
+			CHECK(std::abs(rendered[(frame * 2) + channel] - expected) < 1e-6f);
+		}
+}
+
 TEST_CASE("render in place refuses what it can't render", "[integration]")
 {
 	Session project;

@@ -30,8 +30,11 @@ namespace gnubase::engine::processors
 		double minimum = 0.0;
 		double maximum = 1.0;
 		double defaultValue = 0.0;
-		std::string unit;                 // e.g. "Hz", "dB", "s"; empty for plain numbers
-		bool stepped = false;             // whole numbers only
+		std::string unit;     // e.g. "Hz", "dB", "s"; empty for plain numbers
+		bool stepped = false; // whole numbers only, or the stepCount + 1 values below
+		// The steps of a stepped parameter: minimum + k * (maximum - minimum) / stepCount; 0 means whole numbers, as
+		// a built-in processor's.
+		uint32_t stepCount = 0;
 		std::vector<std::string> options; // the names of a stepped parameter's values, from the minimum on
 	};
 

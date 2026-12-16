@@ -60,6 +60,7 @@ add_executable(gnubase-tests
 	backup_tests.cpp
 	bus_tests.cpp
 	canvas_tests.cpp
+	ccautomation_tests.cpp
 	channelformat_tests.cpp
 	channellatency_tests.cpp
 	channelsettings_tests.cpp
@@ -108,6 +109,7 @@ add_executable(gnubase-tests
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
 	inspector_tests.cpp
+	instrumenthosting_tests.cpp
 	instrumentpresets_tests.cpp
 	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
@@ -174,6 +176,7 @@ add_executable(gnubase-tests
 	patterns_tests.cpp
 	plugincommands_tests.cpp
 	pluginmanager_tests.cpp
+	pluginpresets_tests.cpp
 	pluginscan_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
@@ -323,6 +326,7 @@ if(GNUBASE_TEST_PLUGINS)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
+	target_sources(gnubase-tests PRIVATE pluginparameters_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
@@ -336,6 +340,14 @@ endif()
 add_executable(gnubase-bench bench/bench.cpp)
 target_link_libraries(gnubase-bench PRIVATE gnubase-engine)
 gnubase_target_defaults(gnubase-bench)
+if(GNUBASE_TEST_PLUGINS)
+	target_compile_definitions(gnubase-bench PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
+	add_dependencies(gnubase-bench gnubase-testpluginhost)
+	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_BENCH="$<TARGET_FILE:gnubase-bench>")
+	add_dependencies(gnubase-tests gnubase-bench)
+else()
+	target_compile_definitions(gnubase-bench PRIVATE GNUBASE_NO_TEST_PLUGINS)
+endif()
 # The canvas benchmark (#55): needs a display and a GPU, so it's run by hand (docs/features/canvas.md).
 add_executable(gnubase-canvas-bench bench/canvas_bench.cpp)
 target_link_libraries(gnubase-canvas-bench PRIVATE gnubase-ui SDL3::SDL3)

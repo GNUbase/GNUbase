@@ -177,18 +177,18 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
   ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration`
   (Channel Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on
-  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one transaction, or
-  `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows and shows what
-  it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for the project
-  read after the command (#1852): the rows keep the button as clicked until a read handed on after the command's answer
-  is in, so a read from before it doesn't take the click back, and a second quick click switches back. That read shows
-  what the engine made of it, such as the other channels' solo after an exclusive solo; a refused command, which no read
-  follows, shows the engine's state again at once. Another project (`project.reset`) drops the clicks. A click on a
-  row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so that the frame that
-  shows it doesn't also lay out the inspector for another track: selecting the track on a click on Solo is a preference
-  (p. 1600, Select Channel/Track on Solo, not yet). Folders show Group Editing (`groupEditing`,
-  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
-  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
+  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
+  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read,
+  goes from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
+  toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
+  a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
+  quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
+  exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
+  (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
+  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track:
+  selecting the track on a click on Solo is a preference (p. 1600, Select Channel/Track on Solo, not yet). Folders show
+  Group Editing (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else;
+  the signature track shows Lock (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
   (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
@@ -197,16 +197,20 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
   ([markers.md](markers.md)). The defaults: mute, solo, record, monitor and read on audio tracks; mute, solo and read on
-  the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker tracks.
+  the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a
+  freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track
+  (p. 220, [render-in-place.md](render-in-place.md)).
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
   has the focus (`track.selectPrevious`, `track.selectNext`), and scroll the selected track into view; in the list,
-  Shift+Up and Shift+Down extend the selection. While an event or part is selected, they also select the first one on
-  the new track, by position ([parts-and-events.md](parts-and-events.md)), unless the user setting
-  `ui.upDownSelectsTracksOnly` (Use Up/Down Navigation Commands for Selecting Tracks Only, off by default) says they
-  only select tracks. A right click on a track that isn't selected selects it for the context menu. The selection is the UI's, not the
-  project's (`TrackList::selection`), like the event display's.
+  Shift+Up and Shift+Down extend the selection. With several tracks selected, Up selects the track above the topmost
+  selected one and Down the one below the bottommost, leaving that track alone selected; at the first or last track
+  nothing changes. While an event or part is selected, they also select the first one on the new track, by position
+  ([parts-and-events.md](parts-and-events.md)), unless the user setting `ui.upDownSelectsTracksOnly` (Use Up/Down
+  Navigation Commands for Selecting Tracks Only, off by default) says they only select tracks. A right click on a
+  track that isn't selected selects it for the context menu. The selection is the UI's, not the project's
+  (`TrackList::selection`), like the event display's.
 - **Renaming** (p. 214): a double click on a name, or `track.rename` (Alt+F2) for the first selected track, shows a
   text field with the name selected; Enter or leaving it sends `track.set` `name`, Escape keeps the name.
 - **Adding tracks** (p. 198): a double click in the empty part of the list, below the last track, adds a track like
@@ -240,36 +244,40 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `track.duplicateSelected`, `track.disableSelected`, `track.enableSelected`), each one undo step: Remove Empty
   Tracks is the engine command `track.removeEmpty` (#630), which the menus and key commands run like any engine
   command, the others are UI commands that send a `history.transaction`.
-  The engine finds the empty tracks in its current project, so a Lua script or MCP client gets the same result without the UI, and the list's copy of the
-  project, which can be behind a change from another client, doesn't decide. Empty tracks are
-  audio, instrument, MIDI and marker tracks without events, parts, markers or automation, and folders without tracks,
-  unless another track's channel outputs or sends to theirs; group and effect tracks are where others play through,
-  VCA tracks control channels, and ruler, tempo and signature tracks hold no events: they stay. What it removes can
-  leave other tracks empty, such as an instrument track that only empty MIDI tracks played or a folder (with its group
-  channel, nested or not) that held only empty tracks, so it looks again until nothing more goes: one run leaves no
-  empty tracks, in one undo step, and none if nothing is empty. It removes a folder with one `track.remove`, which
-  takes the tracks inside along, and returns every track removed. Plugins in a channel's slots and an instrument
-  track's instrument don't keep a track. After all removals it announces the final active marker track once, only if
-  it changed, so clients never hear of a passing activation (#983).
+  The engine finds the empty tracks in its current project, so a Lua script or MCP client gets the same result without
+  the UI, and the list's copy of the project, which can be behind a change from another client, doesn't decide. Empty
+  tracks are audio, instrument, MIDI and marker tracks without events, parts, markers or automation, and folders
+  without tracks, unless another track's channel outputs or sends to theirs; group and effect tracks are where others
+  play through, VCA tracks control channels, and ruler, tempo and signature tracks hold no events: they stay. What it
+  removes can leave other tracks empty, such as an instrument track that only empty MIDI tracks played or a folder
+  (with its group channel, nested or not) that held only empty tracks, so it looks again until nothing more goes: one
+  run leaves no empty tracks, in one undo step, and none if nothing is empty. It removes a folder with one
+  `track.remove`, which takes the tracks inside along, and returns every track removed. Plugins in a channel's slots
+  and an instrument track's instrument don't keep a track. After all removals it announces the final active marker
+  track once, only if it changed, so clients never hear of a passing activation (#983).
 - **Group Track and Effect Track to Selected Tracks** (pp. 546, 554): the context menu's commands
   `track.addGroupToSelected` and `track.addEffectToSelected` open the add track dialog for a group or effect track
-  that the selected tracks play or send into ([add-track.md](add-track.md), [routing.md](routing.md)), and VCA Track to
-  Selected Tracks (p. 517), `track.addVcaToSelected`, for a VCA track that controls them ([link-groups.md](link-groups.md)).
-  Remove Selected Tracks asks first when a track it removes holds something (`resources/ui/remove-tracks.rml`): the
-  list decides from its copy of the project, by content alone, so a track with events, parts, markers or automation,
-  or a folder with such a track inside, warns, whatever plays into it. Remove removes them, Cancel or Escape keeps
-  them, and Remove with "Don't show this warning again" checked also turns the user setting `ui.removeTracksWarning`
-  (Display Warning before Deleting Non-Empty Tracks, on by default) off, which any client can turn on again with
-  `settings.set`. Its `history.transaction` announces the final active marker track once after all commands, only if
-  it changed, regardless of the order in which a client removes the tracks (#983).
+  that the selected tracks play or send into ([add-track.md](add-track.md), [routing.md](routing.md)), and VCA Track
+  to Selected Tracks (p. 517), `track.addVcaToSelected`, for a VCA track that controls them
+  ([link-groups.md](link-groups.md)). Remove Selected Tracks asks first when a track it removes holds something
+  (`resources/ui/remove-tracks.rml`): the list decides from its copy of the project, by content alone, so a track with
+  events, parts, markers or automation, or a folder with such a track inside, warns, whatever plays into it. Remove
+  removes them, Cancel or Escape keeps them, and Remove with "Don't show this warning again" checked also turns the
+  user setting `ui.removeTracksWarning` (Display Warning before Deleting Non-Empty Tracks, on by default) off when
+  Remove is chosen, which any client can turn on again with `settings.set`; Cancel leaves it on. A track that another
+  client removes while the dialog is open is skipped, and the rest still goes; when none are left no step is made,
+  and while the dialog is open Remove Selected Tracks does nothing. Its `history.transaction` announces the final
+  active marker track once after all commands, only if it changed, regardless of the order in which a client removes
+  the tracks (#983).
 - **Track presets** (pp. 199, 238-243): the context menu's Add Track from Preset, Save Track Preset and Load Track
   Preset open the track preset dialog for the selected tracks ([track-presets.md](track-presets.md)).
 - **Freeze and render in place** (pp. 219-220, 992, 1471-1477): the context menu's Freeze/Unfreeze Selected Tracks
-  (`track.freezeSelectedSettings`) opens Freeze Channel Options for the selected audio and instrument tracks that aren't
-  frozen and freezes them, or opens Unfreeze Channel Options when every one is frozen; a frozen track's row has
-  `.frozen`, which the themes show like a disabled one. Edit > Render in Place > Render (with Current Settings)
-  (`track.renderSelected`) renders them in place, or the selected events and parts or the selection range
-  ([render-in-place.md](render-in-place.md)).
+  (`track.freezeSelectedSettings`) opens Freeze Channel Options for the selected audio and instrument tracks that
+  aren't frozen and freezes them, or opens Unfreeze Channel Options when every one is frozen; a frozen track's row has
+  `.frozen`, which the themes show like a disabled one, and its Record Enable and Monitor buttons are disabled, as those
+  of a MIDI track that plays into a frozen instrument track are ([render-in-place.md](render-in-place.md)). Edit >
+  Render in Place > Render (with Current Settings) (`track.renderSelected`) renders them in place, or the selected
+  events and parts or the selection range ([render-in-place.md](render-in-place.md)).
 - **Key commands.** `AppUi` adds the track list's commands (`TrackList::actions`) as key commands in the project
   window's focus zone, enabled while the list exists and, for those of selected tracks, while tracks are selected,
   so the menus disable them otherwise.
@@ -342,37 +350,41 @@ events refresh the choices, without adding project reads on level changes. The c
   the layout when a removed folder with a fold state comes back or goes; a set that changes nothing leaving the
   revision and the events alone; `trackLayoutFromJson` with heights that aren't finite. `tests/engine_tests.cpp`: a
   NaN outside every minimum and maximum.
-- `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
-  type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
-  shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching
-  back, an exclusive solo turning the other's off, a refused Record Enable on a frozen track showing off again with no
-  read after it, and a Mute the engine took kept until its read (#1852); selection with clicks, modifiers, Shift-click
-  deselecting, the arrow keys and the key commands; Up, Down and Alt+F2 pressed with the focus in the event display and
-  in the list, selecting the first part on the new track or keeping the parts selected on an empty one, Shift+Up in the
-  list, and `ui.upDownSelectsTracksOnly`; the warning before removing tracks that aren't empty, for a track per kind of
-  content (audio events, audio parts, MIDI parts, markers, automation) and folders for the tracks inside, with Cancel,
-  Escape, Remove, one undo step, "Don't show this warning again" and `ui.removeTracksWarning` from another client;
-  renaming with Enter and Escape; moving by a drag and undoing it; heights by a drag, with Ctrl for all; the wheel;
-  folding from the toggle and the commands, in the event display too; duplicating, disabling, enabling and removing from
-  the context menu and the commands; the settings dialog's Add, Remove, Move Up and Reset, saved in the user setting and
-  shown in the rows, and MIDI Channel and Output Routing offered for MIDI tracks alone; Output Routing choosing ports by
-  display name, excluding hidden ports, hot-plugging, devices and their patches, unavailable devices, instrument
-  destinations and Not Connected, Shift+Alt routing only the selected MIDI tracks as one undo step and reselecting the
-  current port, an unselected row routed alone with no MIDI track selected or another MIDI track selected; the divider
-  dragged both ways and to both limits, with the rows, the event display and its lanes following, its double click, the
-  width in `ui.layout`, from another client and `Docking::setSize`, a size too large for the window, a narrow window, a
-  side zone squeezing the main zone, a larger UI scale and the dragged width after a restart; and the track name and
-  each type's controls area width from the dialog, its limits, Ctrl-click to the default and Reset, from another client
-  and with defaults for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a
-  narrow controls area at any track list width, and the name giving way deep in folders and in a narrow track list;
-  heights, folded folders and the selection not taken into a new project's tracks with the same ids, and heights and
-  folded folders back after saving and loading the project; sending only the changes; Ctrl setting every track's height,
-  also inside folded folders; a drag that ends where it started, also after another client gave the track another height
-  meanwhile, and one that stays at the limit sending nothing; a drag whose release never came ending with the next
-  press; a failed set (a track removed meanwhile, a folded folder removed meanwhile) showing the project's heights and
-  folded folders again; a folded folder that undo brings back being folded in the list, also when the list took the
-  engine's layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only
-  plugin parameters, and a click while it writes punching out and keeping write on (#122); and the default theme's
-  rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list
-  open over the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and
-  the 4 dp strip in the other themes and the default theme's look again after switching back.
+- - `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and
+  each type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's
+  Read shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks
+  switching back, an exclusive solo turning the other's off, and a Mute the engine took kept until its read (#1852);
+  Record Enable and Monitor disabled on frozen tracks and MIDI tracks that play into a frozen instrument track, and
+  clicks on them doing nothing; selection with clicks, modifiers, Shift-click deselecting, the arrow keys and the key
+  commands; Up, Down and Alt+F2 pressed with the focus in the event display and in the list, selecting the first part on
+  the new track or keeping the parts selected on an empty one, Shift+Up in the list, `ui.upDownSelectsTracksOnly`,
+  several tracks selected stepping from the topmost or bottommost, and nothing changing at the ends; the warning before
+  removing tracks that aren't empty, for a track per kind of content (audio events, audio parts, MIDI parts, markers,
+  automation) and folders for the tracks inside, with Cancel, Escape, Remove, one undo step, "Don't show this warning
+  again" and `ui.removeTracksWarning` from another client, the warning following another client's removals, "Don't show
+  this warning again" checked with Cancel, a second command while the dialog is open doing nothing, and the dialog
+  closing when the track list goes away; renaming with Enter and Escape; moving by a drag and undoing it; heights by a
+  drag, with Ctrl for all; the wheel; folding from the toggle and the commands, in the event display too; duplicating,
+  disabling, enabling and removing from the context menu and the commands; the settings dialog's Add, Remove, Move Up
+  and Reset, saved in the user setting and shown in the rows, and MIDI Channel and Output Routing offered for MIDI
+  tracks alone; Output Routing choosing ports by display name, excluding hidden ports, hot-plugging, devices and their
+  patches, unavailable devices, instrument destinations and Not Connected, Shift+Alt routing only the selected MIDI
+  tracks as one undo step and reselecting the current port, an unselected row routed alone with no MIDI track selected
+  or another MIDI track selected; the divider dragged both ways and to both limits, with the rows, the event display and
+  its lanes following, its double click, the width in `ui.layout`, from another client and `Docking::setSize`, a size
+  too large for the window, a narrow window, a side zone squeezing the main zone, a larger UI scale and the dragged
+  width after a restart; and the track name and each type's controls area width from the dialog, its limits, Ctrl-click
+  to the default and Reset, from another client and with defaults for what the setting leaves out, the setting's unknown
+  keys kept, the controls on more lines in a narrow controls area at any track list width, and the name giving way deep
+  in folders and in a narrow track list; heights, folded folders and the selection not taken into a new project's tracks
+  with the same ids, and heights and folded folders back after saving and loading the project; sending only the changes;
+  Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after another
+  client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose release
+  never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
+  showing the project's heights and folded folders again; a folded folder that undo brings back being folded in the
+  list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation tracks
+  enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
+  (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and
+  2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar when the selected
+  track's color is removed, and the 4 dp strip in the other themes and the default theme's look again after switching
+  back.

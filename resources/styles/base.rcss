@@ -176,6 +176,13 @@ button.toggle
 	padding: 2dp 0;
 }
 
+/* A toggle labeled with a word takes the width of its label plus side padding, unlike the 20 dp icon toggles. */
+button.toggle.text
+{
+	width: auto;
+	padding: 2dp 6dp;
+}
+
 /* Text fields, with the text I-beam pointer */
 input.text, input.password
 {

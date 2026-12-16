@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 
 namespace gnubase::engine::plugins
 {
@@ -31,24 +32,50 @@ namespace gnubase::engine::plugins
 		}
 	}
 
-	PluginSlot::PluginSlot(std::unique_ptr<plugin::Plugin> plugin)
-		: m_plugin(std::move(plugin)), m_eventsIn(graph::g_maxEventsPerBlock, 65536),
-		  m_eventsOut(graph::g_maxEventsPerBlock, 65536), m_transport(g_maxTransportSegments)
+	PluginSlot::PluginSlot(
+		std::unique_ptr<plugin::Plugin> plugin, uint64_t slot, rt::MpmcQueue<ParameterChange>* changes)
+		: m_slot(slot), m_changeQueue(changes), m_plugin(std::move(plugin)),
+		  m_eventsIn(graph::g_maxEventsPerBlock, 65536), m_eventsOut(graph::g_maxEventsPerBlock, 65536),
+		  m_transport(g_maxTransportSegments)
 	{
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
+		captureParameters();
+	}
+
+	std::vector<PluginParameter> PluginSlot::parameters() const
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_parameters;
+	}
+
+	void PluginSlot::captureParameters()
+	{
+		std::vector<PluginParameter> parameters;
 		if (auto* params = plugin::extension<plugin::Params>(*m_plugin))
 		{
 			const uint32_t count = params->paramCount();
+			parameters.reserve(count);
 			for (uint32_t i = 0; i < count; ++i)
 			{
-				plugin::ParamInfo info;
-				if (!params->paramInfo(i, info))
+				PluginParameter parameter;
+				if (!params->paramInfo(i, parameter.info))
 					continue;
-				m_parameterIds.push_back(info.id);
-				m_defaults.push_back(info.defaultValue);
+				params->paramValue(parameter.info.id, parameter.value);
+				parameters.push_back(std::move(parameter));
 			}
 		}
+		std::vector<std::pair<uint32_t, uint32_t>> index;
+		index.reserve(parameters.size());
+		m_parameterIds.clear();
+		m_defaults.clear();
+		for (size_t i = 0; i < parameters.size(); ++i)
+		{
+			m_parameterIds.push_back(parameters[i].info.id);
+			m_defaults.push_back(parameters[i].info.defaultValue);
+			index.emplace_back(parameters[i].info.id, static_cast<uint32_t>(i));
+		}
+		std::sort(index.begin(), index.end());
 		m_set.resize(m_parameterIds.size());
 		m_targets = std::make_unique<std::atomic<double>[]>(m_parameterIds.size());
 		m_changed = std::make_unique<std::atomic<bool>[]>(m_parameterIds.size());
@@ -57,6 +84,11 @@ namespace gnubase::engine::plugins
 			m_targets[i].store(0.0, std::memory_order_relaxed);
 			m_changed[i].store(false, std::memory_order_relaxed);
 		}
+		const std::scoped_lock lock(m_parameterMutex);
+		m_parameters = std::move(parameters);
+		m_parameterIndex = std::move(index);
+		if (m_openGestures.size() != m_parameters.size())
+			m_openGestures.assign(m_parameters.size(), 0);
 	}
 
 	PluginSlot::~PluginSlot()
@@ -95,11 +127,31 @@ namespace gnubase::engine::plugins
 			m_activeFrames.load(std::memory_order_relaxed) == maxFrames;
 	}
 
-	bool PluginSlot::loadState(const std::vector<uint8_t>& state)
+	bool PluginSlot::loadState(const std::vector<uint8_t>& state, plugin::StateContext context)
 	{
 		rt::assertNotRealtime("PluginSlot::loadState");
 		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
-		return extension != nullptr && extension->loadState(state.data(), state.size(), plugin::StateContext::Project);
+		const bool loaded = extension != nullptr && extension->loadState(state.data(), state.size(), context);
+		if (loaded)
+			captureParameters(); // its values are the state's now, before setParameters goes on top
+		return loaded;
+	}
+
+	bool PluginSlot::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
+	{
+		rt::assertNotRealtime("PluginSlot::saveState");
+		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
+		return extension != nullptr && extension->saveState(data, context);
+	}
+
+	bool PluginSlot::loadPreset(const plugin::PresetInfo& preset)
+	{
+		rt::assertNotRealtime("PluginSlot::loadPreset");
+		auto* extension = m_plugin ? plugin::extension<plugin::Presets>(*m_plugin) : nullptr;
+		const bool loaded = extension != nullptr && extension->loadPreset(preset);
+		if (loaded)
+			captureParameters();
+		return loaded;
 	}
 
 	void PluginSlot::setParameters(const std::map<uint32_t, double>& values)
@@ -558,6 +610,8 @@ namespace gnubase::engine::plugins
 
 		const bool failed = status == plugin::ProcessStatus::Error || m_outputs.empty();
 		m_failed.store(failed, std::memory_order_relaxed);
+		// What the plugin changed and the gestures it opened and closed, for the document and touch automation.
+		reportParameterChanges(context);
 		if (failed)
 			silence(context);
 		else
@@ -584,6 +638,83 @@ namespace gnubase::engine::plugins
 				samples[i] += (bypass ? t : 1.0f - t) * (input - samples[i]);
 			}
 		}
+	}
+
+	TransportStamp PluginSlot::stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept
+	{
+		TransportStamp stamp;
+		const graph::TransportBlock& transport = context.transport;
+		if (!transport.playing)
+			return stamp;
+		const graph::TransportSegment* found = nullptr;
+		for (size_t i = 0; i < transport.segmentCount; ++i)
+			if (transport.segments[i].offset <= offset)
+				found = &transport.segments[i];
+		// A frame after the block's last segment (a stop in it) didn't play.
+		if (found == nullptr || offset >= found->offset + found->frames)
+			return stamp;
+		stamp.playing = true;
+		stamp.position = found->position + (static_cast<int64_t>(offset) - static_cast<int64_t>(found->offset));
+		stamp.lap = found->cycleLaps;
+		stamp.arrangerJumps = found->arrangerJumps;
+		stamp.locates = found->locates;
+		stamp.lapFrom = found->lapFrom;
+		stamp.arrangerJumpFrom = found->arrangerJumpFrom;
+		return stamp;
+	}
+
+	void PluginSlot::reportParameterChanges(const graph::ProcessContext& context) noexcept
+	{
+		if (m_changeQueue == nullptr)
+			return;
+		const size_t droppedBefore = m_droppedChanges;
+		for (const plugin::Event& event : m_eventsOut)
+		{
+			if (event.space != plugin::g_coreEventSpace)
+				continue;
+			if (event.type != plugin::EventType::ParamValue && event.type != plugin::EventType::ParamGestureBegin &&
+				event.type != plugin::EventType::ParamGestureEnd)
+				continue;
+			ParameterChange change;
+			change.slot = m_slot;
+			change.parameter = event.param;
+			change.value = event.value;
+			change.stamp = stampAt(context, event.offset);
+			const auto found = std::lower_bound(m_parameterIndex.begin(), m_parameterIndex.end(), event.param,
+				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
+			const bool known = found != m_parameterIndex.end() && found->first == event.param;
+			const uint32_t index = known ? found->second : 0;
+			switch (event.type)
+			{
+			case plugin::EventType::ParamGestureBegin:
+				change.kind = ParameterChange::Kind::GestureBegin;
+				change.gesture = ++m_nextGesture;
+				if (known)
+					m_openGestures[index] = change.gesture;
+				break;
+			case plugin::EventType::ParamGestureEnd:
+				change.kind = ParameterChange::Kind::GestureEnd;
+				if (known)
+				{
+					change.gesture = m_openGestures[index];
+					m_openGestures[index] = 0;
+				}
+				break;
+			default:
+				change.kind = ParameterChange::Kind::Value;
+				if (known)
+					change.gesture = m_openGestures[index];
+				break;
+			}
+			if (!m_changeQueue->tryPush(change))
+				++m_droppedChanges;
+		}
+		// Logged once while it lasts, so that a steady overflow doesn't fill the logger's queue.
+		const bool dropping = m_droppedChanges > droppedBefore;
+		if (dropping && !m_droppingChanges)
+			logging::warning("The plugin {} dropped its own parameter changes: the engine's queue was full",
+				m_plugin->descriptor().id);
+		m_droppingChanges = dropping;
 	}
 
 	void PluginSlot::output(const graph::ProcessContext& context, bool bypass) noexcept

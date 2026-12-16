@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -851,6 +852,42 @@ TEST_CASE("note ports, note names, render and the process mode pass through a ho
 	REQUIRE(stall->activate(g_sampleRate, 1, g_maxFrames));
 	CHECK(savedValue(*stall, "test:stall", g_offline) == 1.0);
 	stall->deactivate();
+}
+
+TEST_CASE("presets pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	const std::unique_ptr<plugin::remote::RemotePlugin> blob = createRemote(manager, {"test:stateblob", "", "GNUbase"});
+	CHECK(plugin::extension<plugin::Presets>(*blob) == nullptr);
+
+	const auto check = [&]
+	{
+		auto* presets = plugin::extension<plugin::Presets>(*remote);
+		REQUIRE(presets != nullptr);
+		const std::vector<plugin::PresetInfo> list = presets->presets();
+		REQUIRE(list.size() == 3);
+		CHECK(list[0].name == "Unity");
+		CHECK(list[0].key == "unity");
+		CHECK(list[0].category == "Gain");
+		CHECK(list[0].location.empty());
+		CHECK(list[0].flags == plugin::PresetInfo::Factory);
+		CHECK(list[1].name == "Loud");
+		REQUIRE(presets->loadPreset(list[1]));
+		CHECK(valueOf(*remote, g_gain) == 6.0);
+		CHECK(savedValue(*remote, "test:gain", g_gain) == 6.0);
+		REQUIRE(presets->loadPreset(list[0]));
+		CHECK(valueOf(*remote, g_gain) == 0.0);
+	};
+
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
 }
 
 TEST_CASE(
@@ -1765,7 +1802,9 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }, 10s));
 		CHECK(stateOf(*proxy) == saved);
 		CHECK(valueOf(*proxy, trigger) == 0.0);
-		CHECK(!silent(graph.render(input)));
+		// The new host process starts the plugin with its first block, which a loaded machine can make miss its
+		// real-time deadline: a late block is silence (see inTime). The plugin processes once a block comes in time.
+		CHECK(eventually([&] { return !silent(graph.render(input)); }));
 		CHECK(proxy->failure() == plugin::remote::Failure::None);
 	}
 }
@@ -2431,6 +2470,46 @@ TEST_CASE("a host process exits when the engine dies, even while a plugin blocks
 	CHECK(eventually([&] { return !platform::processExists(host); }));
 }
 
+TEST_CASE("the hosting mode and overrides are user settings restored at startup", "[integration]")
+{
+	const test::TempDir dir;
+	{
+		Engine engine(audio::makeBackends(), dir.path());
+		Client client(engine);
+		const auto call = [&client](const std::string& command, Json parameters = Json::object())
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		};
+		CHECK(call("pluginhost.get").at("mode") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perVendor");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") == Json::object());
+
+		CHECK(call("pluginhost.setMode", {{"mode", "perInstance"}}).at("mode") == "perInstance");
+		CHECK(call("settings.get", {{"key", "plugins.hostingMode"}}).at("value") == "perInstance");
+		CHECK(call("pluginhost.setOverride", {{"plugin", "clap:com.example.synth"}, {"mode", "shared"}})
+				  .at("overrides")
+				  .at("clap:com.example.synth") == "shared");
+		CHECK(call("settings.get", {{"key", "plugins.hostingOverrides"}}).at("value") ==
+			Json({{"clap:com.example.synth", "shared"}}));
+
+		// The setting itself changes the hosting mode too, as settings.set does for every setting.
+		call("settings.set", {{"key", "plugins.hostingMode"}, {"value", "perPlugin"}});
+		CHECK(call("pluginhost.get").at("mode") == "perPlugin");
+		CHECK(engine.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	}
+	Engine restarted(audio::makeBackends(), dir.path());
+	Client client(restarted);
+	const Result state = client.call("pluginhost.get");
+	REQUIRE(state.ok());
+	CHECK(state.value.at("mode") == "perPlugin");
+	CHECK(state.value.at("overrides") == Json({{"clap:com.example.synth", "shared"}}));
+	CHECK(restarted.pluginHosts().mode() == plugins::HostingMode::PerPlugin);
+	CHECK(restarted.pluginHosts().overrides().at("clap:com.example.synth") == plugins::HostingMode::Shared);
+}
+
 TEST_CASE("the hosting mode is set through engine commands, and the moves are reported", "[integration]")
 {
 	Engine engine;
@@ -2863,4 +2942,45 @@ TEST_CASE("a plugin's side-chain input is delay-compensated in process and throu
 	rt::WorkerPool remotePool(8);
 	const std::vector<float> remoteEight = render(true, &remotePool);
 	CHECK(remoteEight == remoteOne);
+}
+
+TEST_CASE("the plugin host benchmark runs every hosting mode at every block size", "[integration]")
+{
+#ifdef GNUBASE_BENCH
+	const test::TempDir dir;
+	const std::filesystem::path json = dir.path() / "bench.json";
+	const std::filesystem::path error = dir.path() / "bench-stderr.txt";
+	platform::ChildProcess bench = platform::ChildProcess::start(
+		GNUBASE_BENCH, {"--quick", "--case", "pluginHosts", "--json", json.u8string()}, error);
+	const std::optional<int> code = bench.wait(std::chrono::seconds(120));
+	if (!code || *code != 0)
+	{
+		std::ifstream stream(error);
+		INFO(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
+	}
+	REQUIRE(code.value_or(-1) == 0);
+	Json results;
+	std::ifstream(json) >> results;
+	const Json& runs = results.at("cases").at("pluginHosts");
+	REQUIRE(runs.is_array());
+	CHECK(runs.size() == 12);
+	const std::map<std::string, size_t> processes{
+		{"shared", 1}, {"perVendor", 4}, {"perPlugin", 1}, {"perInstance", 8}};
+	std::set<std::pair<std::string, int>> seen;
+	for (const Json& run : runs)
+	{
+		const std::string mode = run.at("mode").get<std::string>();
+		const int blockSize = run.at("blockSize").get<int>();
+		CHECK(processes.count(mode) == 1);
+		CHECK((blockSize == 32 || blockSize == 64 || blockSize == 128));
+		CHECK(run.at("instances").get<int>() == 8);
+		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
+		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
+		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		seen.emplace(mode, blockSize);
+	}
+	CHECK(seen.size() == 12);
+#else
+	SUCCEED();
+#endif
 }

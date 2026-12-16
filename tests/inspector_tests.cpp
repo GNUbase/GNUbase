@@ -26,6 +26,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <catch2/catch_approx.hpp>
@@ -75,6 +77,33 @@ namespace
 	{
 		const Json attributes = element(app, selector).value("attributes", Json::object());
 		return attributes.contains(name) ? attributes.at(name).get<std::string>() : std::string();
+	}
+
+	// The one Rml element the selector matches, in any of the context's documents.
+	Rml::Element* findElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	// Checks that a toggle button's text label lies inside the button: the text node has no box of its own, so its line
+	// starts at the text's absolute offset and is as wide as the font draws it.
+	void checkLabelFits(test::UiApp& app, const std::string& selector, const std::string& label)
+	{
+		Rml::Element* button = findElement(app, selector);
+		REQUIRE(button != nullptr);
+		auto* text = dynamic_cast<Rml::ElementText*>(button->GetChild(0));
+		REQUIRE(text != nullptr);
+		CHECK(text->GetText() == label);
+		const auto textWidth = static_cast<float>(Rml::ElementUtilities::GetStringWidth(button, text->GetText()));
+		const Rml::Vector2f buttonOffset = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f buttonSize = button->GetBox().GetSize(Rml::BoxArea::Border);
+		const Rml::Vector2f textOffset = text->GetAbsoluteOffset(Rml::BoxArea::Border);
+		CHECK(textOffset.x >= buttonOffset.x - 0.5F);
+		CHECK(textOffset.x + textWidth <= buttonOffset.x + buttonSize.x + 0.5F);
 	}
 
 	// The project window at a dp ratio of 1 with the info line and the inspector shown.
@@ -1129,6 +1158,39 @@ TEST_CASE("the default theme's inspector, info line and status line look as the 
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line [info-field=name]", "unavailable"); }));
 	CHECK(line("start") == 0.0F);
 	CHECK(line("end") > 0.0F);
+}
+
+TEST_CASE("the inspector's word-labeled toggle buttons hold their labels", "[ui]")
+{
+	// The shared 20 dp toggle has room for a letter or an icon. A word label takes a text toggle's width plus side
+	// padding, so the label stays inside the button (#2492).
+	Window window;
+	const uint64_t notes = window.addTrack({{"type", "midi"}, {"name", "Notes"}});
+	window.list.select({notes});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Notes"));
+	const auto check = [&window](const std::string& selector, const std::string& label)
+	{
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				Rml::Element* button = findElement(window.app, selector);
+				return button != nullptr && button->GetBox().GetSize().x > 0.0F;
+			}));
+		checkLabelFits(window.app, selector, label);
+	};
+	check(".inspector [section=quickControls] button[control=quickControls-learn]", "Learn");
+	check(".inspector [section=noteExpression] button[control=noteExpression-learn]", "Learn");
+	check(".inspector [section=noteExpression] button[control=noteExpression-bypass]", "Bypass");
+	check(".inspector [section=modifiers] button[control=modifiers-bypass]", "Bypass");
+	check(".inspector [section=midiSends] button[control=midiSends-pre]", "Pre");
+
+	// The chord track's Custom Voicing options are shown for the piano library.
+	const uint64_t chords = window.addTrack({{"type", "chord"}, {"name", "Chords"}});
+	window.call("chord.setTrack", {{"voicing", {{"library", "piano"}}}});
+	window.list.select({chords});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Chords"));
+	check(".inspector [section=chordTrack] button[control=chordAddRoot]", "Root");
+	check(".inspector [section=chordTrack] button[control=chordFattenUp]", "Fat");
 }
 
 TEST_CASE("the default theme's inspector shows the selected track's color before its name", "[ui]")
@@ -4479,7 +4541,15 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 		{{"part", part}, {"notes", {{{"position", 0}, {"length", 100000}, {"pitch", 60}, {"velocity", 0.8}}}}});
 	const uint64_t other = window.addTrack({{"type", "audio"}, {"name", "Other"}});
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.call(
+		"channel.set", {{"channel", window.channel(midi).at("id")}, {"output", window.channel(synth).at("id")}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 3; }));
+	const auto disabled = [&window](const char* control)
+	{
+		return element(window.app, std::string(".inspector button[control=") + control + "]")
+			.at("attributes")
+			.contains("disabled");
+	};
 
 	const std::string freeze = ".inspector button[control=freeze]";
 	// Only audio and instrument tracks have the button.
@@ -4490,6 +4560,8 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 	CHECK(!hasClass(window.app, freeze, "unavailable"));
 	CHECK(!hasClass(window.app, freeze, "checked"));
+	CHECK(!disabled("record"));
+	CHECK(!disabled("monitor"));
 
 	// The track is frozen, as project.get tells it.
 	const auto frozen = [&window](uint64_t track)
@@ -4513,6 +4585,20 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.app.waitUntil([&] { return frozen(synth); }, rendering));
 	CHECK(!frozen(other));
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
+	// The freeze locks the shown track's monitor and record enable buttons.
+	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	// And those of the MIDI track that plays into it.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	window.click(".inspector button[control=record]");
+	CHECK(window.channel(midi).at("recordEnable") == false);
+	window.list.select({other});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Other"));
+	CHECK(!disabled("record"));
+	CHECK(!disabled("monitor"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 
 	// On the frozen track, the Unfreeze Channel Options dialog opens; OK unfreezes it, and the button goes dark.
 	window.click(freeze);
@@ -4520,4 +4606,8 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	window.click("#unfreeze-options-ok");
 	REQUIRE(window.app.waitUntil([&] { return !frozen(synth); }, rendering));
 	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, freeze, "checked"); }));
+	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
 }

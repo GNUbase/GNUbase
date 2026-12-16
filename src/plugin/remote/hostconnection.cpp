@@ -147,8 +147,8 @@ namespace gnubase::plugin::remote
 		return false;
 	}
 
-	HostConnection::Reply HostConnection::request(
-		Message type, uint32_t instance, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout)
+	HostConnection::Reply HostConnection::request(Message type, uint32_t instance, const std::vector<uint8_t>& body,
+		std::chrono::milliseconds timeout, const std::atomic<bool>* cancel)
 	{
 		rt::assertNotRealtime("HostConnection::request");
 		// One deadline for sending the request and for its reply.
@@ -170,10 +170,28 @@ namespace gnubase::plugin::remote
 
 		std::unique_lock lock(m_mutex);
 		if (sent)
-			m_replied.wait_until(lock, deadline, [&] { return pending.done; });
+		{
+			if (cancel == nullptr)
+			{
+				m_replied.wait_until(lock, deadline, [&] { return pending.done; });
+			}
+			else
+			{
+				while (!pending.done && !cancel->load(std::memory_order_acquire) &&
+					std::chrono::steady_clock::now() < deadline)
+				{
+					const auto slice =
+						std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(20));
+					m_replied.wait_until(
+						lock, slice, [&] { return pending.done || cancel->load(std::memory_order_acquire); });
+				}
+			}
+		}
 		m_pending.erase(id);
 		if (pending.done)
 			return std::move(pending.reply);
+		if (sent && cancel != nullptr && cancel->load(std::memory_order_acquire))
+			return {false, "cancelled", {}, false};
 		if (!sent)
 			return {false, error, {}, false};
 		// The host is silent from this request on, unless it was already, until it answers any request. A reply that

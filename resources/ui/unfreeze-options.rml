@@ -35,20 +35,20 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="unfreeze.title">
 	<dialog id="unfreeze-options-dialog">
-		<div class="dialog-titlebar">Unfreeze Channel Options</div>
+		<div class="dialog-titlebar" data-i18n="unfreeze.title"/>
 		<div class="row">
 			<input type="radio" id="unfreeze-delete" name="unfreeze-files" value="delete"/>
-			<label for="unfreeze-delete">Delete Freeze Files</label>
+			<label for="unfreeze-delete" data-i18n="unfreeze.deleteFiles"/>
 		</div>
 		<div class="row">
 			<input type="radio" id="unfreeze-keep" name="unfreeze-files" value="keep" checked=""/>
-			<label for="unfreeze-keep">Keep Freeze Files</label>
+			<label for="unfreeze-keep" data-i18n="unfreeze.keepFiles"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="unfreeze-options-ok" class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="unfreeze-options-ok" class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

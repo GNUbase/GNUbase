@@ -125,11 +125,11 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" section="chordTrack" label="Chord Track">)"
 			R"(<button class="section-header">Chord Track</button><div class="section-body">)"
 			R"(<div class="inspector-buttons">)"
-			R"(<button type="toggle" class="toggle" control="chordAdaptiveVoicings" title="Adaptive Voicings">)"
+			R"(<button type="toggle" class="toggle text" control="chordAdaptiveVoicings" title="Adaptive Voicings">)"
 			R"(Adaptive</button>)"
-			R"(<button type="toggle" class="toggle" control="chordAutomaticScales" title="Automatic Scales">)"
+			R"(<button type="toggle" class="toggle text" control="chordAutomaticScales" title="Automatic Scales">)"
 			R"(Scales</button>)"
-			R"(<button type="toggle" class="toggle" control="chordAcousticFeedback" title="Acoustic Feedback">)"
+			R"(<button type="toggle" class="toggle text" control="chordAcousticFeedback" title="Acoustic Feedback">)"
 			R"(Feedback</button></div>)"
 			R"(<div class="inspector-row" row="chordVoicingLibrary"><span class="inspector-label">Voicings</span>)"
 			R"(<select control="chordVoicingLibrary" title="Voicing Library"/></div>)"
@@ -140,9 +140,9 @@ namespace gnubase::ui
 			R"( title="Octave Offset"/></div>)"
 			// The Custom Voicing panel's piano options and range (p. 1335).
 			R"(<div class="inspector-buttons" row="chordPianoOptions">)"
-			R"(<button type="toggle" class="toggle" control="chordAddRoot" title="Add Root Note">Root</button>)"
-			R"(<button type="toggle" class="toggle" control="chordDuplicateRoot" title="Duplicate Root">2x</button>)"
-			R"(<button type="toggle" class="toggle" control="chordFattenUp" title="Fatten Up">Fat</button></div>)"
+			R"(<button type="toggle" class="toggle text" control="chordAddRoot" title="Add Root Note">Root</button>)"
+			R"(<button type="toggle" class="toggle text" control="chordDuplicateRoot" title="Duplicate Root">2x</button>)"
+			R"(<button type="toggle" class="toggle text" control="chordFattenUp" title="Fatten Up">Fat</button></div>)"
 			R"(<div class="inspector-row" row="chordLowestRoot"><span class="inspector-label">Lowest Root</span>)"
 			R"(<valuefield control="chordLowestRoot" min="0" max="127" default="36" step="1" decimals="0")"
 			R"( title="Lowest Root Note"/></div>)"
@@ -242,7 +242,7 @@ namespace gnubase::ui
 		std::string modifiersRml()
 		{
 			std::string rml = R"(<button class="section-header">MIDI Modifiers</button><div class="section-body">)"
-							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
+							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass")"
 							  R"( control="modifiers-bypass" title="Bypass MIDI Modifiers">Bypass</button></div>)";
 			rml += row("transpose", "Transpose", integerField("transpose", -127, 127, 0));
 			rml += row("velocityShift", "Vel. Shift", integerField("velocityShift", -127, 127, 0));
@@ -293,7 +293,7 @@ namespace gnubase::ui
 		std::string noteExpressionRml()
 		{
 			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
-							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass")"
+							  R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass")"
 							  R"( control="noteExpression-bypass" title="Bypass Note Expression">Bypass</button></div>)"
 							  R"(<div class="inspector-expression-list">)";
 			for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
@@ -307,7 +307,7 @@ namespace gnubase::ui
 			rml += row("expressionColor", "Color",
 				R"(<span class="color-swatch"/><select control="noteExpression-color" title="Parameter Color"/>)");
 			rml += row("expressionInput", "Input", R"(<select control="noteExpression-input" title="Input"/>)");
-			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle")"
+			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle text")"
 				   R"( control="noteExpression-learn" title="MIDI Learn">Learn</button></div>)";
 			for (const char* each : {"max", "min"})
 			{
@@ -376,7 +376,7 @@ namespace gnubase::ui
 				R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
 				R"(<button type="toggle" class="toggle automation-write" control="quickControls-write")"
 				R"( title="Write Automation"><svg class="icon" src="../icons/track-write-automation.svg"/>)"
-				R"(</button><button type="toggle" class="toggle" control="quickControls-learn")"
+				R"(</button><button type="toggle" class="toggle text" control="quickControls-learn")"
 				R"( title="QC Learn Mode">Learn</button></div>)";
 			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 			{
@@ -415,10 +415,10 @@ namespace gnubase::ui
 			const std::string section = sends ? "midiSends" : "midiInserts";
 			const std::string title = sends ? "MIDI Sends" : "MIDI Inserts";
 			std::string rml = R"(<button class="section-header">)" + title + R"(</button><div class="section-body">)";
-			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle bypass" control=")" + section +
-				R"(-bypass" title="Bypass )" + title + R"(">Bypass</button>)";
+			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass" control=")" +
+				section + R"(-bypass" title="Bypass )" + title + R"(">Bypass</button>)";
 			if (sends)
-				rml += R"(<button type="toggle" class="toggle" control="midiSends-pre")"
+				rml += R"(<button type="toggle" class="toggle text" control="midiSends-pre")"
 					   R"( title="Pre/Post MIDI Modifiers and Inserts">Pre</button>)";
 			rml += "</div>";
 			if (!sends)
@@ -538,7 +538,7 @@ namespace gnubase::ui
 				rml += R"(-active" title="Activate Effect">A</button>)"
 					   R"(<button class="insert-edit" title="Open/Close Effect Control Panel">e</button></div>)"
 					   R"(<div class="insert-split"><div class="inspector-row">)"
-					   R"(<button type="toggle" class="toggle insert-split-on" control=")";
+					   R"(<button type="toggle" class="toggle text insert-split-on" control=")";
 				rml += name;
 				rml += R"(-split" title="Split the slot's Stereo Output to Two Mono Tracks">Split</button>)"
 					   R"(<span class="inspector-label">L</span><select control=")";
@@ -853,10 +853,10 @@ namespace gnubase::ui
 					.append(std::to_string(number));
 				rml.append(R"(</span><select control=")").append(prefix);
 				rml += R"(destination" title="Send Destination"/></div><div class="inspector-row">)";
-				rml.append(R"(<button type="toggle" class="toggle" control=")")
+				rml.append(R"(<button type="toggle" class="toggle text" control=")")
 					.append(prefix)
 					.append(R"(on">On</button>)");
-				rml.append(R"(<button type="toggle" class="toggle" control=")").append(prefix);
+				rml.append(R"(<button type="toggle" class="toggle text" control=")").append(prefix);
 				rml.append(R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")").append(prefix);
 				rml += R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
 					   R"(</div></div>)";
@@ -1532,6 +1532,7 @@ namespace gnubase::ui
 		if (track == nullptr)
 			return;
 		m_showing = true;
+		const bool frozenLocked = lockedByFreeze(*m_project, m_track);
 		const std::string type = track->at("type").get<std::string>();
 		const bool vca = channel != nullptr && type == "vca";            // a VCA fader: a fader and buttons
 		const bool audio = channel != nullptr && type != "midi" && !vca; // a MIDI channel has no audio
@@ -1751,6 +1752,15 @@ namespace gnubase::ui
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
+					const bool disabled = frozenLocked &&
+						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					if (disabled != button->HasAttribute("disabled"))
+					{
+						if (disabled)
+							button->SetAttribute("disabled", "");
+						else
+							button->RemoveAttribute("disabled");
+					}
 				}
 			// S and L, which take their clicks themselves (Click), as the mixer's do.
 			for (const char* control : {"solo", "listen"})
@@ -4084,6 +4094,11 @@ namespace gnubase::ui
 		Json value;
 		if (name == "mute" || name == "monitor" || name == "record")
 		{
+			if (control.HasAttribute("disabled"))
+			{
+				m_stale = true; // shows the channel's state again
+				return;
+			}
 			key = name == "record" ? "recordEnable" : name;
 			value = event.GetParameter<bool>("value", false);
 		}

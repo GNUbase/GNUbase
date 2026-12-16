@@ -13,7 +13,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | stateblob | `org.gnubase.test.stateblob` | Saves "Size" bytes of pseudo-random data generated from "Seed", with a header and a checksum, and refuses to load a state whose length or checksum is wrong. | Seed, Size (0 to 16 MiB, default 64 KiB) |
 | sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the test format gives it a side-chain input port. | none |
 
-Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values.
+Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 
 ## Crash and hang on demand
 
@@ -28,9 +28,10 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 
 - `common/testplugin.h`, `common/testplugin.cpp`: the format-independent plugin interface (parameters, events, process, state, latency) and its defaults.
 - `common/<name>.cpp`: one file per plugin, each defining `pluginDescriptor()` and `createPlugin()`.
-- `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, and the
-  audio-ports, note-ports, note-name (instruments only), remote-controls, params, state, latency, tail and render
-  extensions (the synth's longest release, 0 for the others; none of them requires hard real time).
+- `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, a preset
+  discovery provider for its factory presets, and the audio-ports, note-ports, note-name (instruments only),
+  remote-controls, params, state, preset-load, latency, tail and render extensions (the synth's longest release, 0 for
+  the others; none of them requires hard real time).
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of both formats.
 

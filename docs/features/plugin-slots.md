@@ -9,12 +9,40 @@ audio engine makes and runs their plugins from the render snapshot.
 job thread (`HostManager::run`), never on the command or audio thread. Until a plugin is active for the device's
 sample rate and block size, its slot node has no processor and passes the audio on.
 
+`plugin.insert` takes a built-in effect (`builtin:<id>`) or an effect of another format the plugin scan knows
+(`<format>:<id>`, see `plugins.get`), such as a scanned CLAP or VST3 effect. As for a plugin instrument (#73), the
+plugin must be an effect the selectors offer: not hidden and in its kind's active collection; in the safe mode no
+third-party plugin is inserted. A built-in effect runs inside the engine; an effect of another format runs in a plugin
+host process through the remote factory, made and activated like an instrument slot's plugin, and the slot takes the
+descriptor's name.
+
 A plugin that a graph may still process leaves the graph first: the command thread builds and publishes a graph
 without it, and only once the audio thread runs that graph (or no device runs) is the plugin deactivated, activated
 again or destroyed. `SlotInstances` waits for that on a thread of its own, so the job thread goes on making other
 plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and checks again only when it is woken
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
+
+## Instrument slots (#73)
+
+An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
+built-in instrument. The render snapshot then carries the instrument as a slot of its own
+(`RenderChannel::instrumentSlot`), with the channel's id, and `engine::plugins::SlotInstances` makes it like any other
+slot: a built-in plugin id through the slot factory, another format through a plugin host process
+(`HostManager::loadHere`, on the plugin job thread). A plugin instrument needs no device input: the channel's
+`InstrumentChannel` plays the track's parts and the MIDI tracks routed to it into the plugin, sample-accurately, and
+takes the plugin's main output as the channel's source, before its insert slots. The plugin's reported latency reaches
+the graph through the instrument channel, so delay compensation covers it like a built-in instrument's (which reports
+none) and like an effect slot's (#71). Until the plugin is active, the track plays silence, and when the plugin's
+processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
+`plugin.changed` event yet: only a channel's insert slots are announced.
+
+`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
+and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
+no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
+isn't retried until the instrument changes.
+
+If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
 ## Stereo outputs as two mono ones (#638)
 
@@ -63,6 +91,28 @@ them through its audio connection too. A side-chain input counts in the node's p
 longest path into the node sets its latency, and every input whose path is shorter, main or side-chain, gets a delay
 line of the difference, so the main and side-chain signals line up and the output stays bit-identical for any number
 of processing threads.
+
+## Presets (#72)
+
+`plugin.presets` lists a slot plugin's presets: the presets its `plugin::Presets` extension reports (source `plugin`:
+factory programs and format-native preset files, such as CLAP preset discovery providers and VST3 program lists) and
+GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
+settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
+`.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
+plugin, so a plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size:
+the first `plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it
+knows already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin
+instance or loading a state into it never starts a discovery.
+
+`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
+command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
+`name` and `file`. `plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged` with the slot and name.
+`plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
+as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
+`plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
+replaces `slot.state`, clears the parameter values set with `parameter.set`, replaces the reported parameters and emits
+`plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
+(generation). The slot's plugin instance keeps the state, so it is not made again.
 
 ## Status and events
 
@@ -126,6 +176,23 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
+- `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
+  tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
+  plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
+  `tests/golden/instrument-hosted-synth.wav`. It also plays a MIDI track into a standalone rack return with a plugin
+  instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
+  a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
+  instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
+- `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
+  selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
+  every third-party effect in the safe mode are refused.
+- `tests/pluginslots_tests.cpp` (`an effect slot's plugin comes from the remote factory, and built-in ids stay
+  local`): an effect slot takes its plugin from the remote factory, while a built-in effect and a built-in MIDI effect
+  stay local. (`a scanned VST3 latency effect in an insert slot renders sample-exactly and latency-compensated in every
+  hosting mode`): the scanned VST3 latency test plugin inserted on a track delays its path by its reported latency,
+  the graph compensates the other path, and the render matches the plain render delayed by that latency sample for
+  sample in every hosting mode and at 8 processing threads.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
@@ -141,15 +208,30 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
   through a host process, and bit-identical at 1 and 8 threads.
+- `tests/pluginhost_tests.cpp` (`presets pass through a host process in every hosting mode`): the test gain plugin's
+  preset list and loading a preset through a plugin host process in every hosting mode, and a plugin without presets
+  having no preset extension.
+- `tests/pluginpresets_tests.cpp`: `plugin.savePreset` writes a GNUbase user preset in `Plugin Presets` in the settings
+  folder and announces it with `plugin.presetsChanged`, `plugin.presets` lists it and reports `pending` with
+  `plugin.presetsChanged` when a plugin's discovery finishes, `plugin.loadPreset` restores its state through a job and
+  updates the parameter values in one undo step that undoes and redoes, a missing user preset fails its job, a load is
+  dropped when the slot's plugin instance changed meanwhile, 20 instances of a plugin cause one discovery and neither
+  creating them nor loading a state discovers presets, a scanned plugin's discovery is cached by its file's modification
+  time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
+  `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
+  refused.
 
 ## Not yet
 
 - Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
   them then.
-- Third-party plugins in slots, and the scan that finds them (#66), come with their tickets; the MCP tools follow from
-  the commands, which this change does not add.
-- Presets of hosted plugins come with plugin state and presets (#72); `instrument.loadProgram`, `instrument.presets`,
-  `instrument.savePreset` and `instrument.loadPreset` already cover the built-in instruments' programs and sounds.
+- An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
+  are not wired yet.
+- The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan
+  knows can be inserted through the engine API and MCP, but the selector does not offer them yet.
+- FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
+  preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 
@@ -161,6 +243,7 @@ for each parameter set on it, with the unit DAWproject requires: dB `decibel`, H
 to the plugin's state file in the container, under `plugins/`: the format's own preset file (`.vstpreset` for VST3,
 `.clap-preset` for CLAP, `.aupreset` for AU, `.fxp` for FST), and `.state` for a built-in processor's blob. The
 state is always embedded, as DAWproject requires, and a plugin this build doesn't have keeps its slot and state, so
-saving the project again doesn't lose it (#72). An external state that another application wrote is read only
-from the project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere
-into its next save.
+saving the project again doesn't lose it (#72). An external state that another application wrote is read only from the
+project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
+save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
+project container.

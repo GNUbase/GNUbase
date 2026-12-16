@@ -14,6 +14,8 @@
 #include "engine/audio/sequencer.h"
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
+#include "engine/audio/warploader.h"
+#include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
@@ -23,6 +25,7 @@
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/audio/dummydevice.h"
+#include "platform/rt/mpmcqueue.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "platform/rt/triplebuffer.h"
 #include "platform/rt/workerpool.h"
@@ -139,9 +142,18 @@ namespace gnubase::engine
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
+		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
+		// (WarpLoader::setStretch), for tests that hold one back.
+		void setWarpStretcher(WarpLoader::Stretch stretch) { m_warps.setStretch(std::move(stretch)); }
+		// The stretches requested from now on, which offline render jobs run with.
+		WarpLoader::Stretch warpStretch() const { return m_warps.stretch(); }
+		// Substitute the plugin factory for tests: for private renders and for the slots made from now on, including
+		// instrument slots (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 		{
-			m_renderPluginFactory = std::move(factory);
+			m_renderPluginFactory = factory;
+			if (m_slots)
+				m_slots->setFactory(std::move(factory));
 		}
 		// Any thread: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again (30 s), 20 rounds at most before it fails.
@@ -184,6 +196,22 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
+		// starts a background job.
+		struct PluginPresetList
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool pending = false;
+		};
+		PluginPresetList pluginPresets(const std::string& plugin);
+		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
+		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
+		// Command thread: starts saving the slot's plugin state on the plugin job thread.
+		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: identifies the slot's current plugin instance.
+		uint64_t slotGeneration(ObjectId slot) const;
+		// Command thread: the slot's plugin has this state now, so it needn't be made again.
+		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
@@ -194,6 +222,17 @@ namespace gnubase::engine
 		// the project; the audio engine adds the device inputs of each track's input bus and the transport's audio
 		// record mode (docs/features/recording.md).
 		void setRecordSetup(std::function<RecordSetup()> setup) { m_describeRecording = std::move(setup); }
+
+		// Command thread: the controller data that record-enabled tracks that write automation received from their
+		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
+		// lock-free, and the cue thread asks the command thread to write it onto the automation tracks
+		// (automation.writeInput).
+		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
+		// Command thread or cue thread: the parameter changes the slots' plugins made themselves since the last call,
+		// one automation.pluginChanges parameter object per gesture or run of changes without one, in the order they
+		// happened. The command thread drains it before a stop or jump punches the write passes out, so changes that
+		// played just before join the pass that command ends (#70).
+		std::vector<Json> takePluginChanges();
 
 		// Audio thread.
 		void process(const audio::DeviceBlock& block) noexcept override;
@@ -276,8 +315,9 @@ namespace gnubase::engine
 
 		struct Program
 		{
-			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames)
-				: graph(desc, sampleRate, maxFrames)
+			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
+				const graph::CompiledGraph* previous)
+				: graph(desc, sampleRate, maxFrames, previous)
 			{
 			}
 
@@ -301,6 +341,14 @@ namespace gnubase::engine
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
 			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
 			std::vector<InputTransform> inputTransformers;
+			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
+			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
+			struct ControllerInput
+			{
+				ObjectId track = 0;
+				std::bitset<128> controllers;
+			};
+			std::vector<ControllerInput> controllerInput;
 			MidiTap::Instruments instruments;                       // for midi.capture
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
@@ -346,7 +394,7 @@ namespace gnubase::engine
 		};
 
 		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
-		void rebuild();
+		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
 		// choice as the user's if asked (start, fallBackToDummy, remember). dummy: what the dummy device opens with if
@@ -467,6 +515,9 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
+		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
+		// (automation.pluginChanges), one command per gesture or run of changes without one.
+		void postPluginChanges();
 		void startDevice();
 		void stopDevice();
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
@@ -475,11 +526,17 @@ namespace gnubase::engine
 		// Hands the samples the sample loader read to the samplers that wait for them, and lets go of the others;
 		// returns the files that samplers still wait for.
 		std::set<std::string> updateSamples();
+		// Hands the samplers the time-stretched samples that are ready, keeps the others playing their sample before,
+		// and lets go of the stretches that nothing waits for any more (#1122).
+		void updateWarps();
+		// Whether a sampler still waits for its sample's stretch (#1122).
+		bool warpsPending() const;
 		// Waits until the sample loader has read every file the samplers wait for, at most timeout, and hands them
 		// over (updateSamples); returns the files not read in time.
 		std::set<std::string> waitForSamples(std::chrono::milliseconds timeout);
-		// Sample loader thread: has the command thread run updateSamples.
+		// Sample loader thread, and the warp loader's: have the command thread hand over what is ready.
 		void postSampleUpdate();
+		void postWarpUpdate();
 		// The releases for a new program: those pending that the audio thread hasn't done yet.
 		std::vector<Release> releases();
 		// A send's node that glides out of the destination the send left: its gain slot (ChannelState::sends).
@@ -500,8 +557,12 @@ namespace gnubase::engine
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
-		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready.
+		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
+		// slots (#73) are made here too, before attachMidi takes their processors.
 		void attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc);
+		// Makes the plugins of instrument slots that only a host process can run (#73): an id the plugin manager knows
+		// gets its file and vendor, another is passed to the host by id.
+		plugins::SlotInstances::RemoteFactory remoteFactory();
 		// Emits plugin.changed for the slots whose plugin's status changed since the last call, e.g. to or from
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
@@ -512,6 +573,7 @@ namespace gnubase::engine
 		AutoMonitoring autoMonitoring() const; // the user setting
 		ListenGains listenGains() const;       // the user settings
 		MeterPosition meterPosition() const;   // the user setting
+		bool eqQuick() const;                  // the user setting audio.eqTransition
 		// Audio thread: adds the outputs to the device, the main mix turned down while channels listen, and the
 		// listen bus to the main mix's ports; both glide over the block to new gains.
 		void output(const audio::DeviceBlock& block, const Program& program) noexcept;
@@ -532,6 +594,10 @@ namespace gnubase::engine
 		bool stereoMainMix() const;
 		// Audio thread: the device's input where recording places it (audio.captureInput).
 		void captureInput(const audio::DeviceBlock& block) noexcept;
+		// Audio thread: queues the controllers that record-enabled tracks that write automation received from their
+		// MIDI input (automation.writeInput, reference manual p. 1184).
+		void captureControllerAutomation(
+			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
@@ -546,6 +612,7 @@ namespace gnubase::engine
 		ListenGains m_listenGains;                                     // the graph's
 		bool m_mutePreSends = false;                                   // the graph's audio.mutePreSends
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
+		bool m_eqQuick = false;                                        // the graph's audio.eqTransition
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
@@ -641,6 +708,9 @@ namespace gnubase::engine
 			// The drum sounds of other tracks that play to it, by channel and their resolved output index.
 			std::map<std::pair<ObjectId, uint32_t>, std::shared_ptr<SoundTap>> soundTaps;
 			std::shared_ptr<InstrumentChannel> channel;
+			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
+			// When it changes, e.g. a plugin becomes ready, the channel is made again.
+			std::shared_ptr<graph::Processor> playing;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
@@ -719,12 +789,38 @@ namespace gnubase::engine
 		// The plugins of the project's slots. After m_started and m_programs: it waits for jobs that read the former,
 		// and destroys the plugins before the programs that hold their slots go.
 		std::unique_ptr<plugins::SlotInstances> m_slots;
+		// What the slots' plugins change themselves and their gestures, from the audio thread to the cue thread (#70).
+		rt::MpmcQueue<plugins::ParameterChange> m_parameterChanges{4096};
+		// takePluginChanges drains on the cue thread or, before a stop punches the passes out, on the command thread.
+		std::mutex m_pluginChangesMutex;
+		// The gesture session commands share a merge key in, so that concurrent gestures are one undo step: it grows
+		// when the first gesture begins after none runs.
+		uint64_t m_pluginGestureSession = 0;
+		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
-		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
-		Transport m_transport;                          // advanced by the audio thread
+		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
+		struct PluginPresetKey
+		{
+			std::string plugin;
+			int64_t modified = 0;
+			uint64_t size = 0;
+			bool operator<(const PluginPresetKey& other) const
+			{
+				return std::tie(plugin, modified, size) < std::tie(other.plugin, other.modified, other.size);
+			}
+		};
+		struct PluginPresetEntry
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool ready = false;
+		};
+		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
+		void startPresetDiscovery(const PluginPresetKey& key);
+		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
+		Transport m_transport;                 // advanced by the audio thread
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
@@ -735,6 +831,10 @@ namespace gnubase::engine
 		std::array<midi::PadSnap, ChordPadKeys::g_maxPlayers> m_padSnap;
 		std::array<midi::PadPattern, ChordPadKeys::g_maxPlayers> m_padPattern; // the pattern player mode's, by player
 		MidiTap m_tap;                                                         // midi.inject and midi.capture
+		// Controller data from MIDI input on the audio thread for the command thread to write onto automation tracks,
+		// and whether some waits (the cue thread posts automation.writeInput).
+		rt::SpscQueue<ControllerAutomationInput> m_controllerInput{4096};
+		std::atomic<bool> m_controllerInputPending{false};
 
 		// Changed only while the device is stopped.
 		enum class Limit : uint8_t
@@ -841,5 +941,8 @@ namespace gnubase::engine
 		JobContext* m_renderJob = nullptr;
 		plugins::SlotInstances::Factory m_renderPluginFactory;
 		SampleLoader m_sampleLoader{[this] { postSampleUpdate(); }};
+		// Stretches the samplers' warped samples (#1122). Last, so that it stops first: it posts audio.updateWarps.
+		std::atomic<bool> m_updatingWarps{false}; // an audio.updateWarps it posted hasn't started yet
+		WarpLoader m_warps{[this] { postWarpUpdate(); }};
 	};
 }
