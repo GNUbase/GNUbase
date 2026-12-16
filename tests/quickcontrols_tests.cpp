@@ -9,9 +9,12 @@
 #include "engine/processors/gainpan.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/testsynth.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -933,4 +936,173 @@ TEST_CASE("global quick controls are not saved with the project", "[unit]")
 	run(client, "project.new");
 	run(client, "project.load", {{"path", file}});
 	CHECK(slot(globalList(client, synth.track), 0).at("name") == "Level");
+}
+
+TEST_CASE("quickControl.remote saves a remote control setup globally, learns controls and focuses a track", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const TestTrack track = addTrack(client, "audio");
+		assign(client, track.track, 0, Json{{"type", "volume"}});
+
+		// Defaults: no input, no pick-up, 8 empty controls, no learn slot and no focused track.
+		const Json initial = run(client, "quickControl.remote");
+		CHECK(initial.at("input") == "");
+		CHECK(initial.at("pickup") == false);
+		CHECK(initial.at("controls").size() == g_maxQuickControls);
+		for (const Json& each : initial.at("controls"))
+			CHECK(each.is_null());
+		CHECK(initial.at("learn").is_null());
+		CHECK(initial.at("track").is_null());
+
+		// The configuration is saved globally with the user settings folder.
+		const Json controls = Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
+			nullptr, nullptr, Json{{"channel", 15}, {"controller", 64}}});
+		const Json saved = run(client, "quickControl.setRemote",
+			{{"input", "dummy/in/Keys"}, {"pickup", true}, {"controls", controls}});
+		CHECK(saved.at("input") == "dummy/in/Keys");
+		CHECK(saved.at("pickup") == true);
+		CHECK(saved.at("controls") == controls);
+		// Refusals: wrong controller or channel, wrong number of slots.
+		CHECK(!client
+				   .call("quickControl.setRemote",
+					   {{"controls", Json::array({Json{{"channel", 0}, {"controller", 128}}, nullptr, nullptr, nullptr,
+									   nullptr, nullptr, nullptr, nullptr})}})
+				   .ok());
+		CHECK(!client
+				   .call("quickControl.setRemote",
+					   {{"controls", Json::array({Json{{"channel", 16}, {"controller", 7}}, nullptr, nullptr, nullptr,
+									   nullptr, nullptr, nullptr, nullptr})}})
+				   .ok());
+		CHECK(!client.call("quickControl.setRemote", {{"controls", Json::array({nullptr})}}).ok());
+
+		// Focus is session state, not saved; an unknown track is refused.
+		CHECK(run(client, "quickControl.remoteFocus", {{"track", track.track}}).at("track") == track.track);
+		CHECK(run(client, "quickControl.remoteFocus", {{"track", nullptr}}).at("track").is_null());
+		CHECK_THAT(reject(client, "quickControl.remoteFocus", {{"track", 9999}}), ContainsSubstring("9999"));
+
+		// Learn binds the next control change on the chosen slot, keeps learn on it, and moving the same control to
+		// another slot leaves the former slot empty.
+		run(client, "quickControl.learnRemote", {{"slot", 0}});
+		CHECK(run(client, "quickControl.remote").at("learn") == 0);
+		Client listener(engine);
+		run(client, "quickControl.remoteInput", {{"events", {{{"channel", 2}, {"controller", 20}, {"value", 100}}}}});
+		Json remote = run(client, "quickControl.remote");
+		CHECK(remote.at("controls")[0] == Json{{"channel", 2}, {"controller", 20}});
+		CHECK(remote.at("learn") == 0);
+		// The event announced it.
+		bool announced = false;
+		while (const auto message = listener.poll())
+			if (const auto* event = std::get_if<Event>(&*message);
+				event != nullptr && event->name == "quickControl.remoteChanged")
+			{
+				announced = true;
+				CHECK(event->data.at("controls")[0] == Json{{"channel", 2}, {"controller", 20}});
+			}
+		CHECK(announced);
+		run(client, "quickControl.learnRemote", {{"slot", 1}});
+		run(client, "quickControl.remoteInput", {{"events", {{{"channel", 2}, {"controller", 20}, {"value", 100}}}}});
+		remote = run(client, "quickControl.remote");
+		CHECK(remote.at("controls")[0].is_null());
+		CHECK(remote.at("controls")[1] == Json{{"channel", 2}, {"controller", 20}});
+		run(client, "quickControl.learnRemote", Json::object());
+		CHECK(run(client, "quickControl.remote").at("learn").is_null());
+		CHECK_THAT(reject(client, "quickControl.learnRemote", {{"slot", 8}}), ContainsSubstring("slot"));
+	}
+
+	// A new engine with the same settings folder has the configuration back.
+	Engine again(gnubase::audio::makeBackends(), dir.path());
+	Client client(again);
+	const Json restored = run(client, "quickControl.remote");
+	CHECK(restored.at("input") == "dummy/in/Keys");
+	CHECK(restored.at("pickup") == true);
+	CHECK(restored.at("controls")[0] == Json{{"channel", 0}, {"controller", 7}});
+	CHECK(restored.at("controls")[7] == Json{{"channel", 15}, {"controller", 64}});
+	CHECK(restored.at("learn").is_null());
+	CHECK(restored.at("track").is_null());
+}
+
+TEST_CASE("remote control changes the focused track's quick control, with pick-up mode and one undo step",
+	"[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	run(client, "midi.ports");
+	const auto keys = backend.openOutput("Keys");
+	const auto send = [&](uint8_t channel, uint8_t controller, uint8_t value)
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, value};
+		keys->send(message, gnubase::hostTime() - 1000000000);
+		run(client, "audio.render", {{"frames", 64}});
+	};
+	const auto panOf = [&](ObjectId track)
+	{
+		for (const Json& each : run(client, "quickControl.list", {{"track", track}}).at("quickControls"))
+			if (each.value("name", std::string()) == "Pan")
+				return each.at("value").get<double>();
+		return 100.0;
+	};
+
+	const TestTrack first = addTrack(client, "audio");
+	const TestTrack second = addTrack(client, "audio");
+	assign(client, first.track, 0, Json{{"type", "pan"}});
+	assign(client, second.track, 0, Json{{"type", "pan"}});
+	run(client, "quickControl.setRemote",
+		{{"input", "dummy/in/Keys"},
+			{"controls", Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
+										 nullptr, nullptr, nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", first.track}});
+
+	// CC 7 on channel 0 changes the focused track's pan, not the other track's; another controller or channel does
+	// nothing.
+	send(0, 7, 0);
+	CHECK(panOf(first.track) == -1.0);
+	CHECK(panOf(second.track) == 0.0);
+	send(0, 8, 127);
+	send(1, 7, 127);
+	CHECK(panOf(first.track) == -1.0);
+
+	// All events of one remoteInput call are one undo step.
+	const size_t before = run(client, "history.get").at("position").get<size_t>();
+	run(client, "quickControl.remoteInput",
+		{{"events",
+			{{{"channel", 0}, {"controller", 7}, {"value", 64}}, {{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+	CHECK(panOf(first.track) == 1.0);
+	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
+	run(client, "history.undo");
+	CHECK(panOf(first.track) == -1.0);
+
+	// The focused track follows remoteFocus.
+	run(client, "quickControl.remoteFocus", {{"track", second.track}});
+	send(0, 7, 64);
+	CHECK(panOf(first.track) == -1.0);
+	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs(64.0 / 127.0 * 2.0 - 1.0, 1e-9));
+	run(client, "quickControl.remoteFocus", {{"track", nullptr}});
+	send(0, 7, 0);
+	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs(64.0 / 127.0 * 2.0 - 1.0, 1e-9));
+
+	// Pick-up mode: a hardware value that isn't at the parameter's value yet leaves it alone until the control
+	// reaches it.
+	run(client, "quickControl.setRemote", {{"pickup", true}});
+	run(client, "quickControl.remoteFocus", {{"track", first.track}});
+	run(client, "parameter.set", {{"channel", first.channel}, {"target", {{"type", "pan"}}}, {"value", 0.5}});
+	send(0, 7, 10);
+	CHECK(panOf(first.track) == 0.5);
+	send(0, 7, 95); // where 0.5 lies on the 0 to 127 range
+	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + 95.0 / 127.0 * 2.0, 1e-9));
+	// A parameter changed elsewhere disarms it again.
+	run(client, "parameter.set", {{"channel", first.channel}, {"target", {{"type", "pan"}}}, {"value", -0.5}});
+	send(0, 7, 100);
+	CHECK(panOf(first.track) == -0.5);
+	send(0, 7, 32); // where -0.5 lies
+	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + 32.0 / 127.0 * 2.0, 1e-9));
 }
