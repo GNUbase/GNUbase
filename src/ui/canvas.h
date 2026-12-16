@@ -362,6 +362,7 @@ namespace gnubase::ui
 		// Points by position.
 		void setPoints(std::vector<CurvePoint> points, bool handles = false, bool dashed = false);
 		const std::vector<CurvePoint>& points() const { return m_points; }
+		bool dashed() const { return m_dashed; }
 		// Virgin territory instead of initial values (engine::Project::virginTerritory).
 		void setVirginTerritory(bool on);
 		bool virginTerritory() const { return m_virginTerritory; }
