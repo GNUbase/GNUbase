@@ -21,6 +21,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
@@ -36,6 +37,7 @@
 
 using namespace gnubase;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
 using engine::Json;
 using std::chrono::milliseconds;
 
@@ -382,7 +384,10 @@ TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on ano
 	const double before = clock->GetElapsedTime();
 	for (int i = 0; i < 2; ++i)
 		fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}});
-	CHECK(clock->GetElapsedTime() == before + 2.0);
+	// The earlier drag advanced the clock by one second before it was frozen, so the clock adds the advances to the
+	// frozen time in one sum, while before + 2.0 regroups it; floating-point addition is not associative, and the
+	// results can differ by one ULP depending on the sub-second time the clock froze at.
+	CHECK_THAT(clock->GetElapsedTime(), WithinAbs(before + 2.0, 1e-9));
 }
 
 TEST_CASE(

@@ -148,10 +148,12 @@ control's last step answered, its strip shows the engine's value; a refused one 
   of a Q-Link change follow the engine's events.
 - **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
-  the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
-  one selects it alone. A right click on a channel that isn't selected selects it alone, for its context menu. A
-  channel of a link group that links the selection takes the group's channels along, into the selection and out of it,
-  and a Shift-click range those of every channel in it (p. 460, [link-groups.md](link-groups.md)).
+  the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on one
+  selects it alone. A click on Solo selects its channel only while the user setting `ui.selectOnSolo` (Select
+  Channel/Track on Solo, p. 1600, off by default) is on; off, it leaves the selection as it is. A right click on a
+  channel that isn't selected selects it alone, for its context menu. A channel of a link group that links the selection
+  takes the group's channels along, into the selection and out of it, and a Shift-click range those of every channel in
+  it (p. 460, [link-groups.md](link-groups.md)).
 - **Visibility and filter** (pp. 442, 454–456). The channel type filter's menu has a check item per type; the agents'
   menu has Show All Channels, Show Only Selected Channels and Hide Selected Channels (disabled while nothing is
   selected), which send `mixer.set` for the hidden set; Show Channels for Tracks with Data, at the Cursor Position and
@@ -425,3 +427,5 @@ Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.la
   upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
   the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from
   before the clicks, switch back on a second click, and show the engine's state again after a refused command.
+- `tests/mixerwindow_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects the channel on a click on Solo
+  only while the preference is on, and off leaves the selection, also a multi-selection, as it is.
