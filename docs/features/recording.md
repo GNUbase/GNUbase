@@ -22,7 +22,10 @@ transport's record state and the record mode setting.
   back from there, so a take of a channel or an output bus holds what the source played where it played it, as a take of
   a device input does. The acceptance test records a ramp through the dummy device's loopback, with latency, and finds
   it in the file at the very sample it was played (`tests/recording_tests.cpp`), and does the same with a group channel
-  and with an output bus as the track's input.
+  and with an output bus as the track's input. With `adjustRecordLatency` on (the reference's Adjust for Record Latency,
+  [latency-and-monitoring.md](latency-and-monitoring.md)), the main mix's path latency shifts takes earlier, so a take
+  lines up with what the performer heard; `tests/recording_tests.cpp` records a group channel through a limiter's
+  look-ahead with the option on and off.
 - **Off the audio thread.** The audio thread copies each block's input (all device input channels and the graph's 16,
   interleaved) into a chunk taken from a pool allocated when the device opens, and hands it with its device frame and
   project position to the recorder's disk thread through lock-free queues (`Recorder` in `src/engine/audio/recorder.h`).

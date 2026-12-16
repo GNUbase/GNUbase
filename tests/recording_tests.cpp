@@ -433,6 +433,44 @@ TEST_CASE("a track that records a group channel or an output bus records what it
 	}
 }
 
+TEST_CASE("a downmix recording lines up with a plugin latency on its path when Adjust for Record Latency is on",
+	"[integration]")
+{
+	for (const bool adjust : {false, true})
+	{
+		CAPTURE(adjust);
+		Setup setup(
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"adjustRecordLatency", adjust}});
+		Client& client = setup.client;
+		const Json source = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		const ObjectId sourceTrack = idOf(source, "track");
+		const ObjectId sourceChannel = idOf(source, "channel");
+		const ObjectId group = idOf(run(client, "track.add", {{"type", "group"}}), "channel");
+		run(client, "channel.set", {{"channel", sourceChannel}, {"output", group}});
+		const ObjectId slot =
+			idOf(run(client, "plugin.insert", {{"channel", sourceChannel}, {"plugin", "builtin:limiter"}}), "slot");
+		gnubase::test::waitForPlugin(client, slot);
+		run(client, "channel.set", {{"channel", setup.channel}, {"input", group}});
+		const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(setup.dir, 500)}}), "media");
+		const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+		run(client, "audioEvent.add", {{"track", sourceTrack}, {"clip", clip}, {"position", 1000}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		REQUIRE(setup.stop().is_object());
+		const std::vector<Json> events = eventsOn(client, setup.track);
+		REQUIRE(events.size() == 1);
+		const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+		REQUIRE(samples.size() == 4800);
+		const int64_t start = 1000 + (adjust ? 0 : 48); // the limiter's 1 ms look-ahead at 48 kHz
+		for (int64_t f = 0; f < 4800; ++f)
+		{
+			const float expected = f >= start && f < start + 500 ? ramp(f - start, 0) : 0.0f;
+			if (samples[static_cast<size_t>(f)] != expected)
+				FAIL("frame " << f << ": " << samples[static_cast<size_t>(f)] << " != " << expected);
+		}
+	}
+}
+
 TEST_CASE(
 	"a recording after a count-in starts where playback starts, with the input's first frame after it", "[integration]")
 {

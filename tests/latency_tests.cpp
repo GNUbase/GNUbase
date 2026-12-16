@@ -5,6 +5,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/audio/dummydevice.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -401,6 +402,61 @@ TEST_CASE("a loopback through the dummy device records sample-aligned", "[integr
 	CHECK(rampMismatches(client, 1, start, 500) == 0);
 	CHECK(recorded(client, 0, start - 1, 1) == std::vector<float>{0.0f});
 	CHECK(recorded(client, 1, start + 500, 1) == std::vector<float>{0.0f});
+}
+
+TEST_CASE("Adjust for Record Latency shifts recordings by the main mix's plugin latency", "[integration]")
+{
+	// The limiter's 1 ms look-ahead delays the main mix by 48 frames at 48 kHz; the loopback returns the main mix
+	// to the input after the device's latencies. With the option on, the recorded ramp lands where it played.
+	constexpr int64_t lookAhead = 48;
+	for (const bool adjust : {false, true})
+	{
+		CAPTURE(adjust);
+		const gnubase::test::TempDir dir;
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100},
+				{"outputLatency", 157}, {"loopback", true}, {"adjustRecordLatency", adjust}});
+		CHECK(run(client, "audio.get").at("device").at("adjustRecordLatency") == adjust);
+		const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		const ObjectId channel = idOf(track, "channel");
+		run(client, "channel.set", {{"channel", channel}, {"input", 0}});
+		const ObjectId slot =
+			idOf(run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:limiter"}}), "slot");
+		gnubase::test::waitForPlugin(client, slot);
+		const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(dir, 500)}}), "media");
+		const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+		run(client, "audioEvent.add", {{"track", idOf(track, "track")}, {"clip", clip}, {"position", 1000}});
+		CHECK(run(client, "audio.get").at("device").at("recordOffset") == 257 + (adjust ? lookAhead : 0));
+
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 4800}});
+		const int64_t start = 1000 + (adjust ? 0 : lookAhead);
+		CHECK(rampMismatches(client, 0, start, 500) == 0);
+		CHECK(rampMismatches(client, 1, start, 500) == 0);
+		CHECK(recorded(client, 0, start - 1, 1) == std::vector<float>{0.0f});
+		CHECK(recorded(client, 0, start + 500, 1) == std::vector<float>{0.0f});
+	}
+}
+
+TEST_CASE("the record offset follows the main mix's path latency as plugins come and go", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100},
+			{"outputLatency", 157}});
+	CHECK(run(client, "audio.get").at("device").at("adjustRecordLatency") == true);
+	CHECK(run(client, "audio.get").at("device").at("recordOffset") == 257);
+
+	const ObjectId channel = idOf(run(client, "track.add", {{"type", "audio"}}), "channel");
+	const ObjectId slot =
+		idOf(run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(client, slot);
+	CHECK(run(client, "audio.get").at("device").at("recordOffset") == 257 + 48);
+	run(client, "plugin.remove", {{"slot", slot}});
+	CHECK(run(client, "audio.get").at("device").at("recordOffset") == 257);
 }
 
 TEST_CASE("recorded input lines up across cycle jumps", "[integration]")

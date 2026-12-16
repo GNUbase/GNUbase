@@ -503,6 +503,22 @@ TEST_CASE("the studio setup dialog's Cancel drops the changes, Apply sends them 
 	app.call("audio.stop");
 }
 
+TEST_CASE("the studio setup dialog changes Adjust for Record Latency through the engine", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	CHECK(element(app, "#adjust-record-latency").at("attributes").contains("checked"));
+	click(app, "#adjust-record-latency");
+	click(app, "#apply");
+	CHECK(open(app));
+	CHECK(app.call("audio.get").at("device").at("adjustRecordLatency") == false);
+	CHECK(!element(app, "#adjust-record-latency").at("attributes").contains("checked"));
+	click(app, "#adjust-record-latency");
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("audio.get").at("device").at("adjustRecordLatency") == true);
+}
+
 TEST_CASE("the studio setup dialog keeps a sample rate and buffer size that the driver's standard lists lack", "[ui]")
 {
 	test::UiApp app({900, 640}, keyboard());
