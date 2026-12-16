@@ -98,25 +98,27 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project's file, which Save As renames.
 - **Project previews** (reference manual pp. 122, 132-133). `project.createPreview` renders a 5-second stereo mixdown of
   the main mix from a middle section of the project (from the start for a project shorter than that) offline through the
-  audio engine, and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as
-  the main mix and audio to play, and it is refused while recording or counting in, as a mixdown is. It is not an undo
-  step but counts as a change, as the project file changes. `project.removePreview` takes it away, and `project.save`
-  and `project.saveNewVersion` write what is there: a GNUbase entry `gnubase-preview` in the container (a fixed header
-  with the sample rate, the channels and the frames, then interleaved 32-bit float samples), which other DAWproject
-  applications ignore. `project.load` and `project.revert` read it back; auto saves and templates don't carry a preview.
-  `project.recent` says which files have one (`preview`). `project.playPreview` plays the preview of a project file
-  through the device's first two outputs, resampled from its rate with linear interpolation, without opening the
-  project; only one plays, and a new one replaces it. It stops at its end, `project.stopPreview` stops it earlier, and
-  the hub stops it when it closes. `project.preview` says whether the open project has one, whether one plays and which
-  file it came from; `project.setPreviewStart`, `project.createPreview`, `project.removePreview`, `project.playPreview`
-  and `project.stopPreview` announce the change with `project.previewChanged`. The manual doesn't say how a preview's
-  playback stops beyond its being five seconds long. `project.setPreviewStart` sets where the preview starts, at the
-  project cursor without a position or at `position` in samples: the Project menu's Set Preview Start to Cursor. The
-  start is saved with the project (its `previewStart`) and counts as a change, as the project file changes, but it isn't
-  an undo step; `project.createPreview` then renders from it instead of from a middle section, and `project.preview`
-  reports it as `start`, null without one. Create when Closing Projects toggles the user setting
-  `project.createPreviewWhenClosing`: it creates a preview each time a project closes and saves it with the project file
-  (pp. 132-133), but projects can't be closed yet, so it has no effect.
+  audio engine, skipping the main mix's path latency (plugin slots, strip look-ahead and the longest path into it) as a
+  mixdown export does, so its first frame is the preview start's sample, and keeps it for the next save; it needs the
+  device at the project's sample rate, a stereo output bus as the main mix and audio to play, and it is refused while
+  recording or counting in, as a mixdown is. It is not an undo step but counts as a change, as the project file changes.
+  `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
+  entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
+  interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
+  read it back; auto saves and templates don't carry a preview. `project.recent` says which files have one (`preview`).
+  `project.playPreview` plays the preview of a project file through the device's first two outputs, resampled from its
+  rate with linear interpolation, without opening the project; only one plays, and a new one replaces it. It stops at
+  its end, `project.stopPreview` stops it earlier, and the hub stops it when it closes. `project.preview` says whether
+  the open project has one, whether one plays and which file it came from; `project.setPreviewStart`,
+  `project.createPreview`, `project.removePreview`, `project.playPreview` and `project.stopPreview` announce the change
+  with `project.previewChanged`. The manual doesn't say how a preview's playback stops beyond its being five seconds
+  long. `project.setPreviewStart` sets where the preview starts, at the project cursor without a position or at
+  `position` in samples: the Project menu's Set Preview Start to Cursor. The start is saved with the project (its
+  `previewStart`) and counts as a change, as the project file changes, but it isn't an undo step;
+  `project.createPreview` then renders from it instead of from a middle section, and `project.preview` reports it as
+  `start`, null without one. Create when Closing Projects toggles the user setting `project.createPreviewWhenClosing`:
+  it creates a preview each time a project closes and saves it with the project file (pp. 132-133), but projects can't
+  be closed yet, so it has no effect.
 - **Auto save.** `project.autoSave` saves a copy of a project that changed since it was last saved or auto saved into
   the folder `Auto Saves` of its project folder as `<name>-01.bak`, `<name>-02.bak` and so on, up to the user setting
   `project.autoSaveFiles` (5), after which the oldest is overwritten. The name is the one versions take: `Song` for
@@ -359,56 +361,56 @@ can be made), and templates (one named as a device, where it can be a file); pro
 `project.createPreview` from a middle section or from the preview start that `project.setPreviewStart` sets at the
 cursor or at a position and that the project file keeps, a preview refused while recording and leaving the take running,
 `project.playPreview` playing the file's preview without opening its project, where it stops, `project.removePreview`,
-`preview` and `start` in `project.preview`, and `preview` in `project.recent`); and in the app's UI (`test::UiApp`,
-[ui-tests.md](ui-tests.md)) Save, Save As (also of a name with a dot, of one ending in a dot, of one of only dots and
-spaces and of one with the extension in upper case, asking before it replaces a file the dialog didn't name, also in the
-main window once the window it was asked in went, and of a device name where it can be a file, not on Windows 10) and
-Save New Version after each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a
-file after Open of an auto save and proposing the project file it was made of, quitting through the main window's close
-button and the OS's quit request with and without unsaved changes, SDL's close and quit requests for the last window and
-more requests while the question is open asking one question (the same document stays open) that Cancel and Discard
-answer, a question asked in a panel's own window that closes with it leaving the next quit request to ask again, the
-start screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and
-Save proposing it there, an error for a project folder that can't be made, the Hub Settings dialog and the start
-screen's Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub
-Settings' user locations added, moved and removed and their projects opened, renamed and deleted from the start screen
-(with `project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the
-lists of the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own),
-Save as Template's description and category, the start screen's Sorting Options and template category filter sorting and
-filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
-and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
-`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
-choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
-without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
-start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
-signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
-an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
-offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
-`audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
-project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
-creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
-Create when Closing Projects is on, which the toggle sets and shows, the templates' category icons, Show in File
-Explorer in the lists' menus showing the row's file, its context menus removing recent projects and renaming and
-deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on their own), a failed
-rename's error opening before the start screen again and quitting while they ask not opening it again, Save as Template
-and Back up Project, and the error dialog for a failed save and backup, and for failed auto saves: once per reason and
-again after File > Save, in place of the open error when the reason changes, at the next failure if another project
-dialog kept it from showing, once the auto fades dialog and the studio setup over it closed or a modal document hid,
-without another failure, not in place of a newer failure's error that came in the step the dialog closed, before or
-after it, nor when the app ends while it waits, but not after an auto save succeeded or the project was saved or
-reverted meanwhile, nor when a success follows the failure before the UI heard of either, not kept away by a modal
-dialog in a panel's own window, again after the unsaved changes question or a failed save's error took its place, the
-unsaved changes question and a failed save's error waiting for the start screen and Save as Template and opening in the
-order they came, an open dialog that goes with its window letting the next one open, a question that waited not asking
-once the project was saved meanwhile, an error whose window closed while it waited showing in the main window, a quit
-request dropping the questions and start screens that wait so that its own question is next, a quit question that waits
-behind an error and goes with its window leaving the next quit request to ask again, a quit question that opens after a
-newer question came still answering, so that Cancel there leaves quitting working, a quit question cancelled before the
-engine answered its second look letting the next quit request ask (the engine held by a test command), and with the quit
-question: the error makes way for it, an auto save failing while it is open leaves it open, and the error shows at the
-next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua`
-the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`.
-`tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
+`preview` and `start` in `project.preview`, and `preview` in `project.recent`), and the preview skips the main mix's
+plugin latency (`tests/delaycompensation_tests.cpp`); and in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md))
+Save, Save As (also of a name with a dot, of one ending in a dot, of one of only dots and spaces and of one with the
+extension in upper case, asking before it replaces a file the dialog didn't name, also in the main window once the
+window it was asked in went, and of a device name where it can be a file, not on Windows 10) and Save New Version after
+each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
+save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
+request with and without unsaved changes, SDL's close and quit requests for the last window and more requests while the
+question is open asking one question (the same document stays open) that Cancel and Discard answer, a question asked in
+a panel's own window that closes with it leaving the next quit request to ask again, the start screen's buttons and
+double clicks, creating a project in the folder a dialog chose or in the default location and Save proposing it there,
+an error for a project folder that can't be made, the Hub Settings dialog and the start screen's Project Location
+fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user locations added,
+moved and removed and their projects opened, renamed and deleted from the start screen (with `project.inLocations`,
+`project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of the Projects page and
+the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as Template's description
+and category, the start screen's Sorting Options and template category filter sorting and filtering its lists, a user
+location's too, with the selected row kept on its file, and keeping them in `hub.sorting` and `hub.templateCategory`,
+the templates' descriptions under Display File Paths and Template Descriptions (with `project.templates`' `description`,
+`category` and `modified` on their own), the start screen's Audio Driver select choosing the device of `audio.setDevice`
+and remembering it and its Control Panel button being disabled for a driver without one, its Play Test Signal switching
+the test signal on and off, the Output Level meter showing it, closing the start screen switching it off and the button
+disabled without a stereo main mix (`tests/audio_tests.cpp` renders the signal of `audio.testSignal` on its own), its
+Select Stereo Output changing the main mix's ports of the open project as an undo step and, without a project open, of
+the project new empty projects take and of the Default output preset, offering no pair with a hidden port and the ports'
+Show As names, disabled without a stereo main mix (with `audio.ports`' `mainMix` on its own), the recent projects' Play
+Project Preview playing a preview without opening the project, disabled without one, and closing the start screen
+stopping it, the Project menu's Project Preview items creating and removing a preview, setting its start to the cursor,
+Remove disabled without one and Create enabled while Create when Closing Projects is on, which the toggle sets and
+shows, the templates' category icons, Show in File Explorer in the lists' menus showing the row's file, its context
+menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
+`project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
+they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
+and for failed auto saves: once per reason and again after File > Save, in place of the open error when the reason
+changes, at the next failure if another project dialog kept it from showing, once the auto fades dialog and the studio
+setup over it closed or a modal document hid, without another failure, not in place of a newer failure's error that came
+in the step the dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save
+succeeded or the project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of
+either, not kept away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed
+save's error took its place, the unsaved changes question and a failed save's error waiting for the start screen and
+Save as Template and opening in the order they came, an open dialog that goes with its window letting the next one open,
+a question that waited not asking once the project was saved meanwhile, an error whose window closed while it waited
+showing in the main window, a quit request dropping the questions and start screens that wait so that its own question
+is next, a quit question that waits behind an error and goes with its window leaving the next quit request to ask again,
+a quit question that opens after a newer question came still answering, so that Cancel there leaves quitting working, a
+quit question cancelled before the engine answered its second look letting the next quit request ask (the engine held by
+a test command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it
+open, and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and
+`ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
+`tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

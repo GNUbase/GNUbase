@@ -205,7 +205,9 @@ no editor is displayed in the lower zone.
   The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the
   volume or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
   are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's
-  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)).
+  older ones (#716, [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a
+  freeze locks them, on a frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
+  [render-in-place.md](render-in-place.md)).
 - **Choices ahead of the engine** (#2230). Input and Output Routing, MIDI channel, device, bank and program, and the
   mute, record and monitor buttons send individual steps through `EngineBinding::sendStep`, keeping their chosen values
   in its `shown` record as volume and pan do. An older project read that answers after a choice cannot put the control
@@ -404,6 +406,10 @@ MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the inspector in a
   effect parameter's Add to Quick Controls and Get Default QCs from Plug-in.
 - `tests/mixerwindow_tests.cpp`: a drag of a mixer fader is one undo step.
 
+The freeze test in `tests/inspector_tests.cpp` freezes a track through the inspector's Freeze Channel button, unfreezes
+it through its Unfreeze Channel Options dialog, and checks that Record Enable and Monitor are disabled on the frozen
+track and on a MIDI track that plays into it, while a track the freeze doesn't lock keeps them.
+
 The channel-choice regression test in `tests/inspector_tests.cpp` holds the engine before an older project read and
 again before the choice, then lets the read answer. Each listed control keeps its choice, also after another track shows
 in the same control; Shift+Alt Input Routing keeps the choice for every changed track. A device patch changes bank and
@@ -416,3 +422,6 @@ The MIDI output chooser tests in `tests/inspector_tests.cpp` choose ports by dis
 installed devices with their patches, apply Shift+Alt to the selected MIDI tracks in one undo step, reselect an already
 chosen port for the other tracks, retain unplugged ports and recover their names after reconnection. MIDI send ports
 are chosen and undone on both MIDI and instrument tracks.
+
+The word-label test in `tests/inspector_tests.cpp` measures the labels of the inspector's Learn, Bypass, Pre, Root and
+Fat toggles after a layout step and checks that each lies inside its button (#2492).

@@ -172,6 +172,9 @@ namespace gnubase::engine
 		// audio thread counts a jump before it publishes the cursor after it: read after position(), it is at least
 		// as new.
 		uint64_t laps() const { return m_laps.load(std::memory_order_acquire); }
+		// Command thread: how many locates were sent so far (transport.locate, an arranger jump at once), as
+		// transport.get reports them.
+		uint64_t locates() const { return m_locates; }
 		// Any thread: how often the arranger chain turned while playing so far, counted on the same way; and where
 		// the last turn jumped from, so a write pass can punch out where playback was (reference manual p. 894).
 		uint64_t arrangerJumps() const { return m_arrangerJumps.load(std::memory_order_acquire); }
@@ -257,6 +260,7 @@ namespace gnubase::engine
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
 		time::Samples m_stopAt = -1;   // after an automatic punch out: where playback stops
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there
+		time::Samples m_lapFrom = -1;  // where the current cycle lap jumped from: the right locator it began at
 		uint64_t m_locate = 0;         // the last locate applied
 		uint8_t m_published = 0;       // what m_state says
 		std::vector<graph::TransportSegment> m_segments;
@@ -294,15 +298,16 @@ namespace gnubase::engine
 	// The cycle lap and the playback pass that a device frame played in (PlayedPositions::lapAt).
 	struct PlayedLap
 	{
-		// The cycle laps started so far, counted on: input of one cycle lap has the same number, and a locate back
-		// doesn't change it (#2067).
-		uint32_t lap = 0;
+		// The transport's cycle lap count (Transport::laps()), which counts on across device opens so that a write
+		// pass and the punch out that compares against it share one numbering (#2502).
+		uint64_t lap = 0;
 		uint32_t pass = 0;          // the same for the playback passes, which each start after a stop begins (#2096)
 		time::Samples left = -1;    // where the cycle jumped to when the lap began: the left locator then, or -1
 		time::Samples right = -1;   // and where it jumped from: the right locator then, or -1
 		time::Samples stopped = -1; // where the pass before this one stopped, or -1
-		uint32_t stoppedLap = 0;    // the lap it stopped in, which a cycle jump after its last input began
+		uint64_t stoppedLap = 0;    // the lap it stopped in, which a cycle jump after its last input began
 		time::Samples stoppedRight = -1; // and where that jump came from, or -1
+		uint64_t locates = 0;            // Transport::locates() applied when its segment played
 		bool cycle = false;              // it played in cycle mode (graph::TransportBlock::cycle)
 	};
 
@@ -311,7 +316,7 @@ namespace gnubase::engine
 	{
 		uint32_t pass = 0;
 		time::Samples position = -1; // PlayedLap::stopped
-		uint32_t lap = 0;            // PlayedLap::stoppedLap
+		uint64_t lap = 0;            // PlayedLap::stoppedLap
 		time::Samples right = -1;    // PlayedLap::stoppedRight
 	};
 
@@ -333,8 +338,8 @@ namespace gnubase::engine
 		time::Samples at(int64_t frame) const noexcept;
 		// Audio thread: the same, but -1 also if the transport didn't record then.
 		time::Samples recordedAt(int64_t frame) const noexcept;
-		// Audio thread: the cycle lap (TransportSegment::lap) and the playback pass that the device frame played in,
-		// with the locators the lap jumped between, or the current ones if the frame isn't kept.
+		// Audio thread: the cycle lap (TransportSegment::cycleLaps) and the playback pass that the device frame played
+		// in, with the locators the lap jumped between, or the current ones if the frame isn't kept.
 		PlayedLap lapAt(int64_t frame) const noexcept;
 		// Audio thread: where the last passes stopped, each at its pass % size: a track's input in a later pass than
 		// the one after its input before finds where that one stopped (#2157).
@@ -345,7 +350,7 @@ namespace gnubase::engine
 		std::vector<time::Samples> m_positions; // a ring, by device frame
 		std::vector<uint8_t> m_recording;       // the same ring: 1 where the transport recorded
 		std::vector<PlayedLap> m_laps;          // the same ring: the lap and pass of the frame
-		PlayedLap m_lap;                        // the current ones
+		PlayedLap m_lap;                        // the current ones; lap continues the transport's count
 		Stops m_stops;
 		time::Samples m_played = -1; // the position after the last frame that played
 		bool m_playing = false;      // the last block played

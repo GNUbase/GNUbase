@@ -21,6 +21,7 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr std::array<const char*, 5> g_mixers = {"lower", "window1", "window2", "window3", "window4"};
+		constexpr std::array<const char*, 4> g_mixerWindows = {"window1", "window2", "window3", "window4"};
 
 		void require(bool condition, const std::string& message)
 		{
@@ -50,6 +51,7 @@ namespace gnubase::engine
 				view.hidden.end());
 			Json json = toJson(view);
 			json["mixer"] = mixer;
+			json["linked"] = mixer != "lower" && view.linked; // the lower zone's mixer is never linked
 			return json;
 		}
 
@@ -72,6 +74,50 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// What linked mixer windows share (reference manual p. 462): what they hide, their filter and the fader
+		// section's zoom. The Zones tab's locks stay with each window.
+		void copyShared(MixerView& target, const MixerView& source)
+		{
+			target.hidden = source.hidden;
+			target.hiddenTypes = source.hiddenTypes;
+			target.channelWidth = source.channelWidth;
+			target.sectionHeight = source.sectionHeight;
+			target.channelCount = source.channelCount;
+		}
+
+		// The first linked window in window order, source when none is linked yet: a window that links joins its
+		// state to the chain's.
+		std::string linkedLeader(const Project& project, const std::string& source)
+		{
+			for (const char* name : g_mixerWindows)
+			{
+				if (source == name)
+					continue;
+				const auto found = project.mixers.find(name);
+				if (found != project.mixers.end() && found->second.linked)
+					return name;
+			}
+			return source;
+		}
+
+		// A linked window's view changed: the other linked windows take what they share, each as a visibility change
+		// of its own (Undo Visibility Change) with its own mixer.changed.
+		void broadcastShared(Project& project, const std::string& source, CommandContext& context)
+		{
+			const auto found = project.mixers.find(source);
+			if (found == project.mixers.end() || !found->second.linked)
+				return;
+			shareLinkedView(project, source);
+			for (const char* name : g_mixerWindows)
+			{
+				if (source == name)
+					continue;
+				const auto target = project.mixers.find(name);
+				if (target != project.mixers.end() && target->second.linked)
+					announce(project, name, context);
+			}
+		}
+
 		// The mixer shows only the channels and busses in shown and hides the others: a visibility change as mixer.set
 		// makes one, for the agents that pick channels (reference manual p. 456).
 		Json showOnly(
@@ -90,6 +136,7 @@ namespace gnubase::engine
 			Json result = announce(project, mixer, context);
 			if (!sameView(before, view))
 				recordMixerView(project, mixer, before);
+			broadcastShared(project, mixer, context);
 			return result;
 		}
 
@@ -177,19 +224,77 @@ namespace gnubase::engine
 			return [redo](Project& project, CommandContext& context)
 			{
 				const std::string mixer = context.parameters().at("mixer").get<std::string>();
-				auto& [undone, redone] = project.mixerHistory[mixer];
-				std::vector<MixerView>& from = redo ? redone : undone;
-				if (from.empty())
+				if ((redo ? project.mixerHistory[mixer].second : project.mixerHistory[mixer].first).empty())
 					return viewJson(project, mixer);
-				MixerView& view = project.mixers[mixer];
-				(redo ? undone : redone).push_back(view);
+				// Linked windows act as one chain: their histories step along with the acting window's, and every
+				// linked window then shows what it shows, so that an undo or redo can't split them.
+				std::vector<std::string> mixers{mixer};
+				if (project.mixers[mixer].linked)
+					for (const char* name : g_mixerWindows)
+					{
+						const auto found = project.mixers.find(name);
+						if (mixer != name && found != project.mixers.end() && found->second.linked)
+							mixers.emplace_back(name);
+					}
+				MixerView step; // the acting window's view after the step
+				for (const std::string& name : mixers)
+				{
+					auto& [undone, redone] = project.mixerHistory[name];
+					std::vector<MixerView>& from = redo ? redone : undone;
+					if (from.empty())
+						continue;
+					(redo ? undone : redone).push_back(project.mixers[name]);
+					if (name == mixer)
+						step = from.back();
+					from.pop_back();
+				}
 				// Only what it shows goes back: the zoom palette's steps stay.
-				view.hidden = from.back().hidden;
-				view.hiddenTypes = from.back().hiddenTypes;
-				from.pop_back();
-				return announce(project, mixer, context);
+				project.mixers[mixer].hidden = step.hidden;
+				project.mixers[mixer].hiddenTypes = step.hiddenTypes;
+				std::vector<std::string> announceMixers{mixer};
+				for (const std::string& name : mixers)
+				{
+					MixerView& view = project.mixers[name];
+					if (name != mixer && !sameView(view, project.mixers[mixer]))
+						announceMixers.push_back(name);
+					view.hidden = project.mixers[mixer].hidden;
+					view.hiddenTypes = project.mixers[mixer].hiddenTypes;
+				}
+				Json result = viewJson(project, mixer);
+				for (const std::string& name : announceMixers)
+				{
+					const Json changed = announce(project, name, context);
+					if (name == mixer)
+						result = changed;
+				}
+				return result;
 			};
 		}
+	}
+
+	std::vector<std::string> shareLinkedView(Project& project, const std::string& source)
+	{
+		std::vector<std::string> changed;
+		const auto found = project.mixers.find(source);
+		if (found == project.mixers.end() || !found->second.linked)
+			return changed;
+		const MixerView shared = found->second;
+		for (const char* name : g_mixerWindows)
+		{
+			if (source == name)
+				continue;
+			const auto target = project.mixers.find(name);
+			if (target == project.mixers.end() || !target->second.linked)
+				continue;
+			const MixerView before = target->second;
+			copyShared(target->second, shared);
+			if (!sameView(before, target->second))
+			{
+				recordMixerView(project, name, before);
+				changed.emplace_back(name);
+			}
+		}
+		return changed;
 	}
 
 	Json mixerViewJson(const Project& project, const std::string& mixer)
@@ -253,11 +358,11 @@ namespace gnubase::engine
 		const Json viewProperties = {{"mixer", mixerSchema}, {"hidden", hiddenSchema}, {"hiddenTypes", typesSchema},
 			{"channelWidth", zoomSchema}, {"sectionHeight", zoomSchema},
 			{"channelCount", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_mixerMaxChannelCount}}},
-			{"lockedLeft", hiddenSchema}, {"lockedRight", hiddenSchema}};
+			{"lockedLeft", hiddenSchema}, {"lockedRight", hiddenSchema}, {"linked", {{"type", "boolean"}}}};
 		const Json viewSchema = {{"type", "object"}, {"properties", viewProperties},
 			{"required",
 				{"mixer", "hidden", "hiddenTypes", "channelWidth", "sectionHeight", "channelCount", "lockedLeft",
-					"lockedRight"}}};
+					"lockedRight", "linked"}}};
 		const std::string viewText =
 			"mixer: lower (the mixer in the project window's lower zone) or window1 to window4 (the mixer windows). "
 			"hidden: the channels and busses (by id) it doesn't show. hiddenTypes: the channel types its filter hides: "
@@ -270,7 +375,10 @@ namespace gnubase::engine
 			std::to_string(g_mixerMaxChannelCount) +
 			"; 0 (the default) for none. Giving channelWidth without it sets it to 0. "
 			"lockedLeft and lockedRight: the Zones tab's channels locked to the left or right of the fader section "
-			"(reference manual pp. 436-437, 443), by id: always shown, and left out of the scrolling.";
+			"(reference manual pp. 436-437, 443), by id: always shown, and left out of the scrolling. "
+			"linked: Link Mixer Windows (p. 462): the linked mixer windows share what they hide, their filter and "
+			"their fader section's zoom, so that together they show all of its channels; the lower zone's mixer is "
+			"never linked.";
 
 		engine.registerCommand({"mixer.get", 1, "What a mixer hides, its zoom and its Zones tab's locks. " + viewText,
 								   {{"type", "object"}, {"properties", {{"mixer", mixerSchema}}},
@@ -341,9 +449,33 @@ namespace gnubase::engine
 				view.channelCount =
 					parameters.value("channelCount", parameters.contains("channelWidth") ? 0 : view.channelCount);
 				view.sectionHeight = parameters.value("sectionHeight", view.sectionHeight);
+				// Link Mixer Windows (reference manual p. 462): the lower zone's mixer is excluded.
+				if (parameters.contains("linked"))
+				{
+					const bool linked = parameters.at("linked").get<bool>();
+					require(!linked || mixer != "lower", "the lower zone's mixer cannot be linked");
+					view.linked = linked;
+				}
+				const bool shares = parameters.contains("hidden") || parameters.contains("hiddenTypes") ||
+					parameters.contains("channelWidth") || parameters.contains("sectionHeight") ||
+					parameters.contains("channelCount");
+				const bool linking = view.linked && !before.linked;
+				// A window that links joins the chain's state, and its history: the join is no visibility change of
+				// its own, so that Undo Visibility Change acts on the chain as a whole.
+				if (linking && !shares)
+				{
+					const std::string leader = linkedLeader(project, mixer);
+					if (leader != mixer)
+					{
+						copyShared(view, project.mixers[leader]);
+						project.mixerHistory[mixer] = project.mixerHistory[leader];
+					}
+				}
 				Json result = announce(project, mixer, context);
-				if (!sameView(before, view))
+				if (!sameView(before, view) && (!linking || shares))
 					recordMixerView(project, mixer, before);
+				if (view.linked && (shares || linking))
+					broadcastShared(project, mixer, context);
 				return result;
 			});
 		for (const bool redo : {false, true})

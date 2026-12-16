@@ -83,7 +83,8 @@
 			if checked(document, "source-selected") then
 				parameters.tracks = gnubase.ui.projectSelection().tracks
 				if #parameters.tracks == 0 then
-					document:GetElementById("split-message").inner_rml = "No tracks are selected."
+					document:GetElementById("split-message").inner_rml =
+						escape(gnubase.ui.translate{id="convert.noTracksSelected"})
 					return
 				end
 			end
@@ -108,54 +109,54 @@
 		end
 	</script>
 </head>
-<body onshow="SplitToMono.load(document)">
+<body onshow="SplitToMono.load(document)" data-i18n-document-title="split.title">
 	<dialog id="split-to-mono-dialog">
-		<div class="dialog-titlebar">Split Multi-Channel to Mono</div>
+		<div class="dialog-titlebar" data-i18n="split.title"/>
 		<div class="section">
-			<div class="title">Source Tracks</div>
+			<div class="title" data-i18n="convert.sourceTracks"/>
 			<div class="row">
 				<input type="radio" id="source-all" name="source-tracks" checked=""/>
-				<label for="source-all">All Multichannel Tracks</label>
+				<label for="source-all" data-i18n="convert.allMultichannelTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-selected" name="source-tracks"/>
-				<label for="source-selected">Selected Tracks</label>
+				<label for="source-selected" data-i18n="convert.selectedTracks"/>
 			</div>
 		</div>
 		<div class="section">
-			<div class="title">Options</div>
+			<div class="title" data-i18n="convert.options"/>
 			<div class="row">
 				<input type="radio" id="source-keep" name="source" checked=""/>
-				<label for="source-keep">Keep Source Tracks</label>
+				<label for="source-keep" data-i18n="convert.keepSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-mute" name="source"/>
-				<label for="source-mute">Mute Source Tracks</label>
+				<label for="source-mute" data-i18n="convert.muteSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-delete" name="source"/>
-				<label for="source-delete">Delete Source Tracks</label>
+				<label for="source-delete" data-i18n="convert.deleteSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-newproject" name="source"/>
-				<label for="source-newproject">Create New Project</label>
+				<label for="source-newproject" data-i18n="convert.createNewProject"/>
 			</div>
 		</div>
 		<div class="section">
-			<div class="title">Split File Name Format</div>
+			<div class="title" data-i18n="split.nameFormat"/>
 			<div class="row">
-				<select id="split-name-format" title="Split File Name Format">
-					<option value="dash" selected>Name-L</option>
-					<option value="underscore">Name_L</option>
-					<option value="dot">Name.L</option>
-					<option value="space">Name L</option>
+				<select id="split-name-format" data-i18n-title="split.nameFormat">
+					<option value="dash" selected data-i18n="split.nameDash"/>
+					<option value="underscore" data-i18n="split.nameUnderscore"/>
+					<option value="dot" data-i18n="split.nameDot"/>
+					<option value="space" data-i18n="split.nameSpace"/>
 				</select>
 			</div>
 		</div>
 		<div class="row" id="split-message"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="split-ok" class="primary" onclick="SplitToMono.ok(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="split-ok" class="primary" onclick="SplitToMono.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

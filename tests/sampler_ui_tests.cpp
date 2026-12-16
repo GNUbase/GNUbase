@@ -202,8 +202,12 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	f.open();
 	CHECK(f.elements("#sampler-file").at(0).value("text", "") == "sine");
 	// Every parameter has a control, in its section.
-	CHECK(f.elements("#sampler-panel [parameter]").size() == 78);
+	CHECK(f.elements("#sampler-panel [parameter]").size() == 82);
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Quality")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Warp")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Sync")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Original tempo")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Speed")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice fade in")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice mode")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Sample tempo")).empty());
@@ -251,6 +255,23 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	// A loop mode shows the loop.
 	f.set("Loop mode", 1.0);
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-loop", "off"); }));
+}
+
+TEST_CASE("Quality and Turntable are disabled while Warp is on", "[ui]")
+{
+	// Reference manual p. 718: Quality, and Turntable with it, are only available while Warp is off.
+	Fixture f;
+	f.open();
+	const auto disabled = [&f](const std::string& name)
+	{ return f.elements(f.control(name)).at(0).at("attributes").contains("disabled"); };
+	CHECK(!disabled("Quality"));
+	CHECK(!disabled("Turntable"));
+	f.click(f.control("Warp"));
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 1.0; }));
+	REQUIRE(f.app.waitUntil([&] { return disabled("Quality") && disabled("Turntable"); }));
+	f.click(f.control("Warp"));
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 0.0; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("Quality") && !disabled("Turntable"); }));
 }
 
 TEST_CASE("the bars between the markers move start and end, or the loop, together", "[ui]")

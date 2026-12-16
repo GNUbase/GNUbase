@@ -33,11 +33,13 @@ namespace gnubase::pluginhost::clap
 		Module& operator=(Module&&) = delete;
 
 		const clap_plugin_factory_t& factory() const { return *m_factory; }
+		const clap_preset_discovery_factory_t* presetDiscoveryFactory() const { return m_presetDiscovery; }
 
 	private:
 		std::shared_ptr<void> m_library; // released after the entry's deinit
 		const clap_plugin_entry_t& m_entry;
 		const clap_plugin_factory_t* m_factory = nullptr;
+		const clap_preset_discovery_factory_t* m_presetDiscovery = nullptr;
 	};
 
 	// One CLAP plugin as a GNUbase plugin (docs/plugin-api.md, "Format mapping"). The mapping is thin, since the plugin
@@ -56,6 +58,7 @@ namespace gnubase::pluginhost::clap
 							 public plugin::NotePorts,
 							 public plugin::Params,
 							 public plugin::State,
+							 public plugin::Presets,
 							 public plugin::Latency,
 							 public plugin::Tail,
 							 public plugin::Render,
@@ -105,6 +108,9 @@ namespace gnubase::pluginhost::clap
 		// State: the plugin's own state stream, with the context if it has the state-context extension.
 		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context) override;
 		bool loadState(const uint8_t* data, size_t size, plugin::StateContext context) override;
+		// Presets: the file's preset discovery providers and loading one with the preset-load extension.
+		std::vector<plugin::PresetInfo> presets() override;
+		bool loadPreset(const plugin::PresetInfo& preset) override;
 		// Latency, Tail, Render
 		uint32_t latency() const override;
 		uint32_t tail() const noexcept override;
@@ -131,6 +137,8 @@ namespace gnubase::pluginhost::clap
 		void markStateDirty() noexcept;
 		void rescanAudioPorts(uint32_t flags) noexcept;
 		void rescanNotePorts(uint32_t flags) noexcept;
+		void presetLoaded() noexcept;
+		void presetError() noexcept {}
 		// The CLAP host extensions take the clap_host_t; the adapter passes the registration to its host's extensions.
 		bool registerTimer(uint32_t periodMs, clap_id& timerId) noexcept;
 		bool unregisterTimer(clap_id timerId) noexcept;
@@ -197,6 +205,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_params_t* m_params = nullptr;
 		const clap_plugin_state_t* m_state = nullptr;
 		const clap_plugin_state_context_t* m_stateContext = nullptr;
+		const clap_plugin_preset_load_t* m_presetLoad = nullptr;
 		const clap_plugin_latency_t* m_latency = nullptr;
 		const clap_plugin_tail_t* m_tail = nullptr;
 		const clap_plugin_render_t* m_render = nullptr;

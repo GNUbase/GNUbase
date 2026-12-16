@@ -111,7 +111,7 @@ namespace gnubase::engine::dsp
 		if (id == Output)
 		{
 			m_outputDb = clampParameter(value, -24.0, 24.0);
-			m_output.set(dbToGain(m_outputDb), !m_fresh);
+			m_output.set(dbToGain(m_outputDb), !m_fresh && !quick());
 			return;
 		}
 		if (id >= g_parameterCount)
@@ -226,7 +226,7 @@ namespace gnubase::engine::dsp
 		};
 		// A band that is off and uses no sections takes its new values at once, so that it comes in at them.
 		const bool idle = !s.on && band.count == 0 && !band.morphing();
-		const bool glide = !m_fresh && m_glideFrames > 0 && !idle;
+		const bool glide = !m_fresh && m_glideFrames > 0 && !idle && !quick();
 		band.octaves.set(std::log2(s.frequency), glide);
 		band.gain.set(s.gain, glide);
 		band.logQ.set(std::log2(s.q), glide);

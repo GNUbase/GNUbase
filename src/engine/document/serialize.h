@@ -43,8 +43,8 @@ namespace gnubase::engine
 
 	Json toJson(const Fade& fade);
 	Json toJson(const Crossfade& crossfade); // null without one
-	// A crossfade as toJson has it, none for null; unknown names and points that aren't valid throw
-	// std::invalid_argument.
+	// A crossfade as toJson has it, none for null; unknown names, points that aren't valid and splice points outside
+	// 0 to 1 throw std::invalid_argument.
 	Crossfade crossfadeFromJson(const Json& json);
 	Json toJson(const AutoFades& settings);
 	// An audio event's volume curve: [{position, volume, curve}], and back, unchecked.
@@ -64,6 +64,21 @@ namespace gnubase::engine
 	// JSON has with a valid value (automation.set's schema refuses the others) and leaves the rest as they are.
 	Json toJson(const AutomationSettings& settings);
 	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings = {});
+
+	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global and individual controller settings.
+	// The names are as ccAutomation.get and ccAutomation.set take them. Unknown names throw std::invalid_argument.
+	const char* ccRecordDestinationName(CcRecordDestination destination);
+	std::optional<CcRecordDestination> ccRecordDestinationFromName(const std::string& name);
+	const char* ccMergeModeName(CcAutomationMergeMode mode);
+	std::optional<CcAutomationMergeMode> ccMergeModeFromName(const std::string& name);
+	// The names the schemas offer: the global merge mode among the concrete modes, an individual one with
+	// UseGlobalSettings too.
+	std::vector<std::string> ccGlobalMergeModeNames();
+	std::vector<std::string> ccControllerMergeModeNames();
+	Json toJson(const CcAutomationSettings& settings);
+	// Changes those the JSON has with a valid value and leaves the rest as they are; a controllers array replaces the
+	// individual settings it has. Unknown names and out-of-range values throw std::invalid_argument.
+	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings = {});
 
 	// The project setup's settings, which project.get has at its top level. projectSetupFromJson changes those the
 	// JSON has, and throws std::invalid_argument for unknown names, values out of range and a record file type and
@@ -97,6 +112,10 @@ namespace gnubase::engine
 	// (processors::parameterKey).
 	Json toJson(const midi::EffectRack& rack, bool sends);
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends);
+	// Standard base64 with padding, as a slot's state is stored in the project.
+	std::string toBase64(const std::vector<uint8_t>& bytes);
+	// The inverse of toBase64; nothing for text that isn't base64 with padding.
+	std::optional<std::vector<uint8_t>> fromBase64(const std::string& text);
 	Json toJson(const Slot& slot); // its state as base64
 	// A plugin slot as toJson(const Slot&) has it, and back, checked as the slot commands check it: throws
 	// std::invalid_argument for a slot they wouldn't make.

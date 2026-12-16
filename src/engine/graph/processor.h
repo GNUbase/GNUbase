@@ -20,7 +20,14 @@ namespace gnubase::engine::graph
 		uint32_t frames = 0;  // at least 1
 		int64_t position = 0; // the project position, in samples, of the segment's first frame
 		bool recording = false;
-		bool lap = false; // cycle playback jumped here from the right locator: a cycle lap starts (#2067)
+		bool lap = false;       // cycle playback jumped here from the right locator: a cycle lap starts (#2067)
+		uint64_t cycleLaps = 0; // Transport::laps() at the segment's first frame, which counts on across device opens
+		// What a write needs to be judged where it happened (#70, #2502): the transport's counters at the segment's
+		// first frame, and where a cycle lap or arranger turn left playback.
+		uint64_t arrangerJumps = 0;
+		uint64_t locates = 0;
+		int64_t lapFrom = -1;
+		int64_t arrangerJumpFrom = -1;
 	};
 
 	// A count-in before playback starts, during which the metronome clicks on a timeline of its own (#101): the

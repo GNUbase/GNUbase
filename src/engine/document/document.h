@@ -35,6 +35,14 @@ namespace gnubase::engine
 	// Identifies an object in a project. Ids are never reused within a project; 0 means none.
 	using ObjectId = uint64_t;
 
+	// A plugin id names a plugin as slot and instrument fields store it: "<format>:<id>", e.g.
+	// "clap:com.example.Synth". GNUbase's built-in instruments are named by their bare id instead.
+	inline bool isPluginId(const std::string& id)
+	{
+		const auto colon = id.find(':');
+		return colon != std::string::npos && colon != 0 && colon + 1 < id.size();
+	}
+
 	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
 	inline constexpr int g_maxAudioChannels = 16;
 
@@ -302,7 +310,7 @@ namespace gnubase::engine
 		ChannelFormat format = ChannelFormat::Stereo; // the speaker arrangement; None for MIDI
 		ObjectId input = 0;     // audio tracks: an input bus, an output bus, a group or an effect channel, or 0
 		ObjectId output = 0;    // an output bus or a group channel; MIDI: an instrument channel; or 0
-		std::string instrument; // instrument tracks and rack returns: the built-in instrument, or empty (plugins: M05)
+		std::string instrument; // instrument tracks and rack returns: the built-in instrument or a plugin id, or empty
 		double volume = 0.0;    // the fader, in dB from g_minChannelVolume to g_maxChannelVolume
 		double pan = 0.0;       // mono channels' position, stereo channels' balance: -1 left, 0 center, 1 right
 		StereoPanner panner = StereoPanner::Balance; // stereo channels
@@ -449,6 +457,29 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 	};
 
+	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
+	// "Parameters and automation"). The document learns them with the engine's plugin.parameters command, so that
+	// parameter.list, automation lanes and their texts reach plugins that aren't built in; not part of the project file
+	// or the undo history.
+	struct PluginParameter
+	{
+		uint32_t id = 0;
+		std::string name;
+		std::string module; // the group it belongs to, as a path: "Oscillators/Osc 1"
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double defaultValue = 0.0;
+		uint32_t stepCount = 0;
+		bool stepped = false;
+		bool automatable = true;
+		bool hidden = false;
+		bool readOnly = false;
+		double value = 0.0; // the plugin's value, as it reported it, at the last change or when it was made
+		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
+		// to the plugin it came from (#70).
+		bool fromPlugin = true;
+	};
+
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
 	inline constexpr double g_maxChannelVolume = 12.0;
@@ -526,6 +557,13 @@ namespace gnubase::engine
 		FadeInterpolation interpolation = FadeInterpolation::Spline;
 		std::vector<FadePoint> outPoints; // the fade out's; for equal gain, mirroredPoints(points)
 		FadeInterpolation outInterpolation = FadeInterpolation::Spline;
+		// The splice points (reference manual pp. 390, 392), where each fade's curve is halfway: the middle handle of
+		// the fade in's curve, and of the fade out's, as a fraction of the fade's stretch from above 0 to below 1. The
+		// editor shows where they land in its crossfade area as the Overlap controls, and the distance between them as
+		// the Splice Point Offset. 0.5 for both at first: halfway, the middle of the overlap where the fades are that
+		// long, as a crossfade without splice points plays.
+		double splicePoint = 0.5;    // the fade in's
+		double outSplicePoint = 0.5; // the fade out's
 	};
 
 	inline constexpr double g_minAutoFadeLength = 1.0; // milliseconds
@@ -973,12 +1011,14 @@ namespace gnubase::engine
 		Ramp,
 	};
 
-	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
-	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	// Whether events of the type can ramp: a control change, pitch bend, channel pressure, poly pressure, or a
+	// registered or assignable controller, which are continuous. A program change, SysEx, an articulation and meta
+	// events are discrete.
 	constexpr bool canCurve(ControllerType type)
 	{
 		return type == ControllerType::Control || type == ControllerType::PitchBend ||
-			type == ControllerType::ChannelPressure;
+			type == ControllerType::ChannelPressure || type == ControllerType::PolyPressure ||
+			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
 	struct Controller
@@ -1852,6 +1892,10 @@ namespace gnubase::engine
 		// 443): always shown, and left out of the scrolling.
 		std::vector<ObjectId> lockedLeft;
 		std::vector<ObjectId> lockedRight;
+		// Link Mixer Windows (reference manual p. 462, mixer-window.md): the linked mixer windows share what they
+		// hide, their filter and their fader section's zoom, and scroll as one. The lower zone's mixer is never
+		// linked.
+		bool linked = false;
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
@@ -1965,6 +2009,63 @@ namespace gnubase::engine
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
 	};
 
+	// Where MIDI controller data that a record-enabled track receives while it writes automation goes (reference
+	// manual p. 1184): into its MIDI part or onto an automation track of the controller.
+	enum class CcRecordDestination : uint8_t
+	{
+		MidiPart,
+		AutomationTrack,
+	};
+
+	// How a controller's automation track and its MIDI part data combine on playback (reference manual p. 1185).
+	// UseGlobalSettings is only an individual controller's: it takes the global mode.
+	enum class CcAutomationMergeMode : uint8_t
+	{
+		UseGlobalSettings,
+		Replace1PartRange,
+		Replace2LastValueContinues,
+		Average,
+		Modulation,
+	};
+
+	// One controller's own destination and merge mode (reference manual p. 1184).
+	struct CcAutomationController
+	{
+		CcRecordDestination recordDestination = CcRecordDestination::MidiPart;
+		CcAutomationMergeMode mergeMode = CcAutomationMergeMode::UseGlobalSettings;
+
+		bool operator==(const CcAutomationController& other) const
+		{
+			return recordDestination == other.recordDestination && mergeMode == other.mergeMode;
+		}
+	};
+
+	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global settings and individual controller
+	// settings, saved with the project, not part of undo. Playback combines a controller's part and track data by
+	// the merge modes (rendersnapshot.cpp, mergeControllerAutomation).
+	struct CcAutomationSettings
+	{
+		CcRecordDestination recordDestinationOnConflict = CcRecordDestination::MidiPart;
+		CcAutomationMergeMode globalMergeMode = CcAutomationMergeMode::Replace1PartRange;
+		std::map<uint8_t, CcAutomationController> controllers; // individual settings, by controller number 0-127
+
+		// Where a controller's data goes while a track records and writes automation: its own setting, or the global
+		// one.
+		CcRecordDestination recordDestination(uint8_t controller) const
+		{
+			const auto found = controllers.find(controller);
+			return found != controllers.end() ? found->second.recordDestination : recordDestinationOnConflict;
+		}
+		// The merge mode that applies to a controller: its own unless that says UseGlobalSettings.
+		CcAutomationMergeMode mergeMode(uint8_t controller) const
+		{
+			const auto found = controllers.find(controller);
+			if (found == controllers.end() || found->second.mergeMode == CcAutomationMergeMode::UseGlobalSettings)
+				return globalMergeMode;
+			return found->second.mergeMode;
+		}
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -1999,6 +2100,9 @@ namespace gnubase::engine
 		std::map<ObjectId, Marker> markers;
 		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
+		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
+		// they change values (plugin.parameters, automation.pluginChanges); not part of the file or of undo.
+		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2021,6 +2125,7 @@ namespace gnubase::engine
 		// the project, not part of undo.
 		bool virginTerritory = false;
 		AutomationSettings automationSettings; // the automation panel's Settings page
+		CcAutomationSettings ccAutomation;     // the CC Automation Setup dialog (MIDI > CC Automation Setup)
 		// A track preset's (track.savePreset keep): which of their MIDI channel and patch (program and bank) its MIDI
 		// tracks keep, "channel" or "patch", the other left at its default, which loading the preset leaves as the
 		// track has it (reference manual p. 238); empty: both, and in projects.
@@ -2287,9 +2392,9 @@ namespace gnubase::engine
 	inline bool operator==(const Crossfade& a, const Crossfade& b)
 	{
 		return std::tie(a.from, a.mode, a.shape, a.outShape, a.length, a.outLength, a.points, a.interpolation,
-				   a.outPoints, a.outInterpolation) ==
+				   a.outPoints, a.outInterpolation, a.splicePoint, a.outSplicePoint) ==
 			std::tie(b.from, b.mode, b.shape, b.outShape, b.length, b.outLength, b.points, b.interpolation, b.outPoints,
-				b.outInterpolation);
+				b.outInterpolation, b.splicePoint, b.outSplicePoint);
 	}
 
 	inline bool operator==(const AutoFades& a, const AutoFades& b)
@@ -2413,8 +2518,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted);
+		return std::tie(
+				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

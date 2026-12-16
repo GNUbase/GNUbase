@@ -28,6 +28,9 @@ namespace gnubase::ui
 	// that a click with a modifier key opens. Returns false, and does nothing, if the element isn't a <menu>.
 	bool openMenu(Rml::Element& menu, Rml::Vector2f at);
 
+	// Whether the element is the ancestor or inside it.
+	bool inside(const Rml::Element* element, const Rml::Element* ancestor);
+
 	// The event a <menu> sends when it opens, before it moves inside its window, with the parameter "bottom": how tall
 	// its window must be, in pixels, to show it whole where it opens. The window can grow then, as a floating strip's
 	// does (docs/features/docking.md, #2443).

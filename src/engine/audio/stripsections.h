@@ -44,6 +44,14 @@ namespace gnubase::engine
 		// happens while no graph processes.
 		void prepare(double sampleRate, uint32_t maxFrames);
 
+		// Off the audio thread, before the graph compiles: whether the cuts and the equalizer glide to a change
+		// (soft) or take it at once (quick), the user setting audio.eqTransition (reference manual pp. 461-462).
+		void setTransition(dsp::Equalizer::Transition transition) noexcept
+		{
+			m_cuts.core.setTransition(transition);
+			m_eq.core.setTransition(transition);
+		}
+
 		// Audio thread: the sections before the plugin slots, and those after them, with the block's events, sorted
 		// by offset; each takes the events of its own parameters. The pre gain's value is a linear gain. lookAhead:
 		// the limiter's look-ahead counts in the channel's latency (see latency), so the limiter runs only while it

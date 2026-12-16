@@ -375,7 +375,8 @@ namespace gnubase::engine
 			const auto offset = [&](int64_t at) { return segment.offset + static_cast<uint32_t>(at - begin); };
 			if (points.empty())
 			{
-				if (jump && chased)
+				// A reported static value is the plugin's own: it must not be sent back (#70).
+				if (jump && chased && !lane.reported)
 					emit(lane, segment.offset, lane.staticValue, smoothing, out, !renewed);
 				return;
 			}
@@ -526,15 +527,33 @@ namespace gnubase::engine
 			}
 		for (const RenderSlot& slot : channel.slots)
 		{
-			// Other plugins report their parameters once they run (#283).
-			const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot.plugin);
-			if (info == nullptr)
-				continue;
-			// The values set apply on top of the plugin's state (Slot::parameters).
-			for (const processors::ParameterInfo& parameter : info->parameters)
-				lanes.push_back({{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id}, Kind::Plugin,
-					parameter.id, processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get()),
-					parameter.minimum, parameter.maximum, {}});
+			std::set<uint32_t> listed;
+			if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot.plugin))
+			{
+				// The values set apply on top of the plugin's state (Slot::parameters).
+				for (const processors::ParameterInfo& parameter : info->parameters)
+				{
+					listed.insert(parameter.id);
+					lanes.push_back({AutomationTarget{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id},
+						Kind::Plugin, parameter.id,
+						processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get()),
+						parameter.minimum, parameter.maximum, {}});
+				}
+			}
+			// What the plugin reported when the engine made it (#70), for a plugin that isn't built in or has
+			// parameters of its own; the value it had then is the static one, unless a value was set on top of its
+			// state. A value the plugin reported itself isn't sent back.
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+			{
+				if (listed.count(parameter.id) != 0)
+					continue;
+				const auto set = slot.parameters.find(parameter.id);
+				const bool reported = parameter.fromPlugin || set == slot.parameters.end();
+				PlayedLane lane{{AutomationTargetType::Plugin, parameter.id, 0, 0, slot.id}, Kind::Plugin, parameter.id,
+					reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
+				lane.reported = reported;
+				lanes.push_back(std::move(lane));
+			}
 		}
 		const bool midi = channel.type == TrackType::Midi || channel.type == TrackType::Instrument;
 		// Only reading send curves need sample gains; ordinary sends keep their block-long static fades.
@@ -612,9 +631,14 @@ namespace gnubase::engine
 
 	bool PlayedLane::operator==(const PlayedLane& other) const
 	{
-		return std::tie(target, kind, parameter, staticValue, minimum, maximum, points) ==
-			std::tie(other.target, other.kind, other.parameter, other.staticValue, other.minimum, other.maximum,
-				other.points);
+		if (std::tie(target, kind, parameter, minimum, maximum, points) !=
+			std::tie(other.target, other.kind, other.parameter, other.minimum, other.maximum, other.points))
+			return false;
+		if (reported != other.reported)
+			return false;
+		// A reported static value is the plugin's own: its changes must not make the channel send its lanes again
+		// (#70). A value set by the host does, so that it reaches the plugin.
+		return reported || staticValue == other.staticValue;
 	}
 
 	bool PlayedLane::glides() const
@@ -796,7 +820,8 @@ namespace gnubase::engine
 					const std::optional<Outputs> out = outputs(lane);
 					const std::optional<double> value =
 						lane.points.empty() ? lane.staticValue : chasedValue(lane, transport.position);
-					if (out && value)
+					// A reported static value is the plugin's own: it must not be sent back (#70).
+					if (out && value && !(lane.points.empty() && lane.reported))
 						emit(lane, 0, *value, glide(lane), *out, !renewed(lane, transport.position));
 				}
 			hear(moved);

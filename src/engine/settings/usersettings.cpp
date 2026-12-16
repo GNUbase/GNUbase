@@ -592,6 +592,11 @@ namespace gnubase::engine::settings
 					"for the backend's default device. If it can't be opened, the app starts on the dummy device and "
 					"Studio Setup says why.",
 					Json{{"type", "string"}}, ""},
+				{"audio.eqTransition",
+					"EQ/Filter Transition (reference manual pp. 461-462): soft, the channel and bus strips' low and "
+					"high cut filters and equalizers glide to a changed setting as they play; quick, each change "
+					"applies at once.",
+					Json{{"type", "string"}, {"enum", {"soft", "quick"}}}, "soft"},
 				{"audio.lastBusConfiguration",
 					"The bus configuration that was used last, per direction (input, output): each a list of busses "
 					"with their name, format, ports and child busses, and for an output bus whether it is the main "
@@ -696,17 +701,21 @@ namespace gnubase::engine::settings
 					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
 					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
 					"crossfade.set takes them (equal gain "
-					"mirrors the fade in's, equal power has none), which new crossfades get (event.crossfade, and "
-					"crossfade.set without a mode, as audio quantize and closing gaps use it), and its length in "
-					"seconds, by which event.crossfade makes events overlap whose clips overlap; the crossfade "
-					"editor's As Default sets it.",
+					"mirrors the fade in's, equal power has none), and its splice points (splicePoint and "
+					"outSplicePoint, where the curves are halfway; the middle, 0.5, without), which new crossfades get "
+					"(event.crossfade, and crossfade.set without a mode, as audio quantize and closing gaps use it), "
+					"and its length in seconds, by which event.crossfade makes events overlap whose clips overlap; "
+					"the crossfade editor's As Default sets it.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"mode", {{"type", "string"}, {"enum", crossfadeModeNames()}}},
 								{"shape", {{"type", "string"}, {"enum", fadeShapeNames()}}},
 								{"outShape", {{"type", "string"}, {"enum", fadeShapeNames()}}}, {"points", fadePoints},
 								{"interpolation", interpolation}, {"outPoints", fadePoints},
-								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}}}},
+								{"outInterpolation", interpolation}, {"length", {{"type", "number"}, {"minimum", 0}}},
+								{"splicePoint", {{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}},
+								{"outSplicePoint",
+									{{"type", "number"}, {"exclusiveMinimum", 0}, {"exclusiveMaximum", 1}}}}},
 						{"required", {"mode", "shape", "outShape"}}, {"additionalProperties", false}},
 					Json{{"mode", "equalGain"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.01}}},
 				{"editing.defaultFadeIn",
@@ -1097,6 +1106,29 @@ namespace gnubase::engine::settings
 					"settings.set with its values.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				// The plugin manager window's settings (docs/features/plugin-manager.md, #117).
+				{"plugins.folders",
+					"Folders to scan for CLAP and VST3 plug-ins in addition to the standard folders and CLAP_PATH: "
+					"plugins.scan without paths scans them, and a scan runs at startup "
+					"(docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.hostingMode",
+					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
+					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
+					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor until #76 "
+					"decides "
+					"by benchmark.",
+					Json{
+						{"type", "string"}, {"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}},
+					"perVendor"},
+				{"plugins.hostingOverrides",
+					"Hosting modes of individual plugins, by plugin id, that differ from plugins.hostingMode "
+					"(pluginhost.setOverride): each shared, perVendor, perPlugin or perInstance. Restored when GNUbase "
+					"starts.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "string"},
+								{"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}}}},
+					Json::object()},
 				{"plugins.blocklist",
 					"The blocklist (reference manual pp. 1000, 1005-1006): the plug-ins that are installed but not "
 					"loaded, because they can lead to stability problems or even crash GNUbase, each with its id, "
@@ -1111,19 +1143,20 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.scanCache",
-					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, a "
-					"hash of what it holds, its format and its plugins. A scan of a file whose path, modification time "
-					"and hash are the same as the entry's skips the file's host process "
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
+					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
+					"as the entry's skips its host process; a new or changed file is scanned "
 					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
 								{"properties",
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
-										{"modified", {{"type", "integer"}}}, {"hash", {{"type", "string"}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}},
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
-								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},
+								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",

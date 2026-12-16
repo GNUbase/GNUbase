@@ -1,0 +1,979 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Parameters and automation bridge (#70): a plugin's own parameter changes and gestures reach the engine with their
+// sample offsets and drive touch automation, and a plugin that isn't built in reports the parameters the document
+// and its lanes know, in the engine and through a plugin host process.
+#include "engine/document/document.h"
+#include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginslot.h"
+#include "platform/rt/mpmcqueue.h"
+#include "plugin/remote/proxy.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
+using namespace gnubase::engine;
+using Catch::Matchers::WithinAbs;
+using gnubase::test::waitForPlugin;
+
+namespace
+{
+	// The EQ's third band, a bell at 500 Hz: a built-in parameter to touch.
+	constexpr uint32_t g_bellGain = 16;
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	Json insert(Client& client, ObjectId channel, const char* plugin)
+	{
+		return run(client, "plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id");
+	}
+
+	// Waits until the condition holds, checking every few milliseconds.
+	template <typename Condition>
+	bool until(Condition condition, std::chrono::milliseconds timeout = std::chrono::seconds(30))
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			if (condition())
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return condition();
+	}
+
+	Json lanePoints(Client& client, ObjectId track, ObjectId lane)
+	{
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		INFO("lanes: " << listed.dump());
+		for (const Json& each : listed.at("lanes"))
+			if (each.at("id") == lane)
+				return each.at("points");
+		return Json::array();
+	}
+
+	Json parameterOf(Client& client, ObjectId channel, const std::string& name)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}});
+		if (!listed.is_object() || !listed.contains("parameters") || !listed.at("parameters").is_array())
+			return {};
+		for (const Json& each : listed.at("parameters"))
+			if (each.is_object() && each.value("name", std::string()) == name)
+				return each;
+		return {};
+	}
+
+	// A plugin that changes a parameter itself, inside a gesture, the way an editor's knob does: begin, value and end
+	// in one block, at sample offsets, and then never again. It records the parameter changes the engine sends it.
+	class TouchPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
+	{
+	public:
+		TouchPlugin() { m_descriptor.id = "test:touch"; }
+
+		// A parameter of its own, so the document learns it from the plugin (plugin.parameters).
+		static constexpr uint32_t g_reported = 1000;
+
+		struct Received
+		{
+			uint32_t param = 0;
+			uint32_t offset = 0;
+			double value = 0.0;
+		};
+
+		std::array<Received, 128> received{};
+		std::atomic<size_t> receivedCount{0};
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+				if (event.type == gnubase::plugin::EventType::ParamValue)
+				{
+					const size_t count = receivedCount.load(std::memory_order_relaxed);
+					if (count < received.size())
+					{
+						received[count] = {event.param, event.offset, event.value};
+						receivedCount.store(count + 1, std::memory_order_release);
+					}
+				}
+			// Once: the user turns the knob in the first block, then lets go.
+			if (!m_emitted)
+			{
+				m_emitted = true;
+				gnubase::plugin::Event event;
+				event.param = g_bellGain;
+				event.offset = 0;
+				event.type = gnubase::plugin::EventType::ParamGestureBegin;
+				process.eventsOut.push(event);
+				event.offset = process.frames / 4;
+				event.value = 6.0;
+				event.type = gnubase::plugin::EventType::ParamValue;
+				process.eventsOut.push(event);
+				event.offset = process.frames / 2;
+				event.type = gnubase::plugin::EventType::ParamGestureEnd;
+				process.eventsOut.push(event);
+			}
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params>(this, id);
+		}
+
+		uint32_t paramCount() const override { return 2; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			info = gnubase::plugin::ParamInfo{};
+			if (index == 0)
+			{
+				info.id = g_reported;
+				info.name = "Reported";
+				info.flags = gnubase::plugin::ParamInfo::Automatable;
+				info.minimum = 0.0;
+				info.maximum = 1.0;
+				return true;
+			}
+			if (index == 1)
+			{
+				info.id = g_bellGain;
+				info.name = "Bell";
+				info.flags = gnubase::plugin::ParamInfo::Automatable;
+				info.minimum = -24.0;
+				info.maximum = 24.0;
+				return true;
+			}
+			return false;
+		}
+		bool paramValue(uint32_t /*param*/, double& /*value*/) const override { return false; }
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+		bool m_emitted = false; // audio thread
+	};
+
+	// A plugin that reports parameters of its own and emits a scripted sequence of parameter events, block by block,
+	// the way an editor's knobs do. It records the parameter changes the engine sends it.
+	class ScriptedPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
+	{
+	public:
+		static constexpr uint32_t g_reported = 1000;
+		static constexpr uint32_t g_meter = 1002;   // read only
+		static constexpr uint32_t g_stepped = 1003; // four fractional steps
+
+		struct Emission
+		{
+			size_t block = 0;
+			gnubase::plugin::EventType type = gnubase::plugin::EventType::ParamValue;
+			uint32_t param = 0;
+			uint32_t offset = 0;
+			double value = 0.0;
+		};
+
+		struct Received
+		{
+			uint32_t param = 0;
+			uint32_t offset = 0;
+			double value = 0.0;
+		};
+
+		ScriptedPlugin() { m_descriptor.id = "test:scripted"; }
+		void script(std::vector<Emission> emissions) { m_emissions = std::move(emissions); }
+
+		std::array<Received, 256> received{};
+		std::atomic<size_t> receivedCount{0};
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			for (const gnubase::plugin::Event& event : process.eventsIn)
+				if (event.type == gnubase::plugin::EventType::ParamValue)
+				{
+					const size_t count = receivedCount.load(std::memory_order_relaxed);
+					if (count < received.size())
+					{
+						received[count] = {event.param, event.offset, event.value};
+						receivedCount.store(count + 1, std::memory_order_release);
+					}
+				}
+			for (const Emission& emission : m_emissions)
+				if (emission.block == m_block)
+				{
+					gnubase::plugin::Event event;
+					event.param = emission.param;
+					event.offset = emission.offset;
+					event.value = emission.value;
+					event.type = emission.type;
+					process.eventsOut.push(event);
+				}
+			++m_block;
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params>(this, id);
+		}
+
+		uint32_t paramCount() const override { return 4; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			info = gnubase::plugin::ParamInfo{};
+			if (index == 0)
+			{
+				info.name = "Reported";
+				info.id = g_reported;
+			}
+			else if (index == 1)
+			{
+				info.name = "Bell";
+				info.id = g_bellGain;
+			}
+			else if (index == 2)
+			{
+				info.name = "Meter";
+				info.id = g_meter;
+			}
+			else
+			{
+				info.name = "Stepped";
+				info.id = g_stepped;
+			}
+			info.flags = gnubase::plugin::ParamInfo::Automatable;
+			if (index == 2)
+				info.flags |= gnubase::plugin::ParamInfo::ReadOnly;
+			if (index == 3)
+			{
+				info.flags |= gnubase::plugin::ParamInfo::Stepped;
+				info.stepCount = 4;
+			}
+			info.minimum = index == 1 ? -24.0 : 0.0;
+			info.maximum = index == 1 ? 24.0 : 1.0;
+			return true;
+		}
+		bool paramValue(uint32_t /*param*/, double& /*value*/) const override { return false; }
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		void flushParams(
+			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+		std::vector<Emission> m_emissions;
+		size_t m_block = 0; // audio thread
+	};
+}
+
+namespace
+{
+	struct ScriptedSetup
+	{
+		ObjectId track = 0;
+		ObjectId channel = 0;
+		Json slot;
+		ScriptedPlugin* plugin = nullptr;
+	};
+
+	ScriptedSetup setUpScripted(Engine& engine, Client& client)
+	{
+		auto first = std::make_shared<std::atomic<ScriptedPlugin*>>(nullptr);
+		engine.setRenderPluginFactory(
+			[first](const std::string& /*plugin*/, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
+			{
+				auto plugin = std::make_unique<ScriptedPlugin>();
+				ScriptedPlugin* expected = nullptr;
+				first->compare_exchange_strong(expected, plugin.get());
+				return std::unique_ptr<gnubase::plugin::Plugin>(plugin.release());
+			});
+		ScriptedSetup setup;
+		run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		setup.track = added.at("track").at("id").get<ObjectId>();
+		setup.channel = added.at("channel").at("id").get<ObjectId>();
+		setup.slot = insert(client, setup.channel, "builtin:eq");
+		waitForPlugin(client, setup.slot, "active");
+		setup.plugin = first->load();
+		return setup;
+	}
+
+	size_t historySteps(Client& client)
+	{
+		return run(client, "history.get").at("steps").size();
+	}
+
+	const Json* pointAt(const Json& points, int64_t position)
+	{
+		for (const Json& point : points)
+			if (point.at("position") == position)
+				return &point;
+		return nullptr;
+	}
+
+	bool received(const ScriptedPlugin& plugin, uint32_t param, int64_t offset, double value)
+	{
+		const size_t count = plugin.receivedCount.load();
+		for (size_t i = 0; i < count; ++i)
+			if (plugin.received[i].param == param && plugin.received[i].offset == offset &&
+				std::abs(plugin.received[i].value - value) < 1e-9)
+				return true;
+		return false;
+	}
+
+	bool receivedAny(const ScriptedPlugin& plugin, uint32_t param)
+	{
+		const size_t count = plugin.receivedCount.load();
+		for (size_t i = 0; i < count; ++i)
+			if (plugin.received[i].param == param)
+				return true;
+		return false;
+	}
+}
+
+TEST_CASE("a plugin's gesture writes touch automation at the sample it processed the change", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::unique_ptr<gnubase::plugin::Plugin>>(std::make_unique<TouchPlugin>());
+	auto* touch = static_cast<TouchPlugin*>(made->get());
+	engine.setRenderPluginFactory([made](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) { return std::move(*made); });
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "builtin:eq");
+	waitForPlugin(client, slot, "active");
+
+	// The plugin's own gesture turns the EQ's third band's gain; the lane already exists and writes.
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	// A curve before the gesture, so the value it writes is a change the playback sends at its sample.
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until([&] { return lanePoints(client, track, lane).size() > 1; }));
+	const Json points = lanePoints(client, track, lane);
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(1).at("position") == 25); // a quarter into the 100-frame block
+	CHECK_THAT(points.at(1).at("value").get<double>(), WithinAbs(6.0, 1e-9));
+
+	// Playback sends the written value at that sample.
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "audio.render", {{"frames", 100}});
+	bool atSample = false;
+	for (size_t i = 0; i < touch->receivedCount.load(); ++i)
+		if (touch->received[i].param == g_bellGain && touch->received[i].offset == 25 &&
+			std::abs(touch->received[i].value - 6.0) < 1e-9)
+			atSample = true;
+	CHECK(atSample);
+}
+
+TEST_CASE("a plugin's parameters reach the document, and its automation plays at their samples", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::unique_ptr<gnubase::plugin::Plugin>>(std::make_unique<TouchPlugin>());
+	auto* touch = static_cast<TouchPlugin*>(made->get());
+	engine.setRenderPluginFactory([made](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) { return std::move(*made); });
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "builtin:eq");
+	waitForPlugin(client, slot, "active");
+
+	// The plugin reports a parameter of its own: the document lists it and its lanes can automate it.
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	const Json reported = parameterOf(client, channel, "Reported");
+	REQUIRE(reported.at("target").at("parameter").get<uint32_t>() == TouchPlugin::g_reported);
+	CHECK(reported.at("minimum").get<double>() == 0.0);
+	CHECK(reported.at("maximum").get<double>() == 1.0);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", TouchPlugin::g_reported}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	Json points = Json::array();
+	points.push_back({{"position", 0}, {"value", 0.0}, {"shape", "step"}});
+	points.push_back({{"position", 50}, {"value", 0.75}, {"shape", "step"}});
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", std::move(points)}});
+
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	bool atSample = false;
+	for (size_t i = 0; i < touch->receivedCount.load(); ++i)
+		if (touch->received[i].param == TouchPlugin::g_reported && touch->received[i].offset == 50 &&
+			std::abs(touch->received[i].value - 0.75) < 1e-9)
+			atSample = true;
+	CHECK(atSample);
+}
+
+namespace
+{
+	// What a remote plugin asks of the engine: nothing here.
+	class TestHost final : public gnubase::plugin::Host
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view /*id*/) override { return nullptr; }
+	};
+}
+
+TEST_CASE("a plugin's gestures through a host process reach the engine with their sample offsets", "[integration]")
+{
+	gnubase::engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	// The test sends one real-time block, whose output events are lost if the host answers after the block's deadline,
+	// two block periods (about 4 ms): a loaded machine often doesn't run the host process that soon. Patient deadlines,
+	// as for the other tests of what passes through a host (#950).
+	options.deadlines.realtimeMinimum = options.deadlines.offline;
+	options.deadlines.realtimeMaximum = options.deadlines.offline;
+	gnubase::engine::plugins::HostManager manager(options);
+	TestHost host;
+	std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote =
+		manager.create({"test:paramstress", "", "GNUbase"}, &host);
+	REQUIRE(remote->init());
+	// Emit automation on, while the plugin isn't processing.
+	{
+		gnubase::plugin::EventList in(1, 0);
+		gnubase::plugin::EventList out;
+		gnubase::plugin::Event event;
+		event.type = gnubase::plugin::EventType::ParamValue;
+		event.param = 1;
+		event.value = 1.0;
+		REQUIRE(in.push(event));
+		auto* params = gnubase::plugin::extension<gnubase::plugin::Params>(*remote);
+		REQUIRE(params != nullptr);
+		params->flushParams(in, out);
+	}
+	gnubase::rt::MpmcQueue<gnubase::engine::plugins::ParameterChange> changes{4096};
+	gnubase::engine::plugins::PluginSlot slot(std::move(remote), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 100));
+
+	// One block at project position 0, playing, so every change has the position of its frame.
+	std::array<std::vector<float>, 2> audio{std::vector<float>(100), std::vector<float>(100)};
+	std::array<float*, 2> buffers{audio[0].data(), audio[1].data()};
+	const graph::EventBuffer eventsIn(4);
+	graph::EventBuffer eventsOut(4);
+	graph::TransportSegment segment;
+	segment.offset = 0;
+	segment.frames = 100;
+	segment.position = 0;
+	const graph::TransportBlock transport{true, 0, &segment, 1};
+	slot.process({buffers.data(), 2, 100, eventsIn, eventsOut, transport});
+
+	std::vector<gnubase::engine::plugins::ParameterChange> reported;
+	gnubase::engine::plugins::ParameterChange change;
+	while (changes.tryPop(change))
+		reported.push_back(change);
+	CHECK(reported.size() == 24); // eight knobs, each begin, value and end
+	bool found = false;
+	for (size_t i = 0; i + 2 < reported.size(); i += 3)
+	{
+		CHECK(reported[i].slot == 7);
+		CHECK(reported[i].kind == gnubase::engine::plugins::ParameterChange::Kind::GestureBegin);
+		CHECK(reported[i + 1].kind == gnubase::engine::plugins::ParameterChange::Kind::Value);
+		CHECK(reported[i + 2].kind == gnubase::engine::plugins::ParameterChange::Kind::GestureEnd);
+		CHECK(reported[i].gesture != 0);
+		CHECK(reported[i].gesture == reported[i + 1].gesture);
+		CHECK(reported[i].gesture == reported[i + 2].gesture);
+		if (reported[i].parameter == 128)
+		{
+			found = true;
+			CHECK(reported[i].stamp.position == 50);
+			CHECK_THAT(reported[i + 1].value, WithinAbs(0.47213595499957939, 1e-6));
+			CHECK(reported[i + 1].stamp.position == 50);
+		}
+	}
+	CHECK(found);
+	slot.destroy();
+}
+
+TEST_CASE("a plugin gesture in touch mode punches out at the sample its end played", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	using Type = gnubase::plugin::EventType;
+	setup.plugin->script({{0, Type::ParamGestureBegin, g_bellGain, 0, 0.0}, {0, Type::ParamValue, g_bellGain, 25, 6.0},
+		{0, Type::ParamGestureEnd, g_bellGain, 50, 0.0}});
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 40000}, {"value", 5.0}, {"shape", "step"}}}}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	// A single render far past the gesture: the changes are drained after it, but the punch out is at the end's sample.
+	run(client, "audio.render", {{"frames", 48000}});
+	const Json points = lanePoints(client, setup.track, lane);
+	const Json* written = pointAt(points, 25);
+	REQUIRE(written != nullptr);
+	CHECK_THAT(written->at("value").get<double>(), WithinAbs(6.0, 1e-9));
+	// The original curve after the gesture's end comes back: the punch out was where the gesture ended, not at 48000.
+	REQUIRE(pointAt(points, 40000) != nullptr);
+	CHECK_THAT(pointAt(points, 40000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+}
+
+TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right locator", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	using Type = gnubase::plugin::EventType;
+	// The gesture writes in the first lap and ends in the next: touch punches out where the lap jumped, not where the
+	// end's command ran after the render.
+	setup.plugin->script({{0, Type::ParamGestureBegin, g_bellGain, 0, 0.0}, {0, Type::ParamValue, g_bellGain, 50, 3.0},
+		{12, Type::ParamGestureEnd, g_bellGain, 10, 0.0}});
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "transport.set", {{"left", 0}, {"right", 1000}, {"cycle", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 2500}});
+	// All the changes are drained after the render, when the transport is two laps on; their own laps still say the
+	// pass jumped at the right locator before the gesture's end.
+	const Json points = lanePoints(client, setup.track, lane);
+	INFO(points.dump());
+	const Json* punched = pointAt(points, 1000);
+	REQUIRE(punched != nullptr);
+	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	const Json* written = pointAt(points, 50);
+	REQUIRE(written != nullptr);
+	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+}
+
+TEST_CASE("a queued plugin change judged by its own stamp is written after a stop, and ends its pass", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	// A point past the change: an open pass that ran on would replace it.
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 20000}, {"value", 5.0}, {"shape", "linear"}}}}});
+	// The transport stands; the change says it played at sample 50, as a change queued before a stop does.
+	const Json result = run(client, "automation.pluginChanges",
+		{{"slot", setup.slot}, {"parameter", g_bellGain},
+			{"changes",
+				{{{"kind", "value"}, {"value", 2.0}, {"position", 50}, {"playing", true}, {"lap", 0},
+					{"arrangerJumps", 0}, {"lapFrom", -1}, {"arrangerJumpFrom", -1}}}}});
+	CHECK(result.value("skipped", false) == false);
+	const Json points = lanePoints(client, setup.track, lane);
+	const Json* written = pointAt(points, 50);
+	REQUIRE(written != nullptr);
+	CHECK_THAT(written->at("value").get<double>(), WithinAbs(2.0, 1e-9));
+	// The change ended its pass where it played: the point after it survives, where an open pass would have replaced
+	// everything from its punch in on (the next playback's write would have continued it, #70).
+	REQUIRE(pointAt(points, 20000) != nullptr);
+	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+}
+
+TEST_CASE("a queued plugin change from before a locate doesn't erase points at its old position", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	// A point past the stale change: an open pass started at the old position would erase it.
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 20000}, {"value", 5.0}, {"shape", "linear"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "transport.locate", {{"position", 30000}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
+	// A change queued before the locate, delivered after it: it must not open a pass at sample 50.
+	run(client, "automation.pluginChanges",
+		{{"slot", setup.slot}, {"parameter", g_bellGain},
+			{"changes",
+				{{{"kind", "value"}, {"value", 2.0}, {"position", 50}, {"playing", true}, {"lap", 0},
+					{"arrangerJumps", 0}, {"locates", 0}, {"lapFrom", -1}, {"arrangerJumpFrom", -1}}}}});
+	const Json points = lanePoints(client, setup.track, lane);
+	CHECK(pointAt(points, 50) == nullptr);
+	REQUIRE(pointAt(points, 20000) != nullptr);
+	CHECK_THAT(pointAt(points, 20000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+}
+
+TEST_CASE("a plugin gesture released before a locate still releases the lane after it", "[integration]")
+{
+	const bool continues = GENERATE(false, true);
+	CAPTURE(continues);
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 40000}, {"value", 5.0}, {"shape", "step"}}}}});
+	run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
+	const auto change = [](const char* kind, double value, int64_t position, uint64_t locates, uint64_t gesture)
+	{
+		return Json{{"kind", kind}, {"value", value}, {"position", position}, {"playing", true}, {"lap", 0},
+			{"arrangerJumps", 0}, {"locates", locates}, {"lapFrom", -1}, {"arrangerJumpFrom", -1},
+			{"gesture", gesture}};
+	};
+	const auto send = [&](Json changes)
+	{
+		run(client, "automation.pluginChanges",
+			{{"slot", setup.slot}, {"parameter", g_bellGain}, {"changes", std::move(changes)}});
+	};
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	// The gesture began and wrote before the locate.
+	send(Json::array({change("begin", 0.0, 10, 0, 1), change("value", 6.0, 25, 0, 1)}));
+	run(client, "transport.locate", {{"position", 30000}});
+	REQUIRE(run(client, "transport.get").at("locates").get<uint64_t>() == 1);
+	if (continues)
+	{
+		// Writing goes on at the new position: a value there starts a held pass. The stale end must release it as of
+		// now, not at its old position, so the curve past the locate comes back.
+		run(client, "audio.render", {{"frames", 100}});
+		send(Json::array({change("value", 4.0, 30050, 1, 1)}));
+	}
+	// The release was queued before the locate and arrives after it, carrying the old locate count.
+	send(Json::array({change("end", 0.0, 50, 0, 1)}));
+	if (continues)
+	{
+		const Json points = lanePoints(client, setup.track, lane);
+		INFO(points.dump());
+		CHECK(pointAt(points, 50) == nullptr);
+		REQUIRE(pointAt(points, 40000) != nullptr);
+		CHECK_THAT(pointAt(points, 40000)->at("value").get<double>(), WithinAbs(5.0, 1e-9));
+	}
+	else
+	{
+		// The release ended the blocked gesture, so the next knob move records.
+		send(Json::array({change("begin", 0.0, 30010, 1, 2), change("value", 3.0, 30020, 1, 2)}));
+		const Json points = lanePoints(client, setup.track, lane);
+		INFO(points.dump());
+		CHECK(pointAt(points, 50) == nullptr);
+		const Json* moved = pointAt(points, 30020);
+		REQUIRE(moved != nullptr);
+		CHECK_THAT(moved->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	}
+}
+
+TEST_CASE("the engine doesn't send a plugin back the value the plugin reported", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	// The document knows the plugin's parameters before playback starts.
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	using Type = gnubase::plugin::EventType;
+	setup.plugin->script({{0, Type::ParamGestureBegin, ScriptedPlugin::g_reported, 0, 0.0},
+		{0, Type::ParamValue, ScriptedPlugin::g_reported, 25, 0.8},
+		{0, Type::ParamGestureEnd, ScriptedPlugin::g_reported, 50, 0.0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(!receivedAny(*setup.plugin, ScriptedPlugin::g_reported));
+}
+
+TEST_CASE("a direct plugin change updates a reported parameter", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	const Json result = run(client, "automation.pluginChanges",
+		{{"slot", setup.slot}, {"parameter", ScriptedPlugin::g_reported},
+			{"changes",
+				{{{"kind", "value"}, {"value", 0.5}, {"position", 50}, {"playing", true}, {"lap", 0},
+					{"arrangerJumps", 0}, {"lapFrom", -1}, {"arrangerJumpFrom", -1}}}}});
+	INFO(result.dump());
+	CHECK_THAT(parameterOf(client, setup.channel, "Reported").at("value").get<double>(), WithinAbs(0.5, 1e-9));
+}
+
+TEST_CASE("a host value set on a reported plugin parameter reaches the plugin", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	// A value the host sets isn't the plugin's own report: the automation sends it.
+	run(client, "parameter.set",
+		{{"channel", setup.channel},
+			{"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_reported}}},
+			{"value", 0.7}});
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(received(*setup.plugin, ScriptedPlugin::g_reported, 0, 0.7));
+}
+
+TEST_CASE("a re-posted parameter list keeps the value the plugin reported", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	using Type = gnubase::plugin::EventType;
+	setup.plugin->script({{0, Type::ParamGestureBegin, ScriptedPlugin::g_reported, 0, 0.0},
+		{0, Type::ParamValue, ScriptedPlugin::g_reported, 25, 0.5},
+		{0, Type::ParamGestureEnd, ScriptedPlugin::g_reported, 50, 0.0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until(
+		[&]
+		{
+			const Json reported = parameterOf(client, setup.channel, "Reported");
+			return !reported.is_null() && std::abs(reported.at("value").get<double>() - 0.5) < 1e-9;
+		}));
+	// A list with the value the plugin had when it was made, as audio.updatePlugins posts it, must not set it back.
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", setup.slot},
+				{"parameters",
+					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0},
+						{"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+						{"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}});
+	const Json kept = parameterOf(client, setup.channel, "Reported");
+	REQUIRE(!kept.is_null());
+	CHECK_THAT(kept.at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	run(client, "audio.updatePlugins");
+	CHECK_THAT(parameterOf(client, setup.channel, "Reported").at("value").get<double>(), WithinAbs(0.5, 1e-9));
+}
+
+TEST_CASE("a change to a read-only or unlisted plugin parameter is skipped, not failed", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	const auto change = [&](uint32_t parameter)
+	{
+		return run(client, "automation.pluginChanges",
+			{{"slot", setup.slot}, {"parameter", parameter},
+				{"changes",
+					{{{"kind", "value"}, {"value", 0.5}, {"position", 50}, {"playing", true}, {"lap", 0},
+						{"arrangerJumps", 0}, {"lapFrom", -1}, {"arrangerJumpFrom", -1}}}}});
+	};
+	CHECK(change(ScriptedPlugin::g_meter).value("skipped", false));
+	CHECK(change(9999).value("skipped", false));
+	CHECK(run(client, "automationLane.list", {{"track", setup.track}}).at("lanes").empty());
+}
+
+TEST_CASE("a plugin.parameters batch skips a removed slot and keeps the others", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	setUpScripted(engine, client);
+	// Second slot on a channel of its own: the reported parameters of both are in the document.
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId otherChannel = added.at("channel").at("id").get<ObjectId>();
+	const Json otherSlot = insert(client, otherChannel, "builtin:eq");
+	waitForPlugin(client, otherSlot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, otherChannel, "Reported").is_null(); }));
+	// A slot that went before the posted list ran: the batch must skip it and still apply the other slot's list.
+	constexpr ObjectId goneSlot = 999999;
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", goneSlot},
+				 {"parameters",
+					 {{{"id", ScriptedPlugin::g_reported}, {"name", "Gone"}, {"module", ""}, {"minimum", 0.0},
+						 {"maximum", 1.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+						 {"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}},
+				{{"slot", otherSlot},
+					{"parameters",
+						{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", 0.0},
+							{"maximum", 2.0}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+							{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}});
+	const Json updated = parameterOf(client, otherChannel, "Reported");
+	REQUIRE(!updated.is_null());
+	CHECK_THAT(updated.at("maximum").get<double>(), WithinAbs(2.0, 1e-9));
+}
+
+TEST_CASE("a reported plugin parameter outside its range is rejected", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	const auto listed = [&](double minimum, double maximum)
+	{
+		return Json{{"slots",
+			{{{"slot", setup.slot},
+				{"parameters",
+					{{{"id", ScriptedPlugin::g_reported}, {"name", "Reported"}, {"module", ""}, {"minimum", minimum},
+						{"maximum", maximum}, {"default", 0.0}, {"stepCount", 0}, {"stepped", false},
+						{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 0.0}}}}}}}};
+	};
+	const Result bad = client.call("plugin.parameters", listed(1.0, 0.0));
+	CHECK(!bad.ok());
+	CHECK(bad.error.find("minimum") != std::string::npos);
+}
+
+TEST_CASE("a drain applies a plugin's changes in the order they happened", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	using Type = gnubase::plugin::EventType;
+	// A gesture to 0.8, then, after its end, a plain change to 0.3: in touch mode the end punches out, so written out
+	// of order the plain change would be gone.
+	setup.plugin->script({{0, Type::ParamGestureBegin, g_bellGain, 0, 0.0}, {0, Type::ParamValue, g_bellGain, 25, 0.8},
+		{0, Type::ParamGestureEnd, g_bellGain, 50, 0.0}, {0, Type::ParamValue, g_bellGain, 75, 0.3}});
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const Json points = lanePoints(client, setup.track, lane);
+	const Json* last = pointAt(points, 75);
+	REQUIRE(last != nullptr);
+	CHECK_THAT(last->at("value").get<double>(), WithinAbs(0.3, 1e-9));
+}
+
+TEST_CASE("concurrent plugin gestures join one undo step", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	constexpr uint32_t band3Gain = 22;
+	using Type = gnubase::plugin::EventType;
+	setup.plugin->script(
+		{{0, Type::ParamGestureBegin, g_bellGain, 10, 0.0}, {0, Type::ParamGestureBegin, band3Gain, 20, 0.0},
+			{0, Type::ParamValue, g_bellGain, 30, 1.0}, {0, Type::ParamValue, band3Gain, 40, 2.0},
+			{1, Type::ParamValue, g_bellGain, 10, 1.5}, {1, Type::ParamValue, band3Gain, 20, 2.5},
+			{2, Type::ParamGestureEnd, g_bellGain, 10, 0.0}, {2, Type::ParamGestureEnd, band3Gain, 20, 0.0}});
+	run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", g_bellGain}}},
+			{"write", true}});
+	run(client, "automationLane.add",
+		{{"track", setup.track}, {"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", band3Gain}}},
+			{"write", true}});
+	run(client, "transport.play");
+	const size_t before = historySteps(client);
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audio.render", {{"frames", 100}});
+	CHECK(historySteps(client) == before + 1);
+}
+
+TEST_CASE("a stepped plugin parameter with fractional steps keeps its steps", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Stepped").is_null(); }));
+	// parameter.set rounds to the nearest of the four steps, 0.25, not to 1.
+	const Json set = run(client, "parameter.set",
+		{{"channel", setup.channel},
+			{"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_stepped}}},
+			{"value", 0.6}});
+	CHECK_THAT(set.at("parameter").at("value").get<double>(), WithinAbs(0.5, 1e-9));
+	// A gesture's write rounds the same way.
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"track", setup.track},
+			{"target", {{"type", "plugin"}, {"slot", setup.slot}, {"parameter", ScriptedPlugin::g_stepped}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	using Type = gnubase::plugin::EventType;
+	setup.plugin->script({{0, Type::ParamGestureBegin, ScriptedPlugin::g_stepped, 0, 0.0},
+		{0, Type::ParamValue, ScriptedPlugin::g_stepped, 25, 0.3},
+		{0, Type::ParamGestureEnd, ScriptedPlugin::g_stepped, 50, 0.0}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const Json points = lanePoints(client, setup.track, lane);
+	const Json* written = pointAt(points, 25);
+	REQUIRE(written != nullptr);
+	CHECK_THAT(written->at("value").get<double>(), WithinAbs(0.25, 1e-9));
+}

@@ -695,6 +695,80 @@ TEST_CASE("MIDI file export interpolates ramps between controller events", "[uni
 	}
 }
 
+TEST_CASE("MIDI file export interpolates ramps of poly pressure and parameter controllers", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: poly pressure at 0-127 and registered and assignable controllers
+	// at their 14-bit data entry, every sixteenth note.
+	Project project = midiProject();
+	MidiPart& part = addPart(project, 5, 0, 8 * g_quarter);
+	Controller pressure;
+	pressure.id = 1;
+	pressure.position = 0;
+	pressure.type = ControllerType::PolyPressure;
+	pressure.number = 60;
+	pressure.value = midi::controllerFromMidi1(0);
+	Controller pressureTo = pressure;
+	pressureTo.id = 2;
+	pressureTo.position = g_quarter;
+	pressureTo.value = midi::controllerFromMidi1(127);
+	pressureTo.curve = ControllerCurve::Ramp;
+	Controller rpn;
+	rpn.id = 3;
+	rpn.position = 2 * g_quarter;
+	rpn.type = ControllerType::Registered;
+	rpn.number = 0;
+	rpn.value = midi::controllerFromMidi1(0);
+	Controller rpnTo = rpn;
+	rpnTo.id = 4;
+	rpnTo.position = 3 * g_quarter;
+	rpnTo.value = midi::controllerFromMidi1(127);
+	rpnTo.curve = ControllerCurve::Ramp;
+	Controller nrpn;
+	nrpn.id = 5;
+	nrpn.position = 4 * g_quarter;
+	nrpn.type = ControllerType::Assignable;
+	nrpn.number = 5;
+	nrpn.value = midi::controllerFromMidi1(0);
+	Controller nrpnTo = nrpn;
+	nrpnTo.id = 6;
+	nrpnTo.position = 5 * g_quarter;
+	nrpnTo.value = midi::controllerFromMidi1(127);
+	nrpnTo.curve = ControllerCurve::Ramp;
+	part.controllers = {{pressure.id, pressure}, {pressureTo.id, pressureTo}, {rpn.id, rpn}, {rpnTo.id, rpnTo},
+		{nrpn.id, nrpn}, {nrpnTo.id, nrpnTo}};
+
+	const midifile::Import imported =
+		midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, {}))));
+	std::vector<std::pair<Ticks, int>> pressureRamp;
+	std::vector<std::pair<Ticks, int>> rpnRamp;
+	std::vector<std::pair<Ticks, int>> nrpnRamp;
+	for (const midifile::ImportedTrack& track : imported.tracks)
+		for (const Controller& controller : track.controllers)
+		{
+			if (controller.type == ControllerType::PolyPressure && controller.number == 60)
+				pressureRamp.emplace_back(controller.position, midi::controllerToMidi1(controller.value));
+			if (controller.type == ControllerType::Registered && controller.number == 0)
+				rpnRamp.emplace_back(controller.position, midi::scaleDown(controller.value, 32, 14));
+			if (controller.type == ControllerType::Assignable && controller.number == 5)
+				nrpnRamp.emplace_back(controller.position, midi::scaleDown(controller.value, 32, 14));
+		}
+	const auto check = [](std::vector<std::pair<Ticks, int>>& ramp, Ticks from, int last)
+	{
+		std::sort(ramp.begin(), ramp.end());
+		REQUIRE(ramp.size() == 5);
+		CHECK(ramp.front() == std::pair<Ticks, int>{from, 0});
+		CHECK(ramp.back() == std::pair<Ticks, int>{from + g_quarter, last});
+		for (size_t i = 1; i < ramp.size(); ++i)
+		{
+			CHECK(ramp[i].first == from + (static_cast<Ticks>(i) * (g_quarter / 4)));
+			CHECK(ramp[i].second > ramp[i - 1].second);
+		}
+	};
+	check(pressureRamp, 0, 127);
+	check(rpnRamp, 2 * g_quarter, 16383);
+	check(nrpnRamp, 4 * g_quarter, 16383);
+}
+
 TEST_CASE("MIDI file import places signatures at bars and keeps tempo in range", "[unit]")
 {
 	const Bytes track = join({{0x00, 0xFF, 0x58, 0x04, 0x06, 0x03, 0x24, 0x08}, // 6/8
@@ -875,6 +949,53 @@ TEST_CASE("MIDI file export writes what the notes' play probability and velocity
 		if ((event.status & 0xF0) == 0x90 && event.data2 != 0)
 			noteOns.emplace_back(event.tick, event.data2);
 	CHECK(noteOns == expected);
+}
+
+TEST_CASE("MIDI file export leaves out muted parts, muted notes and muted controller events", "[unit]")
+{
+	// A muted event can't play (reference manual p. 276), and the export writes what plays: a muted part, a muted
+	// note and a muted controller event are left out, the events that aren't muted stay, in type 0 and type 1 files.
+	Project project = midiProject();
+	const uint16_t velocity = midi::velocityFromMidi1(100);
+	const auto note = [velocity](MidiPart& part, ObjectId id, Ticks position, uint8_t pitch, bool mute)
+	{
+		part.notes[id] = Note{
+			id, position, g_quarter, pitch, velocity, 0, g_defaultReleaseVelocity, {}, 1.0, 0.0, -1, mute, {}, {}, {}};
+	};
+	const auto controller = [](MidiPart& part, ObjectId id, Ticks position, uint16_t number, bool muted)
+	{
+		part.controllers[id] =
+			Controller{id, position, ControllerType::Control, number, midi::controllerFromMidi1(90), 0, {}, {}, muted};
+	};
+	MidiPart& played = addPart(project, 3, 0, 4 * g_quarter);
+	note(played, 10, 0, 60, false);
+	note(played, 11, g_quarter, 62, true);
+	controller(played, 20, 0, 7, false);
+	controller(played, 21, g_quarter, 11, true);
+	MidiPart& muted = addPart(project, 4, 4 * g_quarter, 4 * g_quarter);
+	muted.mute = true;
+	note(muted, 12, 0, 64, false);
+	controller(muted, 22, 0, 1, false);
+
+	const std::vector<NoteKey> notes = {NoteKey{0, g_quarter, 60, velocity, g_defaultReleaseVelocity, 0}};
+	const std::vector<ControllerKey> controllers = {
+		ControllerKey{0, ControllerType::Control, 7, midi::controllerFromMidi1(90), 0, {}}};
+	for (const int format : {0, 1})
+	{
+		CAPTURE(format);
+		midifile::ExportOptions options;
+		options.format = format;
+		const midifile::Import imported =
+			midifile::importFile(midifile::read(midifile::write(midifile::exportProject(project, options))));
+		midifile::ImportedTrack all;
+		for (const midifile::ImportedTrack& track : imported.tracks)
+		{
+			all.notes.insert(all.notes.end(), track.notes.begin(), track.notes.end());
+			all.controllers.insert(all.controllers.end(), track.controllers.begin(), track.controllers.end());
+		}
+		CHECK(absoluteNotes(all) == notes);
+		CHECK(absoluteControllers(all) == controllers);
+	}
 }
 
 TEST_CASE("MIDI file import lays a type 2 file's sequences out one after another", "[unit]")

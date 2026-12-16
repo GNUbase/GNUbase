@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -96,6 +97,29 @@ namespace gnubase::engine
 				{"parameters", info.parameters}, {"result", info.result}, {"query", info.query},
 				{"consumes", info.consumes}, {"writesFiles", info.writesFiles}};
 		}
+
+		struct HostingSettings
+		{
+			plugins::HostingMode mode = plugins::g_defaultHostingMode;
+			std::map<std::string, plugins::HostingMode> overrides;
+		};
+
+		// The hosting mode and overrides from the user settings (plugins.hostingMode, plugins.hostingOverrides).
+		HostingSettings readHostingSettings(const settings::Store& store)
+		{
+			HostingSettings result;
+			const Json& mode = store.value(plugins::g_hostingModeSetting);
+			if (mode.is_string())
+				if (const auto parsed = plugins::parseHostingMode(mode.get<std::string>()))
+					result.mode = *parsed;
+			const Json& overrides = store.value(plugins::g_hostingOverridesSetting);
+			if (overrides.is_object())
+				for (const auto& item : overrides.items())
+					if (item.value().is_string())
+						if (const auto parsed = plugins::parseHostingMode(item.value().get<std::string>()))
+							result.overrides[item.key()] = *parsed;
+			return result;
+		}
 	}
 
 	const char* version()
@@ -105,7 +129,7 @@ namespace gnubase::engine
 
 	Engine::Engine(std::vector<std::unique_ptr<audio::Backend>> backends,
 		const std::filesystem::path& settingsDirectory,
-		std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends, bool factorySettings)
+		std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends, bool factorySettings, bool deactivated)
 		: m_settingsDirectory(settingsDirectory),
 		  m_profileDirectory(factorySettings ? std::filesystem::path() : settingsDirectory)
 	{
@@ -144,11 +168,14 @@ namespace gnubase::engine
 			[this](CommandContext&) { return Json{{"commands", Json(m_commandLog)}}; });
 		processors::registerCommands(*this);
 		m_plugins = std::make_unique<plugins::HostManager>();
+		m_plugins->setDeactivated(deactivated);
 		m_plugins->registerCommands(*this);
 		m_plugins->onReport([this] { post("pluginhost.check"); });
 		m_jobs = std::make_unique<Jobs>(*this);
 		m_jobs->registerCommands(*this);
 		m_settings = std::make_unique<settings::Store>(settings::userFormat(), m_profileDirectory);
+		HostingSettings hosting = readHostingSettings(*m_settings);
+		m_plugins->restoreHosting(hosting.mode, std::move(hosting.overrides));
 		m_pluginManager = std::make_unique<plugins::PluginManager>(*this, *m_settings, *m_plugins);
 		m_pluginManager->registerCommands(*this);
 		m_plugins->onRepeatedFailure([this](CommandContext& context, const plugins::PluginFailure& failure)
@@ -175,6 +202,17 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
+		m_project->setSlotPresets({[this](const std::string& plugin)
+			{
+				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
+				return ProjectModel::SlotPresets::List{listed.presets, listed.pending};
+			},
+			[this](ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
+			{ return m_audio->loadSlot(slot, std::move(action)); },
+			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
+			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
+			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
+			{ m_audio->adoptSlotState(slot, std::move(state)); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
@@ -186,6 +224,12 @@ namespace gnubase::engine
 				[this] { return m_audio->previewFile(); }});
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
+		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
+		// automation.writeInput to write onto their automation tracks (reference manual p. 1184).
+		m_project->setControllerAutomationInput([this] { return m_audio->takeControllerAutomationInput(); });
+		// Parameter changes that a slot's plugin made itself, for the stop or jump that ends a write pass to write
+		// before it punches out (#70).
+		m_project->setPluginChangesInput([this] { return m_audio->takePluginChanges(); });
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
@@ -228,13 +272,25 @@ namespace gnubase::engine
 				if (!channel->second.recordEnable)
 				{
 					if (notes && chords && channel->second.monitor)
-						setup.midiTracks.push_back({id, track.channel, true});
+						setup.midiTracks.push_back({id, track.channel, true, {}});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
+				{
 					setup.tracks.push_back({id, track.name, {}});
+				}
 				else if (notes)
-					setup.midiTracks.push_back({id, track.channel, false});
+				{
+					MidiRecordTrack midi{id, track.channel, false, {}};
+					// While the track writes automation too, controllers whose record destination on conflict is an
+					// automation track go there instead of the part (reference manual p. 1184).
+					if (track.writeAutomation)
+						for (size_t controller = 0; controller < 128; ++controller)
+							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
+								CcRecordDestination::AutomationTrack)
+								midi.controllersToAutomation.set(controller);
+					setup.midiTracks.push_back(midi);
+				}
 			}
 			return setup;
 		};
@@ -275,6 +331,8 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		applySettings();
+		if (!deactivated && !m_settings->file().empty())
+			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
 		// headless runs and MCP clients stay in it. Queued first, it runs before any client's command.
 		const Json& busPresets = m_settings->value("audio.busPresets");
@@ -336,6 +394,9 @@ namespace gnubase::engine
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
 		m_audio->setMeterRms(static_cast<int>(m_settings->get(settings::g_meterRmsResolution)),
 			m_settings->get(settings::g_meterRmsAes17));
+		HostingSettings hosting = readHostingSettings(*m_settings);
+		if (hosting.mode != m_plugins->mode() || hosting.overrides != m_plugins->overrides())
+			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
@@ -446,6 +507,13 @@ namespace gnubase::engine
 	void Engine::setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read)
 	{
 		m_audio->setSampleReader(std::move(read));
+	}
+
+	void Engine::setWarpStretcher(
+		std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+			stretch)
+	{
+		m_audio->setWarpStretcher(std::move(stretch));
 	}
 
 	void Engine::setRenderPluginFactory(plugins::SlotInstances::Factory factory)

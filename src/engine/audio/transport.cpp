@@ -202,6 +202,7 @@ namespace gnubase::engine
 		m_position = position;
 		m_start = position;
 		m_lapAt = -1;
+		m_lapFrom = -1;
 		m_inPreRoll = false;
 		m_arranger.entering = true;
 	}
@@ -213,6 +214,7 @@ namespace gnubase::engine
 		m_start = from >= 0 ? from : startWithoutPreRoll(m_settings, m_position);
 		m_position = withPreRoll(m_settings, m_start);
 		m_lapAt = -1;
+		m_lapFrom = -1;
 		m_inPreRoll = m_position < m_start; // the pre-roll plays toward the start
 		m_playing = true;
 		m_stopAt = -1;
@@ -534,7 +536,9 @@ namespace gnubase::engine
 				until(m_settings.right);
 			if (m_stopAt >= 0)
 				until(m_stopAt);
-			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt};
+			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
+				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_locate,
+				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed)};
 			m_lapAt = -1;
 			m_block.recording = m_block.recording || m_recording;
 			offset += length;
@@ -576,6 +580,7 @@ namespace gnubase::engine
 			}
 			else if (jumps)
 			{
+				m_lapFrom = m_position; // the right locator the lap jumps from
 				m_position = m_settings.left;
 				m_lapAt = m_position;
 				m_laps.store(m_laps.load(std::memory_order_relaxed) + 1, std::memory_order_release);
@@ -600,16 +605,25 @@ namespace gnubase::engine
 		if (transport.segmentCount > 0 && !m_playing) // a pass starts: the one before stopped at m_played
 		{
 			m_stops[m_lap.pass % m_stops.size()] = {m_lap.pass, m_played, m_lap.lap, m_lap.right};
-			m_lap = {m_lap.lap, m_lap.pass + 1, -1, -1, m_played, m_lap.lap, m_lap.right, false};
+			m_lap = {m_lap.lap, m_lap.pass + 1, -1, -1, m_played, m_lap.lap, m_lap.right, m_lap.locates, false};
 		}
 		m_playing = transport.segmentCount > 0;
 		m_lap.cycle = transport.cycle;
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
+			// The lap is the transport's own count, so that a pass punched out by a stop or a locate compares against
+			// the same numbering, also after the device was opened again.
 			if (segment.lap) // the locators it jumped between, as they were (#2096)
-				m_lap = {m_lap.lap + 1, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
-					m_lap.stoppedRight, m_lap.cycle};
+			{
+				m_lap = {segment.cycleLaps, m_lap.pass, segment.position, m_played, m_lap.stopped, m_lap.stoppedLap,
+					m_lap.stoppedRight, segment.locates, m_lap.cycle};
+			}
+			else
+			{
+				m_lap.lap = segment.cycleLaps;
+				m_lap.locates = segment.locates;
+			}
 			m_played = segment.position + segment.frames;
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{

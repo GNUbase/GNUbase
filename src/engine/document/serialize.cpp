@@ -225,62 +225,6 @@ namespace gnubase::engine
 
 		constexpr const char* g_base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-		// Standard base64 with padding, as a slot's state is stored in the project.
-		std::string toBase64(const std::vector<uint8_t>& bytes)
-		{
-			std::string text;
-			text.reserve((bytes.size() + 2) / 3 * 4);
-			for (size_t i = 0; i < bytes.size(); i += 3)
-			{
-				const size_t left = bytes.size() - i;
-				const uint32_t triple = (uint32_t{bytes[i]} << 16) | (left > 1 ? uint32_t{bytes[i + 1]} << 8 : 0) |
-					(left > 2 ? uint32_t{bytes[i + 2]} : 0);
-				text += g_base64[(triple >> 18) & 63];
-				text += g_base64[(triple >> 12) & 63];
-				text += left > 1 ? g_base64[(triple >> 6) & 63] : '=';
-				text += left > 2 ? g_base64[triple & 63] : '=';
-			}
-			return text;
-		}
-
-		// The inverse of toBase64; nothing for text that isn't base64 with padding.
-		std::optional<std::vector<uint8_t>> fromBase64(const std::string& text)
-		{
-			if (text.size() % 4 != 0)
-				return std::nullopt;
-			const auto value = [](char c) -> int
-			{
-				const char* found = c == '\0' ? nullptr : std::strchr(g_base64, c);
-				return found == nullptr ? -1 : static_cast<int>(found - g_base64);
-			};
-			std::vector<uint8_t> bytes;
-			bytes.reserve(text.size() / 4 * 3);
-			for (size_t i = 0; i < text.size(); i += 4)
-			{
-				const bool last = i + 4 == text.size();
-				const int padding = last ? (text[i + 3] == '=' ? 1 : 0) + (text[i + 2] == '=' ? 1 : 0) : 0;
-				if (padding == 1 && text[i + 3] != '=')
-					return std::nullopt;
-				uint32_t triple = 0;
-				for (size_t j = 0; j < 4; ++j)
-				{
-					const int digit = j >= 4 - static_cast<size_t>(padding) ? 0 : value(text[i + j]);
-					if (digit < 0)
-						return std::nullopt;
-					triple = (triple << 6) | static_cast<uint32_t>(digit);
-				}
-				// The bits after the last byte are zero, so that a state has one text.
-				if ((padding == 2 && (triple & 0xFFFFU) != 0) || (padding == 1 && (triple & 0xFFU) != 0))
-					return std::nullopt;
-				bytes.push_back(static_cast<uint8_t>(triple >> 16));
-				if (padding < 2)
-					bytes.push_back(static_cast<uint8_t>(triple >> 8));
-				if (padding < 1)
-					bytes.push_back(static_cast<uint8_t>(triple));
-			}
-			return bytes;
-		}
-
 		template <typename Map> Json toJsonArray(const Map& objects)
 		{
 			Json array = Json::array();
@@ -306,6 +250,60 @@ namespace gnubase::engine
 				throw std::invalid_argument("track " + std::to_string(id) + " has a pitchbend range out of range");
 			return result;
 		}
+	}
+
+	std::string toBase64(const std::vector<uint8_t>& bytes)
+	{
+		std::string text;
+		text.reserve((bytes.size() + 2) / 3 * 4);
+		for (size_t i = 0; i < bytes.size(); i += 3)
+		{
+			const size_t left = bytes.size() - i;
+			const uint32_t triple = (uint32_t{bytes[i]} << 16) | (left > 1 ? uint32_t{bytes[i + 1]} << 8 : 0) |
+				(left > 2 ? uint32_t{bytes[i + 2]} : 0);
+			text += g_base64[(triple >> 18) & 63];
+			text += g_base64[(triple >> 12) & 63];
+			text += left > 1 ? g_base64[(triple >> 6) & 63] : '=';
+			text += left > 2 ? g_base64[triple & 63] : '=';
+		}
+		return text;
+	}
+
+	std::optional<std::vector<uint8_t>> fromBase64(const std::string& text)
+	{
+		if (text.size() % 4 != 0)
+			return std::nullopt;
+		const auto value = [](char c) -> int
+		{
+			const char* found = c == '\0' ? nullptr : std::strchr(g_base64, c);
+			return found == nullptr ? -1 : static_cast<int>(found - g_base64);
+		};
+		std::vector<uint8_t> bytes;
+		bytes.reserve(text.size() / 4 * 3);
+		for (size_t i = 0; i < text.size(); i += 4)
+		{
+			const bool last = i + 4 == text.size();
+			const int padding = last ? (text[i + 3] == '=' ? 1 : 0) + (text[i + 2] == '=' ? 1 : 0) : 0;
+			if (padding == 1 && text[i + 3] != '=')
+				return std::nullopt;
+			uint32_t triple = 0;
+			for (size_t j = 0; j < 4; ++j)
+			{
+				const int digit = j >= 4 - static_cast<size_t>(padding) ? 0 : value(text[i + j]);
+				if (digit < 0)
+					return std::nullopt;
+				triple = (triple << 6) | static_cast<uint32_t>(digit);
+			}
+			// The bits after the last byte are zero, so that a state has one text.
+			if ((padding == 2 && (triple & 0xFFFFU) != 0) || (padding == 1 && (triple & 0xFFU) != 0))
+				return std::nullopt;
+			bytes.push_back(static_cast<uint8_t>(triple >> 16));
+			if (padding < 2)
+				bytes.push_back(static_cast<uint8_t>(triple >> 8));
+			if (padding < 1)
+				bytes.push_back(static_cast<uint8_t>(triple));
+		}
+		return bytes;
 	}
 
 	const char* trackTypeName(TrackType type)
@@ -497,6 +495,11 @@ namespace gnubase::engine
 		Json json = {{"from", crossfade.from}, {"mode", crossfadeModeName(crossfade.mode)},
 			{"shape", fadeShapeName(crossfade.shape)}, {"outShape", fadeShapeName(crossfade.outShape)},
 			{"length", crossfade.length}, {"outLength", crossfade.outLength}};
+		// The splice points of their own, only where a fade's curve isn't halfway.
+		if (crossfade.splicePoint != 0.5)
+			json["splicePoint"] = crossfade.splicePoint;
+		if (crossfade.outSplicePoint != 0.5)
+			json["outSplicePoint"] = crossfade.outSplicePoint;
 		// Each fade's points and interpolation as a fade has them, only for one with points.
 		for (const bool out : {false, true})
 		{
@@ -521,6 +524,15 @@ namespace gnubase::engine
 		crossfade.outShape = shapeFrom(json.at("outShape"));
 		crossfade.length = json.at("length").get<time::Samples>();
 		crossfade.outLength = json.at("outLength").get<time::Samples>();
+		const auto splicePoint = [&json](const char* key)
+		{
+			const double value = json.value(key, 0.5);
+			if (!std::isfinite(value) || value <= 0.0 || value >= 1.0)
+				throw std::invalid_argument(std::string(key) + " must be between 0 and 1");
+			return value;
+		};
+		crossfade.splicePoint = splicePoint("splicePoint");
+		crossfade.outSplicePoint = splicePoint("outSplicePoint");
 		const auto curve = [&json](const char* points, const char* interpolation)
 		{
 			Json fade = Json::object();
@@ -634,6 +646,131 @@ namespace gnubase::engine
 		};
 		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
 		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
+		return settings;
+	}
+
+	namespace
+	{
+		struct CcRecordDestinationName
+		{
+			const char* name;
+			CcRecordDestination destination;
+		};
+
+		constexpr std::array<CcRecordDestinationName, 2> g_ccRecordDestinationNames = {
+			{{"midiPart", CcRecordDestination::MidiPart}, {"automationTrack", CcRecordDestination::AutomationTrack}}};
+
+		struct CcMergeModeName
+		{
+			const char* name;
+			CcAutomationMergeMode mode;
+		};
+
+		constexpr std::array<CcMergeModeName, 5> g_ccMergeModeNames = {
+			{{"useGlobalSettings", CcAutomationMergeMode::UseGlobalSettings},
+				{"replace1PartRange", CcAutomationMergeMode::Replace1PartRange},
+				{"replace2LastValueContinues", CcAutomationMergeMode::Replace2LastValueContinues},
+				{"average", CcAutomationMergeMode::Average}, {"modulation", CcAutomationMergeMode::Modulation}}};
+	}
+
+	const char* ccRecordDestinationName(CcRecordDestination destination)
+	{
+		return destination == CcRecordDestination::AutomationTrack ? "automationTrack" : "midiPart";
+	}
+
+	std::optional<CcRecordDestination> ccRecordDestinationFromName(const std::string& name)
+	{
+		for (const CcRecordDestinationName& entry : g_ccRecordDestinationNames)
+			if (name == entry.name)
+				return entry.destination;
+		return std::nullopt;
+	}
+
+	const char* ccMergeModeName(CcAutomationMergeMode mode)
+	{
+		for (const CcMergeModeName& entry : g_ccMergeModeNames)
+			if (entry.mode == mode)
+				return entry.name;
+		return "replace1PartRange";
+	}
+
+	std::optional<CcAutomationMergeMode> ccMergeModeFromName(const std::string& name)
+	{
+		for (const CcMergeModeName& entry : g_ccMergeModeNames)
+			if (name == entry.name)
+				return entry.mode;
+		return std::nullopt;
+	}
+
+	std::vector<std::string> ccGlobalMergeModeNames()
+	{
+		return {"replace1PartRange", "replace2LastValueContinues", "average", "modulation"};
+	}
+
+	std::vector<std::string> ccControllerMergeModeNames()
+	{
+		return {"useGlobalSettings", "replace1PartRange", "replace2LastValueContinues", "average", "modulation"};
+	}
+
+	Json toJson(const CcAutomationSettings& settings)
+	{
+		Json controllers = Json::array();
+		for (const auto& [number, controller] : settings.controllers)
+			controllers.push_back(
+				{{"controller", number}, {"recordDestination", ccRecordDestinationName(controller.recordDestination)},
+					{"mergeMode", ccMergeModeName(controller.mergeMode)}});
+		return {{"recordDestinationOnConflict", ccRecordDestinationName(settings.recordDestinationOnConflict)},
+			{"globalMergeMode", ccMergeModeName(settings.globalMergeMode)}, {"controllers", std::move(controllers)}};
+	}
+
+	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings)
+	{
+		if (!json.is_object())
+			return settings;
+		if (const auto found = json.find("recordDestinationOnConflict"); found != json.end() && found->is_string())
+		{
+			if (const auto destination = ccRecordDestinationFromName(found->get<std::string>()))
+				settings.recordDestinationOnConflict = *destination;
+			else
+				throw std::invalid_argument("unknown record destination " + found->get<std::string>());
+		}
+		if (const auto found = json.find("globalMergeMode"); found != json.end() && found->is_string())
+		{
+			const auto mode = ccMergeModeFromName(found->get<std::string>());
+			if (!mode || *mode == CcAutomationMergeMode::UseGlobalSettings)
+				throw std::invalid_argument("unknown global merge mode " + found->get<std::string>());
+			settings.globalMergeMode = *mode;
+		}
+		if (const auto found = json.find("controllers"); found != json.end())
+		{
+			if (!found->is_array())
+				throw std::invalid_argument("controllers must be an array");
+			settings.controllers.clear();
+			for (const Json& item : *found)
+			{
+				if (!item.is_object() || !item.contains("controller"))
+					throw std::invalid_argument("an individual controller setting needs a controller");
+				const auto number = item.at("controller").get<int>();
+				if (number < 0 || number > 127)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				CcAutomationController controller;
+				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
+				{
+					const auto destination = ccRecordDestinationFromName(value->get<std::string>());
+					if (!destination)
+						throw std::invalid_argument("unknown record destination " + value->get<std::string>());
+					controller.recordDestination = *destination;
+				}
+				if (const auto value = item.find("mergeMode"); value != item.end() && value->is_string())
+				{
+					const auto mode = ccMergeModeFromName(value->get<std::string>());
+					if (!mode)
+						throw std::invalid_argument("unknown merge mode " + value->get<std::string>());
+					controller.mergeMode = *mode;
+				}
+				settings.controllers[static_cast<uint8_t>(number)] = controller;
+			}
+		}
 		return settings;
 	}
 
@@ -1404,7 +1541,7 @@ namespace gnubase::engine
 	{
 		return {{"hidden", view.hidden}, {"hiddenTypes", view.hiddenTypes}, {"channelWidth", view.channelWidth},
 			{"sectionHeight", view.sectionHeight}, {"channelCount", view.channelCount}, {"lockedLeft", view.lockedLeft},
-			{"lockedRight", view.lockedRight}};
+			{"lockedRight", view.lockedRight}, {"linked", view.linked}};
 	}
 
 	Json toJson(const TrackVisibility& visibility)
@@ -1598,9 +1735,10 @@ namespace gnubase::engine
 			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
 			{"patterns", toJsonArray(project.patterns)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
 			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
-			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
-			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
-			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
+			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
+			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
+			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -2940,9 +3078,11 @@ namespace gnubase::engine
 			if (track != project.trackById.end() && track->second.type == TrackType::Midi)
 				channel.midiPort = item.value("midiPort", std::string());
 			// An instrument this build doesn't have, e.g. in a file from a newer one, or one on a track that doesn't
-			// play instruments: the channel plays none.
-			if (!processors::isInstrument(channel.instrument) || track == project.trackById.end() ||
-				!hostsInstrument(track->second.type))
+			// play instruments: the channel plays none. A plugin instrument id is kept as it is, though (#73): the
+			// engine hosts it in a slot of its own, and an id whose plugin it can't make ends as a failed slot, which
+			// isn't retried until the instrument changes.
+			if ((!processors::isInstrument(channel.instrument) && !isPluginId(channel.instrument)) ||
+				track == project.trackById.end() || !hostsInstrument(track->second.type))
 				channel.instrument.clear();
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(
@@ -3474,6 +3614,8 @@ namespace gnubase::engine
 		project.virginTerritory = json.value("virginTerritory", false); // files from before #124 have none
 		// Files from before #123 have none: the defaults.
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
+		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
+		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();
@@ -3498,7 +3640,8 @@ namespace gnubase::engine
 				view.value("hiddenTypes", std::vector<std::string>()), zoom(view, "channelWidth"),
 				zoom(view, "sectionHeight"),
 				std::clamp(view.value("channelCount", 0), 0, g_mixerMaxChannelCount), // before #542: none
-				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight")};
+				lockedIdsFromJson(view, "lockedLeft"), lockedIdsFromJson(view, "lockedRight"),
+				name != "lower" && view.value("linked", false)}; // before #542: none; the lower zone is never linked
 		// Files from before #166 have none.
 		project.trackVisibility = trackVisibilityFromJson(json.value("trackVisibility", Json::object()));
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none

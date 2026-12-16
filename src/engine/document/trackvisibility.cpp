@@ -148,6 +148,9 @@ namespace gnubase::engine
 				recordMixerView(project, mixer, changedView);
 				changedView.hidden = std::move(hidden);
 				changed.push_back(mixer);
+				// The windows linked to the synced one take its change too, so that they keep the same channels.
+				for (const std::string& linked : shareLinkedView(project, mixer))
+					changed.push_back(linked);
 			}
 			return changed;
 		}

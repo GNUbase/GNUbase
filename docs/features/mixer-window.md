@@ -26,6 +26,15 @@ and panners' engine side is in [mixer.md](mixer.md).
   fits (1 to 64, `g_mixerMaxChannelCount`), in place of the width's step, 0 (the default) for none; `channelWidth`
   given without it sets it to 0. They aren't visibility changes: Undo Visibility Change neither counts nor takes them
   back.
+- **Linked windows** (`linked` in `mixer.get` and `mixer.set`, reference manual p. 462): the mixer windows can be
+  linked. Linked windows share what they hide, their filter and the fader section's zoom (`hidden`, `hiddenTypes`,
+  `channelWidth`, `sectionHeight`, `channelCount`), so a change in one reaches them all, and the UI scrolls them one
+  after another: each starts where the previous one's visible channels end, so that together they show all channels
+  of the fader section, and scrolling one moves the chain by the same amount. A window that links joins the chain's
+  state; the Zones tab's locks stay with each window. The lower zone's mixer is excluded, and `mixer.set` refuses to
+  link it. Each linked window records a broadcast change as its own visibility change, so Undo Visibility Change in
+  one undoes it in them all. A window that joins takes the chain's history, so undo and redo in any of them act on
+  the chain's last change, not on the join.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
   project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
@@ -171,14 +180,17 @@ control's last step answered, its strip shows the engine's value; a refused one 
   on the Visibility tab displays it there and selects it. Copy First Selected Channel's Settings (`channel.copySettings`
   of the leftmost selected channel with settings) and Paste Settings to Selected Channels (`channel.pasteSettings` on
   the selected ones), which leave out MIDI and VCA channels and busses and are disabled while no such channel is
-  selected; Zoom, the zoom palette's four steps; Open Audio Connections, in the mixer's window
-  ([busses.md](busses.md)); and Constrain Delay Compensation, the user setting `audio.constrainLatency`
-  ([latency-and-monitoring.md](latency-and-monitoring.md)). Save Selected Channels and Load Selected Channels open the
-  file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
+  selected; Zoom, the zoom palette's four steps; Open Audio Connections, in the mixer's window ([busses.md](busses.md));
+  Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
+  `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
+  `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Save Selected Channels and Load Selected Channels open
+  the file dialog in the mixer's window and then send `mixer.saveChannels` or `mixer.loadChannels` with the selected
   channels in the mixer's order, disabled while no such channel is selected; Reset Mixer Channels sends
-  `mixer.resetChannels` with the selected channels, or without any when none is selected. Global Meter Settings has
-  the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters, p. 467), which
-  follow the meter settings in both menus.
+  `mixer.resetChannels` with the selected channels, or without any when none is selected; Link Mixer Windows (p. 462)
+  sends `mixer.set` `linked` and is checked while the window is linked, and is not in the lower zone's menu. Global
+  Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter position and Reset Meters,
+  p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
   and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). In a window it also shows and
@@ -252,7 +264,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
   [mixer-snapshots.md](mixer-snapshots.md)) and the Zones tab at the bottom (`mixer1Zones` to `mixer4Zones`, p. 439);
   Tab moves the
   focus between the zones (focus zones `left` and `mixer`); in a window of its own, it opens and closes with its mixer
-  window. A window the user closes lets go of its mixer.
+  window. A window the user closes lets go of its mixer. Linked windows (p. 462) scroll as one chain in window order:
+  the first starts at the left, each next one where the previous window's visible channels end, and scrolling any of
+  them moves them all by the same amount, so several windows on several monitors show all channels of the fader
+  section. The chain counts the channels in one list, so a channel a window locks to a side of its fader section
+  stays out of its scrolling but still counts where it belongs. The lower zone's mixer is never part of the chain.
 - **The lower zone's mixer** (pp. 434–436): the project window's Mixer panel, with the view `lower`.
   `window.lowerZoneMixer` (Alt+F3, Studio > Mixer in Project Window) shows it as the lower zone's tab, or hides the
   lower zone while it shows it; while the panel is in a window of its own, it brings that window to the front with the
@@ -288,13 +304,11 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The right zone; the channel overview, the
-meter bridge and the inserts section (#113); channel visibility configurations, linking mixers
-([link-groups.md](link-groups.md) links channels), the transport buttons
-of the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and
-the Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct
-Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link Mixers. The windows' places are kept in
-`ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+The right zone; the channel overview, the meter bridge and the inserts section (#113); channel visibility
+configurations, the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures
+browser and pictures in the track list; and the Functions menu's other items (pp. 461-462): Link Sections to
+Configurations, Control Room Cue Channels, Direct Routing's Summing Mode and After Fader Listen Mode. The windows'
+places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -359,8 +373,9 @@ Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link M
   `mixer.loadChannels` keep the channels' settings in a file and apply them to the given channels in the order given,
   refusing MIDI and VCA channels, busses and files that aren't a mixer channel settings file; and the Functions menu's
   Scroll to Selected Channel toggle, which displays and selects a channel picked on the Visibility tab, Reset Mixer
-  Channels on the selection or on every channel, and Save and Load Selected Channels through the file dialog in the
-  mixer's window.
+  Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
+  window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
+  it when the engine changes it.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
@@ -377,3 +392,12 @@ Routing's Summing Mode, After Fader Listen Mode, EQ/Filter Transition and Link M
   to the level measured there. A strip's bar falls back from a peak by `meter.fallback`, not at once. The input and
   output channels' strips show their busses' meters and clipping indicators, which light above 0 dBFS, stay lit and go
   dark with a click.
+- `tests/mixerviews_tests.cpp`: linked mixer windows share what they hide, their filter and their zoom, a window that
+  links later joins the chain's state, the lower zone's mixer refuses to link and stays out, the visibility agents
+  and Undo Visibility Change reach the linked windows, undo and redo act on the chain as a whole, a synced track list
+  change reaches the linked windows, a window that unlinks stops following, and `linked` is saved and loaded with the
+  project.
+- `tests/mixerwindow_tests.cpp`: Link Mixer Windows in the Functions menu links two mixer windows; the second starts
+  where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
+  channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
+  zone's mixer stays unlinked.

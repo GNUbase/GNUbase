@@ -698,6 +698,8 @@ namespace gnubase::engine
 			uint64_t serial = 0);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+		// The instrument's latency: a plugin instrument reports it, a built-in one has none (#71, #73).
+		uint32_t latency() const override { return m_instrument ? m_instrument->latency() : 0; }
 
 		uint64_t serial() const noexcept { return m_serial; }
 		// Whether a built-in instrument plays here: an empty slot or an unknown id has none.

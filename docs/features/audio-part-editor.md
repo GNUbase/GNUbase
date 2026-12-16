@@ -62,11 +62,12 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
 ```
 
-The display fits the shown parts' range into its width; each event shows what its part lets play of it, at its time on
-its lane. An event moved out of its part, which the part hides entirely, shows whole and dimmed, like a muted one, and
-the display reaches it, so that it can be selected and moved back. Code places the parts and the events in percent of
-the width and the lanes and events at their lane, 48 dp each. While the project's snap is on (`snap.set`), moves and
-splits snap to the project's quantize grid; with it off they go where the mouse is.
+The display shows the shown parts' whole range at first and zooms and scrolls as the Zoom tool, the wheel and a drag in
+the ruler say (below); each event shows what its part lets play of it, at its time on its lane. An event moved out of
+its part, which the part hides entirely, shows whole and dimmed, like a muted one, and the display reaches it, so that
+it can be selected and moved back. Code places the parts and the events in percent of the width and the lanes and
+events at their lane, 48 dp each. While the project's snap is on (`snap.set`), moves and splits snap to the project's
+quantize grid; with it off they go where the mouse is.
 
 A gesture (a move or an audition) follows the drag events of an RmlUi drag element: the editable events with the object
 selection tool and the whole display with the play and scrub tools (`drag: drag` in the style sheet, by the `tool`
@@ -116,6 +117,7 @@ than it, leaves that selection as it is.
 | Mute | A click mutes or unmutes the event on release; a rectangle mutes the editable events it touches in one undo step, leaving their selection and already muted events as they are | pp. 695, 699, 277 |
 | Play | Auditions the event's track (or the active part's) from the mouse until the release, up to the end of the event's part (or the active part) (`audition.start` with `end`, [audition.md](audition.md)) | pp. 695, 700 |
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
+| Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
@@ -128,6 +130,15 @@ than it, leaves that selection as it is.
   choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the labels from the project's tempo,
   signatures, start time, bar offset, sample rate and frame rates. Its time axis stays aligned with the lanes beside
   their scrollbar and after a window resize. These display choices add no undo steps.
+- **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
+  whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
+  with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, and
+  Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower half zooms in, up out, 2
+  per 40 dp, around where it started, which stays under the mouse as it goes across, so that a drag sideways scrolls.
+  It shows at least a sixteenth note at the project tempo and at most the range of the parts and the events outside
+  them, and stays within it as they change. A zoom or scroll step only moves the parts, lanes and events and the
+  waveforms, and sets the ruler; the elements stay. The zoom and scroll are each editor's own: no engine state, and the
+  MCP UI tools reach them with the mouse.
 - **Nudge** (pp. 695-696): Nudge Settings opens the project's nudge grid menu: Link to Grid (the default), Link to
   Primary Time Format, or a time format and step of its own. Choosing a time format disables both links. Choosing a step
   with Link to Grid changes the snap grid; otherwise it changes that format's nudge step (`nudge.set`,
@@ -181,13 +192,13 @@ than it, leaves that selection as it is.
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
-and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Zoom, Comp and Time Warp
-tools; Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing
-menu; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and
-the independent track loop; the toolbar's context menu; horizontal zoom and scrolling; the toolbox on a right click;
-shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
-one of the lower zone's. Events of clips with real-time warping show and move as if unstretched: their length and the
-press's time in the clip don't follow the warp yet (#1293).
+and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools;
+Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing menu;
+nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and the
+independent track loop; the toolbar's context menu; the zoom tool's rectangle and zoom history, zoom key commands and
+zoom presets; the toolbox on a right click; shared copies of audio parts (audio parts have none yet). The waveforms
+follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping show and
+move as if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -258,3 +269,10 @@ press's time in the clip don't follow the warp yet (#1293).
   independent lower-zone/window selection and coexistence with the project-window palette, and removing/recreating the
   palette when the lower zone changes content. `tests/color_tests.cpp` checks the shared color menu's project-window
   behavior; `tests/stylerules_tests.cpp` allows only user-data background colors in the audio part editor.
+
+- `tests/audioparteditor_ui_tests.cpp` checks the ruler's stretch with the Zoom tool zooming in by 2 around a click and
+  with Alt out, no further than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel
+  scrolling as far as the parts' end, the plain wheel leaving it, the same over the ruler, a drag in the ruler's lower
+  half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
+  it in place, the stretch keeping its length inside the parts as they shorten and the whole range following them as
+  they grow, and tools working in the stretch shown.

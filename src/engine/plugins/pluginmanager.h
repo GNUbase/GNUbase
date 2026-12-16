@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/plugins/hostmanager.h"
 #include "engine/schema.h"
+#include "platform/files.h"
 #include "plugin/plugin.h"
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -31,6 +39,20 @@ namespace gnubase::engine::plugins
 	class HostManager;
 	struct PluginRef;
 
+	// The folders that plugins.scan without paths scans: the standard CLAP and VST3 folders of os, the folders in the
+	// CLAP_PATH environment variable and the folders in the plugins.folders setting. When the environment has
+	// g_noStandardPluginFoldersVariable set, the standard folders and CLAP_PATH are left out.
+	std::vector<std::filesystem::path> pluginFolders(
+		files::Os os, const files::Environment& environment, const Json& configured);
+	inline constexpr const char* g_noStandardPluginFoldersVariable = "GNUBASE_NO_STANDARD_PLUGIN_FOLDERS";
+
+	// What the scan keeps of a plugin's file: when it changed and how big it is, without reading its contents.
+	struct FileStamp
+	{
+		int64_t modified = 0;
+		uint64_t size = 0;
+	};
+
 	// What the engine knows of a plugin: its descriptor, and the file it is in, when it has one (a built-in plugin
 	// doesn't). The plugin scan (#66) fills the list; until then it holds the built-in plugins and every third-party
 	// plugin that a host process created (HostManager reports those, see noteLoaded).
@@ -38,8 +60,13 @@ namespace gnubase::engine::plugins
 	{
 	public:
 		PluginManager(Engine& engine, settings::Store& store, HostManager& hosts);
+		~PluginManager();
 
 		void registerCommands(Engine& engine);
+
+		// [startup] Starts a scan of the configured plugin folders, as plugins.scan without paths does; quiet when
+		// there is nothing to scan.
+		void startStartupScan();
 
 		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
 		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
@@ -55,6 +82,17 @@ namespace gnubase::engine::plugins
 		// thread.
 		Json entry(const std::string& id) const;
 
+		// A known plugin as the host manager makes it, by id, with the file and vendor it knows; none if it doesn't
+		// know the plugin. Any thread.
+		std::optional<PluginRef> ref(const std::string& id) const;
+		// The modification time and size of a known plugin's file from the scan, or nothing when it has no file or the
+		// scan hasn't seen it; any thread.
+		std::optional<FileStamp> stamp(const std::string& id) const;
+
+		// Whether a known plugin is an instrument, by its descriptor's kind; false for an unknown id, an effect or a
+		// note effect. Command thread.
+		bool isInstrument(const std::string& id) const;
+
 		// Whether a plugin is hidden, and whether it is in its kind's active collection. The plugin selectors offer
 		// only plugins that are neither (reference manual pp. 999, 1005). Command thread.
 		bool hidden(const std::string& id) const;
@@ -66,14 +104,19 @@ namespace gnubase::engine::plugins
 		{
 			plugin::Descriptor descriptor;
 			std::string path;
+			std::optional<FileStamp> stamp;
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
-		// [command thread] Scans the files on the host manager's job thread, so neither the scan nor the bundle hashes
-		// hold up the command thread, and returns at once. The results wait until the engine runs plugins.check.
-		void startScan(const std::vector<std::string>& paths, std::chrono::milliseconds timeout, bool useCache);
+		// [command thread] Scans the files on the plugin scan thread, so the scan never holds up the command thread or
+		// plugin loads, and returns at once. With no paths, scans the plugin files in folders.
+		// The results wait until the engine runs plugins.check; reportEmpty false drops an outcome with no files, as a
+		// startup scan does.
+		void startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
+			std::chrono::milliseconds timeout, bool useCache, bool reportEmpty);
+		void scanJobs();
 		// [command thread] Applies the scans that finished since the last call, on the command thread where the
 		// settings, the cache and the known plugins belong, emits plugins.scanned for each and returns them.
 		Json applyScans(CommandContext& context);
@@ -98,5 +141,10 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_mutex;           // guards m_known, which the job thread adds to
 		std::map<std::string, Known> m_known; // by plugin id
 		std::shared_ptr<PendingScans> m_pendingScans;
+		std::atomic<bool> m_scanStopping{false};
+		std::mutex m_scanMutex;
+		std::condition_variable m_scanWake;
+		std::deque<std::function<void()>> m_scanJobs;
+		std::thread m_scanThread;
 	};
 }

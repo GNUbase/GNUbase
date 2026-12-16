@@ -58,7 +58,10 @@ undo step.
   while the chord track records). Input from before the audio device was set again is left out too (p. 1616);
   `midi.recordFilter` leaves message types (notes, controllers, pitch bend, channel and poly pressure, program changes),
   MIDI channels and controller numbers out of recordings, while they still play (MIDI Filter, Record, Channels and
-  Controller, p. 1613).
+  Controller, p. 1613). A controller that CC Automation Setup sends to an automation track
+  ([automation.md](automation.md)) is recorded when the catch range takes it from before the start, and written onto
+  the automation track only while the transport records: the audio thread queues controller input only then, so the
+  input from before the start stays in the part.
 - **Auto quantize** (p. 353). With the project's auto quantize switch (`quantize.set` with `autoQuantize`, the transport
   bar's MIDI Auto Quantize section), `recording.add` quantizes the recorded notes with the project's quantize settings,
   as `quantize.apply` does, so `quantize.reset` brings back what was played.
@@ -110,4 +113,4 @@ undo step.
 
 Record in Editor (p. 349); Length Adjustment, Insert Reset Events after Record and the latency compensation for live
 playing (p. 350, p. 1616); the MIDI thru filter and the reference's Record-Enable allows MIDI Thru switch; SysEx from
-the inputs.
+the inputs; the CC Automation Setup dialog's UI ([automation.md](automation.md)).
