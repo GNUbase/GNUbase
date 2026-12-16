@@ -345,11 +345,9 @@ namespace gnubase::audio
 						for (size_t c = 0; c < count; ++c)
 						{
 							const std::string name = prefix + std::to_string(c + 1);
-							jack_port_t* const port =
-								jack.portRegister(handle, name.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags, 0);
-							if (port == nullptr)
+							ports.push_back(jack.portRegister(handle, name.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags, 0));
+							if (ports.back() == nullptr)
 								throw DeviceError("JACK: cannot register the port " + name);
-							ports.push_back(port);
 						}
 					};
 					registerPorts("in_", m_info.inputs.size(), JackPortIsInput | JackPortIsTerminal, m_inputPorts);
