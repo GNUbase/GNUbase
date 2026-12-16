@@ -290,7 +290,9 @@ namespace gnubase::ui
 				const auto main =
 					std::find_if(m_open.begin(), m_open.end(), [](const auto& entry) { return entry.second->m_main; });
 				if (main != m_open.end())
+				{
 					m_signalQuit(*main->second);
+				}
 				else
 				{
 					quit();
