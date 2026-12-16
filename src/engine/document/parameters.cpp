@@ -80,6 +80,11 @@ namespace gnubase::engine
 
 		struct ChannelParameter
 		{
+			ChannelParameter() = default;
+			ChannelParameter(AutomationTarget parameterTarget, processors::ParameterInfo parameterInfo)
+				: target(std::move(parameterTarget)), info(std::move(parameterInfo))
+			{
+			}
 			AutomationTarget target;
 			processors::ParameterInfo info; // its range, default, unit and options
 			std::string module;             // the plugin parameter's group path, as the plugin reported it
@@ -586,7 +591,9 @@ namespace gnubase::engine
 				if (parameter.target.type == AutomationTargetType::SendLevel)
 					group = "Sends";
 				if (parameter.target.type == AutomationTargetType::Instrument)
+				{
 					group = processors::findBuiltin(channel.instrument)->name;
+				}
 				else if (parameter.target.type == AutomationTargetType::Plugin)
 				{
 					const Slot& slot = project.slots.at(parameter.target.slot);
@@ -598,11 +605,15 @@ namespace gnubase::engine
 						group = !slot.name.empty() ? slot.name : slot.plugin;
 				}
 				else if (parameter.target.type == AutomationTargetType::Strip)
+				{
 					group = sectionName(parameter.target.parameter);
+				}
 				else if (parameter.target.type == AutomationTargetType::MidiEffect)
+				{
 					group = std::string(parameter.target.number < midi::g_effectSlots ? "MIDI Insert " : "MIDI Send ") +
 						std::to_string((parameter.target.number % midi::g_effectSlots) + 1) + ": " +
 						processors::findMidiEffect(midiEffectSlot(channel, parameter.target.number).effect)->name;
+				}
 				add(parameter.target, describe(model, project, channel, parameter), group);
 			}
 			// A MIDI track's also those of the instrument it plays (#639), as that instrument's channel has them.

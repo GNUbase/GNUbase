@@ -1109,7 +1109,7 @@ TEST_CASE("a plugin's texts reach the engine through a host process", "[integrat
 	waitForPlugin(client, slot, "active");
 	REQUIRE(until([&] { return !parameterOf(client, channel, "Gain").is_null(); }));
 	const Json gain = parameterOf(client, channel, "Gain");
-	const Json target = gain.at("target");
+	const Json& target = gain.at("target");
 	CHECK(gain.at("module") == "");
 	CHECK(gain.at("text") == "0.000 dB");
 
