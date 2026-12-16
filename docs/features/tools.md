@@ -144,8 +144,11 @@ setting, and the widget library opens the one the keys ask for ([widgets.md](wid
   while none is selected ([range-editing.md](range-editing.md)). Their keys still run them, and without a range
   they do nothing. The toolbox leaves the selection as it is.
 
-The key editor has a toolbox of its own, `#key-editor-toolbox` with its toolbar's tools, which a right click in its
-note display opens by the same setting ([key-editor.md](key-editor.md)).
+The key editor (and with it the drum editor), the audio part editor and the sample editor have toolboxes of their own,
+`#key-editor-toolbox`, `#ape-toolbox` and `#se-toolbox`, with their toolbars' tools; a right click in each display opens
+the toolbox by the same setting. `ui::Toolbox` (`src/ui/toolbox.h`) builds the menu and follows the setting for all of
+them ([key-editor.md](key-editor.md), [audio-part-editor.md](audio-part-editor.md),
+[sample-editor.md](sample-editor.md)).
 
 ## Mouse pointers
 
@@ -180,8 +183,8 @@ a pointer's picture didn't load or RmlUi names one the OS doesn't have, such as 
 
 Not yet: the drumstick tool, and pointers of their own for the sizing modes and the color tool; the rest of the
 reference's context menu, with the Audio and MIDI menus' functions, follows with those menus. On X11, SDL shows only a
-pointer's scale-1 picture. The audio editor gets its toolbox when it comes. The Preferences dialog's Editing - Tools
-page shows the two settings ([preferences.md](preferences.md)), which `settings.get` and `settings.set` reach too.
+pointer's scale-1 picture. The Preferences dialog's Editing - Tools page shows the two settings
+([preferences.md](preferences.md)), which `settings.get` and `settings.set` reach too.
 
 ## Checks
 
@@ -221,6 +224,8 @@ page shows the two settings ([preferences.md](preferences.md)), which `settings.
   `ui_windows` reports it, also right after a tool is chosen in the toolbox. `tests/automationtracks_tests.cpp`: an
   automation track's pointer with the selection tools combined. `tests/keyeditor_ui_tests.cpp`: the key editor's toolbox by the setting and modifiers. `tests/pointers_ui_tests.cpp`: the time warp tool's pointer. The project window's golden image shows the
   toolbar.
+- `tests/audioparteditor_ui_tests.cpp`, `tests/sampleeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp`: the audio
+  part, sample and drum editors' toolboxes by the setting and modifiers.
 - `tests/widgets_tests.cpp`: `modifiercontextmenu` with each modifier key, and notifications.
   `tests/svg_tests.cpp`: every pointer rasterizes at each scale with its hotspot inside it, and broken ones fall back
   to the OS's arrow, which RmlUi's system interface then reports as no pointer, as it does names the OS doesn't have.

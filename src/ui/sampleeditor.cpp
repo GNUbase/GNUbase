@@ -7,6 +7,7 @@
 #include "ui/canvas.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/toolbox.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -39,6 +40,8 @@ namespace gnubase::ui
 			{SampleTool::Scrub, "scrub"},
 		}};
 		constexpr std::array<const char*, 5> g_toolTitles = {"Range Selection", "Draw", "Zoom", "Play", "Scrub"};
+		constexpr std::array<const char*, 5> g_toolIcons = {
+			"tool-range", "tool-draw", "tool-zoom", "tool-audition", ""};
 
 		// Set up Window Layout's parts (p. 614): the class the root gets while one is hidden.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_layout = {{
@@ -288,6 +291,19 @@ namespace gnubase::ui
 			R"(<menuitem zoom="inWaveform">Zoom In On Waveform Vertically</menuitem>)"
 			R"(<menuitem zoom="outWaveform">Zoom Out Of Waveform Vertically</menuitem>)"
 			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu></div>)");
+		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
+		for (size_t i = 0; i < g_tools.size(); ++i)
+			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
+				std::string(g_toolIcons[i]).empty() ? std::string(g_toolTitles[i]) : std::string()});
+		if (Rml::Element* display = root.QuerySelector(".se-display"))
+			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "se-toolbox", "se-tool", toolboxItems,
+				[this](const std::string& name)
+				{
+					for (const auto& [tool, each] : g_tools)
+						if (name == each)
+							setTool(tool);
+				});
 		for (const Rml::EventId event : g_rootEvents)
 			root.AddEventListener(event, this);
 		for (const Rml::EventId event : g_documentEvents)
@@ -470,6 +486,8 @@ namespace gnubase::ui
 			setClass(button, "checked", attribute(*button, "se-tool") == name);
 		if (Rml::Element* editor = root->QuerySelector(".sample-editor"))
 			editor->SetAttribute("tool", name);
+		if (m_toolbox)
+			m_toolbox->check(name);
 	}
 
 	// ponytail: reads the whole project after every change, as the MIDI editors do.
