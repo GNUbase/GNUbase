@@ -1525,7 +1525,7 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence, bool forInstrument = false)
 		{
 			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
@@ -1534,6 +1534,13 @@ namespace gnubase::engine
 				if (channel.type == TrackType::Midi)
 					track.channelKinds = channelChaseKinds(channel);
 			}
+			if (forInstrument && channel.type == TrackType::Midi)
+				for (const RenderAutomationLane& lane : channel.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+					{
+						track.muteLane = lane.points;
+						break;
+					}
 			return track;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> sequencers;
@@ -1591,17 +1598,17 @@ namespace gnubase::engine
 					sequence->sends.slots[s].port.clear();
 			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
-			// each kind wins, whichever track it is on; not those of a track that its mute button mutes (a mute lane's
-			// track it chases, not knowing where the lane mutes). A routed track chases its own into its strip alone
-			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
-			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
-			// strip learns the pedals that the instrument's chase presses then.
+			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, nor of one
+			// whose mute lane mutes where playback lands (ChaseTrack::muteLane). A routed track chases its own into
+			// its strip alone (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted where
+			// playback lands, keeps the values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is
+			// heard again, so that its strip learns the pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;

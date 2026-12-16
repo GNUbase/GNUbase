@@ -797,26 +797,35 @@ TEST_CASE("a MIDI track heard again while the transport stands presses its pedal
 	CHECK(played() == ControllerBytes{{0xB0, 64, 127}});
 }
 
-TEST_CASE("a MIDI track disabled when playback moved has its parts chased, though its button muted it at a later move",
+TEST_CASE("a MIDI track muted by its button and disabled or soloed out at a move, heard first and unmuted later, "
+		  "has its parts chased once",
 	"[integration]")
 {
 	const int blockSize = GENERATE(17, 64);
-	CAPTURE(blockSize);
+	const bool solo = GENERATE(false, true);
+	CAPTURE(blockSize, solo);
 	Song song(blockSize);
 	const ObjectId channel = channelOf(song.client, song.midi);
+	// A MIDI track alone on its own output silences the others while it is soloed.
+	const ObjectId other = solo ? idOf(run(song.client, "track.add", {{"type", "midi"}}), "track") : 0;
+	if (solo)
+		run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", true}});
 	// CC 1, which the channel doesn't send, so only the chase of a track whose parts weren't played sends it.
 	run(song.client, "controller.add",
 		{{"part", song.part(1)}, {"controllers", {{{"position", 0}, {"number", 1}, {"value", 1.0}}}}});
 	run(song.client, "channel.set", {{"channel", channel}, {"midiVolume", 50}});
-	run(song.client, "track.set", {{"track", song.midi}, {"enabled", false}});
-	run(song.client, "midi.capture", {{"start", true}});
-	run(song.client, "transport.play"); // a move while it is disabled
-	run(song.client, "audio.render", {{"frames", 500}});
 	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	if (!solo)
+		run(song.client, "track.set", {{"track", song.midi}, {"enabled", false}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play"); // a move while it is silent
+	run(song.client, "audio.render", {{"frames", 500}});
 	run(song.client, "track.set", {{"track", song.midi}, {"enabled", true}});
+	if (solo)
+		run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", false}});
 	run(song.client, "audio.render", {{"frames", 64}});
 	run(song.client, "midi.capture");
-	run(song.client, "transport.stop"); // a move while only its button mutes it
+	run(song.client, "transport.stop"); // a stop while only its button mutes it
 	CHECK(controllersPlayed(song.client, false).empty());
 	run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
 	CHECK(controllersPlayed(song.client, false) == ControllerBytes{{0xB0, 7, 50}, {0xB0, 1, 127}});
@@ -971,8 +980,8 @@ TEST_CASE("unmuting a MIDI track sends the latest values of the controllers, pro
 	CHECK(captured(song.client) == expected);
 }
 
-TEST_CASE("a MIDI track that its mute button mutes chases its controllers into its mute, which sends them when it "
-		  "unmutes; one with a mute lane its instrument chases",
+TEST_CASE("a MIDI track muted by its button or by its mute lane where playback lands is left out of the instrument's "
+		  "chase, which its strip sends when it is heard again",
 	"[integration]")
 {
 	const bool lane = GENERATE(false, true);
@@ -998,21 +1007,74 @@ TEST_CASE("a MIDI track that its mute button mutes chases its controllers into i
 	run(song.client, "audio.render", {{"frames", 64}});
 	run(song.client, "transport.locate", {{"position", 1000}});
 	run(song.client, "audio.render", {{"frames", 64}});
-	// The instrument chases its own track's controllers, not the button-muted one's. A mute lane's track it chases
-	// by time with them, as without the lane: the chase doesn't know where the lane mutes.
-	if (lane)
-		CHECK(captured(song.client) == std::vector<Played>{{64, {0xE0}}, {64, {0xB0, 1, 127}}, {64, {0xB0, 7, 127}}});
-	else
-		CHECK(captured(song.client) == std::vector<Played>{{64, {0xB0, 7, 127}}});
+	// The instrument chases its own track's controllers, not those of the track muted at the landing position: its
+	// strip keeps its own chase alone.
+	CHECK(captured(song.client) == std::vector<Played>{{64, {0xB0, 7, 127}}});
 	if (lane)
 		run(song.client, "automationLane.set", {{"lane", muting}, {"read", false}});
 	else
 		run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
 	run(song.client, "audio.render", {{"frames", 64}});
-	if (lane)
-		CHECK(captured(song.client).empty());
-	else
-		CHECK(captured(song.client) == std::vector<Played>{{128, {0xE0}}, {128, {0xB0, 1, 127}}});
+	CHECK(captured(song.client) == std::vector<Played>{{128, {0xE0}}, {128, {0xB0, 1, 127}}});
+}
+
+TEST_CASE("a mute lane that mutes at the landing position leaves its instrument track's chase alone and keeps its own "
+		  "track's values for unmuting",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 17);
+	CAPTURE(blockSize);
+	Song song(blockSize);
+	const ObjectId lane =
+		idOf(run(song.client, "automationLane.add", {{"track", song.midi}, {"target", {{"type", "mute"}}}}), "lane");
+	run(song.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}}, {{"position", ticks(1000)}, {"value", 1.0}},
+					{{"position", ticks(2000)}, {"value", 0.0}}}}});
+	// The muted track: CC 7 at 127 and a pedal before the landing position, and CC 7 at 64 exactly at it. The
+	// instrument track's own CC 7 is older; the muted track's event at the landing position must not keep it from
+	// being chased.
+	song.addControllers(1,
+		{{{"position", ticks(100)}, {"number", 7}, {"value", 1.0}},
+			{{"position", ticks(200)}, {"number", 64}, {"value", 1.0}},
+			{{"position", ticks(1500)}, {"number", 7}, {"value", 0.5}}});
+	song.addControllers(0, {{{"position", ticks(50)}, {"number", 7}, {"value", 0.25}}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.locate", {{"position", 1500}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 600}});
+	// At the landing position the instrument track's own CC 7 alone; where the lane unmutes, the muted track's chase
+	// kept by its strip.
+	const std::vector<Played> played = captured(song.client);
+	CHECK(played == std::vector<Played>{{0, {0xB0, 7, 32}}, {500, {0xB0, 64, 127}}, {500, {0xB0, 7, 64}}});
+}
+
+TEST_CASE("a cycle jump whose landing position a mute lane mutes leaves its track out of the instrument's chase",
+	"[integration]")
+{
+	Song song(64);
+	const ObjectId lane =
+		idOf(run(song.client, "automationLane.add", {{"track", song.midi}, {"target", {{"type", "mute"}}}}), "lane");
+	run(song.client, "automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}}, {{"position", ticks(1000)}, {"value", 1.0}},
+					{{"position", ticks(2000)}, {"value", 0.0}}}}});
+	song.addControllers(1,
+		{{{"position", ticks(100)}, {"number", 7}, {"value", 1.0}},
+			{{"position", ticks(200)}, {"number", 64}, {"value", 1.0}}});
+	song.addControllers(0, {{{"position", ticks(50)}, {"number", 7}, {"value", 0.25}}});
+	run(song.client, "transport.set", {{"left", 1300}, {"right", 1700}, {"cycle", true}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.locate", {{"position", 900}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 768}}); // to 1668, before the block with the cycle jump
+	CHECK(!captured(song.client).empty());               // the unmuted start's chase
+	run(song.client, "audio.render", {{"frames", 128}}); // the jump to 1300 inside the muted stretch
+	const std::vector<Played> played = captured(song.client);
+	REQUIRE(played.size() == 1);
+	CHECK(played.front().bytes == std::vector<int>{0xB0, 7, 32});
 }
 
 namespace
@@ -1697,6 +1759,27 @@ TEST_CASE("a MIDI track muted by its button and disabled when playback moved, en
 	CHECK(controllersPlayed(song.client, false).empty());
 }
 
+TEST_CASE("a button-muted MIDI track that gets a mute lane is left out of the instrument's chase where the lane mutes",
+	"[integration]")
+{
+	Song song(64);
+	const ObjectId channel = channelOf(song.client, song.midi);
+	// CC 1, which the channel doesn't send, and the channel's own program and MIDI volume.
+	song.addControllers(1, {{{"position", ticks(100)}, {"number", 1}, {"value", 1.0}}});
+	run(song.client, "channel.set", {{"channel", channel}, {"program", 5}, {"midiVolume", 50}, {"mute", true}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play"); // a move while only its button mutes it
+	run(song.client, "audio.render", {{"frames", 64}});
+	CHECK(captured(song.client).empty());
+	// The mute lane takes over from the button and mutes where playback lands: the track is heard again, but its
+	// channel's values wait in its strip and the instrument gets no chase.
+	const ObjectId lane =
+		idOf(run(song.client, "automationLane.add", {{"track", song.midi}, {"target", {{"type", "mute"}}}}), "lane");
+	run(song.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(song.client, "audio.render", {{"frames", 64}});
+	CHECK(captured(song.client).empty());
+}
+
 TEST_CASE("a MIDI track that its button unmutes in the block of a locate gets the locate's chase once", "[integration]")
 {
 	const int blockSize = GENERATE(17, 64);
@@ -1721,4 +1804,34 @@ TEST_CASE("a MIDI track that its button unmutes in the block of a locate gets th
 	CHECK(controllersPlayed(song.client, false) ==
 		ControllerBytes{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xB0, 7, 127}, {0xC0, 9}});
 	CHECK(controllersPlayed(song.client, false).empty());
+}
+
+TEST_CASE(
+	"a MIDI track that its button unmutes in the block of a cycle jump gets the jump's chase once", "[integration]")
+{
+	Song song(64);
+	const ObjectId channel = channelOf(song.client, song.midi);
+	// The part: program 9 and CC 7 at 127 where it starts, CC 7 at 64 at 2000, which plays into the mute; the channel:
+	// program 5, MIDI volume 50 and pan 20.
+	song.addControllers(1,
+		{{{"position", 0}, {"type", "program"}, {"number", 9}}, {{"position", 0}, {"number", 7}, {"value", 1.0}},
+			{{"position", ticks(2000)}, {"number", 7}, {"value", 0.5}}});
+	run(song.client, "channel.set", {{"channel", channel}, {"program", 5}, {"midiVolume", 50}, {"midiPan", 20}});
+	run(song.client, "transport.set", {{"left", 1000}, {"right", 1064}, {"cycle", true}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.locate", {{"position", 936}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 64}}); // 936 to 1000
+	CHECK(!captured(song.client).empty());
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	run(song.client, "audio.render", {{"frames", 64}}); // 1000 to 1064, muted
+	CHECK(captured(song.client).empty());
+	// Unmuted before the block that cycles back to 1000: the cycle jump's chase alone, once.
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
+	run(song.client, "audio.render", {{"frames", 64}});
+	ControllerBytes bytes;
+	for (const Played& played : captured(song.client))
+		if (played.bytes.at(0) >= 0xB0)
+			bytes.push_back(played.bytes);
+	CHECK(bytes == ControllerBytes{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xB0, 7, 127}, {0xC0, 9}});
 }
