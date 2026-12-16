@@ -70,15 +70,16 @@ the project or its undo history.
   unadded lane, and copying selected automation tracks leaves them out.
 - **Parameter selector** (p. 880): the parameter's name opens a menu with a search field, which narrows the track's
   parameters to those whose name (not its RML, where `&`, `<` and `>` are entities) has the text in any case; Remove
-  Parameter (`automationLane.remove`, p. 878), Remove Unused Parameters (the track's lanes without points, p. 880), and
-  on a plugin's lane Show Only Automation Tracks of the plugin. The most recently touched parameters, as
-  `automation.touched` lists them, come at the top of the list, above the rest in `automationLane.targets`' order
-  ([automation-panel.md](automation-panel.md)). Picking a parameter shows its lane in that automation track, or the
-  parameter unadded if the track has none; it is no undo step, and a lane the track showed stays in the project. Remove
-  Parameter and Remove Unused Parameters close the automation tracks they take, unadded ones too. With the Last Touched
-  Parameter setting `nextAutomationTrack`, Append Automation Track shows the last touched parameter that no automation
-  track shows, and with `atTop` a touched parameter's automation track moves to the top of its track's
-  ([automation-panel.md](automation-panel.md)).
+  Parameter (`automationLane.remove`, p. 878), Remove Unused Parameters (the track's lanes without points, p. 880),
+  Freeze Trim (the lane's trim curve into its curve with `automation.freezeTrim`, p. 889, disabled on an unadded lane or
+  one without a trim curve), and on a plugin's lane Show Only Automation Tracks of the plugin. The most recently touched
+  parameters, as `automation.touched` lists them, come at the top of the list, above the rest in
+  `automationLane.targets`' order ([automation-panel.md](automation-panel.md)). Picking a parameter shows its lane in
+  that automation track, or the parameter unadded if the track has none; it is no undo step, and a lane the track showed
+  stays in the project. Remove Parameter and Remove Unused Parameters close the automation tracks they take, unadded
+  ones too. With the Last Touched Parameter setting `nextAutomationTrack`, Append Automation Track shows the last
+  touched parameter that no automation track shows, and with `atTop` a touched parameter's automation track moves to the
+  top of its track's ([automation-panel.md](automation-panel.md)).
 - **Curves** (p. 870): ramps for continuous parameters, steps for on/off and stepped ones, as the engine plays them.
   A lane's values fill its height from its parameter's minimum to its maximum; volume from -60 dB to the project's
   maximum, like the mixer's fader, with silence at the bottom. A lane that doesn't read is grayed out (`.off`).
@@ -134,22 +135,24 @@ Open Plugin Editor, and automation of the channel strip's sections (#658).
   shows its first parameter unadded, level with its row, with the static value line; Show/Hide Automation inside its
   track's own part of the row at every track height; Append Automation Track; the parameter selector with its search,
   picking a parameter without an undo step, Remove Parameter on an unadded lane and on a lane with points, whose
-  automation track stays closed, and Remove Unused Parameters closing its automation track; opening and picking changing
-  neither the project nor its undo history, and the first points adding their lane in their undo step, whose undo leaves
-  the automation track unadded and whose redo puts the lane back; hiding, Show All Used Automation, Hide All Automation
-  and the selected tracks' command; the draw tool's click and curve, the line tool's line, square, sine, triangle and
-  parabola, nothing on a step curve, the erase tool, and reading off with the static value line; selecting points with
-  clicks, Ctrl and a rectangle, the event editor's vertical scaling and moving, moving points by a drag, Delete, and
-  selecting events deselecting points, points and markers or time signature events deselecting each other, also through
-  the markers window's Sync Selection, with Delete deleting what was selected last; a Ctrl-drag of selected points in
-  one direction, a Ctrl-click that deselects one, the editor's tilt left, tilt right and stretch; a move that snaps the
-  pressed point, and Ctrl with Shift or Alt that turns snapping off; a moved selection that replaces the point where it
-  lands, in its preview and in one undo step, a click on one of the selected points, a click on an empty spot that ends
-  the selection, a Ctrl-restricted move released after Ctrl, and a range that deselects points; a vertical move of one
-  of a jump's two points that keeps the other; the zoom tool on an automation track, the play tool auditioning and
-  scrubbing its track there, Show All Used Automation keeping an unused automation track open, and selecting a track
-  with the keys that reveals its automation track; Show Only Automation Tracks of a plugin; a new project without the
-  old one's open automation tracks and selected points; the curve's terminators and virgin territory following
-  `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is frozen.
+  automation track stays closed, Remove Unused Parameters closing its automation track, and Freeze Trim freezing only
+  its lane's trim curve in one undo step, disabled without a trim curve and on an unadded lane; opening and picking
+  changing neither the project nor its undo history, and the first points adding their lane in their undo step, whose
+  undo leaves the automation track unadded and whose redo puts the lane back; hiding, Show All Used Automation, Hide All
+  Automation and the selected tracks' command; the draw tool's click and curve, the line tool's line, square, sine,
+  triangle and parabola, nothing on a step curve, the erase tool, and reading off with the static value line; selecting
+  points with clicks, Ctrl and a rectangle, the event editor's vertical scaling and moving, moving points by a drag,
+  Delete, and selecting events deselecting points, points and markers or time signature events deselecting each other,
+  also through the markers window's Sync Selection, with Delete deleting what was selected last; a Ctrl-drag of selected
+  points in one direction, a Ctrl-click that deselects one, the editor's tilt left, tilt right and stretch; a move that
+  snaps the pressed point, and Ctrl with Shift or Alt that turns snapping off; a moved selection that replaces the point
+  where it lands, in its preview and in one undo step, a click on one of the selected points, a click on an empty spot
+  that ends the selection, a Ctrl-restricted move released after Ctrl, and a range that deselects points; a vertical
+  move of one of a jump's two points that keeps the other; the zoom tool on an automation track, the play tool
+  auditioning and scrubbing its track there, Show All Used Automation keeping an unused automation track open, and
+  selecting a track with the keys that reveals its automation track; Show Only Automation Tracks of a plugin; a new
+  project without the old one's open automation tracks and selected points; the curve's terminators and virgin territory
+  following `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is
+  frozen.
 - `tests/canvas_tests.cpp`: a curve's lines with a terminator in the middle and at the end, with virgin territory,
   and scrolled to start after a terminator.

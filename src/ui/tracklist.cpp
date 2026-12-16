@@ -2168,9 +2168,15 @@ namespace gnubase::ui
 		const Json* known = m_display.automationTargets(json->at("track").get<uint64_t>());
 		const Json targets = known != nullptr ? *known : Json::array();
 		m_parameterLane = lane;
+		// Freeze Trim (reference manual p. 889): the lane's trim curve goes into its curve, when it keeps one.
+		const bool trimmable = m_display.unaddedLane(lane) == nullptr && !json->value("trim", Json::array()).empty();
 		std::string rml = R"(<input type="text" class="automation-search" placeholder="Search"/>)"
 						  R"(<menuitem automation-function="remove">Remove Parameter</menuitem>)"
-						  R"(<menuitem automation-function="removeUnused">Remove Unused Parameters</menuitem>)";
+						  R"(<menuitem automation-function="removeUnused">Remove Unused Parameters</menuitem>)"
+						  R"(<menuitem automation-function="freezeTrim")";
+		if (!trimmable)
+			rml += R"( disabled="")";
+		rml += R"(>Freeze Trim</menuitem>)";
 		if (json->at("target").at("type") == "plugin")
 			if (const Json* target = targetOf(*json))
 				rml += R"(<menuitem automation-function="onlyPlugin">Show Only Automation Tracks of )" +
@@ -2226,10 +2232,19 @@ namespace gnubase::ui
 		if (event.GetId() != Rml::EventId::Click)
 			return;
 		const auto function = target->GetAttribute<Rml::String>("automation-function", "");
+		if (!function.empty() && target->HasAttribute("disabled"))
+			return;
 		if (function == "remove") // with its points, and the automation track closes (reference manual p. 878)
 			m_display.removeAutomationLane(m_parameterLane);
 		else if (function == "removeUnused")
 			m_display.removeUnusedAutomation(track);
+		else if (function == "freezeTrim")
+		{
+			// Freeze Trim of this parameter (reference manual p. 889), in one undo step.
+			if (const Json* lane = laneOf(m_parameterLane);
+				lane != nullptr && m_display.unaddedLane(m_parameterLane) == nullptr)
+				m_binding.send("automation.freezeTrim", {{"lane", lane->at("id")}});
+		}
 		else if (function == "onlyPlugin")
 			m_display.showOnlyPlugin(m_parameterLane);
 		else if (target->HasAttribute("target-index"))
