@@ -115,8 +115,8 @@ namespace gnubase::engine
 			return drums == nullptr || (!drums->sounds.at(pitch).mute && (soloed.none() || soloed.test(pitch)));
 		}
 
-		// The notes of a part that select a sound slot: notes that don't play (their probability, a muted drum
-		// sound or one that Solo Instrument silences) select none.
+		// The notes of a part that select a sound slot: notes of probability 0, muted notes and notes a muted drum
+		// sound or Solo Instrument silences select none.
 		void addSlotNotes(const Project& project, const MidiPart& part, time::Ticks start, time::Ticks end,
 			const ArticulationMap& map, const std::map<ObjectId, size_t>& slots, const DrumMap* drums,
 			const std::bitset<g_drumSounds>& soloed, std::vector<SlotNote>& into)
@@ -124,7 +124,7 @@ namespace gnubase::engine
 			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			const std::map<ObjectId, std::vector<size_t>> addOns = midi::addOnSlots(map, part);
 			for (const auto& [id, note] : part.notes)
-				if (note.position < end - start && slots.count(id) != 0 && midi::notePlays(note, part.id) &&
+				if (note.position < end - start && slots.count(id) != 0 && !note.mute && note.probability > 0.0 &&
 					soundPlays(drums, soloed, note.pitch))
 				{
 					const SoundSlot& slot = map.slots.at(slots.at(id));
