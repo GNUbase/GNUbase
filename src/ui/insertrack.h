@@ -58,6 +58,7 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void readProcessors();
+		void readPlugins();
 		void fillEffectMenu();
 		void openEffectMenu(Rml::Element& name, uint64_t channel, int slot);
 		void effectMenuClick(Rml::Event& event);
@@ -85,6 +86,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_insertMenu;
 		std::function<void()> m_showAgain;
 		engine::Json m_processors = engine::Json::array();
+		engine::Json m_plugins = engine::Json::object();
 		engine::Json m_effectFavorites = engine::Json::array();
 		std::optional<engine::Json> m_effectFavoritesSent;
 		bool m_favoritesKnown = false;
