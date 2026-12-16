@@ -817,6 +817,83 @@ TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("channel.set divides a channel's insert slots between pre-fader and post-fader", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const ObjectId first = insert(client, audio.channel, "builtin:eq");
+	const ObjectId second = insert(client, audio.channel, "builtin:gate");
+	const ObjectId third = insert(client, audio.channel, "builtin:limiter");
+	const auto channelOf = [&client](ObjectId id)
+	{
+		for (const Json& channel : run(client, "project.get").at("channels"))
+			if (channel.at("id") == id)
+				return channel;
+		FAIL("no channel " << id);
+		return Json();
+	};
+	const auto preFaders = [&client, &audio]
+	{
+		std::vector<bool> pre;
+		for (const Json& slot : run(client, "plugin.list", {{"channel", audio.channel}}).at("slots"))
+			pre.push_back(slot.at("preFader").get<bool>());
+		return pre;
+	};
+	CHECK(channelOf(audio.channel).at("preFaderSlots") == g_maxSlots);
+	CHECK(preFaders() == std::vector<bool>{true, true, true});
+	CHECK(run(client, "plugin.get", {{"slot", third}}).at("slot").at("preFader") == true);
+
+	events(client);
+	const Json changed = run(client, "channel.set", {{"channel", audio.channel}, {"preFaderSlots", 1}});
+	CHECK(changed.at("channel").at("preFaderSlots") == 1);
+	const std::map<std::string, std::vector<Json>> announced = events(client);
+	REQUIRE(announced.at("channel.changed").size() == 1);
+	CHECK(announced.at("channel.changed")[0].at("channel").at("preFaderSlots") == 1);
+	CHECK(preFaders() == std::vector<bool>{true, false, false});
+	CHECK(run(client, "plugin.get", {{"slot", second}}).at("slot").at("preFader") == false);
+
+	// Undo and redo restore the divider.
+	run(client, "history.undo");
+	CHECK(channelOf(audio.channel).at("preFaderSlots") == g_maxSlots);
+	CHECK(preFaders() == std::vector<bool>{true, true, true});
+	run(client, "history.redo");
+	CHECK(channelOf(audio.channel).at("preFaderSlots") == 1);
+	CHECK(preFaders() == std::vector<bool>{true, false, false});
+
+	// A new slot takes the position of its index: after the divider at the end, before it at the top.
+	const ObjectId end = insert(client, audio.channel, "builtin:eq");
+	CHECK(run(client, "plugin.get", {{"slot", end}}).at("slot").at("index") == 3);
+	CHECK(run(client, "plugin.get", {{"slot", end}}).at("slot").at("preFader") == false);
+	const ObjectId top = insert(client, audio.channel, "builtin:eq", 0);
+	CHECK(run(client, "plugin.get", {{"slot", top}}).at("slot").at("preFader") == true);
+	CHECK(run(client, "plugin.get", {{"slot", first}}).at("slot").at("index") == 1);
+	CHECK(run(client, "plugin.get", {{"slot", first}}).at("slot").at("preFader") == false);
+
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio.channel}, {"preFaderSlots", -1}}),
+		ContainsSubstring("preFaderSlots"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio.channel}, {"preFaderSlots", g_maxSlots + 1}}),
+		ContainsSubstring("preFaderSlots"));
+	const TestTrack midi = addTrack(client, "midi");
+	CHECK_THAT(reject(client, "channel.set", {{"channel", midi.channel}, {"preFaderSlots", 1}}),
+		ContainsSubstring("MIDI"));
+	CHECK(channelOf(audio.channel).at("preFaderSlots") == 1);
+
+	// It is kept with the project, in GNUbase's entry; files without it have every slot before the fader.
+	const Json saved = run(client, "project.get");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "divider.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(channelOf(audio.channel).at("preFaderSlots") == 1);
+	CHECK(run(client, "plugin.get", {{"slot", first}}).at("slot").at("preFader") == false);
+	Json old = run(client, "project.get");
+	old["channels"][0].erase("preFaderSlots");
+	CHECK(projectFromJson(old).channels.at(audio.channel).preFaderSlots == g_maxSlots);
+}
+
 TEST_CASE("plugin.insert accepts a scanned effect plugin and follows its kind and selectors", "[integration]")
 {
 	Engine engine;
