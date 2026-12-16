@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <regex>
+#include <set>
 
 namespace gnubase::engine
 {
@@ -172,6 +173,29 @@ namespace gnubase::engine
 				element += ']';
 				if (std::string problem = validate(value[i], *items, element); !problem.empty())
 					return problem;
+			}
+		}
+		if (const auto uniqueBy = schema.find("uniqueBy"); value.is_array() && uniqueBy != schema.end())
+		{
+			const auto& property = uniqueBy->get_ref<const std::string&>();
+			std::set<std::string> seen;
+			for (size_t i = 0; i < value.size(); ++i)
+			{
+				const Json& item = value[i];
+				if (!item.is_object() || !item.contains(property))
+					continue;
+				const std::string key = item.at(property).dump();
+				if (seen.insert(key).second)
+					continue;
+				std::string problem = name;
+				problem += '[';
+				problem += std::to_string(i);
+				problem += "] lists ";
+				problem += property;
+				problem += ' ';
+				problem += key;
+				problem += " more than once";
+				return problem;
 			}
 		}
 		return {};

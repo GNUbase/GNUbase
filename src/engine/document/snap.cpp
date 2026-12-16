@@ -452,15 +452,16 @@ namespace gnubase::engine
 		return {time::TimeBase::Linear, nearestSample(settings.grid(), grid, target.position - offset) + offset};
 	}
 
-	SnapGrid snapGrid(const Project& project, GridFormat format)
+	SnapGrid snapGrid(const Project& project, GridFormat format, int userFramesPerSecond)
 	{
 		SnapGrid grid;
 		grid.tempo = project.tempo;
 		grid.signatures = project.signatures;
 		grid.sampleRate = project.sampleRate;
 		grid.quantize = project.quantize;
-		grid.frameRate = format == GridFormat::UserFrames ? time::FrameRate{time::g_userFramesPerSecond, false, false}
-														  : project.setup.frameRate;
+		grid.frameRate = format == GridFormat::UserFrames
+			? time::FrameRate{std::max(1, userFramesPerSecond), false, false}
+			: project.setup.frameRate;
 		grid.startTime = project.setup.startTime;
 		return grid;
 	}
@@ -638,12 +639,12 @@ namespace gnubase::engine
 				"for gridRelative; events are the events being edited, whose edges and snap points don't attract; "
 				"range is how near (project samples, default a tenth of a second) events, markers and the cursor "
 				"attract; zoomStep is adaptToZoom's note value in ticks (default: bars); framesPerSecond the frame "
-				"grids' rate (default: the project's frameRate, see project.set, and for userFrames 30, as in the "
-				"project window). Events and parts on tracks the project window hides (trackVisibility.set, and those "
-				"inside folded folders) don't attract, as in a drag; markers from every marker track attract. The "
-				"seconds and frame grids count from the project's startTime, as the ruler does. Returns position in "
-				"project samples, and ticks, which are exact when musical, that is when a bar, beat, quantize or zoom "
-				"grid line put it there.",
+				"grids' rate (default: the project's frameRate, see project.set, and for userFrames the user setting "
+				"transport.userFramesPerSecond, as in the project window). Events and parts on tracks the project "
+				"window hides (trackVisibility.set, and those inside folded folders) don't attract, as in a drag; "
+				"markers from every marker track attract. The seconds and frame grids count from the project's "
+				"startTime, as the ruler does. Returns position in project samples, and ticks, which are exact when "
+				"musical, that is when a bar, beat, quantize or zoom grid line put it there.",
 				{{"type", "object"},
 					{"properties",
 						{{"position", integer}, {"from", integer}, {"events", {{"type", "array"}, {"items", integer}}},
@@ -661,7 +662,9 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const SnapSettings settings =
 					snapSettingsFrom(parameters.value("settings", Json::object()), project.snap);
-				SnapGrid grid = snapGrid(project, settings.format);
+				const int userFramesPerSecond =
+					context.call("settings.get", {{"key", "transport.userFramesPerSecond"}}).at("value").get<int>();
+				SnapGrid grid = snapGrid(project, settings.format, userFramesPerSecond);
 				grid.zoomStep = parameters.value("zoomStep", time::Ticks{0});
 				if (parameters.contains("framesPerSecond"))
 				{

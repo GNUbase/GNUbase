@@ -1045,6 +1045,22 @@ TEST_CASE("each CLAP test plugin describes itself as the same plugin through the
 		}
 		CHECK((plugin::extension<plugin::NotePorts>(*pair.clap) != nullptr) == (name == "synth"));
 
+		auto* clapControls = plugin::extension<plugin::RemoteControls>(*pair.clap);
+		auto* testControls = plugin::extension<plugin::RemoteControls>(*pair.test);
+		REQUIRE(clapControls != nullptr);
+		REQUIRE(testControls != nullptr);
+		const std::vector<plugin::RemoteControlsPage> clapPages = clapControls->remoteControlsPages();
+		const std::vector<plugin::RemoteControlsPage> testPages = testControls->remoteControlsPages();
+		REQUIRE(clapPages.size() == testPages.size());
+		for (size_t i = 0; i < clapPages.size(); ++i)
+		{
+			CHECK(clapPages[i].section == testPages[i].section);
+			CHECK(clapPages[i].name == testPages[i].name);
+			CHECK(clapPages[i].pageId == testPages[i].pageId);
+			CHECK(clapPages[i].forPreset == testPages[i].forPreset);
+			CHECK(clapPages[i].params == testPages[i].params);
+		}
+
 		auto& clapParams = ext<plugin::Params>(*pair.clap);
 		auto& testParams = ext<plugin::Params>(*pair.test);
 		REQUIRE(clapParams.paramCount() == testParams.paramCount());
@@ -1167,6 +1183,22 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 			const auto* render = plugin::extension<plugin::Render>(*remote);
 			REQUIRE(render != nullptr);
 			CHECK(!render->hasHardRealtimeRequirement());
+
+			auto* hostedControls = plugin::extension<plugin::RemoteControls>(*remote);
+			auto* directControls = plugin::extension<plugin::RemoteControls>(*direct.clap);
+			REQUIRE(hostedControls != nullptr);
+			REQUIRE(directControls != nullptr);
+			const std::vector<plugin::RemoteControlsPage> hostedPages = hostedControls->remoteControlsPages();
+			const std::vector<plugin::RemoteControlsPage> directPages = directControls->remoteControlsPages();
+			REQUIRE(hostedPages.size() == directPages.size());
+			for (size_t i = 0; i < hostedPages.size(); ++i)
+			{
+				CHECK(hostedPages[i].section == directPages[i].section);
+				CHECK(hostedPages[i].name == directPages[i].name);
+				CHECK(hostedPages[i].pageId == directPages[i].pageId);
+				CHECK(hostedPages[i].forPreset == directPages[i].forPreset);
+				CHECK(hostedPages[i].params == directPages[i].params);
+			}
 		};
 		checkExtensions(); // per vendor, the default
 		for (const engine::plugins::HostingMode mode :

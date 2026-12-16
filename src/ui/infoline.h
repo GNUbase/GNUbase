@@ -211,6 +211,7 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_selection;             // shown, or asked for
 		uint64_t m_loads = 0;                          // the display's project shown (EventDisplay::answers)
 		TimeFormat m_format = TimeFormat::BarsBeats;   // the display's ruler's
+		int m_userFramesPerSecond = 30;                // and the user setting that user frames follow
 		engine::Json m_events = engine::Json::array(); // event.get's, the first one first
 		bool m_absolute = false;                       // while edit applies an absolute take
 		bool m_dropping = false; // while another project ends the edits in progress, which then aren't taken

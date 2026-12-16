@@ -509,22 +509,53 @@ namespace gnubase::ui
 		}
 		else if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
 		{
-			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed.
+			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
+			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing,
+			// re-reads the presets and says why.
 			Json presets = Json::array();
+			std::vector<std::string> removed;
+			std::vector<std::pair<std::string, std::string>> renamed;
 			Rml::ElementList rows;
 			list->QuerySelectorAll(rows, ".preset");
 			for (Rml::Element* row : rows)
 			{
 				const int index = row->GetAttribute<int>("index", -1);
-				if (row->IsClassSet("deleted") || index < 0 || index >= static_cast<int>(m_organized.size()))
+				if (index < 0 || index >= static_cast<int>(m_organized.size()))
 					continue;
 				Json preset = m_organized[static_cast<size_t>(index)];
-				if (const std::string text = valueOf(row->QuerySelector("input")); !text.empty())
+				const std::string from = preset.at("name").get<std::string>();
+				if (row->IsClassSet("deleted"))
+				{
+					removed.push_back(from);
+					continue;
+				}
+				const std::string text = valueOf(row->QuerySelector("input"));
+				if (!text.empty() && text != from)
+				{
+					renamed.emplace_back(from, text);
 					preset["name"] = text;
+				}
 				presets.push_back(std::move(preset));
 			}
+			if (removed.empty() && renamed.empty())
+				return;
 			m_presets = std::move(presets);
-			savePresets();
+			m_presetsKnown = true;
+			showPresets();
+			Json removeJson = Json::array();
+			for (const std::string& presetName : removed)
+				removeJson.push_back(presetName);
+			Json renameJson = Json::object();
+			for (const auto& [from, to] : renamed)
+				renameJson[from] = to;
+			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					requestPresets();
+				});
 		}
 	}
 

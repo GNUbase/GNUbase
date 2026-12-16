@@ -487,6 +487,11 @@ TEST_CASE("a plugin's gestures through a host process reach the engine with thei
 {
 	gnubase::engine::plugins::HostManager::Options options;
 	options.executable = GNUBASE_PLUGINHOST;
+	// The test sends one real-time block, whose output events are lost if the host answers after the block's deadline,
+	// two block periods (about 4 ms): a loaded machine often doesn't run the host process that soon. Patient deadlines,
+	// as for the other tests of what passes through a host (#950).
+	options.deadlines.realtimeMinimum = options.deadlines.offline;
+	options.deadlines.realtimeMaximum = options.deadlines.offline;
 	gnubase::engine::plugins::HostManager manager(options);
 	TestHost host;
 	std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote =

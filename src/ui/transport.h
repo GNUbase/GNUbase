@@ -176,6 +176,7 @@ namespace gnubase::ui
 		void tap();
 		void endTap();
 		void followTapMode(const engine::Json& mode);
+		void followUserFrames(const engine::Json& rate); // transport.userFramesPerSecond
 		void release();
 		void show();      // everything
 		bool showTime();  // the displays with times, e.g. once a frame while playing; whether one's text changed
@@ -209,7 +210,7 @@ namespace gnubase::ui
 		std::chrono::steady_clock::time_point m_wheelAt;
 		double m_wheelRest = 0.0; // of its turns that didn't make a whole step yet
 		std::function<void(int)> m_sized;
-		int m_unanswered = 3; // of the first queries that onShown waits for
+		int m_unanswered = 4; // of the first queries that onShown waits for
 		bool m_projectRead = false;
 		std::function<void()> m_shown;
 		std::string m_holding; // the command of the button held
@@ -233,6 +234,7 @@ namespace gnubase::ui
 		ClickPatternEditor m_clickEditor{m_binding};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode
+		bool m_userFramesKnown = false; // transport.userFramesPerSecond changed since it was asked for
 		std::optional<Subscription> m_tapPause;
 		std::function<std::optional<int64_t>()> m_selectionStart;
 

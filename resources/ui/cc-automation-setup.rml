@@ -1,0 +1,470 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The CC Automation Setup dialog (#2542, docs/features/automation.md, reference manual pp. 1183-1185): where MIDI
+     controller data goes that a record-enabled track receives while it writes automation, and how a controller's
+     part and automation track data combine on playback. app::AppUi opens it (MIDI > CC Automation Setup, the UI command
+     midi.ccAutomationSetup). Its Lua reads the settings with ccAutomation.get and sends every change with
+     ccAutomation.set; Save As Default and Load Default run ccAutomation.saveDefault and ccAutomation.loadDefault. The
+     settings are saved with the project. While open it follows ccAutomation.changed and project.reset, and it
+     unsubscribes when it closes, so changes made elsewhere and a project that opens show without being overwritten. -->
+<rml>
+<head>
+	<title>CC Automation Setup</title>
+	<style>
+		dialog
+		{
+			width: 640dp;
+		}
+
+		.section
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.field
+		{
+			display: flex;
+			align-items: center;
+			height: 28dp;
+		}
+
+		.field .label
+		{
+			width: 200dp;
+		}
+
+		.field select
+		{
+			flex: 1;
+		}
+
+		#cc-automation-controllers
+		{
+			height: 220dp;
+			margin-top: 4dp;
+		}
+
+		#cc-automation-controllers table
+		{
+			width: 100%;
+		}
+
+		#cc-automation-controllers td
+		{
+			padding: 2dp 4dp;
+		}
+
+		#cc-automation-controllers select
+		{
+			width: 100%;
+			height: 22dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row button
+		{
+			margin-right: 6dp;
+		}
+
+		.row .spacer
+		{
+			flex: 1;
+		}
+
+		#cc-automation-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		CcAutomationSetup = {}
+		local dialog = CcAutomationSetup
+
+		local destinations = {
+			{"midiPart", gnubase.ui.translate{id="ccAutomation.midiPart"}},
+			{"automationTrack", gnubase.ui.translate{id="ccAutomation.automationTrack"}},
+		}
+		local mergeModes = {
+			{"useGlobalSettings", gnubase.ui.translate{id="ccAutomation.useGlobalSettings"}},
+			{"replace1PartRange", gnubase.ui.translate{id="ccAutomation.replace1"}},
+			{"replace2LastValueContinues", gnubase.ui.translate{id="ccAutomation.replace2"}},
+			{"average", gnubase.ui.translate{id="ccAutomation.average"}},
+			{"modulation", gnubase.ui.translate{id="ccAutomation.modulation"}},
+		}
+		local controllerLabels = {}
+		for number = 0, 127 do
+			controllerLabels[number] = gnubase.ui.translate{id="ccAutomation.controllerOption",
+				arguments={number=tostring(number)}}
+		end
+
+		local state = {recordDestinationOnConflict = "midiPart", globalMergeMode = "replace1PartRange", controllers = {}}
+		local selected = nil -- the controller whose row the list has selected
+		local busy = false -- a command of the dialog's own runs: its change event isn't followed
+		-- While the document loads and show() writes the controls, they announce changes that aren't the user's.
+		local filling = true
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function copy(value)
+			local result = {}
+			for key, item in pairs(value) do
+				result[key] = type(item) == "table" and copy(item) or item
+			end
+			return result
+		end
+
+		local function message(document, text)
+			document:GetElementById("cc-automation-message").inner_rml = escape(text or "")
+		end
+
+		local function options(choices, current)
+			local result = {}
+			for _, choice in ipairs(choices) do
+				result[#result + 1] = '<option value="' .. escape(choice[1]) .. '"' ..
+					(choice[1] == current and ' selected="selected"' or "") .. ">" .. escape(choice[2]) .. "</option>"
+			end
+			return table.concat(result)
+		end
+
+		local function controllerOptions(current)
+			local result = {}
+			for number = 0, 127 do
+				result[#result + 1] = '<option value="' .. number .. '"' ..
+					(number == current and ' selected="selected"' or "") .. ">" .. escape(controllerLabels[number]) ..
+					"</option>"
+			end
+			return table.concat(result)
+		end
+
+		local function findIn(list, number)
+			for index, item in ipairs(list) do
+				if item.controller == number then
+					return index, item
+				end
+			end
+			return nil, nil
+		end
+
+		local function find(number)
+			return findIn(state.controllers, number)
+		end
+
+		local function refreshRemove(document)
+			local button = document:GetElementById("cc-automation-remove")
+			if selected ~= nil then
+				button:RemoveAttribute("disabled")
+			else
+				button:SetAttribute("disabled", "")
+			end
+		end
+
+		local function show(document)
+			local wasFilling = filling
+			filling = true
+			document:GetElementById("cc-automation-destination"):SetAttribute("value", state.recordDestinationOnConflict)
+			document:GetElementById("cc-automation-merge-mode"):SetAttribute("value", state.globalMergeMode)
+			local rows = {}
+			for _, item in ipairs(state.controllers) do
+				local controller = item.controller
+				rows[#rows + 1] = '<tr class="controller-row" value="' .. controller .. '">' ..
+					'<td><select class="controller" key="controller" controller="' .. controller ..
+						'" onchange="CcAutomationSetup.changeRow(document, event)">' ..
+						controllerOptions(controller) .. "</select></td>" ..
+					'<td><select class="destination" key="recordDestination" controller="' .. controller ..
+						'" onchange="CcAutomationSetup.changeRow(document, event)">' ..
+						options(destinations, item.recordDestination) .. "</select></td>" ..
+					'<td><select class="merge-mode" key="mergeMode" controller="' .. controller ..
+						'" onchange="CcAutomationSetup.changeRow(document, event)">' ..
+						options(mergeModes, item.mergeMode) .. "</select></td></tr>"
+			end
+			document:GetElementById("cc-automation-rows").inner_rml = table.concat(rows)
+			document:GetElementById("cc-automation-controllers"):SetAttribute("value",
+				selected ~= nil and tostring(selected) or "")
+			local add = document:GetElementById("cc-automation-add")
+			if #state.controllers >= 128 then
+				add:SetAttribute("disabled", "")
+			else
+				add:RemoveAttribute("disabled")
+			end
+			refreshRemove(document)
+			filling = wasFilling
+		end
+
+		local function apply(document, next)
+			busy = true
+			local ok, result = pcall(gnubase.ccAutomation.set, next)
+			busy = false
+			if not ok then
+				message(document, tostring(result))
+				return false
+			end
+			state = result
+			message(document, "")
+			return true
+		end
+
+		-- A change from elsewhere (MCP, Lua, Load Default, another dialog or a project that opens) shows, keeping the
+		-- selection while its controller is still there.
+		local function follow(event)
+			local document = dialog.document
+			if document == nil or busy then
+				return
+			end
+			local next = nil
+			if event.name == "ccAutomation.changed" and type(event.data) == "table" then
+				next = copy(event.data)
+			else
+				local ok, result = pcall(gnubase.ccAutomation.get, {})
+				if not ok then
+					message(document, tostring(result))
+					return
+				end
+				next = result
+			end
+			state = next
+			if selected ~= nil and find(selected) == nil then
+				selected = nil
+			end
+			message(document, "")
+			show(document)
+		end
+
+		local events = {"ccAutomation.changed", "project.reset"}
+
+		function dialog.load(document)
+			filling = true
+			dialog.document = document
+			if not dialog.subscribed then
+				dialog.subscribed = true
+				for _, name in ipairs(events) do
+					gnubase.on(name, follow)
+				end
+			end
+			local ok, result = pcall(gnubase.ccAutomation.get, {})
+			if ok then
+				state = result
+			else
+				message(document, tostring(result))
+			end
+			selected = nil
+			show(document)
+			filling = false
+		end
+
+		-- The handlers go with the document: the next one that opens loads this script again.
+		function dialog.close()
+			dialog.document = nil
+			for _, name in ipairs(events) do
+				gnubase.off(name, follow)
+			end
+			dialog.subscribed = false
+		end
+
+		function dialog.changeGlobal(document, event)
+			if filling then
+				return
+			end
+			local element = event.target_element
+			local key = element:GetAttribute("key")
+			local next = copy(state)
+			next[key] = element:GetAttribute("value")
+			if not apply(document, next) then
+				element:SetAttribute("value", state[key])
+			end
+		end
+
+		function dialog.select(document, event)
+			if filling or event.target_element.id ~= "cc-automation-controllers" then
+				return
+			end
+			local value = document:GetElementById("cc-automation-controllers"):GetAttribute("value")
+			selected = value ~= nil and value ~= "" and tonumber(value) or nil
+			refreshRemove(document)
+		end
+
+		function dialog.changeRow(document, event)
+			if filling then
+				return
+			end
+			local element = event.target_element
+			local number = tonumber(element:GetAttribute("controller"))
+			local key = element:GetAttribute("key")
+			local _, item = find(number)
+			if item == nil or key == nil then
+				return
+			end
+			local value = element:GetAttribute("value")
+			if key == "controller" then
+				local chosen = tonumber(value)
+				if chosen == nil or chosen < 0 or chosen > 127 then
+					element:SetAttribute("value", tostring(number))
+					return
+				end
+				if chosen == number then
+					return
+				end
+				if find(chosen) ~= nil then
+					element:SetAttribute("value", tostring(number))
+					message(document, gnubase.ui.translate{id="ccAutomation.controllerInUse"})
+					return
+				end
+			end
+			local next = copy(state)
+			local _, changed = findIn(next.controllers, number)
+			if key == "controller" then
+				changed.controller = tonumber(value)
+				table.sort(next.controllers, function(a, b) return a.controller < b.controller end)
+			else
+				changed[key] = value
+			end
+			if not apply(document, next) then
+				if key == "controller" then
+					element:SetAttribute("value", tostring(number))
+				else
+					element:SetAttribute("value", key == "recordDestination" and item.recordDestination or item.mergeMode)
+				end
+				return
+			end
+			if key == "controller" then
+				local newNumber = tonumber(value)
+				selected = newNumber
+				local row = element.parent_node.parent_node
+				row:SetAttribute("value", tostring(newNumber))
+				for _, select in ipairs(row:QuerySelectorAll("select")) do
+					select:SetAttribute("controller", tostring(newNumber))
+				end
+				document:GetElementById("cc-automation-controllers"):SetAttribute("value", tostring(newNumber))
+				refreshRemove(document)
+			end
+		end
+
+		function dialog.add(document)
+			local used = {}
+			for _, item in ipairs(state.controllers) do
+				used[item.controller] = true
+			end
+			local number = nil
+			for candidate = 0, 127 do
+				if not used[candidate] then
+					number = candidate
+					break
+				end
+			end
+			if number == nil then
+				return
+			end
+			local next = copy(state)
+			next.controllers[#next.controllers + 1] = {controller = number, recordDestination = "midiPart",
+				mergeMode = "useGlobalSettings"}
+			table.sort(next.controllers, function(a, b) return a.controller < b.controller end)
+			if apply(document, next) then
+				selected = number
+				show(document)
+			end
+		end
+
+		function dialog.remove(document)
+			local value = document:GetElementById("cc-automation-controllers"):GetAttribute("value")
+			local number = value ~= nil and value ~= "" and tonumber(value) or selected
+			if number == nil then
+				return
+			end
+			local index, item = find(number)
+			if item == nil then
+				return
+			end
+			local next = copy(state)
+			table.remove(next.controllers, index)
+			if apply(document, next) then
+				selected = next.controllers[1] ~= nil and next.controllers[1].controller or nil
+				show(document)
+			end
+		end
+
+		function dialog.saveDefault(document)
+			local ok, result = pcall(gnubase.ccAutomation.saveDefault, {})
+			if not ok then
+				message(document, tostring(result))
+			else
+				message(document, "")
+			end
+		end
+
+		function dialog.loadDefault(document)
+			busy = true
+			local ok, result = pcall(gnubase.ccAutomation.loadDefault, {})
+			busy = false
+			if not ok then
+				message(document, tostring(result))
+				return
+			end
+			state = result
+			selected = nil
+			message(document, "")
+			show(document)
+		end
+	</script>
+</head>
+<body onshow="CcAutomationSetup.load(document)" onunload="CcAutomationSetup.close()"
+	data-i18n-document-title="ccAutomation.title">
+	<dialog id="cc-automation-setup-dialog">
+		<div class="dialog-titlebar" data-i18n="ccAutomation.title"/>
+		<div class="section" data-i18n="ccAutomation.globalSettings"/>
+		<div class="section">
+			<div class="field">
+				<span class="label" data-i18n="ccAutomation.recordDestination"/>
+				<select id="cc-automation-destination" key="recordDestinationOnConflict"
+					onchange="CcAutomationSetup.changeGlobal(document, event)">
+					<option value="midiPart" data-i18n="ccAutomation.midiPart"/>
+					<option value="automationTrack" data-i18n="ccAutomation.automationTrack"/>
+				</select>
+			</div>
+			<div class="field">
+				<span class="label" data-i18n="ccAutomation.mergeMode"/>
+				<select id="cc-automation-merge-mode" key="globalMergeMode"
+					onchange="CcAutomationSetup.changeGlobal(document, event)">
+					<option value="replace1PartRange" data-i18n="ccAutomation.replace1"/>
+					<option value="replace2LastValueContinues" data-i18n="ccAutomation.replace2"/>
+					<option value="average" data-i18n="ccAutomation.average"/>
+					<option value="modulation" data-i18n="ccAutomation.modulation"/>
+				</select>
+			</div>
+		</div>
+		<div class="section" data-i18n="ccAutomation.individualSettings"/>
+		<listview id="cc-automation-controllers" onchange="CcAutomationSetup.select(document, event)">
+			<table>
+				<thead>
+					<tr>
+						<td data-i18n="ccAutomation.controller"/>
+						<td data-i18n="ccAutomation.recordDestination"/>
+						<td data-i18n="ccAutomation.mergeMode"/>
+					</tr>
+				</thead>
+				<tbody id="cc-automation-rows"></tbody>
+			</table>
+		</listview>
+		<div class="row">
+			<button id="cc-automation-add" onclick="CcAutomationSetup.add(document)"
+				data-i18n="ccAutomation.add"/>
+			<button id="cc-automation-remove" onclick="CcAutomationSetup.remove(document)" disabled
+				data-i18n="ccAutomation.remove"/>
+		</div>
+		<div class="row">
+			<button id="cc-automation-save-default" onclick="CcAutomationSetup.saveDefault(document)"
+				data-i18n="ccAutomation.saveAsDefault"/>
+			<button id="cc-automation-load-default" onclick="CcAutomationSetup.loadDefault(document)"
+				data-i18n="ccAutomation.loadDefault"/>
+			<div class="spacer"/>
+			<div id="cc-automation-message"/>
+			<button id="cc-automation-close" class="primary" result="cancel" data-i18n="common.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>

@@ -21,6 +21,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Input.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1490,6 +1491,23 @@ TEST_CASE("the ruler's time format chooses the grid that moves snap to", "[unit]
 	CHECK(f.display.rulerFormat() == ui::TimeFormat::Timecode);
 }
 
+// #668: fps (User) in the event display's ruler, grid and snapping uses the user frame rate setting.
+TEST_CASE("the event display's user frames use the user frame rate setting", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"on", true}, {"format", "userFrames"}, {"grid", "frame"}});
+	REQUIRE(f.waitUntil([&f] { return f.display.rulerFormat() == ui::TimeFormat::UserFrames; }));
+	CHECK(f.display.time().userFramesPerSecond == 30);
+	// At 30 fps a frame is 1/30 s: 0.045 snaps to 1/30. At 24 fps it snaps to 1/24.
+	CHECK(f.display.snapped(0.045) == Catch::Approx(1.0 / 30.0));
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.waitUntil([&f] { return f.display.time().userFramesPerSecond == 24; }));
+	CHECK(f.display.snapped(0.045) == Catch::Approx(1.0 / 24.0));
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}});
+	REQUIRE(f.waitUntil([&f] { return f.display.time().userFramesPerSecond == 60; }));
+	CHECK(f.display.snapped(0.045) == Catch::Approx(0.05)); // three 1/60 frames, nearer than two
+}
+
 // #565: settings the engine sent before it had the ruler's new format, in a snap.changed or a project.get answer,
 // never switch the ruler, the snap grid or the grid type menu back, not even for a step.
 TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]")
@@ -1508,15 +1526,17 @@ TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]
 	{
 		seen.clear();
 		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-		for (int confirmed = 0; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
+		int confirmed = 0;
+		for (; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
 		{
 			f.ui.shell.step(milliseconds(5));
 			see();
 			if (f.call("snap.get").at("format") == name)
 				++confirmed;
 		}
-		return std::all_of(seen.begin(), seen.end(),
-			[&format, &name](const auto& each) { return each.first == format && each.second == name; });
+		return confirmed == 3 &&
+			std::all_of(seen.begin(), seen.end(),
+				[&format, &name](const auto& each) { return each.first == format && each.second == name; });
 	};
 
 	// A snap.changed of another setting, sent before the ruler switches.

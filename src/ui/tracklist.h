@@ -37,10 +37,10 @@ namespace gnubase::ui
 	// the list shows nothing more.
 	//
 	// The list view selects tracks (click, Ctrl-click, Shift-click, which deselects a selected track, the arrow keys)
-	// and folds folders. A double click
-	// on a name renames the track, one in the empty area below the tracks adds a track (addTrack); a drag of a row
-	// moves the selected tracks there, into a folder when dropped on the middle of a folder's row; a drag of a row's
-	// lower edge sets its track's height, with Ctrl every track's; the wheel scrolls the display.
+	// and folds folders. A double click on a name renames the track, one in the empty area below the tracks adds a
+	// track (addTrack); a drag of a row moves the selected tracks there, into a folder when dropped on the middle of
+	// a folder's row; a drag of a row's lower edge sets its track's height, with Ctrl every track's; the wheel
+	// scrolls the display.
 	class TrackList final : private Rml::EventListener
 	{
 	public:
@@ -307,6 +307,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
 		bool m_portsKnown = false;

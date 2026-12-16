@@ -412,15 +412,6 @@ namespace gnubase::ui
 			return event.GetParameter<int>(key, 0) != 0;
 		}
 
-		// Whether the element is the ancestor or inside it.
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
-
 		// Whether the element is a drop-down list or inside one, which keeps Up and Down.
 		bool inSelect(const Rml::Element* element)
 		{
@@ -454,8 +445,14 @@ namespace gnubase::ui
 	}
 
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_outputStep(binding.stepOwner("track list output")),
-		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+		: m_display(display), m_binding(binding), m_userFrames(binding,
+													  [this](int)
+													  {
+														  if (alive())
+															  showState();
+													  }),
+		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
+		  m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1397,7 +1394,8 @@ namespace gnubase::ui
 		const Json& tracks = project.at("tracks");
 		TimeContext time;
 		readTimeContext(project, time);
-		const ProjectMarkers markers = readMarkers(project);
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
+		const ProjectMarkers markers = readMarkers(project, time.userFramesPerSecond);
 		const Json& arranger = this->arranger();
 		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name"));
 		const Json controlsWidths = m_widths.value("controls", Json::object());
@@ -1496,6 +1494,7 @@ namespace gnubase::ui
 					channel = &pendingChannel;
 			}
 			const std::vector<bool>& lanes = reading[row.id];
+			const bool locked = lockedByFreeze(project, row.id);
 			for (int c = 0; c < controls->GetNumChildren(); ++c)
 			{
 				Rml::Element* button = controls->GetChild(c);
@@ -1702,8 +1701,10 @@ namespace gnubase::ui
 					setClass(*button, "writing", writing);
 					setClass(*button, "writing-plugin", writing && plugins);
 				}
-				// Read needs automation lanes to read.
-				const bool disabled = name == "read" && lanes.empty();
+				// Read needs automation lanes to read; a freeze locks Record Enable and Monitor (reference manual
+				// p. 220).
+				const bool disabled =
+					(name == "read" && lanes.empty()) || ((name == "record" || name == "monitor") && locked);
 				if (disabled != button->HasAttribute("disabled"))
 				{
 					if (disabled)
@@ -2488,7 +2489,7 @@ namespace gnubase::ui
 			return;
 		char* end = nullptr;
 		const double bpm = std::strtod(value.c_str(), &end);
-		const TimeContext context = projectTime(project);
+		const TimeContext context = projectTime(project, m_userFrames.framesPerSecond());
 		const auto cursor = static_cast<int64_t>(std::llround(m_display.cursor() * context.sampleRate));
 		if (end != value.c_str() && bpm >= time::g_minBpm && bpm <= time::g_maxBpm)
 		{
@@ -2709,7 +2710,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			for (const MarkerItem& item : readMarkers(m_display.project()).markers)
+			for (const MarkerItem& item : readMarkers(m_display.project(), m_userFrames.framesPerSecond()).markers)
 				if (item.id == marker)
 					m_display.zoomTo(item.start, item.end);
 		}
@@ -2876,7 +2877,8 @@ namespace gnubase::ui
 			return;
 		// A position typed in the track's time format; the display shows the offset again for anything else, and for
 		// the offset it has, which no undo step changes to itself (#814).
-		const TimeContext& time = m_display.time();
+		TimeContext time = m_display.time();
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
 		const std::optional<TimeFormat> format = timeFormatFromName(track.value("timeFormat", std::string()));
 		const std::optional<double> seconds = format ? parseTime(*format, value, time) : std::nullopt;
 		if (seconds && inTimeBase(track, *seconds, time) != track.value("timeOffset", int64_t{0}))
@@ -3262,6 +3264,8 @@ namespace gnubase::ui
 
 	void TrackList::removeTracks(const std::vector<uint64_t>& tracks)
 	{
+		if (tracks.empty())
+			return;
 		Json commands = Json::array();
 		for (const uint64_t track : tracks)
 			commands.push_back({{"command", "track.remove"}, {"parameters", {{"track", track}}}});
@@ -3293,17 +3297,36 @@ namespace gnubase::ui
 				lanes.push_back(m_display.laneTracks()[lane]);
 		if (lanes.empty())
 			return;
-		const std::vector<uint64_t> tracks = selection();
-		const auto at = tracks.empty() ? lanes.end() : std::find(lanes.begin(), lanes.end(), tracks.front());
-		const std::ptrdiff_t before = direction > 0 ? -1 : 0; // nothing selected: start from an end
-		std::ptrdiff_t index = at == lanes.end() ? before : at - lanes.begin();
-		index = std::clamp<std::ptrdiff_t>(index + direction, 0, static_cast<std::ptrdiff_t>(lanes.size()) - 1);
-		const uint64_t track = lanes[static_cast<size_t>(index)];
-		select({track});
-		reveal(track);
-		// The first event on it too, unless the user setting says Up and Down only select tracks (p. 218).
-		if (!m_upDownTracksOnly && !m_display.selection().empty())
-			m_display.selectFirstOn(track);
+		const auto choose = [this](uint64_t track)
+		{
+			select({track});
+			reveal(track);
+			// The first event on it too, unless the user setting says Up and Down only select tracks (p. 218).
+			if (!m_upDownTracksOnly && !m_display.selection().empty())
+				m_display.selectFirstOn(track);
+		};
+		auto topmost = static_cast<std::ptrdiff_t>(lanes.size());
+		auto bottommost = std::ptrdiff_t{-1};
+		for (const uint64_t track : selection())
+		{
+			const auto at = std::find(lanes.begin(), lanes.end(), track);
+			if (at == lanes.end())
+				continue;
+			const auto index = at - lanes.begin();
+			topmost = std::min(topmost, index);
+			bottommost = std::max(bottommost, index);
+		}
+		if (topmost == static_cast<std::ptrdiff_t>(lanes.size()))
+		{
+			choose(lanes.front()); // nothing selected: start from the first track
+			return;
+		}
+		// Up goes above the topmost selected track, Down below the bottommost; at the edges nothing changes, and no
+		// event gets selected (#573).
+		const std::ptrdiff_t index = (direction < 0 ? topmost : bottommost) + direction;
+		if (index < 0 || index >= static_cast<std::ptrdiff_t>(lanes.size()))
+			return;
+		choose(lanes[static_cast<size_t>(index)]);
 	}
 
 	void TrackList::reveal(uint64_t track)

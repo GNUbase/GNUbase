@@ -609,6 +609,18 @@ TEST_CASE("the schema's minLength, minItems, maxItems and exclusive bounds are c
 	CHECK(validate("big", Json::parse(R"({"exclusiveMinimum": 1})")).empty()); // only numbers
 }
 
+TEST_CASE("schema uniqueBy refuses a repeated property among the items", "[unit]")
+{
+	const Json byController = Json::parse(R"({"type": "array", "uniqueBy": "controller"})");
+	const Json first = {{"controller", 1}, {"mergeMode", "average"}};
+	const Json second = {{"controller", 2}, {"mergeMode", "average"}};
+	CHECK(validate(Json::array({first, second}), byController, "controllers").empty());
+	CHECK(validate(Json::array({first, {{"controller", 1}, {"mergeMode", "modulation"}}}), byController,
+			  "controllers") == "controllers[1] lists controller 1 more than once");
+	CHECK(validate(Json::array({first, "not an object", {{"other", 3}}}), byController, "controllers").empty());
+	CHECK(validate("not an array", byController, "controllers") == "controllers must be array");
+}
+
 TEST_CASE("every keyword in a command's or setting's schema is one validate checks", "[unit]")
 {
 	// MCP clients and Lua scripts rely on what a schema declares, so a keyword validate doesn't know would be a
