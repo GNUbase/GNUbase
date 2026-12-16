@@ -70,12 +70,14 @@ emits `plugins.changed`; the plugin host manager calls it when a plugin fails tw
 ## What the selectors offer
 
 `plugin.insert` refuses a plugin that is hidden or outside its kind's active collection (`PluginManager::offered`).
-`processor.list` stays complete — the drum machine and sampler panels, the instruments' Programs and the control panels
-read parameters from it, also for plugins the selectors don't offer — but each processor has an `offered` flag saying
-whether the selectors offer it. The pickers that insert plugins list only the offered ones: the insert effect selector,
-which lists the offered built-in effects of `processor.list` and the offered third-party effects of `plugins.get`, and
-the add track dialog's instrument choice. A slot or track that already holds a plugin the manager no longer offers still
-shows its name and control panel.
+`processor.list` stays complete — the drum machine and sampler panels, the instruments' Programs and the control
+panels read parameters from it, also for plugins the selectors don't offer — but each processor has an `offered` flag
+saying whether the selectors offer it. The pickers that insert plugins list only the offered ones: the insert effect
+selector, which lists the offered built-in effects of `processor.list` and the offered third-party effects of
+`plugins.get`, and the instrument selector, the add track dialog's instrument choice and the Add Rack Instrument
+dialog, which list the offered built-in instruments of `processor.list` and the offered third-party instruments of
+`plugins.get`. A slot or track that already holds a plugin the manager no longer offers still shows its name and
+control panel.
 
 ## Collections
 
