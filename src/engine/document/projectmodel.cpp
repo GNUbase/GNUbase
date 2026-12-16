@@ -4267,6 +4267,7 @@ namespace gnubase::engine
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
 			{"plugin.set", "Change plugin"},
+			{"plugin.finishPresetLoad", "Load plugin preset"},
 			{"media.add", "Add media file"},
 			{"media.convert", "Convert media file"},
 			{"media.stretch", "Stretch media file"},
@@ -4609,6 +4610,7 @@ namespace gnubase::engine
 			stamp.position = input.position;
 			stamp.lap = input.lap;
 			stamp.arrangerJumps = input.arrangerJumps;
+			stamp.locates = input.locates;
 			stamp.lapFrom = input.lapFrom;
 			stamp.arrangerJumpFrom = input.arrangerJumpFrom;
 			write.held = false; // controller input has no release, so a jump ends its pass instead of blocking it
@@ -4667,16 +4669,28 @@ namespace gnubase::engine
 			stamp.position = change.value("position", int64_t{-1});
 			stamp.lap = change.value("lap", uint64_t{0});
 			stamp.arrangerJumps = change.value("arrangerJumps", uint64_t{0});
+			stamp.locates = change.value("locates", uint64_t{0});
 			stamp.lapFrom = change.value("lapFrom", int64_t{-1});
 			stamp.arrangerJumpFrom = change.value("arrangerJumpFrom", int64_t{-1});
+			const std::string kind = change.at("kind").get<std::string>();
+			const bool stale = isStaleStamp(stamp, transport);
+			// A gesture's end always releases the lane: one queued before a locate and delivered after it ends the
+			// gesture as of now, where the locate ended the pass, not at the end's old sample (#2541).
+			if (kind == "end")
+			{
+				releaseAutomationLane(project, context, channel->second.track, target, stale ? nullptr : &write);
+				continue;
+			}
+			// A change queued before a locate that reaches the writer after it belongs to the playback before the
+			// locate: writing it would open or extend a pass at its old position and erase the lane's points there
+			// (#2541).
+			if (stale)
+				continue;
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
-			const std::string kind = change.at("kind").get<std::string>();
 			if (kind == "begin")
 				touchParameter(project, channel->second.id, toJson(target), context);
-			else if (kind == "end")
-				releaseAutomationLane(project, context, channel->second.track, target, &write);
 			else
 				wrote = writeAutomationPoint(project, context, channel->second.track, target,
 							change.at("value").get<double>(), transport, write) ||
@@ -4770,6 +4784,11 @@ namespace gnubase::engine
 		}
 	}
 
+	bool ProjectModel::isStaleStamp(const TransportStamp& stamp, const Json& transport)
+	{
+		return stamp.locates < transport.value("locates", uint64_t{0});
+	}
+
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
@@ -4777,6 +4796,9 @@ namespace gnubase::engine
 		const Track& track = project.trackById.at(trackId);
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
+		if (stamp != nullptr && isStaleStamp(*stamp, transport))
+			return false; // from before a locate, delivered after it: don't open or extend a pass (#2541)
+		// An arranger turn before the write stays in its stamp: the pass punches out there and the write is placed.
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
@@ -7037,9 +7059,10 @@ namespace gnubase::engine
 				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
 				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
 				"Events on (reference manual pp. 1173-1176). curve (default the user setting midi.newControllerEvents) "
-				"says how a control change, pitch bend or channel pressure event changes from the previous "
-				"event of its lane: step keeps that value until it, ramp goes gradually there (reference manual pp. "
-				"1159, 1181-1182). muted "
+				"says how a control change, pitch bend, channel pressure, poly pressure or registered or assignable "
+				"controller event changes from the previous event of its lane: step keeps that value until it, ramp "
+				"goes "
+				"gradually there (reference manual pp. 1159, 1181-1182). muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),
@@ -7547,24 +7570,26 @@ namespace gnubase::engine
 					context.markUnchanged();
 				return Json::object();
 			});
-		const Json pluginChange = objectSchema(
-			{{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
-				{"position", {{"type", "integer"}}}, {"playing", booleanSchema}, {"lap", {{"type", "integer"}}},
-				{"arrangerJumps", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
-				{"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
-			{"kind", "value", "position"});
+		const Json pluginChange =
+			objectSchema({{"kind", enumSchema({"value", "begin", "end"})}, {"value", numberSchema},
+							 {"position", {{"type", "integer"}}}, {"playing", booleanSchema},
+							 {"lap", {{"type", "integer"}}}, {"arrangerJumps", {{"type", "integer"}}},
+							 {"locates", {{"type", "integer"}}}, {"lapFrom", {{"type", "integer"}}},
+							 {"arrangerJumpFrom", {{"type", "integer"}}}, {"gesture", {{"type", "integer"}}}},
+				{"kind", "value", "position"});
 		addEdit(
 			engine,
 			{"automation.pluginChanges", 1,
 				"The changes a plugin in a slot made itself in its editor, between ParamGestureBegin and "
-				"ParamGestureEnd, with the project position in samples of each, the cycle lap and arranger turns "
-				"playback had at its frame, and whether it played. The engine posts it; a change on a write-enabled "
-				"lane is written as its write pass's point there, sample-accurately, judged by that stamp and not by a "
-				"later transport state, and a gesture's end releases the lane (touch automation, reference manual "
-				"pp. 870-872). A change to a parameter the document doesn't list, such as a read-only meter or a "
-				"hidden "
-				"one, is skipped and the result says so. The document's values of the slot's parameters follow the "
-				"plugin's.",
+				"ParamGestureEnd, with the project position in samples of each, the cycle lap, arranger turns and "
+				"locates playback had at its frame, and whether it played. The engine posts it; a change on a "
+				"write-enabled lane is written as its write pass's point there, sample-accurately, judged by that "
+				"stamp and not by a later transport state, and a gesture's end releases the lane (touch automation, "
+				"reference manual pp. 870-872). A change whose locates is older than the transport's now was queued "
+				"before a locate and is dropped rather than open a pass at its old position; a gesture's end is still "
+				"applied, releasing the lane as of now (#2541). A change to a parameter the document doesn't list, "
+				"such as a read-only meter or a hidden one, is skipped and the result says so. The document's values "
+				"of the slot's parameters follow the plugin's.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),
@@ -7589,8 +7614,9 @@ namespace gnubase::engine
 				"played "
 				"it (CC Automation Setup's Record Destination on conflict, reference manual pp. 1183-1185). The audio "
 				"thread queues it while the transport records, and the engine posts this command when it does; clients "
-				"need not call it. Controllers whose destination is the MIDI part are recorded there instead. One undo "
-				"step per call, and none when the queue was empty.",
+				"need not call it. Controllers whose destination is the MIDI part are recorded there instead, and "
+				"controller input queued before a locate is dropped if it reaches the writer after it. One undo step "
+				"per call, and none when the queue was empty.",
 				objectSchema({}), noResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -7600,7 +7626,7 @@ namespace gnubase::engine
 			});
 
 		// The CC Automation Setup dialog (reference manual pp. 1184-1185). Its settings are saved with the project, not
-		// part of undo. The merge modes are stored; playback doesn't combine part and track data by them yet.
+		// part of undo; playback combines a controller's part and automation lane data by its merge mode (#2542).
 		const Json ccDestination = enumSchema({"midiPart", "automationTrack"});
 		const Json ccControllerItem = objectSchema(
 			{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
@@ -7624,7 +7650,14 @@ namespace gnubase::engine
 				"controller's part and automation track data combine on playback (replace1PartRange, the default, "
 				"replace2LastValueContinues, average or modulation); controllers lists the individual controller "
 				"settings, each with its controller number (0-127), recordDestination and mergeMode (useGlobalSettings "
-				"or one of the global modes). The merge modes are stored until playback combines the data.",
+				"or one of the global modes). On playback, a MIDI track that has both part data and an automation lane "
+				"for a controller combines them into the lane's curve by that controller's mode: Replace 1 plays the "
+				"part inside its part ranges and the lane outside, Replace 2 starts at the part's first controller "
+				"event in the range and keeps its last value after the part until the lane's next event, Average "
+				"averages the two values, and Modulation scales the part's value by twice the lane's value, clamped "
+				"to 0 to 1, with breaks where the scaled lane crosses the clamp. A queued part or input write from "
+				"before a locate that reaches the automation writer after it is dropped rather than open a pass at "
+				"its old position; a gesture's end still releases the lane as of now.",
 				objectSchema({}), ccResult, true},
 			[this](CommandContext&) { return toJson(m_project.ccAutomation); });
 		CommandInfo ccSetInfo{"ccAutomation.set", 1,

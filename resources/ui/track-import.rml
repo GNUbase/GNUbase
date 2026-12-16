@@ -183,6 +183,27 @@
 			return gnubase.ui.formatTimecode{seconds = seconds, frameRate = frameRate}.text
 		end
 
+		local function trackTypeLabel(name)
+			local labels = {
+				audio = gnubase.ui.translate{id="trackType.audio"},
+				instrument = gnubase.ui.translate{id="trackType.instrument"},
+				rackInstrument = gnubase.ui.translate{id="trackType.rackInstrument"},
+				midi = gnubase.ui.translate{id="trackType.midi"},
+				folder = gnubase.ui.translate{id="trackType.folder"},
+				group = gnubase.ui.translate{id="trackType.group"},
+				effect = gnubase.ui.translate{id="trackType.effect"},
+				marker = gnubase.ui.translate{id="trackType.marker"},
+				ruler = gnubase.ui.translate{id="trackType.ruler"},
+				tempo = gnubase.ui.translate{id="trackType.tempo"},
+				signature = gnubase.ui.translate{id="trackType.signature"},
+				vca = gnubase.ui.translate{id="trackType.vca"},
+				arranger = gnubase.ui.translate{id="trackType.arranger"},
+				transpose = gnubase.ui.translate{id="trackType.transpose"},
+				chord = gnubase.ui.translate{id="trackType.chord"},
+			}
+			return labels[name] or name
+		end
+
 		local function show(message)
 			element("import-message").inner_rml = escape(message)
 		end
@@ -283,10 +304,13 @@
 
 		local function row(track)
 			local folder = track.type == "folder"
-			local options = {'<option value="0">New Track</option>'}
+			local options =
+				{'<option value="0">' .. escape(gnubase.ui.translate{id="import.newTrack"}) .. "</option>"}
+			local named = false
 			for _, mine in ipairs(dialog.project.tracks) do
 				if mine.type == track.type then
 					options[#options + 1] = '<option value="' .. mine.id .. '">' .. escape(mine.name) .. "</option>"
+					named = true
 				end
 			end
 			local fold = folder and '<button class="import-fold" id="import-fold-' .. track.id ..
@@ -294,11 +318,11 @@
 			return '<div class="import-track" id="import-track-' .. track.id .. '">' .. fold ..
 				'<input type="checkbox" id="import-source-' .. track.id .. '" onchange="TrackImport.update()"' ..
 				(track.importable and " checked" or "") .. "/>" ..
-				'<span class="import-name">' .. escape(track.name) ..
-				(track.importable and "" or " (can't be imported yet)") .. "</span>" ..
-				'<span class="import-type">' .. escape(track.type) .. "</span>" ..
-				'<select class="import-destination" id="import-destination-' .. track.id .. '">' ..
-				table.concat(options) .. "</select></div>"
+				'<span class="import-name"><span data-i18n-user="">' .. escape(track.name) .. "</span>" ..
+				(track.importable and "" or escape(gnubase.ui.translate{id="import.notImportable"})) .. "</span>" ..
+				'<span class="import-type">' .. escape(trackTypeLabel(track.type)) .. "</span>" ..
+				'<select class="import-destination" id="import-destination-' .. track.id .. '"' ..
+				(named and ' data-i18n-user=""' or "") .. ">" .. table.concat(options) .. "</select></div>"
 		end
 
 		-- The tracks of the file as a tree: the tracks inside a folder in a container after it, which folds.
@@ -317,12 +341,16 @@
 		end
 
 		local function settings(project, file)
-			return '<div class="settings"><span>' .. escape(file) .. "</span></div>" ..
-				'<div class="settings"><span>Sample Rate</span><span>' .. (math.tointeger(project.sampleRate) or
-				project.sampleRate) .. " Hz</span></div>" ..
-				'<div class="settings"><span>Frame Rate</span><span>' .. escape(project.frameRate) ..
-				" fps</span></div>" ..
-				'<div class="settings"><span>Start</span><span>' ..
+			local rate = math.tointeger(project.sampleRate) or project.sampleRate
+			return '<div class="settings"><span data-i18n-user="">' .. escape(file) .. "</span></div>" ..
+				'<div class="settings"><span>' .. escape(gnubase.ui.translate{id="import.sampleRate"}) ..
+				"</span><span>" ..
+				escape(gnubase.ui.translate{id="import.hz", arguments={value=tostring(rate)}}) .. "</span></div>" ..
+				'<div class="settings"><span>' .. escape(gnubase.ui.translate{id="import.frameRate"}) ..
+				"</span><span>" ..
+				escape(gnubase.ui.translate{id="import.fps", arguments={value=project.frameRate}}) ..
+				"</span></div>" ..
+				'<div class="settings"><span>' .. escape(gnubase.ui.translate{id="import.start"}) .. "</span><span>" ..
 				escape(timecode(project.startTime, project.frameRate)) .. "</span></div>"
 		end
 
@@ -476,7 +504,7 @@
 				end
 			end
 			if #tracks == 0 then
-				show("Choose the tracks to import.")
+				show(gnubase.ui.translate{id="import.chooseTracks"})
 				return
 			end
 			local parameters = {path = dialog.path, tracks = tracks, events = checked("import-events"),
@@ -491,7 +519,7 @@
 			if checked("import-range") then
 				local start, finish = rangeValue("import-range-start"), rangeValue("import-range-end")
 				if start == nil or finish == nil then
-					show("The range must be two timecodes.")
+					show(gnubase.ui.translate{id="import.rangeTimecodes"})
 					return
 				end
 				parameters.range = {start = start, ["end"] = finish}
@@ -522,44 +550,45 @@
 		end
 	</script>
 </head>
-<body onshow="TrackImport.load(document)">
+<body onshow="TrackImport.load(document)" data-i18n-document-title="import.title">
 	<dialog id="track-import-dialog">
-		<div class="dialog-titlebar">Import Options</div>
+		<div class="dialog-titlebar" data-i18n="import.title"/>
 		<div class="row">
-			<button id="import-select-all" onclick="TrackImport.selectAll(true)">Select All</button>
-			<button id="import-deselect-all" onclick="TrackImport.selectAll(false)">Deselect All</button>
-			<button id="import-expand-all" onclick="TrackImport.foldAll(false)">Expand All</button>
-			<button id="import-collapse-all" onclick="TrackImport.foldAll(true)">Collapse All</button>
-			<button id="import-select-matching" onclick="TrackImport.match(true)">Select Matching</button>
-			<button id="import-reset" onclick="TrackImport.match(false)">Reset</button>
+			<button id="import-select-all" onclick="TrackImport.selectAll(true)" data-i18n="import.selectAll"/>
+			<button id="import-deselect-all" onclick="TrackImport.selectAll(false)" data-i18n="import.deselectAll"/>
+			<button id="import-expand-all" onclick="TrackImport.foldAll(false)" data-i18n="import.expandAll"/>
+			<button id="import-collapse-all" onclick="TrackImport.foldAll(true)" data-i18n="import.collapseAll"/>
+			<button id="import-select-matching" onclick="TrackImport.match(true)"
+				data-i18n="import.selectMatching"/>
+			<button id="import-reset" onclick="TrackImport.match(false)" data-i18n="import.reset"/>
 			<input type="text" id="import-search" onchange="TrackImport.search()"/>
-			<button id="import-clear-search" onclick="TrackImport.clearSearch()">Clear Search</button>
+			<button id="import-clear-search" onclick="TrackImport.clearSearch()" data-i18n="import.clearSearch"/>
 		</div>
 		<div id="import-tracks"/>
 		<div class="content">
 			<div class="column">
 				<div class="field">
-					<label class="label" for="import-events">Events and Parts</label>
+					<label class="label" for="import-events" data-i18n="import.eventsAndParts"/>
 					<input type="checkbox" id="import-events" checked="" onchange="TrackImport.update()"/>
 				</div>
 				<div class="field">
-					<span class="label">On Import on Existing Tracks</span>
+					<span class="label" data-i18n="import.onExisting"/>
 					<select id="import-existing">
-						<option value="version" selected="">Create a New Track Version</option>
-						<option value="replace">Replace All Events and Parts</option>
-						<option value="add">Add Events and Parts</option>
+						<option value="version" selected="" data-i18n="import.newVersion"/>
+						<option value="replace" data-i18n="import.replaceAll"/>
+						<option value="add" data-i18n="import.addEvents"/>
 					</select>
 				</div>
 				<div class="field">
-					<span class="label">Import Position</span>
+					<span class="label" data-i18n="import.importPosition"/>
 					<select id="import-position">
-						<option value="absolute" selected="">Absolute Position</option>
-						<option value="relative">Relative Position</option>
-						<option value="cursor">Cursor Position</option>
+						<option value="absolute" selected="" data-i18n="import.absolute"/>
+						<option value="relative" data-i18n="import.relative"/>
+						<option value="cursor" data-i18n="import.cursor"/>
 					</select>
 				</div>
 				<div class="field">
-					<label class="label" for="import-range">Range</label>
+					<label class="label" for="import-range" data-i18n="import.range"/>
 					<input type="checkbox" id="import-range" onchange="TrackImport.update()"/>
 					<!-- Followed once left (Enter is OK), not for each key typed: track.importSources reads the whole
 					     file for each range. -->
@@ -568,43 +597,44 @@
 				</div>
 				<div class="field">
 					<span class="label"/>
-					<button id="import-locators" onclick="TrackImport.useLocators()">Use Locators</button>
+					<button id="import-locators" onclick="TrackImport.useLocators()"
+						data-i18n="import.useLocators"/>
 				</div>
 				<div class="field">
-					<label class="label" for="import-settings">Channel and Inspector Settings</label>
+					<label class="label" for="import-settings" data-i18n="import.channelSettings"/>
 					<input type="checkbox" id="import-settings" checked=""/>
 				</div>
 				<div class="field">
-					<label class="label" for="import-automation">Automation</label>
+					<label class="label" for="import-automation" data-i18n="import.automation"/>
 					<input type="checkbox" id="import-automation" checked=""/>
 				</div>
 				<div class="field">
-					<span class="label">Import Position for New Tracks</span>
+					<span class="label" data-i18n="import.newPosition"/>
 					<select id="import-new-position">
-						<option value="below" selected="">Below Selected Track</option>
-						<option value="bottom">Bottom of Track List</option>
+						<option value="below" selected="" data-i18n="import.belowSelected"/>
+						<option value="bottom" data-i18n="import.bottom"/>
 					</select>
 				</div>
 			</div>
 			<div class="column">
-				<div class="field"><span class="label">Source Project</span></div>
+				<div class="field"><span class="label" data-i18n="import.sourceProject"/></div>
 				<div id="import-source-settings"/>
-				<div class="field"><span class="label">Active Project</span></div>
+				<div class="field"><span class="label" data-i18n="import.activeProject"/></div>
 				<div id="import-active-settings"/>
 				<div class="field">
-					<label class="label" for="import-copy">Copy to Active Project Folder</label>
+					<label class="label" for="import-copy" data-i18n="import.copyToActive"/>
 					<input type="checkbox" id="import-copy" onchange="TrackImport.update()"/>
 				</div>
 				<div class="field">
-					<label class="label" for="import-convert">Convert Sample Rate</label>
+					<label class="label" for="import-convert" data-i18n="import.convertSampleRate"/>
 					<input type="checkbox" id="import-convert"/>
 				</div>
 			</div>
 		</div>
 		<div class="row buttons">
 			<div id="import-message"/>
-			<button result="cancel">Cancel</button>
-			<button id="import-confirm" class="primary" onclick="TrackImport.confirm()">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="import-confirm" class="primary" onclick="TrackImport.confirm()" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

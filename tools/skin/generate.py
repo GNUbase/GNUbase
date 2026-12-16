@@ -1146,6 +1146,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
+        # The curve type handle between two controller events (#737, p. 1181), in the selected events' color
+        (".controller-curve-handle", {"background-color": c["accent2"], "border-color": c["text"]}),
         # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
         (".controller-step.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55)}),
         (".controller-step.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),

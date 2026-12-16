@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 
 namespace gnubase::engine::plugins
 {
@@ -126,14 +127,30 @@ namespace gnubase::engine::plugins
 			m_activeFrames.load(std::memory_order_relaxed) == maxFrames;
 	}
 
-	bool PluginSlot::loadState(const std::vector<uint8_t>& state)
+	bool PluginSlot::loadState(const std::vector<uint8_t>& state, plugin::StateContext context)
 	{
 		rt::assertNotRealtime("PluginSlot::loadState");
 		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
-		const bool loaded =
-			extension != nullptr && extension->loadState(state.data(), state.size(), plugin::StateContext::Project);
+		const bool loaded = extension != nullptr && extension->loadState(state.data(), state.size(), context);
 		if (loaded)
 			captureParameters(); // its values are the state's now, before setParameters goes on top
+		return loaded;
+	}
+
+	bool PluginSlot::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
+	{
+		rt::assertNotRealtime("PluginSlot::saveState");
+		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
+		return extension != nullptr && extension->saveState(data, context);
+	}
+
+	bool PluginSlot::loadPreset(const plugin::PresetInfo& preset)
+	{
+		rt::assertNotRealtime("PluginSlot::loadPreset");
+		auto* extension = m_plugin ? plugin::extension<plugin::Presets>(*m_plugin) : nullptr;
+		const bool loaded = extension != nullptr && extension->loadPreset(preset);
+		if (loaded)
+			captureParameters();
 		return loaded;
 	}
 
@@ -640,6 +657,7 @@ namespace gnubase::engine::plugins
 		stamp.position = found->position + (static_cast<int64_t>(offset) - static_cast<int64_t>(found->offset));
 		stamp.lap = found->cycleLaps;
 		stamp.arrangerJumps = found->arrangerJumps;
+		stamp.locates = found->locates;
 		stamp.lapFrom = found->lapFrom;
 		stamp.arrangerJumpFrom = found->arrangerJumpFrom;
 		return stamp;

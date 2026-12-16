@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -332,6 +333,24 @@ namespace gnubase::engine
 		// constraining does with it, the audio engine's (AudioEngine::slotLatency).
 		void setSlotLatency(std::function<Json(ObjectId slot)> latency) { m_slotLatency = std::move(latency); }
 		const std::function<Json(ObjectId slot)>& slotLatency() const { return m_slotLatency; }
+		// The audio engine's plugin preset operations, wired here (AudioEngine::pluginPresets and the slot instance
+		// jobs). The engine always wires them; each runs on the command thread.
+		struct SlotPresets
+		{
+			struct List
+			{
+				std::vector<plugin::PresetInfo> presets;
+				bool pending = false;
+			};
+			std::function<List(const std::string& plugin)> list;
+			std::function<plugins::SlotInstances::PendingLoad(
+				ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)>
+				load;
+			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
+			std::function<uint64_t(ObjectId slot)> generation;
+			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+		};
+		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
 		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
 		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
@@ -578,6 +597,9 @@ namespace gnubase::engine
 		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
 		// the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
+		// Whether a queued write's stamp is from before a locate or arranger jump the transport has since made:
+		// such a write is dropped before it opens or extends a pass (#2541).
+		static bool isStaleStamp(const TransportStamp& stamp, const Json& transport);
 		// Writes one parameter change as a point of its lane's write pass, starting the pass if none runs; punches out
 		// if playback doesn't run. A pass the cycle jumped or the arranger chain turned out of since its last write
 		// punches out where playback was first (reference manual p. 885), and then, as a lane a locate punched out, the
@@ -615,6 +637,7 @@ namespace gnubase::engine
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
 		std::function<Json(ObjectId slot)> m_slotLatency;
+		SlotPresets m_slotPresets;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

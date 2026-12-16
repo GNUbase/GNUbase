@@ -1265,6 +1265,11 @@
 	{
 		background-color: #3f4559;
 	}
+	.controller-curve-handle
+	{
+		background-color: #e12ad8;
+		border-color: #f1f4ff;
+	}
 	.controller-step.muted
 	{
 		background-color: #6a7189;

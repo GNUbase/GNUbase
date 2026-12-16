@@ -7,7 +7,6 @@
 #include "app/scripttool.h"
 #include "app/uitools.h"
 #include "engine/engine.h"
-#include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
 #include "mcp/transport.h"
 #include "platform/log.h"
@@ -70,9 +69,8 @@ namespace gnubase::app
 		Options start = options;
 		if (options.safeMode || safeModeKeysHeld())
 			askSafeMode(start);
-		engine::Engine engine(
-			audio::makeBackends(), safeSettingsDirectory(start), midi::makeBackends(), factorySettings(start));
-		engine.pluginHosts().setDeactivated(start.noThirdPartyPlugins);
+		engine::Engine engine(audio::makeBackends(), safeSettingsDirectory(start), midi::makeBackends(),
+			factorySettings(start), start.noThirdPartyPlugins);
 		if (!setUpWindowedEngine(engine, options, err))
 			return g_exitSetup;
 		const std::optional<std::filesystem::path> resources = findResources();

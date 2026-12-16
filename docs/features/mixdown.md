@@ -36,9 +36,15 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   exporting their parent, and can export a child alone with its downstream parent omitted. Child sends retain their bus
   destination while their channel indices are remapped. `tests/mixdown_tests.cpp` compares both exports, through outputs
   and through sends, sample by sample.
-- **Render points.** `point` renders channels from inside their strip (before the slots, after them, before the
-  fader, or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end where the audio does, for render
-  in place and freeze ([render-in-place.md](render-in-place.md)).
+- **Render points.** `point` renders channels from inside their strip (before the slots, after them, before the fader,
+  or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end
+  where the audio does, for render in place and freeze ([render-in-place.md](render-in-place.md)).
+- **Path latency.** Every export skips the latency of the path it renders (plugin slots, strip look-ahead and the
+  longest path into the target, or with `point` the latency up to that point), as render in place and freeze do
+  ([latency-and-monitoring.md](latency-and-monitoring.md)): it renders that many more frames and drops their output, so
+  the file starts at the range's start and lines up with the project timeline. Quick and queue exports do the same for
+  each target ([render-in-place.md](render-in-place.md)). `tests/delaycompensation_tests.cpp` checks the alignment with
+  the latency reporter plugin.
 - **The device's sample rate.** The processing graph runs at the device's rate and audio events play at the
   project's, so both export commands refuse while the device runs at another rate than the project.
 - **Files.** `folder` is created if needed, once the command has checked the device, the recording, the sample rate

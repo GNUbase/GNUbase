@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,8 +32,7 @@ namespace gnubase::engine::plugins
 		{
 			const RenderSlot* slot = nullptr;
 			uint32_t channels = 2;
-			// An instrument track's instrument (#73) instead of an insert effect: a plugin id it names is made in a
-			// plugin host process even when the slot factory knows no such built-in plugin.
+			// An instrument track's instrument (#73) instead of an insert effect; a change makes a new instance.
 			bool instrument = false;
 		};
 
@@ -41,16 +41,16 @@ namespace gnubase::engine::plugins
 		using Factory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, uint32_t channels, plugin::Host&)>;
 
-		// [plugin job thread] Makes a plugin that only a host process can run, such as an instrument of a format other
-		// than built-in (#73), or returns none.
+		// [plugin job thread] Makes a plugin for a plugin host process, such as an effect or instrument of a format
+		// other than built-in (#73, #282), or returns none.
 		using RemoteFactory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, plugin::Host& host)>;
 
 		// changed is called on any thread when a plugin became ready or failed, or asked to be restarted; the engine
 		// then builds its graph again (update). retired(generation) tells whether the audio thread can no longer
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
-		// the built-in plugins, and instrument slots the remote factory. Without remote either, instrument plugins are
-		// unavailable.
+		// the built-in plugins, and plugins of other formats the remote factory. Without remote either, plugins that
+		// aren't built in are unavailable.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
 			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
 			rt::MpmcQueue<ParameterChange>* changes = nullptr);
@@ -75,6 +75,44 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
 		// no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// What loading a preset or a state into a slot's plugin left its parameters at.
+		struct PresetResult
+		{
+			bool ok = false;
+			std::vector<PluginParameter> parameters;
+			std::vector<uint8_t> state;
+		};
+		// What saving a slot's plugin state returned.
+		struct StateResult
+		{
+			bool ok = false;
+			std::vector<uint8_t> data;
+		};
+		// [command thread] Starts an action on the slot's current plugin instance on the plugin job thread; the job
+		// gets only the instance handle and the action, never the slot table. generation identifies the instance for
+		// the completion command: it changes when the slot gets another plugin instance.
+		struct PendingLoad
+		{
+			uint64_t generation = 0;
+			std::future<PresetResult> result;
+		};
+		PendingLoad load(uint64_t slot, std::function<bool(PluginSlot&)> action);
+		// [command thread] The same, saving the slot's plugin state.
+		struct PendingSave
+		{
+			uint64_t generation = 0;
+			std::future<StateResult> result;
+		};
+		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
+		// slot's plugin instance is made again.
+		uint64_t slotGeneration(uint64_t slot) const;
+		// [command thread] A state the slot's plugin was just loaded with, which the slot's instance keeps so that the
+		// next graph build doesn't make the plugin again.
+		void adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// [any thread] Lists a plugin's presets on the plugin job thread, making a temporary instance for it. Cached
+		// per plugin by the caller, so it runs once per plugin, not per slot instance.
+		std::future<std::vector<plugin::PresetInfo>> discoverPresets(const std::string& plugin);
 		// [command thread] "loading", "active", "inactive", "failed" (it couldn't be made or activated) or
 		// "unavailable" (this build has no such plugin); "" for no slot.
 		std::string status(uint64_t slot) const;
@@ -113,6 +151,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<Shared> m_shared;
 		std::map<uint64_t, std::shared_ptr<Instance>> m_instances;
 		std::vector<std::shared_ptr<Instance>> m_leaving; // to retire: they leave or change
+		uint64_t m_nextGeneration = 0;
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;
 		std::thread m_retirer; // last: it uses m_shared

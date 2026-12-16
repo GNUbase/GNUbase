@@ -370,8 +370,8 @@ TEST_CASE("a click held on a track's S switches solo defeat", "[ui]")
 }
 
 // #1852: what the engine makes of a click wins over what the click showed: an exclusive solo turns the other
-// channels' solo off, and a refused command shows the engine's state again, with no project read after it.
-TEST_CASE("the track list's buttons end with what the engine made of the click, also when it refuses it", "[ui]")
+// channels' solo off, and the reads after the clicks agree.
+TEST_CASE("the track list's buttons end with what the engine made of the click", "[ui]")
 {
 	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
 	Tracks tracks;
@@ -406,9 +406,8 @@ TEST_CASE("the track list's buttons end with what the engine made of the click, 
 	CHECK(tracks.channel(other).at("solo") == false);
 	CHECK(tracks.channel(audio).at("solo") == true);
 
-	// A frozen track can't record: the click shows Record Enable until the engine refuses it, then the engine's off,
-	// with no project read after it. A Mute the engine took meanwhile shows with its channel.changed, also without a
-	// read (#1881).
+	// A frozen track's Record Enable is disabled, and a click on it sends nothing. A Mute the engine took meanwhile
+	// shows with its channel.changed, also without a read (#1881).
 	const std::chrono::seconds rendering(60);
 	tracks.app.call("track.freeze", {{"tracks", {synth}}});
 	REQUIRE(
@@ -416,15 +415,15 @@ TEST_CASE("the track list's buttons end with what the engine made of the click, 
 	ui::EngineBinding& binding = tracks.app.appUi().binding();
 	const Json audioChannel = tracks.channel(audio).at("id");
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	tracks.click(row(synth) + " button.record");
+	CHECK(!checked(synth, "record"));
+	CHECK(elements(tracks.app, row(synth) + " button.record").at(0).at("attributes").contains("disabled"));
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(2));
 	tracks.click(row(audio) + " button.mute");
-	tracks.click(row(synth) + " button.record");
 	CHECK(checked(audio, "mute"));
-	CHECK(checked(synth, "record"));
 	holds.release(2);
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("channel.set") == 0; }));
-	CHECK(!checked(synth, "record"));
 	CHECK(checked(audio, "mute"));
 	const auto shownMute = [&tracks, &audioChannel]
 	{
@@ -595,6 +594,66 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"Up and Down with several tracks selected step from the topmost or bottommost, and at the ends change nothing",
+	"[ui]")
+{
+	Tracks tracks;
+	const uint64_t a = tracks.add({{"type", "midi"}, {"name", "A"}});
+	const uint64_t b = tracks.add({{"type", "midi"}, {"name", "B"}});
+	const uint64_t c = tracks.add({{"type", "midi"}, {"name", "C"}});
+	const uint64_t d = tracks.add({{"type", "midi"}, {"name", "D"}});
+	const auto part = [&tracks](uint64_t track)
+	{
+		return tracks.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 480}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t firstA = part(a);
+	const uint64_t firstB = part(b);
+	const uint64_t firstC = part(c);
+	part(d);
+	tracks.rows(4);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.display.project().at("midiParts").size() == 4; }));
+	using Ids = std::vector<uint64_t>;
+	const auto press = [&tracks](const char* keys)
+	{
+		tracks.app.ui().key(std::nullopt, keys);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Several selected: Up goes above the topmost, Down below the bottommost, and that track alone stays selected.
+	tracks.click(row(a) + " .track-name");
+	tracks.click(row(b) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{a, b});
+	tracks.display.select({firstB});
+	press("Up"); // at the first track nothing changes, and no other track's event is selected
+	CHECK(tracks.list.selection() == Ids{a, b});
+	CHECK(tracks.display.selection() == Ids{firstB});
+	press("Down");
+	CHECK(tracks.list.selection() == Ids{c});
+	CHECK(tracks.display.selection() == Ids{firstC});
+
+	tracks.click(row(b) + " .track-name");
+	tracks.click(row(d) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{b, d});
+	press("Down"); // at the last track nothing changes
+	CHECK(tracks.list.selection() == Ids{b, d});
+	CHECK(tracks.display.selection() == Ids{firstC});
+	press("Up");
+	CHECK(tracks.list.selection() == Ids{a});
+	CHECK(tracks.display.selection() == Ids{firstA});
+
+	// The key commands do the same.
+	tracks.click(row(a) + " .track-name");
+	tracks.click(row(b) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{a, b});
+	tracks.app.keys().run("track.selectNext", Json::object(), tracks.app.main(), nullptr);
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks.list.selection() == Ids{c});
+}
+
+TEST_CASE(
 	"Remove Selected Tracks warns before it removes tracks that aren't empty, unless the user turned it off", "[ui]")
 {
 	Tracks tracks;
@@ -662,6 +721,124 @@ TEST_CASE(
 	tracks.app.ui().key(std::nullopt, "Escape");
 	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
 	CHECK(tracks.order() == std::vector<uint64_t>{full});
+}
+
+TEST_CASE("Remove Selected Tracks' warning follows other clients, its Cancel, and the track list's end", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t first = tracks.add({{"type", "midi"}, {"name", "First"}});
+	const uint64_t second = tracks.add({{"type", "midi"}, {"name", "Second"}});
+	for (const uint64_t track : {first, second})
+		tracks.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1000}});
+	tracks.rows(2);
+	const auto warning = [&tracks] { return elements(tracks.app, "#remove-tracks-dialog"); };
+	const auto remove = [&tracks]
+	{
+		tracks.app.keys().run("track.removeSelected", Json::object(), tracks.app.main(), nullptr);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+	REQUIRE(tracks.list.warnsBeforeRemoving());
+
+	// "Don't show this warning again" with Cancel leaves the user setting on.
+	tracks.click(row(first) + " .track-name");
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.click("#remove-tracks-dont-warn");
+	tracks.click("#remove-tracks-dialog button[result=\"cancel\"]");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.removeTracksWarning"}}).at("value") == true);
+	CHECK(tracks.list.warnsBeforeRemoving());
+	CHECK(tracks.order() == std::vector<uint64_t>{first, second});
+
+	// Remove Selected Tracks does nothing while the dialog is already open, also for another selection.
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.list.select({second});
+	remove();
+	CHECK(warning().size() == 1);
+	tracks.click("#remove-tracks-dialog button[result=\"cancel\"]");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.order() == std::vector<uint64_t>{first, second});
+
+	// A track that another client removes while the dialog is open is skipped; the rest still goes.
+	tracks.list.select({first, second});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.call("track.remove", {{"track", first}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-list listitem").size() == 1; }));
+	CHECK(warning().size() == 1);
+	tracks.click("#remove-tracks");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	tracks.rows(0);
+	CHECK(tracks.order().empty());
+
+	// None left when Remove is chosen: no empty undo step.
+	const uint64_t last = tracks.add({{"type", "midi"}, {"name", "Last"}});
+	tracks.app.call("midiPart.add", {{"track", last}, {"position", 0}, {"length", 1000}});
+	tracks.rows(1);
+	tracks.list.select({last});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.call("track.remove", {{"track", last}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-list listitem").empty(); }));
+	const Json before = tracks.app.call("history.get");
+	tracks.click("#remove-tracks");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.app.call("history.get") == before);
+
+	// The dialog closes when the track list goes away.
+	const uint64_t kept = tracks.add({{"type", "midi"}, {"name", "Kept"}});
+	tracks.app.call("midiPart.add", {{"track", kept}, {"position", 0}, {"length", 1000}});
+	tracks.rows(1);
+	tracks.list.select({kept});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.appUi().showProject();
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(!tracks.app.call("project.get").at("tracks").empty());
+}
+
+TEST_CASE("the track list disables monitor and record enable on tracks a freeze locks", "[ui]")
+{
+	Tracks tracks;
+	tracks.app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Audio"}});
+	const uint64_t synth =
+		tracks.add({{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t part = tracks.app.call("midiPart.add", {{"track", synth}, {"position", 0}, {"length", 4800}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	tracks.app.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 4800}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	tracks.app.call(
+		"channel.set", {{"channel", tracks.channel(midi).at("id")}, {"output", tracks.channel(synth).at("id")}});
+	tracks.rows(3);
+	const auto disabled = [&tracks](uint64_t track, const char* control)
+	{ return elements(tracks.app, row(track) + " button." + control).at(0).at("attributes").contains("disabled"); };
+	const auto locked = [&disabled](uint64_t track) { return disabled(track, "record") && disabled(track, "monitor"); };
+	CHECK(!locked(audio));
+	CHECK(!locked(synth));
+	CHECK(!locked(midi));
+
+	const std::chrono::seconds rendering(60);
+	tracks.app.call("track.freeze", {{"tracks", {synth}}});
+	REQUIRE(
+		tracks.app.waitUntil([&] { return hasClass(elements(tracks.app, row(synth)).at(0), "frozen"); }, rendering));
+	REQUIRE(tracks.app.waitUntil([&] { return locked(synth); }));
+	CHECK(locked(midi)); // it plays into the frozen instrument
+	CHECK(!locked(audio));
+	// A click on a disabled button does nothing.
+	tracks.click(row(synth) + " button.record");
+	CHECK(tracks.channel(synth).at("recordEnable") == false);
+
+	// Unfreezing enables them again.
+	tracks.app.call("track.unfreeze", {{"tracks", {synth}}});
+	REQUIRE(tracks.app.waitUntil([&] { return !locked(synth) && !locked(midi); }, rendering));
+	tracks.click(row(midi) + " button.record");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("recordEnable") == true; }));
 }
 
 TEST_CASE("Remove Selected Tracks warns for every kind of content, each on a track that holds only that", "[ui]")

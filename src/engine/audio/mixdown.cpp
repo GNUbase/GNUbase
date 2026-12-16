@@ -12,6 +12,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/dsp/dither.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -206,6 +207,8 @@ namespace gnubase::engine
 			std::vector<float> block;                // interleaved
 			std::vector<float> converted;
 			std::shared_ptr<PreFaderTap> tap; // where its audio comes from when rendered from inside its strip
+			uint32_t skip = 0;                // leading frames of the path's latency to leave out of the file
+			uint64_t remaining = 0;           // frames of the range and tail still to write
 			float peak = 0.0f;
 			int64_t frames = 0;   // in the part file
 			int64_t audible = 0;  // frames up to the last audible one
@@ -691,8 +694,61 @@ namespace gnubase::engine
 					sent(m_transport.locate(start));
 					play();
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
+					const RenderSnapshot& renderedSnapshot = m_snapshots.latest();
+					const auto sectionLatency = [&](const RenderChannel& channel) -> uint32_t
+					{
+						const bool lookAhead = channel.sections.limiter.on ||
+							std::any_of(channel.automation.begin(), channel.automation.end(),
+								[](const RenderAutomationLane& lane)
+								{
+									return lane.target ==
+										AutomationTarget{
+											AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
+								});
+						const auto state = m_channelStates.find(channel.id);
+						return state != m_channelStates.end() ? state->second->sections.latency(lookAhead) : 0;
+					};
+					uint32_t longestLatency = 0;
+					for (Target& target : targets)
+					{
+						uint32_t latency = 0;
+						if (point)
+						{
+							const auto channel = std::find_if(renderedSnapshot.channels.begin(),
+								renderedSnapshot.channels.end(),
+								[&target](const RenderChannel& candidate) { return candidate.id == target.object; });
+							require(channel != renderedSnapshot.channels.end(),
+								target.name + " is a bus: only channels render from a point");
+							const int channelNode = graph.find(target.object);
+							const uint32_t sections = sectionLatency(*channel);
+							switch (*point)
+							{
+							case RenderPoint::Source:
+								latency = channel->slots.empty() ? graph.pathLatency(channelNode) -
+										std::min(graph.pathLatency(channelNode), sections)
+																 : graph.pathLatency(sourceNode(target.object));
+								break;
+							case RenderPoint::Inserts:
+								latency =
+									graph.pathLatency(channelNode) - std::min(graph.pathLatency(channelNode), sections);
+								break;
+							case RenderPoint::Strip:
+							case RenderPoint::Panner:
+								latency = graph.pathLatency(channelNode);
+								break;
+							}
+						}
+						else
+						{
+							const int node = graph.find(target.object);
+							latency = node >= 0 ? graph.pathLatency(node) : 0;
+						}
+						target.skip = latency;
+						target.remaining = static_cast<uint64_t>(end - start + tail);
+						longestLatency = std::max(longestLatency, latency);
+					}
 					uint64_t done = 0;
-					const auto total = static_cast<uint64_t>(end - start + tail);
+					const uint64_t total = static_cast<uint64_t>(end - start + tail) + longestLatency;
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -705,31 +761,44 @@ namespace gnubase::engine
 							done += frames;
 							for (Target& target : targets)
 							{
+								uint32_t begin = 0;
+								if (target.skip > 0)
+								{
+									begin = std::min(target.skip, frames);
+									target.skip -= begin;
+								}
+								if (begin >= frames)
+									continue;
+								const auto count =
+									static_cast<uint32_t>(std::min<uint64_t>(frames - begin, target.remaining));
+								if (count == 0)
+									continue;
+								target.remaining -= count;
 								const auto channels = static_cast<size_t>(target.channels);
 								const auto audio = [&](int c)
 								{ return target.tap ? target.tap->channel(c) : graph.audio(target.node)[c]; };
 								if (target.downmix)
 								{
-									std::fill_n(target.block.data(), frames, 0.0F);
+									std::fill_n(target.block.data(), count, 0.0F);
 									for (int c = 0; c < target.sourceChannels; ++c)
 									{
-										const float* source = audio(c);
-										for (uint32_t i = 0; i < frames; ++i)
+										const float* source = audio(c) + begin;
+										for (uint32_t i = 0; i < count; ++i)
 											target.block[i] += source[i];
 									}
-									for (uint32_t i = 0; i < frames; ++i)
+									for (uint32_t i = 0; i < count; ++i)
 										target.block[i] *= target.monoGain;
 								}
 								else
 								{
 									for (size_t c = 0; c < channels; ++c)
 									{
-										const float* source = audio(target.firstChannel + static_cast<int>(c));
-										for (uint32_t i = 0; i < frames; ++i)
+										const float* source = audio(target.firstChannel + static_cast<int>(c)) + begin;
+										for (uint32_t i = 0; i < count; ++i)
 											target.block[(i * channels) + c] = source[i];
 									}
 								}
-								target.resampler->process(target.block.data(), frames, target.converted);
+								target.resampler->process(target.block.data(), count, target.converted);
 								write(target);
 							}
 						});
@@ -1078,9 +1147,11 @@ namespace gnubase::engine
 				"the fader and panner (output, the default), in the channel's format, as render in place and freeze "
 				"do: source is what plays on the channel, before its pre section and plugin slots; inserts is after "
 				"the slots, before the strip's other sections; strip is after those, before the fader; panner is after "
-				"the panner, in the format it makes, without the fader and the mute. tail renders "
-				"up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file doesn't hold "
-				"as silence. The transport and its settings are as before afterwards; a device "
+				"the panner, in the format it makes, without the fader and the mute. Each file skips the latency of "
+				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
+				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
+				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
+				"doesn't hold as silence. The transport and its settings are as before afterwards; a device "
 				"continues running, and separate plugin instances render in offline mode. Refused while the device "
 				"runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
@@ -1100,8 +1171,9 @@ namespace gnubase::engine
 				"Quick audio export (reference manual pp. 1478-1479): writes the main mix of the whole project, from "
 				"the start of the first event to the end of the last, with the tail of the effects after it (up to 30 "
 				"s, to the last sample a 24-bit file doesn't hold as silence), to the WAV file at path with 24-bit "
-				"samples at the project's sample rate, as mixdown.export does, with a private render that leaves the "
-				"live graph, plugins and transport as they are. Refused for a project without events, while recording, "
+				"samples at the project's sample rate, as mixdown.export does, including skipping the main mix's "
+				"path latency, with a private render that leaves the live graph, plugins and transport as they are. "
+				"Refused for a project without events, while recording, "
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
 				"job.progress and job.finished events, and the job's result is the file's absolute path and frames. "
