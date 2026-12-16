@@ -1160,7 +1160,8 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 	const std::optional<Json> closedEvent =
 		test::waitForEvent(client, "plugin.editorClosed", [slot](const Json& data) { return data.at("slot") == slot; });
 	REQUIRE(closedEvent.has_value());
-	CHECK(closedEvent.value().at("slot") == slot);
+	const Json& closedData = closedEvent.value();
+	CHECK(closedData.at("slot") == slot);
 	CHECK(!run("engine.version").at("version").get<std::string>().empty());
 
 	const Json closed = run("plugin.closeEditor", {{"slot", slot}});
@@ -1226,7 +1227,7 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 		const Json opened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
 		const std::optional<Json> openedEvent = test::waitForEvent(client, "plugin.editorOpened", matchesSlot);
 		REQUIRE(openedEvent.has_value());
-		const Json openedData = openedEvent.value();
+		const Json& openedData = openedEvent.value();
 		CHECK(openedData.at("slot") == slot);
 		CHECK(openedData.at("floating") == floating);
 		CHECK(openedData.at("width") == 640);
