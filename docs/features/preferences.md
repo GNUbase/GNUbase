@@ -32,7 +32,8 @@ presets to preferences and clients can tell them from the settings that have a p
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
     (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
-    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Drag Delay (`editing.dragDelay`,
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Select Channel/Track on Solo (`ui.selectOnSolo`,
+    off by default, [solo-mute-listen.md](solo-mute-listen.md)), Drag Delay (`editing.dragDelay`,
     [parts-and-events.md](parts-and-events.md)). Audio: Treat Muted Audio Events like Deleted
     (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades
     (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection

@@ -5,6 +5,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/mixer.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -44,7 +45,7 @@ namespace gnubase::ui
 	class TrackList final : private Rml::EventListener
 	{
 	public:
-		TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root);
+		TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root);
 		~TrackList() override;
 		TrackList(const TrackList&) = delete;
 		TrackList& operator=(const TrackList&) = delete;
@@ -307,6 +308,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
@@ -353,6 +355,7 @@ namespace gnubase::ui
 		std::string m_renamed;                         // the name before renaming
 		bool m_warnBeforeRemoving = true;              // ui.removeTracksWarning
 		bool m_upDownTracksOnly = false;               // ui.upDownSelectsTracksOnly
+		bool m_selectOnSolo = false;                   // ui.selectOnSolo
 		bool m_showVersionName = true;                 // ui.showVersionName
 		bool m_colorizeTracks = false;                 // ui.colorizeTracks
 		bool m_colorizeFolders = false;                // ui.colorizeFolderTracks

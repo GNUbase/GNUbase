@@ -108,8 +108,11 @@ namespace gnubase::ui
 					Rml::Element& option = *select->GetOption(i);
 					std::string text;
 					collectText(option, text);
-					options.push_back({{"value", option.GetAttribute<Rml::String>("value", "")},
-						{"text", collapsed(text)}, {"selected", i == select->GetSelection()}});
+					Json entry = {{"value", option.GetAttribute<Rml::String>("value", "")}, {"text", collapsed(text)},
+						{"selected", i == select->GetSelection()}};
+					if (option.HasAttribute("data-i18n-user"))
+						entry["userData"] = true;
+					options.push_back(std::move(entry));
 				}
 				result["options"] = std::move(options);
 			}

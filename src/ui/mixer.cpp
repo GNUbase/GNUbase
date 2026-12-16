@@ -1000,7 +1000,7 @@ namespace gnubase::ui
 		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
 				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
 				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
-				 "ui.selectionBrightness", "mixer.scrollToSelectedChannel"})
+				 "ui.selectionBrightness", "ui.selectOnSolo", "mixer.scrollToSelectedChannel"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -2238,6 +2238,11 @@ namespace gnubase::ui
 		{
 			m_defaultSendLevel = value.get<double>();
 			show();
+			return;
+		}
+		if (key == "ui.selectOnSolo")
+		{
+			m_selectOnSolo = value.get<bool>();
 			return;
 		}
 		if (key == "meter.position")
@@ -4114,9 +4119,21 @@ namespace gnubase::ui
 				break;
 			}
 			const Rml::Element* strip = closest(target, "mixer-channel", m_root.get());
+			Rml::Element* soloButton = target->HasAttribute("control") && attribute(*target, "control") == "solo"
+				? target
+				: target->Closest("[control=solo]");
+			// Select Channel/Track on Solo off (reference manual p. 1600): a click on Solo leaves the selection as it
+			// is.
+			if (strip != nullptr && button == 0 && soloButton != nullptr && !m_selectOnSolo &&
+				strip->Contains(soloButton))
+			{
+				m_pressed = 0;
+				m_pressedPlain = false;
+				m_pressedSelected = false;
+			}
 			// With Q-Link on or Shift+Alt held (p. 461), pressing a selected channel's controls keeps the selection
 			// that their changes go on to.
-			if (strip != nullptr && (m_quickLink || m_routeAll) &&
+			else if (strip != nullptr && (m_quickLink || m_routeAll) &&
 				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
 				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
 			{
