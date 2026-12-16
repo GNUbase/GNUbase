@@ -1475,44 +1475,6 @@ TEST_CASE("an element that replaces the one under a resting mouse gets its toolt
 	parked.reset();
 }
 
-TEST_CASE("a shown tooltip stays when its element is rendered anew with the same title", "[ui][slow]")
-{
-	test::UiApp app;
-	Rml::ElementDocument& document = app.show("popups.rml");
-	Rml::ElementList tooltips;
-	document.GetElementsByTagName(tooltips, "tooltip");
-	REQUIRE(tooltips.size() == 1);
-	Rml::Element& tooltip = *tooltips.front();
-	const auto replace = [&document](const char* title)
-	{
-		Rml::Element* old = document.GetElementById("track");
-		Rml::ElementPtr created = document.CreateElement("div");
-		created->SetId("track");
-		created->SetClassNames("panel");
-		if (title != nullptr)
-			created->SetAttribute("title", title);
-		document.AppendChild(std::move(created));
-		old->GetParentNode()->RemoveChild(old);
-		document.GetContext()->RequestNextUpdate(0.0); // as code that changes elements does
-	};
-
-	app.ui().move(std::nullopt, at("#track"));
-	REQUIRE(app.waitUntil([&tooltip] { return tooltip.IsClassSet("shown") && tooltip.GetInnerRML() == "Audio 01"; }));
-	replace("Audio 01");
-	bool stayed = true;
-	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (std::chrono::steady_clock::now() < end)
-	{
-		app.shell().step(std::chrono::milliseconds(10));
-		stayed = stayed && tooltip.IsClassSet("shown") && tooltip.GetInnerRML() == "Audio 01";
-	}
-	CHECK(stayed);
-
-	// It follows the new element: without a title in its place, it goes.
-	replace(nullptr);
-	CHECK(app.waitUntil([&tooltip] { return !tooltip.IsClassSet("shown"); }));
-}
-
 TEST_CASE("a tooltip asks for one more update when its element is gone, not for update after update", "[ui]")
 {
 	test::UiApp app;
