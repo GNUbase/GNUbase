@@ -1669,7 +1669,7 @@ namespace gnubase::engine
 					return snapshot->channels[static_cast<size_t>(target.index)].format;
 				return ChannelFormat::None;
 			};
-			const size_t self = static_cast<size_t>(channelIndex.at(render.id));
+			const auto self = static_cast<size_t>(channelIndex.at(render.id));
 			const auto follow = [&](const RenderTarget& target)
 			{
 				if (target.kind == RenderTarget::Kind::Channel)
@@ -1691,9 +1691,11 @@ namespace gnubase::engine
 					render.outputs.push_back(target);
 			}
 			// The first direct routing slot defines the channel width for the panner.
-			const RenderTarget width = render.output.kind != RenderTarget::Kind::None ? render.output
-				: render.outputs.empty()                                              ? RenderTarget{}
-																					  : render.outputs.front();
+			RenderTarget width;
+			if (render.output.kind != RenderTarget::Kind::None)
+				width = render.output;
+			else if (!render.outputs.empty())
+				width = render.outputs.front();
 			if (formatOf(width) != ChannelFormat::None)
 				render.panner = pannerFor(render.format, formatOf(width));
 			// A MIDI send to the instrument the track plays anyway plays to its own output.

@@ -380,10 +380,11 @@ namespace gnubase::ui
 				const std::string path = "directRouting.routes." + std::to_string(slot) + ".";
 				const std::string label = std::to_string(slot);
 				const std::string title = "Direct Routing Slot " + label;
-				directControls += R"(<div class="mixer-row" slot=")" + label +
-					R"(" contextmenu="mixer-direct-routing-menu">)" + toggle(path + "active", title.c_str(), label) +
-					R"(<select param=")" + path + R"(destination" title="Direct Routing Destination )" + label +
-					R"("/></div>)";
+				directControls +=
+					R"(<div class="mixer-row" slot=")" + label + R"(" contextmenu="mixer-direct-routing-menu">)";
+				directControls += toggle(path + "active", title.c_str(), label);
+				directControls += R"(<select param=")" + path + R"(destination" title="Direct Routing Destination )";
+				directControls += label + R"("/></div>)";
 			}
 			if (direct)
 				rml += R"(<div class="mixer-section mixer-direct-routing" section="directRouting" )"

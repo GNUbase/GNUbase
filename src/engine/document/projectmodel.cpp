@@ -2501,7 +2501,7 @@ namespace gnubase::engine
 				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
 				if (!item.contains("destination"))
 					continue;
-				const size_t slot = static_cast<size_t>(number - 1);
+				const auto slot = static_cast<size_t>(number - 1);
 				const ObjectId target = item.at("destination").get<ObjectId>();
 				if (slot == 0)
 				{
@@ -2526,7 +2526,7 @@ namespace gnubase::engine
 					continue;
 				const auto number = item.at("slot").get<int64_t>();
 				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
-				const size_t slot = static_cast<size_t>(number - 1);
+				const auto slot = static_cast<size_t>(number - 1);
 				if (item.at("active").get<bool>())
 				{
 					require(destination(slot) != 0, "a direct routing slot needs a destination to be active");
