@@ -2,6 +2,7 @@
 // Plugin presets (#72): plugin.presets, plugin.savePreset, plugin.loadPreset and plugin.removePreset keep GNUbase
 // user presets as the format's own state files in the settings folder, and loading one applies its state to the slot.
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
@@ -18,13 +19,20 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
@@ -37,6 +45,21 @@ namespace
 		INFO(command << " failed: " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
+	}
+
+	Json scanAndWait(Client& client, const std::string& path)
+	{
+		const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+		CHECK(started.at("started") == true);
+		const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+		INFO("plugins.scanned did not arrive");
+		REQUIRE(scanned.has_value());
+		return scanned.value_or(Json::object());
+	}
+
+	void writeFile(const std::filesystem::path& path, const std::string& content)
+	{
+		std::ofstream(path, std::ios::binary | std::ios::trunc) << content;
 	}
 
 	Json pluginTarget(ObjectId slot, uint32_t parameter)
@@ -72,9 +95,10 @@ namespace
 							   public gnubase::plugin::Presets
 	{
 	public:
-		explicit PresetPlugin(std::shared_ptr<PresetControl> control) : m_control(std::move(control))
+		explicit PresetPlugin(std::shared_ptr<PresetControl> control, std::string id = "builtin:eq")
+			: m_control(std::move(control))
 		{
-			m_descriptor.id = "builtin:eq";
+			m_descriptor.id = std::move(id);
 			m_descriptor.format = "builtin";
 			m_descriptor.name = "Preset Test";
 		}
@@ -286,6 +310,64 @@ TEST_CASE("plugin presets are saved as state files in the settings folder and lo
 	CHECK(!badName.ok());
 	const Result noPreset = client.call("plugin.removePreset", {{"slot", slotId}, {"name", "Warm"}});
 	CHECK(!noPreset.ok());
+}
+
+TEST_CASE("plugin preset discovery is cached by the plugin file's modification time and size", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "one");
+	const std::string path = file.string();
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto control = std::make_shared<PresetControl>();
+	engine.setRenderPluginFactory(
+		[control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
+		{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	scanAndWait(client, path);
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}});
+	const std::string project = (dir.path() / "presets.dawproject").u8string();
+	run(client, "project.save", {{"path", project}});
+	std::map<std::string, std::string> entries = gnubase::test::readZip(project);
+	Json saved = Json::parse(entries.at("gnubase.json"));
+	Json& slots = saved.at("project").at("slots");
+	REQUIRE(slots.size() == 1);
+	slots[0]["plugin"] = "test:gain";
+	slots[0].erase("parameters");
+	entries["gnubase.json"] = saved.dump();
+	gnubase::test::writeZip(project, entries);
+	run(client, "project.new");
+	run(client, "project.load", {{"path", project}});
+	const ObjectId slotId = run(client, "project.get").at("slots").at(0).at("id").get<ObjectId>();
+
+	REQUIRE(presetsReady(client, slotId, "test:gain").at("pending") == false);
+	CHECK(control->presetsCalls.load() == 1);
+
+	// The same modification time and size are unchanged, so even other contents reuse the cached list.
+	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
+	writeFile(file, "two");
+	std::filesystem::last_write_time(file, written);
+	scanAndWait(client, path);
+	const Json unchanged = run(client, "plugin.presets", {{"slot", slotId}});
+	CHECK(unchanged.at("pending") == false);
+	CHECK(control->presetsCalls.load() == 1);
+
+	// Another size invalidates the cache, so discovery runs again.
+	writeFile(file, "three");
+	scanAndWait(client, path);
+	REQUIRE(presetsReady(client, slotId, "test:gain").at("pending") == false);
+	CHECK(control->presetsCalls.load() == 2);
+
+	// Another modification time with the same size invalidates it too.
+	std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(2));
+	scanAndWait(client, path);
+	REQUIRE(presetsReady(client, slotId, "test:gain").at("pending") == false);
+	CHECK(control->presetsCalls.load() == 3);
 }
 
 TEST_CASE("plugin preset discovery runs once per plugin for many instances, in the background", "[integration]")

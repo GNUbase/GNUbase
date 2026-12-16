@@ -1288,8 +1288,9 @@ namespace gnubase::engine
 
 	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
 	{
-		const std::string hash = m_engine != nullptr ? m_engine->pluginManager().fileHash(plugin) : std::string();
-		const std::pair<std::string, std::string> key{plugin, hash};
+		const std::optional<plugins::FileStamp> stamp =
+			m_engine != nullptr ? m_engine->pluginManager().stamp(plugin) : std::nullopt;
+		const PluginPresetKey key{plugin, stamp ? stamp->modified : 0, stamp ? stamp->size : 0};
 		const auto found = m_pluginPresets.find(key);
 		if (found != m_pluginPresets.end())
 			return {found->second.presets, !found->second.ready};
@@ -1299,31 +1300,32 @@ namespace gnubase::engine
 			entry.ready = true;
 			return {{}, false};
 		}
-		startPresetDiscovery(plugin, hash);
+		startPresetDiscovery(key);
 		return {{}, true};
 	}
 
-	void AudioEngine::startPresetDiscovery(const std::string& plugin, const std::string& hash)
+	void AudioEngine::startPresetDiscovery(const PluginPresetKey& key)
 	{
 		m_engine->startJob("plugin.presets",
-			[this, plugin, hash](JobContext& job)
+			[this, key](JobContext& job)
 			{
 				std::vector<plugin::PresetInfo> presets;
 				try
 				{
 					if (m_slots)
-						presets = m_slots->discoverPresets(plugin).get();
+						presets = m_slots->discoverPresets(key.plugin).get();
 				}
 				catch (const std::exception& error)
 				{
-					logging::warning("Plugin presets: discovering {} failed: {}", plugin, error.what());
+					logging::warning("Plugin presets: discovering {} failed: {}", key.plugin, error.what());
 				}
 				Json list = Json::array();
 				for (const plugin::PresetInfo& preset : presets)
 					list.push_back({{"name", preset.name}, {"location", preset.location}, {"key", preset.key},
 						{"category", preset.category}, {"flags", preset.flags}});
-				return job.command(
-					"plugin.finishPresetDiscovery", {{"plugin", plugin}, {"hash", hash}, {"presets", std::move(list)}});
+				return job.command("plugin.finishPresetDiscovery",
+					{{"plugin", key.plugin}, {"modified", key.modified}, {"size", key.size},
+						{"presets", std::move(list)}});
 			});
 	}
 
@@ -3700,10 +3702,12 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"plugin.finishPresetDiscovery", 1,
 				"Internal preset discovery job completion: stores a plugin's preset list in the cache under its id and "
-				"file hash and announces plugin.presetsChanged with the plugin id. Engine-posted work only.",
+				"file modification time and size and announces plugin.presetsChanged with the plugin id. Engine-posted "
+				"work only.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
-					"required": ["plugin", "hash", "presets"],
-					"properties": {"plugin": {"type": "string", "minLength": 1}, "hash": {"type": "string"},
+					"required": ["plugin", "modified", "size", "presets"],
+					"properties": {"plugin": {"type": "string", "minLength": 1}, "modified": {"type": "integer"},
+						"size": {"type": "integer", "minimum": 0},
 						"presets": {"type": "array", "items": {"type": "object", "additionalProperties": false,
 							"required": ["name", "location", "key", "category", "flags"],
 							"properties": {"name": {"type": "string"}, "location": {"type": "string"},
@@ -3717,7 +3721,8 @@ namespace gnubase::engine
 				require(context.internal(), "only a preset discovery job can finish it");
 				const Json& parameters = context.parameters();
 				const std::string plugin = parameters.at("plugin").get<std::string>();
-				const std::string hash = parameters.at("hash").get<std::string>();
+				const int64_t modified = parameters.at("modified").get<int64_t>();
+				const uint64_t size = parameters.at("size").get<uint64_t>();
 				std::vector<plugin::PresetInfo> presets;
 				for (const Json& item : parameters.at("presets"))
 				{
@@ -3729,7 +3734,7 @@ namespace gnubase::engine
 					info.flags = item.at("flags").get<uint32_t>();
 					presets.push_back(std::move(info));
 				}
-				PluginPresetEntry& entry = m_pluginPresets[{plugin, hash}];
+				PluginPresetEntry& entry = m_pluginPresets[PluginPresetKey{plugin, modified, size}];
 				entry.presets = std::move(presets);
 				entry.ready = true;
 				context.emit("plugin.presetsChanged", {{"plugin", plugin}});

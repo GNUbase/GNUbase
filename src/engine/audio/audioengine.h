@@ -804,14 +804,24 @@ namespace gnubase::engine
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
-		// Cached plugin presets, by plugin id and file hash; command thread only.
+		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
+		struct PluginPresetKey
+		{
+			std::string plugin;
+			int64_t modified = 0;
+			uint64_t size = 0;
+			bool operator<(const PluginPresetKey& other) const
+			{
+				return std::tie(plugin, modified, size) < std::tie(other.plugin, other.modified, other.size);
+			}
+		};
 		struct PluginPresetEntry
 		{
 			std::vector<plugin::PresetInfo> presets;
 			bool ready = false;
 		};
-		std::map<std::pair<std::string, std::string>, PluginPresetEntry> m_pluginPresets;
-		void startPresetDiscovery(const std::string& plugin, const std::string& hash);
+		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
+		void startPresetDiscovery(const PluginPresetKey& key);
 		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
 		Transport m_transport;                 // advanced by the audio thread
 		MidiPorts m_midi;

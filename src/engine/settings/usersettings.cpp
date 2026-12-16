@@ -545,6 +545,21 @@ namespace gnubase::engine::settings
 			const Json scaleChordsColors = defaultScaleChords();
 			const Json parameterNumbers = {
 				{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxParameterNumber}}}};
+			const Json ccDestination = {{"type", "string"}, {"enum", Json::array({"midiPart", "automationTrack"})}};
+			const Json ccController = {{"type", "object"},
+				{"properties",
+					{{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+						{"recordDestination", ccDestination},
+						{"mergeMode", {{"type", "string"}, {"enum", Json(ccControllerMergeModeNames())}}}}},
+				{"required", Json::array({"controller", "recordDestination", "mergeMode"})},
+				{"additionalProperties", false}};
+			const Json ccAutomationDefault = {{"type", "object"},
+				{"properties",
+					{{"recordDestinationOnConflict", ccDestination},
+						{"globalMergeMode", {{"type", "string"}, {"enum", Json(ccGlobalMergeModeNames())}}},
+						{"controllers", {{"type", "array"}, {"items", ccController}, {"uniqueBy", "controller"}}}}},
+				{"required", Json::array({"recordDestinationOnConflict", "globalMergeMode", "controllers"})},
+				{"additionalProperties", false}};
 			Format result;
 			result.name = "settings";
 			result.version = 4;
@@ -701,6 +716,11 @@ namespace gnubase::engine::settings
 											{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}, {"maxLength", 7}}}}},
 								{"required", Json::array({"name", "color"})}, {"additionalProperties", false}}}},
 					Json::array()},
+				{"editing.defaultCcAutomation",
+					"The CC Automation Setup settings (reference manual pp. 1183-1185) that new empty projects get, as "
+					"ccAutomation.get has them: recordDestinationOnConflict, globalMergeMode and the individual "
+					"controllers. The dialog's Save As Default sets it and Load Default loads it into the project.",
+					ccAutomationDefault, toJson(CcAutomationSettings{})},
 				{"editing.defaultCrossfade",
 					"The default crossfade (reference manual pp. 388, 391): its mode and the curves of its fade in and "
 					"fade out, a shape each, plus the points and interpolation of a curve drawn with points as "
@@ -1147,21 +1167,20 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.scanCache",
-					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, size "
-					"and a hash of what it holds, its format and its plugins. A scan of a file whose path, "
-					"modification "
-					"time and size are the same as the entry's skips hashing its contents and its host process; a new "
-					"or changed file is hashed and scanned (docs/features/plugin-manager.md).",
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
+					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
+					"as the entry's skips its host process; a new or changed file is scanned "
+					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
 								{"properties",
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
 										{"modified", {{"type", "integer"}}},
-										{"size", {{"type", "integer"}, {"minimum", 0}}}, {"hash", {{"type", "string"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}},
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
-								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},
+								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",
