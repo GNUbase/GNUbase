@@ -203,6 +203,11 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
+- `tests/mcptools_tests.cpp` (`MCP clients scan a hosted test plugin, use its presets and editor, and automate it`):
+  an MCP client scans a test format plugin file through `plugins.scan` and waits for `plugins.scanned`, inserts
+  `test:gain` into a slot and waits until it is active, sets its reported Gain with `parameter.set` and renders the sine
+  6 dB lower, lists and loads its factory presets and saves and loads a user preset through jobs, automates the Gain
+  through a lane, and opens and closes the plugin host's fake editor through jobs and checks their events.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match

@@ -2,6 +2,7 @@
 // The tools for projects, tracks, parts and events, the transport and undo, used the way an MCP client uses them
 // (#27): JSON-RPC requests as text, tool results back, and the project checked with project_get.
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
 #include "testutils/testutils.h"
 
@@ -13,11 +14,17 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using Catch::Matchers::ContainsSubstring;
 using gnubase::engine::Engine;
@@ -35,7 +42,8 @@ namespace
 				{{"protocolVersion", "2025-06-18"}, {"capabilities", Json::object()},
 					{"clientInfo", {{"name", "gnubase-tests"}, {"version", "1"}}}});
 			REQUIRE(initialized.contains("result"));
-			CHECK(!m_server.handle(Json::parse(R"({"jsonrpc": "2.0", "method": "notifications/initialized"})"))
+			CHECK(
+				!m_server.handle(Json::parse(R"({"jsonrpc": "2.0", "method": "notifications/initialized"})"), m_session)
 					.has_value());
 		}
 
@@ -59,6 +67,38 @@ namespace
 
 		Json project() { return call("project_get"); }
 
+		// Takes the events since the last take, waiting up to seconds for the first event of the named ones.
+		Json events(const Json& arguments = Json::object()) { return call("events_take", arguments).at("events"); }
+
+		// Waits until an event of the name arrives and matches, 30 seconds at most.
+		Json waitEvent(const std::string& name, const std::function<bool(const Json&)>& match = {})
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				const Json taken = events({{"names", Json::array({name})}, {"seconds", 25}});
+				for (const Json& event : taken)
+					if (!match || match(event.at("data")))
+						return event;
+			}
+			INFO(name << " did not arrive");
+			REQUIRE(false);
+			return Json();
+		}
+
+		// Waits for a background job to end, 30 seconds at most.
+		Json waitJob(uint64_t job)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			for (;;)
+			{
+				const Json state = call("job_get", {{"job", job}}).at("job");
+				if (state.at("state") != "running" || std::chrono::steady_clock::now() >= deadline)
+					return state;
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		}
+
 	private:
 		Json callTool(const std::string& tool, const Json& arguments)
 		{
@@ -72,12 +112,13 @@ namespace
 		{
 			const std::string text =
 				Json{{"jsonrpc", "2.0"}, {"id", ++m_id}, {"method", method}, {"params", params}}.dump();
-			const std::optional<Json> response = m_server.handle(Json::parse(text));
+			const std::optional<Json> response = m_server.handle(Json::parse(text), m_session);
 			REQUIRE(response.has_value());
 			return Json::parse(response.value_or(Json()).dump());
 		}
 
 		gnubase::mcp::Server m_server;
+		std::string m_session;
 		int m_id = 0;
 	};
 
@@ -406,6 +447,188 @@ TEST_CASE("MCP clients list, insert and remove plugins, and automate a plugin pa
 	mcp.call("history_redo");
 	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("MCP clients scan a hosted test plugin, use its presets and editor, and automate it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	gnubase::engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.realtimeMinimum = options.deadlines.offline;
+	options.deadlines.realtimeMaximum = options.deadlines.offline;
+	engine.pluginHosts().setExecutable(options.executable);
+	engine.pluginHosts().setDeadlines(options.deadlines);
+	McpClient mcp(engine);
+
+	// A file holding the test format's gain plugin, scanned in a plugin host through MCP. The scan returns at once
+	// and plugins.scanned reports what it found.
+	const std::filesystem::path file = dir.path() / "gain.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	const Json started = mcp.call("plugins_scan", {{"paths", {file.u8string()}}, {"timeout", 30000}});
+	CHECK(started.at("started") == true);
+	const Json scanned = mcp.waitEvent("plugins.scanned").at("data");
+	REQUIRE(scanned.at("plugins").size() == 1);
+	CHECK(scanned.at("plugins").at(0).at("path") == file.u8string());
+	CHECK(scanned.at("plugins").at(0).at("plugins") == Json::array({"test:gain"}));
+	CHECK(scanned.at("blocklisted").empty());
+	const Json plugins = mcp.call("plugins_get").at("plugins");
+	const auto plugin =
+		std::find_if(plugins.begin(), plugins.end(), [](const Json& each) { return each.at("id") == "test:gain"; });
+	REQUIRE(plugin != plugins.end());
+	CHECK(plugin->at("name") == "GNUbase Test Gain");
+	CHECK(plugin->at("kind") == "effect");
+	CHECK(mcp.call("plugins_info", {{"plugin", "test:gain"}}).at("instances") == 0);
+
+	// A sine on the device input through an audio track, and the scanned effect in its slot.
+	mcp.call(
+		"audio_setDevice", {{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json track = mcp.call("track_add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const int64_t channel = idOf(track.at("channel"));
+	mcp.call("channel_set", {{"channel", channel}, {"monitor", true}});
+	const auto peak = [&mcp](int64_t start, int64_t frames)
+	{
+		return mcp.call("audio_analyze", {{"channels", {0}}, {"start", start}, {"frames", frames}})
+			.at("channels")
+			.at(0)
+			.at("peak")
+			.get<double>();
+	};
+	mcp.call("audio_render", {{"frames", 4800}});
+	const double dry = peak(0, 4800);
+	REQUIRE(dry > 0.1);
+
+	const Json slot = mcp.call("plugin_insert", {{"channel", channel}, {"plugin", "test:gain"}}).at("slot");
+	const int64_t slotId = idOf(slot);
+	CHECK(slot.at("plugin") == "test:gain");
+	CHECK(slot.at("name") == "GNUbase Test Gain");
+	for (int i = 0; i < 30000; ++i)
+	{
+		if (mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active")
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(mcp.call("plugin_get", {{"slot", slotId}}).at("slot").at("status") == "active");
+	mcp.call("audio_updatePlugins");
+
+	// The hosted plugin reports its Gain, which parameter.list lists and parameter.get and parameter.set reach.
+	Json target;
+	for (int i = 0; i < 30000; ++i)
+	{
+		const Json parameters = mcp.call("parameter_list", {{"channel", channel}}).at("parameters");
+		const auto gain = std::find_if(parameters.begin(), parameters.end(),
+			[slotId](const Json& parameter)
+			{
+				const Json& each = parameter.at("target");
+				return each.at("type") == "plugin" && each.at("slot") == slotId && parameter.at("name") == "Gain";
+			});
+		if (gain != parameters.end())
+		{
+			target = gain->at("target");
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(!target.is_null());
+	mcp.call("parameter_set", {{"channel", channel}, {"target", target}, {"value", -6.0}});
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -6.0);
+	mcp.call("audio_render", {{"frames", 4800}});
+	const auto gainOf = [](double decibels) { return std::pow(10.0, decibels / 20.0); };
+	CHECK(std::abs((peak(4800, 4800) / dry) - gainOf(-6.0)) < 1e-3);
+
+	// The plugin's presets: its three factory presets discovered in the background, and a user preset saved through
+	// a job. The first plugin.presets starts discovery; plugin.presetsChanged announces when the list is ready.
+	Json listed = mcp.call("plugin_presets", {{"slot", slotId}});
+	while (listed.at("pending") == true)
+	{
+		mcp.waitEvent("plugin.presetsChanged",
+			[](const Json& data) { return data.value("plugin", std::string()) == "test:gain"; });
+		listed = mcp.call("plugin_presets", {{"slot", slotId}});
+	}
+	const Json factory = listed.at("presets");
+	REQUIRE(factory.size() == 3);
+	for (const Json& preset : factory)
+	{
+		CHECK(preset.at("source") == "plugin");
+		CHECK(preset.at("factory") == true);
+	}
+	CHECK(factory.at(0).at("name") == "Unity");
+	CHECK(factory.at(1).at("name") == "Loud");
+	CHECK(factory.at(2).at("name") == "Quiet");
+
+	const Json saving = mcp.call("plugin_savePreset", {{"slot", slotId}, {"name", "MCP Warm"}});
+	const Json savedJob = mcp.waitJob(saving.at("job").at("id").get<uint64_t>());
+	REQUIRE(savedJob.at("state") == "done");
+	const std::string presetFile = savedJob.at("result").at("file").get<std::string>();
+	CHECK((std::filesystem::path(presetFile).extension() == ".state"));
+	CHECK(std::filesystem::is_regular_file(presetFile));
+	const Json savedEvent = mcp.waitEvent("plugin.presetsChanged",
+		[slotId](const Json& data) { return data.contains("slot") && data.at("slot") == slotId; });
+	CHECK(savedEvent.at("data").at("name") == "MCP Warm");
+	listed = mcp.call("plugin_presets", {{"slot", slotId}});
+	const auto warm = std::find_if(listed.at("presets").begin(), listed.at("presets").end(),
+		[](const Json& each) { return each.at("name") == "MCP Warm"; });
+	REQUIRE(warm != listed.at("presets").end());
+	CHECK(warm->at("source") == "user");
+
+	// Loading presets through jobs: a factory preset sets Gain to 6 dB, and the user preset restores -6 dB.
+	const Json loadingFactory =
+		mcp.call("plugin_loadPreset", {{"slot", slotId}, {"name", "Loud"}, {"source", "plugin"}});
+	REQUIRE(mcp.waitJob(loadingFactory.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == 6.0);
+	const Json loadingUser =
+		mcp.call("plugin_loadPreset", {{"slot", slotId}, {"name", "MCP Warm"}, {"source", "user"}});
+	REQUIRE(mcp.waitJob(loadingUser.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(mcp.call("parameter_get", {{"channel", channel}, {"target", target}}).at("parameter").at("value") == -6.0);
+	mcp.call("plugin_removePreset", {{"slot", slotId}, {"name", "MCP Warm"}});
+	CHECK(!std::filesystem::exists(presetFile));
+
+	// Automate the Gain through a lane: 0 dB from the start, a step to -12 dB at sample 2400. On playback the plugin
+	// follows the lane instead of its static -6 dB.
+	const Json lane =
+		mcp.call("automationLane_add", {{"track", idOf(track.at("track"))}, {"target", target}}).at("lane");
+	mcp.call("automationPoint_add",
+		{{"lane", idOf(lane)},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+					{{"position", 2400}, {"value", -12.0}, {"shape", "step"}}}}});
+	CHECK(mcp.call("transport_play").at("playing") == true);
+	mcp.call("audio_render", {{"frames", 4800}});
+	mcp.call("transport_stop");
+	CHECK(std::abs((peak(9600, 2400) / dry) - gainOf(0.0)) < 1e-3);
+	CHECK(std::abs((peak(12000, 2400) / dry) - gainOf(-12.0)) < 1e-3);
+
+	// The editor opens and closes through jobs, with the fake editor's size from the plugin host.
+	const Json opened = mcp.call("plugin_openEditor", {{"slot", slotId}, {"floating", true}, {"scale", 1.5}});
+	const Json openedEvent =
+		mcp.waitEvent("plugin.editorOpened", [slotId](const Json& data) { return data.at("slot") == slotId; });
+	CHECK(openedEvent.at("data").at("floating") == true);
+	CHECK(openedEvent.at("data").at("width") == 640);
+	CHECK(openedEvent.at("data").at("height") == 480);
+	CHECK(openedEvent.at("data").at("canResize") == true);
+	const Json openJob = mcp.waitJob(opened.at("job").at("id").get<uint64_t>());
+	REQUIRE(openJob.at("state") == "done");
+	CHECK(openJob.at("result").at("slot") == slotId);
+	CHECK(openJob.at("result").at("width") == 640);
+	CHECK(openJob.at("result").at("height") == 480);
+
+	const Json closed = mcp.call("plugin_closeEditor", {{"slot", slotId}});
+	const Json closedEvent =
+		mcp.waitEvent("plugin.editorClosed", [slotId](const Json& data) { return data.at("slot") == slotId; });
+	CHECK(closedEvent.at("data").at("slot") == slotId);
+	const Json closeJob = mcp.waitJob(closed.at("job").at("id").get<uint64_t>());
+	REQUIRE(closeJob.at("state") == "done");
+	CHECK(closeJob.at("result").at("slot") == slotId);
+
+	// Removing the slot, and undo and redo of the removal.
+	mcp.call("plugin_remove", {{"slot", slotId}});
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
+	mcp.call("history_undo");
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").size() == 1);
+	mcp.call("history_redo");
+	CHECK(mcp.call("plugin_list", {{"channel", channel}}).at("slots").empty());
+}
+#endif
 
 TEST_CASE("MCP clients play, stop, locate and cycle the transport", "[integration]")
 {
