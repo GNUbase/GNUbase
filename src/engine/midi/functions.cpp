@@ -1406,8 +1406,12 @@ namespace gnubase::engine::midi
 				const RenderChannel& channel = snapshot->channels[index];
 				if (channel.silent)
 					return false;
-				if (channel.output.kind != RenderTarget::Kind::Channel)
+				if (channel.output.kind == RenderTarget::Kind::Bus)
 					return true;
+				if (channel.output.kind != RenderTarget::Kind::Channel)
+					// A channel whose output is None goes nowhere, unless it is a MIDI track playing to a MIDI output
+					// port (reference manual p. 1119).
+					return !channel.midiOutputPort.empty();
 				index = static_cast<size_t>(channel.output.index);
 			}
 			return false;

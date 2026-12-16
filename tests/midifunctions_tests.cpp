@@ -107,8 +107,9 @@ namespace
 		track.id = project.newId();
 		track.type = type;
 		track.name = name;
+		const ObjectId output = type == TrackType::Midi ? 0 : mainMix(project); // as track.add routes them
 		const Channel channel{project.newId(), track.id,
-			type == TrackType::Midi ? ChannelFormat::None : ChannelFormat::Stereo, 0, 0, {}, 0.0, 0.0};
+			type == TrackType::Midi ? ChannelFormat::None : ChannelFormat::Stereo, 0, output, {}, 0.0, 0.0};
 		track.channel = channel.id;
 		project.channels[channel.id] = channel;
 		project.tracks.push_back(track.id);
@@ -2073,6 +2074,22 @@ TEST_CASE("merge leaves out muted parts and, by default, the tracks that don't p
 	{
 		project.trackById.at(organ).enabled = false;
 		CHECK(playingTracks(project) == std::vector<ObjectId>{piano});
+	}
+	SECTION("a track whose output goes nowhere")
+	{
+		channel(piano).output = 0;
+		CHECK(playingTracks(project) == std::vector<ObjectId>{organ, strings});
+		// The MIDI track plays into the instrument, whose output goes nowhere too.
+		channel(organ).output = 0;
+		CHECK(playingTracks(project).empty());
+	}
+	SECTION("a MIDI track playing to a MIDI output port")
+	{
+		channel(strings).output = 0;
+		channel(strings).midiPort = "dummy/out/Synth";
+		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ, strings});
+		channel(strings).midiPort.clear();
+		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ});
 	}
 }
 
