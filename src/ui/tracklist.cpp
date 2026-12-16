@@ -2235,9 +2235,13 @@ namespace gnubase::ui
 		if (!function.empty() && target->HasAttribute("disabled"))
 			return;
 		if (function == "remove") // with its points, and the automation track closes (reference manual p. 878)
+		{
 			m_display.removeAutomationLane(m_parameterLane);
+		}
 		else if (function == "removeUnused")
+		{
 			m_display.removeUnusedAutomation(track);
+		}
 		else if (function == "freezeTrim")
 		{
 			// Freeze Trim of this parameter (reference manual p. 889), in one undo step.
@@ -2246,8 +2250,11 @@ namespace gnubase::ui
 				m_binding.send("automation.freezeTrim", {{"lane", lane->at("id")}});
 		}
 		else if (function == "onlyPlugin")
+		{
 			m_display.showOnlyPlugin(m_parameterLane);
+		}
 		else if (target->HasAttribute("target-index"))
+		{
 			if (const Json* targets = m_display.automationTargets(track))
 			{
 				const auto index = target->GetAttribute<int>("target-index", 0);
@@ -2255,6 +2262,7 @@ namespace gnubase::ui
 					m_display.setAutomationTarget(
 						m_parameterLane, targets->at(static_cast<size_t>(index)).at("target"));
 			}
+		}
 	}
 
 	const TrackList::Row* TrackList::rowOf(Rml::Element* element) const
