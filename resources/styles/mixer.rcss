@@ -333,8 +333,6 @@ menu input.mixer-find-search
 	width: 100%;
 }
 
-/* A quick control's slot (reference manual p. 495): the parameter it is assigned, and below it the parameter's
-   value, since the strip is narrow. The assignment list takes the strip's width. */
 .mixer-quick-control
 {
 	display: flex;
