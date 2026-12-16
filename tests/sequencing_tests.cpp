@@ -434,6 +434,29 @@ TEST_CASE("muted, soloed-out and disabled MIDI tracks send their instrument no a
 	CHECK(played() == ControllerBytes{{0xB0, 7, 95}, {0xB0, 10, 20}, {0xC0, 5}});
 }
 
+TEST_CASE("a MIDI track disabled while its mute kept values sends them once it is enabled again", "[integration]")
+{
+	const int blockSize = GENERATE(17, 64);
+	CAPTURE(blockSize);
+	Song song(blockSize);
+	const ObjectId channel = channelOf(song.client, song.midi);
+	// No channel values to chase: CC 1 from the track's MIDI input is what its mute keeps for unmuting.
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 64}});
+	run(song.client, "midi.inject",
+		{{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 1, 100}}}}}});
+	CHECK(controllersPlayed(song.client, false).empty());
+	// Disabled and unmuted, it sends nothing; what its mute kept waits until it is enabled again.
+	run(song.client, "track.set", {{"track", song.midi}, {"enabled", false}});
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
+	CHECK(controllersPlayed(song.client, false).empty());
+	run(song.client, "track.set", {{"track", song.midi}, {"enabled", true}});
+	CHECK(controllersPlayed(song.client, false) == ControllerBytes{{0xB0, 1, 100}});
+	CHECK(controllersPlayed(song.client, false).empty());
+}
+
 TEST_CASE("a poly pressure lane sends its pitch's pressure to the instrument, on the MIDI track's MIDI channel",
 	"[integration]")
 {

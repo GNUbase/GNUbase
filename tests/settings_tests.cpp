@@ -845,8 +845,8 @@ TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 	CHECK(store.get(settings::g_uiTheme) == "gnubase");
 	CHECK(store.get(settings::g_audioBackend).empty());
 	CHECK(store.get(settings::g_audioDevice).empty());
-	CHECK(store.get(settings::g_audioSampleRate) == 48000.0);
-	CHECK(store.get(settings::g_audioBlockSize) == 256);
+	CHECK(store.get(settings::g_audioSampleRate) == 0.0);
+	CHECK(store.get(settings::g_audioBlockSize) == 0);
 	for (const settings::Definition& definition : settings::userFormat().definitions)
 	{
 		CAPTURE(definition.key);
@@ -872,6 +872,157 @@ TEST_CASE("settings are never read or written on an audio thread", "[unit]")
 	gnubase::rt::setViolationHandler(previous);
 	CHECK(reading > 0);
 	CHECK(writing > 0);
+}
+
+TEST_CASE("zoom preset commands change one of ui.zoomPresets at a time", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto presets = [&client]
+	{ return client.call("settings.get", {{"key", "ui.zoomPresets"}}).value.at("value"); };
+	const auto call = [&client](const std::string& command, Json parameters)
+	{ return client.call(command, std::move(parameters)); };
+	REQUIRE(call("zoom.savePreset", {{"name", "Detail"}, {"seconds", 4.0}}).ok());
+	const Json detail = Json{{"name", "Detail"}, {"seconds", 4.0}};
+	CHECK(presets() == Json::array({detail}));
+	CHECK(nextEvent(client).data == Json{{"values", {{"ui.zoomPresets", Json::array({detail})}}}});
+	REQUIRE(call("zoom.savePreset", {{"name", "Overview"}, {"seconds", 120.0}}).ok());
+	const Json overview = Json{{"name", "Overview"}, {"seconds", 120.0}};
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({detail, overview}));
+	REQUIRE(call("zoom.renamePreset", {{"name", "Detail"}, {"newName", "Close-up"}}).ok());
+	const Json closeUp = Json{{"name", "Close-up"}, {"seconds", 4.0}};
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({closeUp, overview}));
+	CHECK(!call("zoom.renamePreset", {{"name", "Close-up"}, {"newName", "Overview"}}).ok());
+	CHECK(!call("zoom.renamePreset", {{"name", "Missing"}, {"newName", "Other"}}).ok());
+	CHECK(!call("zoom.renamePreset", {{"name", "Close-up"}, {"newName", ""}}).ok());
+	CHECK(!call("zoom.savePreset", {{"name", ""}, {"seconds", 1.0}}).ok());
+	CHECK(!call("zoom.savePreset", {{"name", "Negative"}, {"seconds", -1.0}}).ok());
+	REQUIRE(call("zoom.removePreset", {{"name", "Overview"}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({closeUp}));
+	CHECK(!call("zoom.removePreset", {{"name", "Overview"}}).ok());
+}
+
+TEST_CASE("zoom presets are organized together, all or nothing", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto presets = [&client]
+	{ return client.call("settings.get", {{"key", "ui.zoomPresets"}}).value.at("value"); };
+	const auto call = [&client](const std::string& command, Json parameters)
+	{ return client.call(command, std::move(parameters)); };
+	const auto drain = [&client]
+	{
+		while (client.poll().has_value())
+		{
+		}
+	};
+	const Json a = {{"name", "A"}, {"seconds", 1.0}};
+	const Json b = {{"name", "B"}, {"seconds", 2.0}};
+	const Json c = {{"name", "C"}, {"seconds", 3.0}};
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+
+	// Swapping two names applies at once, though the file has both names; each preset keeps its seconds.
+	const Json bFirst = {{"name", "B"}, {"seconds", 1.0}};
+	const Json aSecond = {{"name", "A"}, {"seconds", 2.0}};
+	REQUIRE(call("zoom.applyPresets", {{"remove", Json::array()}, {"rename", Json{{"A", "B"}, {"B", "A"}}}}).ok());
+	CHECK(nextEvent(client).data == Json{{"values", {{"ui.zoomPresets", Json::array({bFirst, aSecond, c})}}}});
+	CHECK(presets() == Json::array({bFirst, aSecond, c}));
+
+	// A chain A -> B, B -> C works too.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b})}}).ok());
+	drain();
+	REQUIRE(call("zoom.applyPresets", {{"remove", Json::array()}, {"rename", Json{{"A", "B"}, {"B", "C"}}}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({{{"name", "B"}, {"seconds", 1.0}}, {{"name", "C"}, {"seconds", 2.0}}}));
+
+	// A removal frees the name for a rename.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+	REQUIRE(call("zoom.applyPresets", {{"remove", {"B"}}, {"rename", {{"A", "B"}}}}).ok());
+	CHECK(nextEvent(client).name == "settings.changed");
+	CHECK(presets() == Json::array({bFirst, c}));
+
+	// A rename onto a preset that stays, one of a missing preset and an empty new name fail and change nothing.
+	REQUIRE(call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b, c})}}).ok());
+	drain();
+	const gnubase::engine::Result collision = call("zoom.applyPresets", {{"rename", {{"A", "C"}}}});
+	CHECK(!collision.ok());
+	CHECK_THAT(collision.error, ContainsSubstring("a zoom preset C exists"));
+	CHECK(presets() == Json::array({a, b, c}));
+	CHECK(!call("zoom.applyPresets", {{"rename", {{"Missing", "Other"}}}}).ok());
+	CHECK(!call("zoom.applyPresets", {{"rename", {{"A", ""}}}}).ok());
+	CHECK(presets() == Json::array({a, b, c}));
+	CHECK(!client.poll().has_value()); // a refused command emits no settings.changed
+}
+
+TEST_CASE("two GNUbase processes change zoom presets and keep each other's", "[integration]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	const TempDir dir;
+	Engine first(gnubase::audio::makeBackends(), dir.path());
+	Engine second(gnubase::audio::makeBackends(), dir.path());
+	Client one(first);
+	Client two(second);
+	const auto call = [](Client& client, const std::string& command, Json parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, std::move(parameters));
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+	};
+	const auto names = [&dir]
+	{
+		std::vector<std::string> result;
+		const Json presets = readJson(dir.path() / "settings.json").at("values").at("ui.zoomPresets");
+		for (const Json& preset : presets)
+			result.push_back(preset.at("name").get<std::string>());
+		return result;
+	};
+	const auto settingsOf = [](Client& client, const char* key)
+	{ return client.call("settings.get", {{"key", key}}).value.at("value"); };
+	call(one, "zoom.savePreset", {{"name", "Detail"}, {"seconds", 4.0}});
+	// The second process still has what it read at start, and adds its own without dropping the first's.
+	call(two, "zoom.savePreset", {{"name", "Overview"}, {"seconds", 120.0}});
+	CHECK(names() == std::vector<std::string>{"Detail", "Overview"});
+	call(one, "zoom.renamePreset", {{"name", "Detail"}, {"newName", "Close-up"}});
+	CHECK(names() == std::vector<std::string>{"Close-up", "Overview"});
+	CHECK(settingsOf(one, "ui.zoomPresets") ==
+		Json::array({{{"name", "Close-up"}, {"seconds", 4.0}}, {{"name", "Overview"}, {"seconds", 120.0}}}));
+	call(two, "zoom.removePreset", {{"name", "Close-up"}});
+	CHECK(names() == std::vector<std::string>{"Overview"});
+	call(one, "zoom.savePreset", {{"name", "Detail"}, {"seconds", 8.0}});
+	CHECK(names() == std::vector<std::string>{"Overview", "Detail"});
+}
+
+TEST_CASE("the user frame rate preference takes 1 to 1000 frames per second", "[unit]")
+{
+	using gnubase::engine::Client;
+	using gnubase::engine::Engine;
+	Engine engine;
+	Client client(engine);
+	const auto fps = [&client]
+	{ return client.call("settings.get", {{"key", "transport.userFramesPerSecond"}}).value.at("value"); };
+	CHECK(fps() == 30);
+	const Json list = client.call("settings.list").value;
+	const auto entry = std::find_if(list.at("settings").begin(), list.at("settings").end(),
+		[](const Json& each) { return each.at("key") == "transport.userFramesPerSecond"; });
+	REQUIRE(entry != list.at("settings").end());
+	CHECK(entry->at("preference") == true);
+	CHECK(entry->at("schema").at("minimum") == 1);
+	CHECK(entry->at("schema").at("maximum") == 1000);
+	CHECK(!client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 0}}).ok());
+	CHECK(!client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 1001}}).ok());
+	REQUIRE(client.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}}).ok());
+	CHECK(fps() == 60);
+	CHECK(nextEvent(client).name == "settings.changed");
 }
 
 TEST_CASE("settings.get, settings.set and settings.reset change the user settings file", "[integration]")
@@ -933,7 +1084,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"ui.scale": 1.0}})"));
 		const gnubase::engine::Result all = client.call("settings.reset");
 		CHECK(all.value.at("values") == settings::Store(settings::userFormat()).values());
-		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"audio.blockSize": 256}})"));
+		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"audio.blockSize": 0}})"));
 		CHECK_FALSE(client.poll().has_value()); // nothing else changed
 		CHECK(readJson(file).at("values") == Json::object());
 	}

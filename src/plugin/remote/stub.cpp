@@ -307,6 +307,148 @@ namespace gnubase::plugin::remote
 			write(reply, describe(plugin, m_active));
 			return true;
 		}
+		case Message::RemoteControls:
+		{
+			auto* controls = gnubase::plugin::extension<RemoteControls>(plugin);
+			if (controls == nullptr)
+			{
+				error = "the plugin has no remote controls";
+				return false;
+			}
+			const std::vector<RemoteControlsPage> pages = controls->remoteControlsPages();
+			if (pages.size() > g_maxRemoteControlsPages)
+			{
+				error = "too many remote control pages";
+				return false;
+			}
+			write(reply, pages);
+			return true;
+		}
+		case Message::GuiIsApiSupported:
+		case Message::GuiCreate:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			const uint8_t raw = request.u8();
+			const bool floating = request.u8() != 0;
+			if (gui == nullptr || !request.ok() || raw > static_cast<uint8_t>(WindowApi::Wayland))
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid window API";
+				return false;
+			}
+			const auto api = static_cast<WindowApi>(raw);
+			const bool result = type == Message::GuiIsApiSupported ? gui->guiIsApiSupported(api, floating)
+																   : gui->guiCreate(api, floating);
+			reply.u8(result ? 1 : 0);
+			return true;
+		}
+		case Message::GuiDestroy:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			if (gui == nullptr)
+			{
+				error = "the plugin has no editor";
+				return false;
+			}
+			gui->guiDestroy();
+			return true;
+		}
+		case Message::GuiSetScale:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			const double scale = request.f64();
+			if (gui == nullptr || !request.ok())
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid scale";
+				return false;
+			}
+			reply.u8(gui->guiSetScale(scale) ? 1 : 0);
+			return true;
+		}
+		case Message::GuiSize:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			if (gui == nullptr)
+			{
+				error = "the plugin has no editor";
+				return false;
+			}
+			uint32_t width = 0;
+			uint32_t height = 0;
+			const bool sized = gui->guiSize(width, height);
+			reply.u8(sized ? 1 : 0);
+			reply.u32(width);
+			reply.u32(height);
+			return true;
+		}
+		case Message::GuiCanResize:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			if (gui == nullptr)
+			{
+				error = "the plugin has no editor";
+				return false;
+			}
+			reply.u8(gui->guiCanResize() ? 1 : 0);
+			return true;
+		}
+		case Message::GuiAdjustSize:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			uint32_t width = request.u32();
+			uint32_t height = request.u32();
+			if (gui == nullptr || !request.ok())
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid size";
+				return false;
+			}
+			const bool adjusted = gui->guiAdjustSize(width, height);
+			reply.u8(adjusted ? 1 : 0);
+			reply.u32(width);
+			reply.u32(height);
+			return true;
+		}
+		case Message::GuiSetSize:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			const uint32_t width = request.u32();
+			const uint32_t height = request.u32();
+			if (gui == nullptr || !request.ok())
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid size";
+				return false;
+			}
+			reply.u8(gui->guiSetSize(width, height) ? 1 : 0);
+			return true;
+		}
+		case Message::GuiSetParent:
+		case Message::GuiSetTransient:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			WindowHandle window;
+			const bool valid = gnubase::plugin::remote::read(request, window);
+			if (gui == nullptr || !valid)
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid window handle";
+				return false;
+			}
+			const bool result =
+				type == Message::GuiSetParent ? gui->guiSetParent(window) : gui->guiSetTransient(window);
+			reply.u8(result ? 1 : 0);
+			return true;
+		}
+		case Message::GuiShow:
+		case Message::GuiHide:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			if (gui == nullptr)
+			{
+				error = "the plugin has no editor";
+				return false;
+			}
+			const bool result = type == Message::GuiShow ? gui->guiShow() : gui->guiHide();
+			reply.u8(result ? 1 : 0);
+			return true;
+		}
 		case Message::ParamToText:
 		{
 			const auto* params = gnubase::plugin::extension<Params>(plugin);

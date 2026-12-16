@@ -17,6 +17,8 @@
 // plugin's name for this library, so all of them link into one program.
 namespace gnubase::testplugins
 {
+	const Descriptor& analyzerPluginDescriptor();
+	std::unique_ptr<TestPlugin> analyzerCreatePlugin(Host& host);
 	const Descriptor& gainPluginDescriptor();
 	std::unique_ptr<TestPlugin> gainCreatePlugin(Host& host);
 	const Descriptor& synthPluginDescriptor();
@@ -148,6 +150,7 @@ namespace gnubase::testformat
 		}
 
 		const std::array g_entries{
+			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
 			Entry{"synth", testplugins::synthPluginDescriptor, testplugins::synthCreatePlugin},
 			Entry{"latency", testplugins::latencyPluginDescriptor, testplugins::latencyCreatePlugin},
@@ -171,7 +174,12 @@ namespace gnubase::testformat
 			descriptor.name = own.name;
 			descriptor.vendor = "GNUbase";
 			descriptor.version = "1";
-			descriptor.features = {own.instrument ? "instrument" : "audio-effect"};
+			if (own.instrument)
+				descriptor.features = {"instrument"};
+			else if (own.analyzer)
+				descriptor.features = {"analyzer"};
+			else
+				descriptor.features = {"audio-effect"};
 			return descriptor;
 		}
 
@@ -291,6 +299,8 @@ namespace gnubase::testformat
 								 public Render,
 								 public Voices,
 								 public ContextMenu,
+								 public RemoteControls,
+								 public Gui,
 								 public TrackInfoListener,
 								 private testplugins::Host
 		{
@@ -373,7 +383,8 @@ namespace gnubase::testformat
 				if (id == Presets::extensionId() && m_core->presets().empty())
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, Voices, ContextMenu, TrackInfoListener>(this, id);
+					State, Presets, Latency, Tail, Render, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(
+					this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -493,6 +504,84 @@ namespace gnubase::testformat
 					return false;
 				return true;
 			}
+
+			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
+			// controller.
+			std::vector<RemoteControlsPage> remoteControlsPages() override
+			{
+				RemoteControlsPage page;
+				page.section = "Main";
+				page.name = "Macros";
+				page.pageId = 7;
+				page.forPreset = false;
+				const std::vector<testplugins::ParamInfo>& parameters = m_core->params();
+				for (size_t i = 0; i < page.params.size(); ++i)
+					page.params[i] = i < parameters.size() ? parameters[i].id : g_noParam;
+				return {std::move(page)};
+			}
+
+			// Gui: a fake editor, so that the editor extension and the commands reach a plugin without any OS window.
+			bool guiIsApiSupported(WindowApi api, bool floating) const override
+			{
+				return api != WindowApi::Wayland || floating;
+			}
+
+			bool guiCreate(WindowApi api, bool floating) override
+			{
+				if (m_guiCreated || !guiIsApiSupported(api, floating))
+					return false;
+				m_guiCreated = true;
+				m_guiFloating = floating;
+				m_guiApi = api;
+				return true;
+			}
+
+			void guiDestroy() override { m_guiCreated = false; }
+
+			bool guiSetScale(double scale) override { return m_guiCreated && scale > 0.0; }
+
+			bool guiSize(uint32_t& width, uint32_t& height) const override
+			{
+				if (!m_guiCreated)
+					return false;
+				width = m_guiWidth;
+				height = m_guiHeight;
+				return true;
+			}
+
+			bool guiCanResize() const override { return m_guiCreated; }
+
+			bool guiAdjustSize(uint32_t& width, uint32_t& height) const override
+			{
+				if (!m_guiCreated)
+					return false;
+				width = ((width + 15) / 16) * 16;
+				height = ((height + 15) / 16) * 16;
+				return true;
+			}
+
+			bool guiSetSize(uint32_t width, uint32_t height) override
+			{
+				if (!m_guiCreated || width == 0 || height == 0)
+					return false;
+				m_guiWidth = width;
+				m_guiHeight = height;
+				return true;
+			}
+
+			bool guiSetParent(const WindowHandle& parent) override
+			{
+				return m_guiCreated && !m_guiFloating && validWindow(parent);
+			}
+
+			bool guiSetTransient(const WindowHandle& owner) override
+			{
+				return m_guiCreated && m_guiFloating && validWindow(owner);
+			}
+
+			bool guiShow() override { return m_guiCreated; }
+
+			bool guiHide() override { return m_guiCreated; }
 
 			// TrackInfoListener: the engine tells the plugin that its channel changed; it reads the new info through
 			// HostTrackInfo and writes the channel count to a parameter tests can see.
@@ -634,6 +723,13 @@ namespace gnubase::testformat
 			}
 
 		private:
+			bool validWindow(const WindowHandle& window) const
+			{
+				if (window.api != m_guiApi)
+					return false;
+				return window.api == WindowApi::Wayland ? !window.exported.empty() : window.handle != 0;
+			}
+
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
 			void requestValuesRescan() override
@@ -676,6 +772,12 @@ namespace gnubase::testformat
 			std::atomic<bool> m_rescanValues{false};
 			std::atomic<uint32_t> m_notePortRescan{0};
 			std::atomic<bool> m_voiceInfoChanged{false};
+			// The fake editor's state.
+			bool m_guiCreated = false;
+			bool m_guiFloating = false;
+			WindowApi m_guiApi = WindowApi::Win32;
+			uint32_t m_guiWidth = 640;
+			uint32_t m_guiHeight = 480;
 		};
 
 		class TestFactory final : public Factory

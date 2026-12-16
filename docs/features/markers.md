@@ -6,6 +6,8 @@ Marker tracks and markers, locating with them, and the markers in the UI (#91, r
 - **Markers** (#91) sit on marker tracks: tracks without a channel that stay at the top level, at most 10 per project. One marker track is active (`activeMarkerTrack`): marker commands without a track use it, a new marker track becomes it, and removing it activates the topmost one. A position marker marks a position, a cycle marker a range (position and end). Positions are in the marker track's time base; position and cycle markers are numbered separately on each track from 1 (the first free number), and the numbers are what key commands like "locate to marker 3" use. `marker.add`, `marker.put` (position marker N at the cursor: moved there, or added with that number), `marker.set` (move, rename, renumber, move to another marker track), `marker.remove`, `marker.renumber` and `marker.activateTrack` are undo steps with `marker.added`, `marker.changed`, `marker.removed` and `marker.trackActivated` events; `marker.add` and `marker.put` without a marker track add one in the same step. `marker.list` and `marker.range` (the range between the markers around a position, which a range selection by markers spans) are queries.
 - Locating with markers moves the transport, which is not in the document: `marker.locateNext`, `marker.locatePrevious`, `marker.locate` (marker N, or by id) and `marker.setLocators` (to a cycle marker) compute sample positions from the document and run `transport.locate` or `transport.set` inside the command (`CommandContext::call`), so clients see `transport.changed` and no undo step. Marker commands that default to the cursor or the locators read them with `transport.get` the same way.
 - **Cycle Follows When Locating to Markers** (p. 428), the user setting `transport.cycleFollowsMarkers` (off by default): `marker.locate`, `marker.locateNext` and `marker.locatePrevious` also set the locators to the marker they locate to: a cycle marker's range (also when they reach its end), or from a position marker to the next marker position or cycle marker end after it on its track. After the last marker, the locators stay.
+- `project.get` lists each marker with its `positionSamples` and `endSamples` (`null` for position markers), in the
+  project's samples, as `marker.list` does.
 
 ## Marker files
 
@@ -148,10 +150,11 @@ project through the app's shared reads (`ui::ProjectReads`, #378) like the event
   where a click locates to the marker; then the id number, the type, the position, the end and length (cycle markers)
   and the description. All but the type are text fields, which Enter or leaving the field changes (`marker.set`; a
   number that is taken, text that isn't a number or a time, or an end before the position shows the old value again).
-  Times are in the primary time format, the project setup's (`project.set {timeFormat}`, p. 317); lengths are shown as
-  lengths ("0.2.0.0" for two beats in bars and beats); a new position moves a cycle marker as a whole, a new length
-  moves its end. Rows select with clicks, Ctrl, Shift, the arrow keys, Page Up and Page Down, Home and End (p. 428);
-  Enter locates to the selected marker.
+  Times are in the primary time format, the project setup's (`project.set {timeFormat}`, p. 317), with fps (User) at
+  `transport.userFramesPerSecond`, which the window follows as it changes; lengths are shown as lengths ("0.2.0.0" for
+  two beats in bars and beats); a new position moves a cycle marker as a whole, a new length moves its end. Rows select
+  with clicks, Ctrl, Shift, the arrow keys, Page Up and Page Down, Home and End (p. 428); Enter locates to the selected
+  marker.
 - **Several markers at once** (p. 430): with several rows selected, a value typed into a text field (id number,
   description, position, end or length) changes only the marker of its row, as the reference does for timecode values
   and text fields. The reference changes several selected markers together only through an attribute's checkbox, and
@@ -212,6 +215,9 @@ description or length typed into one of several selected rows changing only that
 the marker track, cycle follows and sync selection both ways, paused while recording; and the marker key commands
 locating, setting and recalling markers. `tests/marker_tests.cpp` covers `transport.cycleFollowsMarkers` for the three
 locate commands.
+`tests/marker_tests.cpp` also checks that `project.get` gives each marker its position and end in project samples,
+also after a tempo change.
+
 `tests/markertrack_ui_tests.cpp`: on the fake window system, dragging a position marker, moving a cycle marker by its
 upper border, resizing it by its handles, a press inside it only selecting it, several selected markers moving in one
 undo step, snapping to bars and dropping on another marker track, also straight down; Ctrl-drag adding a cycle marker,

@@ -7,6 +7,7 @@
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/sampleeditor.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -1333,4 +1334,48 @@ TEST_CASE("sample editor Draw edits a volume curve at coarse zoom in one undo st
 		}));
 	f.app.ui().release(f.window, point(4000, 0.8), ui::MouseButton::Left, {"meta"});
 	CHECK(curve() == external);
+}
+
+TEST_CASE("a right click in the sample editor's display opens the toolbox, by the setting and modifiers", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto toolbox = [&f] { return f.elements("#se-toolbox").at(0).at("visible").get<bool>(); };
+	const auto rightClick = [&f](const ui::Target& target, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse, the current
+	// tool checked.
+	rightClick(f.at(3000), {});
+	CHECK(!toolbox());
+	rightClick(f.at(3000), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(f.elements("#se-toolbox > menuitem").size() == 5);
+	CHECK(f.elements("#se-toolbox > menuitem[checked]").at(0).at("attributes").at("se-tool") == "range");
+	f.click(of("#se-toolbox > menuitem[se-tool=draw]"));
+	CHECK(f.editor().tool() == ui::SampleTool::Draw);
+	CHECK(f.has(".se-tool[se-tool=draw]", "checked"));
+	CHECK(!toolbox());
+
+	// On: a right click without a modifier opens it; with one it opens nothing. A click on a tool chooses it and
+	// closes the toolbox without changing the selection.
+	f.selection(2000, 3000);
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
+	REQUIRE(f.app.waitUntil(
+		[&f] { return !f.elements(".se-display").at(0).at("attributes").value("contextmenu", "").empty(); }));
+	rightClick(f.at(3000), {});
+	REQUIRE(toolbox());
+	CHECK(f.elements("#se-toolbox > menuitem[se-tool=draw][checked]").size() == 1);
+	f.click(of("#se-toolbox > menuitem[se-tool=zoom]"));
+	CHECK(f.editor().tool() == ui::SampleTool::Zoom);
+	CHECK(f.has(".se-tool[se-tool=zoom]", "checked"));
+	CHECK(!toolbox());
+	CHECK(f.view().at("selectionStart") == 2000);
+	CHECK(f.view().at("selectionEnd") == 3000);
+	rightClick(f.at(3000), {"ctrl"});
+	CHECK(!toolbox());
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }

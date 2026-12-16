@@ -114,6 +114,19 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
 (generation). The slot's plugin instance keeps the state, so it is not made again.
 
+## Editors (#69)
+
+`plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
+its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
+host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`.
+`plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
+`plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
+internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
+plugin fails as usual, GNUbase keeps running and closing the editor still completes. Real OS windows, editor frames
+and embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
+without a window.
+
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
@@ -134,20 +147,28 @@ which `channel.changed` carries.
 
 ## In the UI
 
-The inspector's Inserts section (docs/features/inspector.md) shows a channel's slots, one row each: a click on an empty
-slot's name opens the effect selector, which lists the effects of `processor.list` (not the instruments) with a search
-field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of
-the packed slot list when the row is empty past the last plugin, while a loaded slot's selector replaces its effect in
-one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a
-loaded slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass
-and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it.
+`ui::InsertRack` (`src/ui/insertrack.h`) is the Inserts rack shared by the inspector's Inserts section, the mixer strips
+and the channel settings window: a channel's slots, one row each. Each view has menus of its own in its document, named
+after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the inspector, `#mixer-effect-menu` and
+`#mixer-insert-menu` in the mixer and the channel settings window. The mixer hides the Inserts section unless Set up
+Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
+channels and VCA faders have no section.
+
+A click on an empty slot's name opens the effect selector, which lists the effects of `processor.list` (not the
+instruments) with a search field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with
+`plugin.insert` at the end of the packed slot list when the row is empty past the last plugin, while a loaded slot's
+selector replaces its effect in one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and
+offers No Effect to remove it; a loaded slot's name or its edit button opens its control panel, whose parameter controls
+send `parameter.set`. Bypass and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for
+the slot or removes it. Its labels, tooltips and selector text come from the string table (`inserts.*`), with plugin,
+parameter and track names as user data ([localization.md](localization.md)).
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
 then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
 tracks, except the slot's own channel and the ones whose audio comes back to it (`routesTo` in `src/ui/mixer.cpp`),
-which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is
-hidden while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
+which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is hidden
+while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
 
 ## Checks
 
@@ -167,6 +188,12 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   the split off gives the normal stereo back, and in `graph.get` the slot node feeds the two mono channels' nodes by
   mapped connections and no longer its own channel's; on a mono channel the split slot's node runs in stereo, its
   plugin is made again for two channels, and both sides of its output reach their tracks.
+- `tests/inserts_ui_tests.cpp` drives the rack in the mixer window and the channel settings window: the Inserts section
+  hidden in the mixer until Set up Window Layout shows it, the sixteen rows, the effect selector with its favorites and
+  search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
+  split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
+  loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector and
+  its slot context menu.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
@@ -193,6 +220,9 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   hosting mode`): the scanned VST3 latency test plugin inserted on a track delays its path by its reported latency,
   the graph compensates the other path, and the render matches the plain render delayed by that latency sample for
   sample in every hosting mode and at 8 processing threads.
+- `tests/pluginslots_tests.cpp` (`a scanned CLAP analyzer plugin is an effect that can be inserted and passes its
+  audio through unchanged`): a scanned CLAP analyzer with only the `analyzer` feature is listed as an effect, can be
+  inserted, and passes its audio through unchanged.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
@@ -220,11 +250,23 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused.
+- `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
+  in process and through a host process in every hosting mode, including window handles and a host crash with the
+  editor open.
+- `tests/pluginhost_tests.cpp` (`plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode`):
+  opens and closes the test format's fake editor through both commands in every hosting mode, checks the job results
+  and the `plugin.editorOpened` and `plugin.editorClosed` events, and checks that a host crash while the editor is
+  open leaves GNUbase running and able to close the editor.
+- `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
+  main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
-  them then.
+- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor` and
+  `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no OS window yet, and the
+  MCP UI tools reach them later.
+- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
+  editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
 - The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan

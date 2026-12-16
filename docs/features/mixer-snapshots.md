@@ -32,9 +32,10 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
     to one of them warns (pp. 452-453).
 - A recall is one undo step (p. 444) and emits `channel.changed`, `bus.volume.changed`, `bus.sections.changed`, the
   plugin events and `mixer.snapshotRecalled` with the snapshot, its name, the recalled channels and busses and those of
-  them with automation data. The snapshots themselves are settings saved with the project (`mixerSnapshots`), like
-  the mixers' views: saving, updating and renaming one is no undo step, and undo leaves them as they are. Those emit
-  `mixer.snapshots.changed` with the list. Files from before snapshots have none.
+  them with automation data. The snapshots themselves are settings saved with the project (`mixerSnapshots`), like the
+  mixers' views: saving, updating and renaming one is no undo step, and undo leaves them as they are. Those emit
+  `mixer.snapshots.changed` with the list. Updating or setting a snapshot to what it already has changes nothing: no
+  event, and the project's revision stays (#1258). Files from before snapshots have none.
 
 ## In the mixer
 
@@ -74,10 +75,11 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
 pre gain, equalizer, send and inserts, leaves MIDI channels alone, and is one undo step; inserts as saved keep their
 ids; the recall settings and `channels` limit what is recalled, and channels added or removed since are left alone;
 snapshots are named, renamed, given notes and updated, not as undo steps, at most ten, and saved and loaded with the
-project; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have automation data, a
-fader and a plug-in lane counting and a lane without points not, `mixer.snapshotAutomation` answers the same without
-recalling and leaves the lanes in place, and the recall settings are the user setting `mixer.snapshotRecall`, with
-its defaults, bad values refused, and kept across a restart on the same settings folder.
+project; updating or setting a snapshot to what it already has changes nothing, leaving the revision, the history and
+the events alone; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have automation
+data, a fader and a plug-in lane counting and a lane without points not, `mixer.snapshotAutomation` answers the same
+without recalling and leaves the lanes in place, and the recall settings are the user setting `mixer.snapshotRecall`,
+with its defaults, bad values refused, and kept across a restart on the same settings folder.
 `tests/mixersnapshots_ui_tests.cpp` drives a mixer window: the toolbar saves a snapshot, the Snapshot
 Functions menu updates and recalls it as one undo step, and Save Mixer Snapshot is disabled at ten; the Snapshots tab
 lists, selects and renames snapshots (Enter, Escape, a click elsewhere), keeps typed notes, updates the snapshot a

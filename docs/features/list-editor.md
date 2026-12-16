@@ -179,20 +179,21 @@ doesn't have (#1580).
 - **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
   ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
-  offset, frame rate and sample rate. The arrow button at its right end (button.list-ruler-format) and a right click in
-  it open its time format menu (#list-ruler-format-menu); an item chosen with Ctrl (Cmd) also sets the project's primary
-  time format for all windows (p. 69). The ruler lies in quarter notes, as the event display's time axis is linear in
-  ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)); its marks in a time format are the real times
-  at their positions, so that they follow the project's tempo (p. 70). The event display shows the editor's parts' whole
-  range at first, and zooms and scrolls as the project window does ([event-display.md](event-display.md)): the zoom tool
-  zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl (Cmd) and the wheel over it or the ruler zoom around the
-  mouse, 1.25 per line, and Shift and the wheel scroll a tenth of what shows per line; a drag down in the ruler's lower
-  half zooms in, up out, 2 per 40 dp, around where it started, which stays under the mouse as it goes across, so that a
-  drag sideways scrolls. It shows at least a sixteenth note and at most the parts' range, and stays within it as the
-  parts change. A zoom or scroll step only moves the events and sets the ruler; the rows stay. The zoom is the editor's
-  own, like the project window's: no engine state, and the MCP UI tools reach it with the mouse. The body always shows
-  its vertical scrollbar, and the header keeps the scrollbar's room without showing one, so that the ruler lies exactly
-  over the rows' event display.
+  offset, frame rate and sample rate; user frames use `transport.userFramesPerSecond` and follow changes to the setting,
+  in the ruler, the columns and the status line. The arrow button at its right end (button.list-ruler-format) and a
+  right click in it open its time format menu (#list-ruler-format-menu); an item chosen with Ctrl (Cmd) also sets the
+  project's primary time format for all windows (p. 69). The ruler lies in quarter notes, as the event display's time
+  axis is linear in ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)); its marks in a time format are
+  the real times at their positions, so that they follow the project's tempo (p. 70). The event display shows the
+  editor's parts' whole range at first, and zooms and scrolls as the project window does
+  ([event-display.md](event-display.md)): the zoom tool zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl
+  (Cmd) and the wheel over it or the ruler zoom around the mouse, 1.25 per line, and Shift and the wheel scroll a tenth
+  of what shows per line; a drag down in the ruler's lower half zooms in, up out, 2 per 40 dp, around where it started,
+  which stays under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note and
+  at most the parts' range, and stays within it as the parts change. A zoom or scroll step only moves the events and
+  sets the ruler; the rows stay. The zoom is the editor's own, like the project window's: no engine state, and the MCP
+  UI tools reach it with the mouse. The body always shows its vertical scrollbar, and the header keeps the scrollbar's
+  room without showing one, so that the ruler lies exactly over the rows' event display.
 - **Value display** (pp. 1252, 1255): a press and a drag set the value of every event they cross from the mouse's
   place in the bar, in one undo step; a velocity is at least 1. While the drag goes on only the bars change, and the
   rows are built once per project and view the editor is given, with the project's time context read once for them.
@@ -337,3 +338,6 @@ share the editor window.
   and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the note's end; and while snap is on,
   a move drag and a resize drag in the event display landing on a bar of the snap grid and, with Snap Type Events, on
   another event's start.
+
+- `tests/listeditor_ui_tests.cpp` also checks the ruler and columns showing user frames at
+  `transport.userFramesPerSecond`, both the default 30 and 24 fps.

@@ -954,6 +954,8 @@ TEST_CASE("project.load repairs an out-of-range sample rate without losing nativ
 		Json expected = original;
 		expected["sampleRate"] = repaired;
 		expected["markers"][0]["position"] = rate > 0.0 ? repaired : 48000.0;
+		// The marker track is linear, so its position in samples is its position.
+		expected["markers"][0]["positionSamples"] = expected["markers"][0]["position"];
 		const Json after = run(client, "project.get");
 		if (rate > 0.0)
 		{

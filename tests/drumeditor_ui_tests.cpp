@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/keyeditor.h"
 #include "ui/rmlui.h"
 #include "uiapp.h"
 
@@ -1532,4 +1533,45 @@ TEST_CASE("the drumstick shows its pointer, and a note's ends the resize pointer
 	CHECK(pointer(f.inside(".key-note", 2.0)) == "resize");
 	CHECK(pointer(end()) == "resize");
 	CHECK(pointer(f.at(8.0, 36)).empty());
+}
+
+TEST_CASE("a right click in the drum editor's note display opens the toolbox, by the setting and modifiers", "[ui]")
+{
+	Fixture f;
+	f.scroll(38);
+	const auto toolbox = [&f] { return f.elements("#key-editor-toolbox").at(0).at("visible").get<bool>(); };
+	const auto tool = [&f] { return f.app.appUi().editorWindow()->keyEditor()->tool(); };
+	const auto rightClick = [&f](const ui::Target& target, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse with the drum
+	// editor's tools, the draw tool the Drumstick.
+	rightClick(f.at(8, 38), {});
+	CHECK(!toolbox());
+	rightClick(f.at(8, 38), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 8);
+	CHECK(f.elements("#key-editor-toolbox > menuitem[key-tool=draw]").at(0).value("text", "") == "Drumstick");
+	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
+		"objectSelection");
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=draw]"));
+	CHECK(tool() == ui::KeyTool::Draw);
+	CHECK(f.has(".key-tool[key-tool=draw]", "checked"));
+	CHECK(!toolbox());
+
+	// On: a right click without a modifier opens it; with one it opens nothing.
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
+	REQUIRE(f.app.waitUntil(
+		[&f] { return !f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "").empty(); }));
+	rightClick(f.at(8, 38), {});
+	REQUIRE(toolbox());
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=mute]"));
+	CHECK(tool() == ui::KeyTool::Mute);
+	CHECK(f.has(".key-tool[key-tool=mute]", "checked"));
+	rightClick(f.at(8, 38), {"ctrl"});
+	CHECK(!toolbox());
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }

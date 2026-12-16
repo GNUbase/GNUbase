@@ -113,4 +113,4 @@ undo step.
 
 Record in Editor (p. 349); Length Adjustment, Insert Reset Events after Record and the latency compensation for live
 playing (p. 350, p. 1616); the MIDI thru filter and the reference's Record-Enable allows MIDI Thru switch; SysEx from
-the inputs; the CC Automation Setup dialog's UI ([automation.md](automation.md)).
+the inputs.

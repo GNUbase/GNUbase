@@ -1421,6 +1421,24 @@ TEST_CASE("the audio part editor's info line reads edits in its ruler format", "
 	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
 }
 
+TEST_CASE("the audio part editor's info line and ruler use the user frame rate setting", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=userFrames]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=userFrames]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:15"; }));
+	CHECK(f.value("length") == "00:00:00:15");
+
+	// At 24 fps the half second is twelve frames.
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:12"; }));
+	CHECK(f.value("length") == "00:00:00:12");
+}
+
 TEST_CASE("the audio part editor's ruler context menu can set the primary time format", "[ui]")
 {
 	Fixture f;
@@ -3150,4 +3168,45 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.5); }));
 	f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", g_second / 2}});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+}
+
+TEST_CASE("a right click in the audio part editor's display opens the toolbox, by the setting and modifiers", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto toolbox = [&f] { return f.elements("#ape-toolbox").at(0).at("visible").get<bool>(); };
+	const auto rightClick = [&f](const ui::Target& target, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse, the current
+	// tool checked.
+	rightClick(f.at(0.25, 0), {});
+	CHECK(!toolbox());
+	rightClick(f.at(0.25, 0), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 8);
+	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
+	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
+	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
+	CHECK(f.has(".ape-tool[ape-tool=erase]", "checked"));
+	CHECK(!toolbox());
+
+	// On: a right click without a modifier opens it, also on an event, which it leaves unselected; with one it opens
+	// nothing.
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
+	REQUIRE(f.app.waitUntil(
+		[&f] { return !f.elements(".ape-display").at(0).at("attributes").value("contextmenu", "").empty(); }));
+	rightClick(of(eventSelector(f.first)), {});
+	REQUIRE(toolbox());
+	CHECK(f.selection().empty());
+	f.click(of("#ape-toolbox > menuitem[ape-tool=split]"));
+	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Split);
+	CHECK(f.has(".ape-tool[ape-tool=split]", "checked"));
+	CHECK(f.events().size() == 2);
+	rightClick(f.at(0.25, 0), {"ctrl"});
+	CHECK(!toolbox());
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }

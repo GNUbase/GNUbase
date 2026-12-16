@@ -177,6 +177,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   enters there can be any.
 - **Show Note Length** (p. 1227) shows the notes as boxes of their length, which the object selection tool and the
   drumstick resize at their ends as in the key editor (p. 1242); in its middle the drumstick still deletes the note.
+- **Toolbox** (p. 65): the key editor's `#key-editor-toolbox` ([key-editor.md](key-editor.md)) with the drum editor's
+  tools, the draw tool Drumstick, opened by a right click in the note display as the key editor's is.
 - **Commands** (`app::AppUi`): `editor.openDrum` (MIDI > Open Drum Editor, p. 1221) opens the selected MIDI parts
   in the editor window's drum editor; in the Edit menu, `drumMap.load` (Load Drum Map...) and `drumMap.save` (Save
   Drum Map...) load a `.drm` file into the project and save the drum map of the editor's active track, through the
@@ -270,3 +272,5 @@ the pads they play; Create Drum Map from Instrument (p. 1238); reordering the li
   note display and the velocity lane and the transposition palette leaving them as they were; Adapt to Zoom snapping the
   drumstick to the note value that the grid's width chooses, its notes as long as the quantize grid's value; named keys,
   and the drum editor's sound list, lining up the notes with their velocity bars and parts.
+- `tests/drumeditor_ui_tests.cpp`: the toolbox on a right click in the note display, by the setting and modifiers, with
+  the drum editor's tools and the Drumstick.

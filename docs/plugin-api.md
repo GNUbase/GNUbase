@@ -238,6 +238,11 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 
 Plugin editors are windows of the host process (#69); GNUbase never embeds a plugin window in one of its own windows across processes. On Windows a parent/child or owner/owned relationship between windows of different threads, and so of different processes, attaches the threads' input queues, transitively ([The Old New Thing, 2013](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)). A hanging plugin editor could then freeze GNUbase's UI, which rule 3 forbids.
 
+GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor`, background jobs on the host
+manager's job thread that announce `plugin.editorOpened` and `plugin.editorClosed`. The proxy forwards the `Gui` calls
+over the control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main
+thread after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
+
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.
 - The host process creates a top-level **frame window** per editor and embeds the plugin's view in it, so parent and child are in the same process and thread. The frame has no relationship to any GNUbase window that the OS would turn into shared input; the host process keeps it in front of GNUbase's windows by other means, per OS (#69):
   - **Windows:** an unowned top-level window, kept off the taskbar (`WS_EX_TOOLWINDOW`). Owned windows would attach the input queues just as child windows do, so they are ruled out. GNUbase tells the host process when it becomes the active application or stops being it; meanwhile the host process keeps its frames topmost, and drops topmost when another application becomes active. GNUbase also passes minimizing and restoring on.
@@ -278,11 +283,12 @@ What the proxy does with each call, and what crosses the process boundary:
 | `keySwitches`, `noteNames` | control connection | asked each time (`KeySwitches`, `NoteNames`), so they follow the instance's preset |
 | `applyAudioPortRequests`, `setAudioPortActive` | control connection | while inactive; the plugin asks for a ports rescan when it changed them, and `Describe` fetches them |
 | `voiceInfo` | none | from the cache, valid while the plugin is active |
+| `remoteControlsPages` | none | from the proxy's cache, read from the instance with `RemoteControls` at init, activation, state and preset loads and rescans |
 | `populateContextMenu`, `performContextMenuAction` | control connection | quick queries on the command thread, like value texts |
 | `flushParams` while inactive | control connection | the host refuses it until its audio thread has handled the last Stop: after a late Stop the flush waits for that within the query deadline, and a change the host still refuses goes with the next block |
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
 | `saveState`, `loadState`, presets | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
-| `gui*` | control connection | the windows live in the host process |
+| `gui*` | control connection | the windows live in the host process; the editor commands run them as jobs |
 | `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
 | `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine sends the channel's info with the plugin's creation and pushes changes; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
 | `requestCallback`, timers, file descriptors, LV2 workers | none | served in the host process |
@@ -443,7 +449,11 @@ Each step comes with its tests first.
 
 1. **This spike (#61):** the note and the header draft in `src/plugin`, with a test that adapts a built-in processor through the API.
 2. **IPC transport (#62):** the audio and control connections carry `Event`, `Transport` and the plugin block record as fixed-layout records; the round-trip benchmark uses a plugin-shaped block. The plugin host's handshake checks `g_apiVersion` (#64).
-3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`, `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu` and `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
+3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
+   `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
+   `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`
+   and `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a
+   built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.

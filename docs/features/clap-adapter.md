@@ -40,20 +40,20 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 Editors (#69), configurable ports, port activation, surround and ambisonic layouts, voice info, track info, the host's
 log and context menus. The engine's remote proxy now carries configurable ports, port activation, voices, track info,
-context menus and presets for the adapters that implement them (#283, #72); remote controls are still to come.
+context menus, presets and remote controls for the adapters that implement them (#283, #72).
 
 ## Tests
 
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
 audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a
-plugin host process; the hosted comparison also checks note ports and the render extension. It also checks the state
-round trip, latency and restart requests, the tail, the absence of allocations while processing, preset discovery of
-the wrapped test plugins and of preset files (flags, plugin ids, extensions and loading by location and key), and, with
-a recording CLAP plugin, every conversion, the thread check, which host calls wait for the main thread, note names and
-remote controls, and the timers and file descriptor watches the plugin asks its host for.
+plugin host process; the hosted comparison also checks note ports, remote controls and the render extension. It also
+checks the state round trip, latency and restart requests, the tail, the absence of allocations while processing,
+preset discovery of the wrapped test plugins and of preset files (flags, plugin ids, extensions and loading by location
+and key), and, with a recording CLAP plugin, every conversion, the thread check, which host calls wait for the main
+thread, note names and remote controls, and the timers and file descriptor watches the plugin asks its host for.
 `tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches from its
-main loop, and that presets list and load through a host process in every hosting mode.
+main loop, and that presets and remote controls pass through a host process in every hosting mode.
 `tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host process and checks that its gestures
 arrive with their sample offsets and one gesture id per begin, change and end ([automation.md](automation.md)). Crash
 and hang are only described in the test process, never processed there.

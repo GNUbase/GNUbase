@@ -239,6 +239,11 @@ namespace gnubase::plugin::remote
 			m_activatable = info.audioPortsActivatable;
 			setParams(info);
 		}
+		if (!fetchRemoteControls(*current))
+		{
+			release(*current);
+			return false;
+		}
 		return true;
 	}
 
@@ -348,6 +353,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(info, false);
+		fetchRemoteControls(*current);
 		m_flags = 0;
 		m_processing = false;
 		publish(current.get());
@@ -484,6 +490,7 @@ namespace gnubase::plugin::remote
 				const std::vector<double> values = info.values;
 				applyInfo(std::move(info), true);
 				rescanValues(values);
+				fetchRemoteControls(*current);
 			}
 			else
 			{
@@ -616,7 +623,8 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, TrackInfoListener>(this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(
+			this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1253,6 +1261,195 @@ namespace gnubase::plugin::remote
 		return performed && reader.ok();
 	}
 
+	std::vector<RemoteControlsPage> RemotePlugin::remoteControlsPages()
+	{
+		rt::assertNotRealtime("RemotePlugin::remoteControlsPages");
+		const std::scoped_lock lock(m_mutex);
+		return m_remoteControls;
+	}
+
+	bool RemotePlugin::fetchRemoteControls(Binding& binding)
+	{
+		if (!has(RemoteControls::extensionId()))
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_remoteControls.clear();
+			return true;
+		}
+		const HostConnection::Reply reply = call(binding, Message::RemoteControls, {}, m_deadlines.query);
+		if (!reply.ok)
+		{
+			logging::warning("Cannot read the remote controls of {}: {}", m_id, reply.error);
+			return false;
+		}
+		Reader reader(reply.body);
+		std::vector<RemoteControlsPage> pages;
+		if (!read(reader, pages) || !reader.ok())
+		{
+			logging::warning("The plugin host sent invalid remote controls for {}", m_id);
+			return false;
+		}
+		const std::scoped_lock lock(m_mutex);
+		m_remoteControls = std::move(pages);
+		return true;
+	}
+
+	bool RemotePlugin::guiIsApiSupported(WindowApi api, bool floating) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiIsApiSupported");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(static_cast<uint8_t>(api));
+		writer.u8(floating ? 1 : 0);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiCreate(WindowApi api, bool floating)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCreate");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(static_cast<uint8_t>(api));
+		writer.u8(floating ? 1 : 0);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCreate, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	void RemotePlugin::guiDestroy()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiDestroy");
+		if (!has(Gui::extensionId()))
+			return;
+		static_cast<void>(call(*binding(), Message::GuiDestroy, {}, m_deadlines.job));
+	}
+
+	bool RemotePlugin::guiSetScale(double scale)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetScale");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.f64(scale);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSize(uint32_t& width, uint32_t& height) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSize, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool sized = reader.u8() != 0;
+		const uint32_t reportedWidth = reader.u32();
+		const uint32_t reportedHeight = reader.u32();
+		if (!reader.ok() || !sized)
+			return false;
+		width = reportedWidth;
+		height = reportedHeight;
+		return true;
+	}
+
+	bool RemotePlugin::guiCanResize() const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCanResize");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCanResize, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiAdjustSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u32(width);
+		writer.u32(height);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiAdjustSize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool adjusted = reader.u8() != 0;
+		const uint32_t adjustedWidth = reader.u32();
+		const uint32_t adjustedHeight = reader.u32();
+		if (!reader.ok() || !adjusted)
+			return false;
+		width = adjustedWidth;
+		height = adjustedHeight;
+		return true;
+	}
+
+	bool RemotePlugin::guiSetSize(uint32_t width, uint32_t height)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u32(width);
+		writer.u32(height);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetSize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetParent(const WindowHandle& parent)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetParent");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		write(writer, parent);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetTransient(const WindowHandle& owner)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetTransient");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		write(writer, owner);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiSetTransient, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiShow()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiShow");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiHide()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiHide");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiHide, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
 	void RemotePlugin::trackInfoChanged()
 	{
 		rt::assertNotRealtime("RemotePlugin::trackInfoChanged");
@@ -1509,6 +1706,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(std::move(info), false);
+		fetchRemoteControls(*binding());
 		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
 		if (data != nullptr)
 			m_lastState.assign(data, data + size);
@@ -1558,6 +1756,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(std::move(info), false);
+		fetchRemoteControls(*binding());
 		return true;
 	}
 
@@ -1640,8 +1839,12 @@ namespace gnubase::plugin::remote
 			if (!ok && error.empty())
 				error = "the plugin has other ports in the other host";
 		}
+		if (ok)
+			ok = fetchRemoteControls(*fresh);
 		if (!ok)
 		{
+			if (error.empty())
+				error = "cannot read the plugin's remote controls";
 			release(*fresh);
 			return false;
 		}
@@ -1698,8 +1901,12 @@ namespace gnubase::plugin::remote
 		PluginInfo activeInfo;
 		if (ok && old->active)
 			ok = activateIn(*fresh, activeInfo, error);
+		if (ok)
+			ok = fetchRemoteControls(*fresh);
 		if (!ok)
 		{
+			if (error.empty())
+				error = "cannot read the plugin's remote controls";
 			release(*fresh);
 			return false;
 		}

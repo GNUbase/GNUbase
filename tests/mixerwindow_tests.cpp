@@ -156,7 +156,6 @@ TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
 	Rml::Element* root = document.GetElementById("standalone-mixer");
 	REQUIRE(root != nullptr);
 	ui::MeterReader meters(app.engine(), app.appUi().binding());
-	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
 	uint64_t effectTrack = 0;
 	int effectSend = 0;
 	ui::MixerActions actions;
@@ -167,7 +166,7 @@ TEST_CASE("a mixer owns its send menu without document scripts", "[ui]")
 		effectSend = send;
 	};
 	{
-		ui::Mixer mixer(app.appUi().binding(), meters, app.appUi().docking(), strings, *root, "",
+		ui::Mixer mixer(app.appUi().binding(), app.appUi().strings(), meters, app.appUi().docking(), *root, "",
 			ui::MixerKind::ChannelSettings, std::move(actions));
 		mixer.showTrack(source.track);
 		REQUIRE(app.waitUntil([&] { return document.QuerySelector("[param=\"sends.1.preFader\"]") != nullptr; }));
@@ -2281,6 +2280,7 @@ TEST_CASE(
 	clickWith(strip(bass.channel) + " button[control=solo]", "ctrl");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, bass.channel).at("solo") == true; }));
 	CHECK(channelJson(app, guitar.channel).at("solo") == false);
+	REQUIRE(app.waitUntil([&] { return !has(button(guitar, "solo"), "checked"); }));
 	// Alt-click switches solo defeat, which the button shows.
 	clickWith(strip(guitar.channel) + " button[control=solo]", "alt");
 	REQUIRE(app.waitUntil([&] { return has(button(guitar, "solo"), "defeated"); }));
@@ -2313,6 +2313,116 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return !has(toolbar("listen"), "checked") && !has(toolbar("mute"), "checked"); }));
 	CHECK(channelJson(app, guitar.channel).at("listen") == false);
 	CHECK(channelJson(app, keys.channel).at("mute") == false);
+}
+
+// #1880: the mixer's Mute and Solo buttons show their click at once, as the track list's do, and keep it against an
+// older project read.
+TEST_CASE("the mixer's mute and solo buttons show their click at once and keep it against an older read", "[ui]")
+{
+	test::CommandHolds holds;
+	test::UiApp app({1200, 700});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	const auto checked = [&](const Added& added, const char* control)
+	{ return has(element(app, window, strip(added.channel) + " button[control=" + control + "]"), "checked"); };
+	const auto defeated = [&](const Added& added)
+	{ return has(element(app, window, strip(added.channel) + " button[control=solo]"), "defeated"); };
+	const auto clickWith = [&](const Added& added, const char* control, const std::vector<std::string>& modifiers = {})
+	{
+		app.ui().click(window, {strip(added.channel) + " button[control=" + control + "]", 0, std::nullopt},
+			ui::MouseButton::Left, 1, modifiers);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	// A change from another client makes the mixer read the project; the reads before the clicks wait behind two holds.
+	app.call("track.set", {{"track", guitar.track}, {"name", "Lead"}});
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(binding.waiting("project.get") != 0);
+	holder.send("test.hold");
+
+	// Each click shows at once, while the engine has none of them; a second click goes from what the first shows.
+	clickWith(guitar, "mute");
+	CHECK(checked(guitar, "mute"));
+	clickWith(guitar, "solo");
+	CHECK(checked(guitar, "solo"));
+	clickWith(bass, "solo", {"alt"}); // solo defeat
+	CHECK(defeated(bass));
+	CHECK(!checked(bass, "solo"));
+	clickWith(bass, "mute");
+	CHECK(checked(bass, "mute"));
+	clickWith(bass, "mute");
+	CHECK(!checked(bass, "mute"));
+	CHECK(binding.waiting("channel.set") == 5);
+
+	// The read from before the clicks comes in: the buttons stay as clicked.
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	CHECK(checked(guitar, "mute"));
+	CHECK(checked(guitar, "solo"));
+	CHECK(defeated(bass));
+	CHECK(!checked(bass, "mute"));
+
+	// The engine takes them, and the buttons and the engine agree.
+	holds.release(2);
+	REQUIRE(app.waitUntil([&] { return binding.waiting("channel.set") == 0; }));
+	CHECK(channelJson(app, guitar.channel).at("mute") == true);
+	CHECK(channelJson(app, guitar.channel).at("solo") == true);
+	CHECK(channelJson(app, bass.channel).at("soloDefeat") == true);
+	CHECK(channelJson(app, bass.channel).at("mute") == false);
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	CHECK(checked(guitar, "mute"));
+	CHECK(checked(guitar, "solo"));
+	CHECK(defeated(bass));
+	CHECK(!checked(bass, "mute"));
+}
+
+// #1880: a refused Mute or Solo click shows the engine's state again.
+TEST_CASE("a refused mixer mute click shows the engine's state again", "[ui]")
+{
+	test::CommandHolds holds;
+	test::UiApp app({1200, 700});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	const std::string mute = strip(guitar.channel) + " button[control=mute]";
+	const auto checked = [&] { return has(element(app, window, mute), "checked"); };
+
+	// The engine is held while the track is removed and a second hold behind the click: the click's command is refused
+	// while the project read that removes the strip waits behind the second hold.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("track.remove", {{"track", guitar.track}});
+	app.ui().click(window, {mute, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked());
+	holder.send("test.hold");
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!checked());
+	holds.release(2);
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 2; }));
 }
 
 namespace
@@ -3241,22 +3351,17 @@ TEST_CASE("Alt held suspends linking, Abs passes values on as given and Q-Link l
 	CHECK(has(element(app, window, "#mixer-link-quick"), "checked"));
 	// Pressing a selected channel's control keeps the selection; Guitar's group takes Bass along (p. 460).
 	clickMute(keys, {});
-	REQUIRE(app.waitUntil([&] { return muted(keys); }));
-	CHECK(muted(guitar));
-	CHECK(muted(bass));
+	REQUIRE(app.waitUntil([&] { return muted(keys) && muted(guitar) && muted(bass); }));
 	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
 	click(app, window, "#mixer-link-quick");
 	CHECK(!has(element(app, window, "#mixer-link-quick"), "checked"));
 	// Shift+Alt held links them for as long as it is held.
 	clickMute(guitar, {"shift", "alt"});
-	REQUIRE(app.waitUntil([&] { return !muted(guitar); }));
-	CHECK(!muted(keys));
-	CHECK(!muted(bass));
+	REQUIRE(app.waitUntil([&] { return !muted(guitar) && !muted(keys) && !muted(bass); }));
 	CHECK(selectedChannels(app, window) == std::vector<uint64_t>{guitar.channel, keys.channel});
 	// Without either, the change stays on the channel (and its group).
 	clickMute(keys, {});
-	REQUIRE(app.waitUntil([&] { return muted(keys); }));
-	CHECK(!muted(guitar));
+	REQUIRE(app.waitUntil([&] { return muted(keys) && !muted(guitar) && !muted(bass); }));
 }
 
 TEST_CASE(

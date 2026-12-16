@@ -971,6 +971,24 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "timecode"; }));
 }
 
+TEST_CASE("the list editor shows user frames at the user frame rate setting", "[ui]")
+{
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "userFrames"}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(".list-editor-header ruler.list-ruler");
+			return !found.empty() && found.at(0).at("attributes").value("format", "") == "userFrames";
+		}));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "00:00:00:15"; }));
+	CHECK(f.cell(row("note", f.high), "length") == "00:00:00:15");
+
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "00:00:00:12"; }));
+	CHECK(f.cell(row("note", f.high), "length") == "00:00:00:12");
+}
+
 TEST_CASE("the list editor draws, erases and moves events and edits values in the value display", "[ui]")
 {
 	Fixture f;

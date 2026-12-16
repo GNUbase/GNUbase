@@ -2600,13 +2600,13 @@ th
 	padding: 3dp 10dp;
 	white-space: nowrap;
 	font-weight: bold;
-	border-bottom: 1px solid;
+	border-bottom-width: 1px;
 }
 
 tfoot td
 {
 	font-weight: bold;
-	border-top: 1px solid;
+	border-top-width: 1px;
 }
 
 /* Splitters between the elements of a flex row or column; the grip shows which way they move, and so does the pointer:
@@ -2931,7 +2931,7 @@ splitter.column .splitter-grip-horizontal
 }
 
 .inspector-empty, .inspector.empty .inspector-header, .inspector.empty .inspector-sections,
-.inspector .unavailable, .inspector-section.collapsed .section-body
+.inspector .unavailable, .insert .unavailable, .inspector-section.collapsed .section-body
 {
 	display: none;
 }
@@ -3187,16 +3187,35 @@ menuitem svg.effect-favorite
 	height: 22dp;
 }
 
+.inspector .signature-event-bar, .inspector .signature-event-name
+{
+	height: 20dp;
+	min-width: 0;
+	padding: 2dp 4dp;
+}
+
 .inspector .signature-event-bar
 {
 	width: 32dp;
-	flex-shrink: 0;
+	flex: 0 0 32dp;
+	text-align: right;
+}
+
+.inspector .signature-event-bar input.text
+{
+	text-align: right;
 }
 
 .inspector .signature-event-name
 {
 	width: 40dp;
-	flex-shrink: 0;
+	flex: 0 0 40dp;
+	text-align: left;
+}
+
+.inspector .signature-event-name input.text
+{
+	text-align: left;
 }
 
 .inspector .signature-event-pattern

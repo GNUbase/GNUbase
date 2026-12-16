@@ -222,14 +222,23 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"nudge.set", 1,
 				"Changes the project's nudge grid; what isn't given stays. " + settingsText +
-					" The settings are not undo steps; they are saved with the project. Emits nudge.changed.",
+					" The settings are not undo steps; they are saved with the project. Emits nudge.changed. "
+					"The settings the project has already change nothing: no event, and the project doesn't count as "
+					"modified.",
 				{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}}, settingsSchema,
 				false},
 			"Change nudge settings",
 			[](Project& project, CommandContext& context)
 			{
+				const NudgeSettings before = project.nudge;
 				project.nudge = nudgeSettingsFrom(context.parameters(), project.nudge);
 				Json result = toJson(project.nudge);
+				// The settings the project has change nothing, which would count the project as modified (#1258).
+				if (project.nudge == before)
+				{
+					context.markUnchanged();
+					return result;
+				}
 				context.emit("nudge.changed", result);
 				return result;
 			});

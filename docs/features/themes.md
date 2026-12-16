@@ -7,9 +7,10 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
 
 - **Design system.** The shared style sheets in `resources/styles` lay out every widget in `dp`: sizes, padding, the
   parts of drop-down lists, sliders, scroll bars and tabs. RmlUi has no default style sheet, so they also make `div`,
-  `p` and the like blocks. They hold no colors, fonts or skins, and no font sizes, apart from the small labels of the
-  key editor's and the controller lanes' sheets, which a list in `tests/theme_tests.cpp` holds until they move to the
-  themes (#594); that test reads every sheet in the folder.
+  `p` and the like blocks. They hold no colors, fonts or skins, and no font sizes: the themes own every color, font and
+  visual detail, including the small labels of the key editor, the drum editor and the controller lanes, which take
+  their sizes from the theme's font size tokens (#594). `tests/theme_tests.cpp` reads every sheet in the folder,
+  checks that none names a font size, and checks that each theme sizes those labels from its tokens.
 - **Themes.** A theme is a folder in `resources/themes` with its skins (SVG), `manifest.json`, `tokens.json` and
   `theme.rcss`. `tools/skin/generate.py` makes all of them from one table of tokens per theme (colors, radii, border
   widths, font sizes and families, and the events' look: how opaque colored events' bodies are, the one shade that
@@ -93,7 +94,8 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
 - **Containers:** `.dialog` (and `dialog`), `.dialog-titlebar`, `.panel`, `.panel-header`, `.toolbar`, `.display`,
   `.tooltip` (and `tooltip`), `.menu` with `.menu-item` and `.menu-separator` (and `menu`, `menuitem` with `:hover`,
   `:focus-visible`, `:disabled` and `.checked`, `menuseparator`), `.list` with `.list-item` (`.selected`) (and
-  `listview` with `listitem` and table rows, `.tree-toggle`), `tabset` with its tabs.
+  `listview` with `listitem` and table rows, `.tree-toggle`), tables, whose headers' underline and footer's upper line
+  are hairlines in the border color, `tabset` with its tabs.
 - **Mixer and editor parts**, which the widget library's elements are made of ([widgets.md](widgets.md)): `.knob`,
   `.knob-pointer`, `.fader`, `.fader-cap`, `.slider-track`, `.slider-fill`, `.slider-thumb`, `valuefield`, `.meter`,
   `.meter-fill`, `.meter-peak`, the color picker's `.color-field`, `.color-hue` and their thumbs, `.splitter-grip-vertical`, `.splitter-grip-horizontal`, `.dropdown-arrow`,
@@ -135,6 +137,7 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
   the selected track list row's rounded corners lie in the skins' corners.
 - `tests/stylerules_tests.cpp`: C++ and Lua code (`src`, `resources`, `tests/lua`) never sets a style property other
   than geometry from data (position, size, transform), and documents and shared style sheets never name a theme.
+- `tests/rmlui_tests.cpp`: every style sheet under `resources` loads without RmlUi logging a parse warning or error.
 - `tests/window_tests.cpp`: a page of widgets (`tests/data/ui/widgets.rml`) in every theme, and in the default theme
   at dp ratio 2, compared with golden images on every platform; switching back to a theme gives the same pixels. Its
   toolbar holds bar buttons: plain, checked, disabled and one that shows a value.

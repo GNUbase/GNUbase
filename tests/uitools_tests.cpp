@@ -372,6 +372,17 @@ TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on ano
 		fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}});
 	CHECK(dropped.at("element").at("id") == "target");
 	CHECK(recorder.events.at("dragdrop").at("target") == "target");
+
+	// A drag moves the clock on by a second and leaves it there, also after more drags, so neither a click nor another
+	// drag right after is a double click.
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const double before = clock->GetElapsedTime();
+	for (int i = 0; i < 2; ++i)
+		fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}});
+	CHECK(clock->GetElapsedTime() == before + 2.0);
 }
 
 TEST_CASE(

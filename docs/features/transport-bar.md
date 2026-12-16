@@ -109,7 +109,9 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   Project Setup (`project.set {timeFormat}`) remains an undo step. The displays follow the project's format after undo
   and loading a project. The others are the user setting `ui.timeFormats` (`secondary`, `timeDisplay`: `barsBeats`,
   `seconds`, `timecode`, `samples` or `userFrames`; Timecode and Bars+Beats by default), kept after a restart; a
-  `primary` in it, from before #537, is ignored. So every transport control shows the same. The menus' items have `slot`
+  `primary` in it, from before #537, is ignored. The user frames format (`userFrames`) runs at the user setting
+  `transport.userFramesPerSecond` (30 fps by default, 1 to 1000, reference manual pp. 69-70, 1616), which the display
+  text, typed positions and wheel steps read. So every transport control shows the same. The menus' items have `slot`
   and `format`, and the item of the slot's format is checked.
 
 ## Sections and setup panes
@@ -219,26 +221,27 @@ text, timecode hours past 2147483647, lengths in bars and beats across a tempo c
 `project.get`. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
 button of the transport bar, all its controls inside a 1024-pixel window at a dp ratio of 0.8, a new transport panel as
 wide as its sections, a window too narrow for the transport bar hiding its last sections whole, the Left and Right
-Divider keeping the sections outside them, and the panel without dividers, the switches following
-another client's changes, the marker buttons with and without markers, Locators to Selection by button and key, the time
-format menus, Exchange Time Formats by button and key, `ui.timeFormats` and the project's time format from the engine,
-also by undo and redo; in every theme and every format, at dp ratios of 1 and 0.85, each theme applied before it is
-measured, the cursor's displays keeping their width and the controls to their right their place through positions with
-more and fewer digits, up to each format's widest text the widths hold (bars -999 and 9999 in 99/1, just under 100
-hours, 11 digits of samples), with their text inside; positions, locators and a length typed into the displays (also the
-position a display shows, from between its ticks), the tempo and signature fields with undo, every key command, the
-transport panel opened by F2, by an enter command and again after its window was closed, and the time display window
-with its context menu; Rewind, Forward and Fast Forward winding while their key or button is held and stopping when it
-goes up, also after Shift; Nudge Cursor on bar, beat and second grids and at the project start; the wheel on the
-position, locator and range displays in three formats, and past the largest project position, where positions, locators
-and a length typed stop too, also for turns far larger than a wheel's; a drag and wheel turns on the tempo field as one
-undo step each, in fixed tempo mode and in tempo track mode; a tempo with more decimals than the field shows, kept when
-the field is left untouched and set when its number is typed; the position typed back into the primary display during
-playback; Show Beat Count Only and the window sizes, kept for the window opened again; the time display window's bounds
-scaled from the UI scale they were saved at, when it opens after a restart and when another layout places it open; and
-the setup panes of the transport bar and the panel, each with its own sections, and Show All. A button or menu item with
-a command that doesn't exist, parameters it doesn't take or parameters that aren't JSON makes `TransportControls` throw;
-without a check, only the last. `tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a
-copy of the resources with a control that is refused: the window closes again, also when it is opened a second time,
-`transportPanel()` or `timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks
-held keys, `tests/theme_tests.cpp` the themes' time display sizes.
+Divider keeping the sections outside them, and the panel without dividers, the switches following another client's
+changes, the marker buttons with and without markers, Locators to Selection by button and key, the time format menus,
+Exchange Time Formats by button and key, `ui.timeFormats` and the project's time format from the engine, also by undo
+and redo; in every theme and every format, at dp ratios of 1 and 0.85, each theme applied before it is measured, the
+cursor's displays keeping their width and the controls to their right their place through positions with more and fewer
+digits, up to each format's widest text the widths hold (bars -999 and 9999 in 99/1, just under 100 hours, 11 digits of
+samples), with their text inside; user frames at the transport.userFramesPerSecond setting; positions, locators and a
+length typed into the displays (also the position a display shows, from between its ticks), the tempo and signature
+fields with undo, every key command, the transport panel opened by F2, by an enter command and again after its window
+was closed, and the time display window with its context menu; Rewind, Forward and Fast Forward winding while their key
+or button is held and stopping when it goes up, also after Shift; Nudge Cursor on bar, beat and second grids and at the
+project start; the wheel on the position, locator and range displays in three formats, and past the largest project
+position, where positions, locators and a length typed stop too, also for turns far larger than a wheel's; a drag and
+wheel turns on the tempo field as one undo step each, in fixed tempo mode and in tempo track mode; a tempo with more
+decimals than the field shows, kept when the field is left untouched and set when its number is typed; the position
+typed back into the primary display during playback; Show Beat Count Only and the window sizes, kept for the window
+opened again; the time display window's bounds scaled from the UI scale they were saved at, when it opens after a
+restart and when another layout places it open; and the setup panes of the transport bar and the panel, each with its
+own sections, and Show All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
+parameters that aren't JSON makes `TransportControls` throw; without a check, only the last. `tests/mainmenu_tests.cpp`
+opens the transport panel and the time display window from a copy of the resources with a control that is refused: the
+window closes again, also when it is opened a second time, `transportPanel()` or `timeDisplay()` stays null, and the
+other window still opens. `tests/keycommands_tests.cpp` checks held keys, `tests/theme_tests.cpp` the themes' time
+display sizes.

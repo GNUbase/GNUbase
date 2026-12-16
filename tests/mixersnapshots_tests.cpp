@@ -395,3 +395,47 @@ TEST_CASE("the recall settings are the user setting mixer.snapshotRecall, kept a
 	CHECK(result.value.at("value") ==
 		Json{{"volume", false}, {"selectedOnly", true}, {"warnBeforeDeletingPluginAutomation", false}});
 }
+
+// #1258: updating or renaming a snapshot to what it has changes nothing: no event, no revision, no history.
+TEST_CASE("updating or renaming a snapshot to what it has changes nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "mixer.snapshots.changed")
+				++changes;
+		});
+	const ObjectId audio = f.channel("audio");
+	f.call("channel.set", {{"channel", audio}, {"volume", -6.0}});
+	f.call("mixer.saveSnapshot", {{"name", "Verse"}, {"notes", "drier"}});
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int count = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		count = changes;
+	}
+
+	CHECK(f.call("mixer.setSnapshot", {{"snapshot", 1}, {"name", "Verse"}, {"notes", "drier"}}) ==
+		Json{{"snapshot", 1}, {"name", "Verse"}, {"notes", "drier"}});
+	CHECK(f.call("mixer.updateSnapshot", {{"snapshot", 1}}).at("notes") == "drier");
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// A change still advances the revision and announces it.
+	f.call("mixer.setSnapshot", {{"snapshot", 1}, {"notes", "wetter"}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count + 1);
+	}
+}

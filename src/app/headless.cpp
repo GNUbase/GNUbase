@@ -83,6 +83,18 @@ namespace gnubase::app
 			if (const std::string device = stringSetting(client, "audio.device"); !device.empty())
 				parameters["device"] = device;
 		}
+		if (!options.sampleRate)
+		{
+			const engine::Result saved = client.call("settings.get", {{"key", "audio.sampleRate"}});
+			if (saved.ok() && saved.value.at("value").get<double>() > 0.0)
+				parameters["sampleRate"] = saved.value.at("value").get<double>();
+		}
+		if (!options.blockSize)
+		{
+			const engine::Result saved = client.call("settings.get", {{"key", "audio.blockSize"}});
+			if (saved.ok() && saved.value.at("value").get<int64_t>() > 0)
+				parameters["blockSize"] = saved.value.at("value").get<int64_t>();
+		}
 		parameters["fallBackToDummy"] = true;
 		parameters["start"] = true;
 		const engine::Result result = client.call("audio.setDevice", parameters);
