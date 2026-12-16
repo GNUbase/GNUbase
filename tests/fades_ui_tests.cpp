@@ -1114,8 +1114,8 @@ TEST_CASE(
 	const std::optional<double> outGain = lineAt("out", 0.25);
 	REQUIRE(inGain.has_value());
 	REQUIRE(outGain.has_value());
-	CHECK(*inGain == Catch::Approx(0.5).margin(0.001));
-	CHECK(*outGain == Catch::Approx(0.5).margin(0.001));
+	CHECK(inGain.value() == Catch::Approx(0.5).margin(0.001));
+	CHECK(outGain.value() == Catch::Approx(0.5).margin(0.001));
 	const ui::Curve* mark = curveOf(app, "#crossfade-in-display curve.splice");
 	REQUIRE(mark != nullptr);
 	REQUIRE(mark->points().size() == 2);
@@ -1131,7 +1131,7 @@ TEST_CASE(
 	CHECK(splice("out") == "0.75");
 	const std::optional<double> movedOut = lineAt("out", 0.75);
 	REQUIRE(movedOut.has_value());
-	CHECK(*movedOut == Catch::Approx(0.5).margin(0.001));
+	CHECK(movedOut.value() == Catch::Approx(0.5).margin(0.001));
 
 	// A point added where the stretched curve is halfway gets that position on the curve.
 	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
