@@ -306,11 +306,10 @@
 			local folder = track.type == "folder"
 			local options =
 				{'<option value="0">' .. escape(gnubase.ui.translate{id="import.newTrack"}) .. "</option>"}
-			local named = false
 			for _, mine in ipairs(dialog.project.tracks) do
 				if mine.type == track.type then
-					options[#options + 1] = '<option value="' .. mine.id .. '">' .. escape(mine.name) .. "</option>"
-					named = true
+					options[#options + 1] = '<option value="' .. mine.id .. '" data-i18n-user="">' ..
+						escape(mine.name) .. "</option>"
 				end
 			end
 			local fold = folder and '<button class="import-fold" id="import-fold-' .. track.id ..
@@ -321,8 +320,8 @@
 				'<span class="import-name"><span data-i18n-user="">' .. escape(track.name) .. "</span>" ..
 				(track.importable and "" or escape(gnubase.ui.translate{id="import.notImportable"})) .. "</span>" ..
 				'<span class="import-type">' .. escape(trackTypeLabel(track.type)) .. "</span>" ..
-				'<select class="import-destination" id="import-destination-' .. track.id .. '"' ..
-				(named and ' data-i18n-user=""' or "") .. ">" .. table.concat(options) .. "</select></div>"
+				'<select class="import-destination" id="import-destination-' .. track.id .. '">' ..
+				table.concat(options) .. "</select></div>"
 		end
 
 		-- The tracks of the file as a tree: the tracks inside a folder in a container after it, which folds.

@@ -290,7 +290,7 @@ TEST_CASE("ui_dom reads the DOM: ids, classes, attributes, text, values, visibil
 		REQUIRE(found.size() == 1);
 		CHECK(found[0].at("value") == "pad");
 		CHECK(found[0].at("options") == Json::parse(R"([{"value": "piano", "text": "Grand piano", "selected": false},
-				{"value": "pad", "text": "Warm pad", "selected": true}])"));
+				{"value": "pad", "text": "Warm pad", "selected": true, "userData": true}])"));
 	}
 	SECTION("boxes are in the window's pixels, twice the dp on a Retina monitor")
 	{

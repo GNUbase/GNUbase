@@ -76,10 +76,12 @@ track and bus dialogs are migrated. The rest of the UI follows in later slices o
   Multi-Channel, Freeze Channel Options and Unfreeze Channel Options take their titles, labels, buttons, tooltips,
   options and Lua messages from the table (`addTrack.*`, `bus.*`, `rack.*`, `preset.*`, `import.*`, `split.*`,
   `merge.*`, `convert.*`, `freeze.*`, `unfreeze.*`, `format.*`, `trackType.*` and `common.*`). Options whose text Lua
-  builds from engine data, such as the add-track routing lists, the preset lists and the import destination lists,
-  keep track, bus and preset names as user data and mark their lists `data-i18n-user`; the Track Preset missing-media
-  message and the Import Options project settings put user data, such as file names and preset names, in
-  `data-i18n-user` spans. Engine errors shown in these dialogs stay as the engine words them.
+  builds from engine data, such as the add-track routing lists, the preset lists, the rack instrument list and the
+  import destination lists, keep track, bus, preset, instrument and processor names as user data by marking those
+  `option` elements `data-i18n-user`, which `ui::Automation::dom` reports as `userData` on the option so the pseudo
+  audit skips only them and still checks the fixed entries beside them, such as 'No Bus' and 'New Track'. The Track
+  Preset missing-media message and the Import Options project settings put user data, such as file names and preset
+  names, in `data-i18n-user` spans. Engine errors shown in these dialogs stay as the engine words them.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
