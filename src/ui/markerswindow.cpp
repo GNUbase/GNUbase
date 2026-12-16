@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The markers window (ui/markers.h): the active marker track's markers in a table, to locate, edit, add and remove.
 #include "ui/markers.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -63,14 +64,6 @@ namespace gnubase::ui
 			while (element != nullptr && element->GetTagName() != tag)
 				element = element->GetParentNode();
 			return element;
-		}
-
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
 		}
 
 		// The marker id of the row the element is in, 0 outside a row.
@@ -211,7 +204,14 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads), m_document(document.GetObserverPtr()),
 		  m_list(document.GetElementById("marker-list")), m_head(document.GetElementById("marker-head")),
 		  m_rows(document.GetElementById("marker-rows")), m_tracks(document.GetElementById("marker-track")),
-		  m_functions(document.GetElementById("marker-functions-menu"))
+		  m_functions(document.GetElementById("marker-functions-menu")),
+		  m_userFrames(binding,
+			  [this](int rate)
+			  {
+				  m_markers.time.userFramesPerSecond = rate;
+				  if (m_loaded)
+					  show();
+			  })
 	{
 		for (const Rml::EventId id : g_events)
 			document.AddEventListener(id, this);
@@ -372,7 +372,7 @@ namespace gnubase::ui
 				m_loading = false;
 				if (result.ok())
 				{
-					m_markers = readMarkers(result.value);
+					m_markers = readMarkers(result.value, m_userFrames.framesPerSecond());
 					// The primary time format (reference manual p. 317).
 					m_format = timeFormatFromName(result.value.value("timeFormat", std::string("barsBeats")))
 								   .value_or(TimeFormat::BarsBeats);

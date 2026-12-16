@@ -71,6 +71,24 @@
 			return element ~= nil and element:HasAttribute("checked")
 		end
 
+		local function formatLabel(name)
+			local labels = {
+				mono = gnubase.ui.translate{id="format.mono"},
+				stereo = gnubase.ui.translate{id="format.stereo"},
+				LRC = gnubase.ui.translate{id="format.lrc"},
+				LRS = gnubase.ui.translate{id="format.lrs"},
+				["LRC+LFE"] = gnubase.ui.translate{id="format.lrcLfe"},
+				["LRS+LFE"] = gnubase.ui.translate{id="format.lrsLfe"},
+				LRCS = gnubase.ui.translate{id="format.lrcs"},
+				["LRCS+LFE"] = gnubase.ui.translate{id="format.lrcsLfe"},
+				quadro = gnubase.ui.translate{id="format.quadro"},
+				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
+				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
+				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+			}
+			return labels[name] or name
+		end
+
 		function dialog.load(document)
 			-- The destination formats (reference manual p. 212), the multichannel ones of the command's enum.
 			local options = {}
@@ -78,8 +96,9 @@
 				if command.name == "track.mergeToMultiChannel" then
 					for _, name in ipairs(command.parameters.properties.format.enum) do
 						if name ~= "mono" then
-							options[#options + 1] = '<option value="' .. name .. '"' ..
-								(#options == 0 and " selected" or "") .. ">" .. name .. "</option>"
+							options[#options + 1] = '<option value="' .. escape(name) .. '"' ..
+								(#options == 0 and " selected" or "") .. ">" .. escape(formatLabel(name)) ..
+								"</option>"
 						end
 					end
 				end
@@ -97,7 +116,8 @@
 			if checked(document, "source-selected") then
 				parameters.tracks = gnubase.ui.projectSelection().tracks
 				if #parameters.tracks == 0 then
-					document:GetElementById("merge-message").inner_rml = "No tracks are selected."
+					document:GetElementById("merge-message").inner_rml =
+						escape(gnubase.ui.translate{id="convert.noTracksSelected"})
 					return
 				end
 			end
@@ -121,49 +141,49 @@
 		end
 	</script>
 </head>
-<body onshow="MergeToMultiChannel.load(document)">
+<body onshow="MergeToMultiChannel.load(document)" data-i18n-document-title="merge.title">
 	<dialog id="merge-to-multichannel-dialog">
-		<div class="dialog-titlebar">Merge Mono to Multi-Channel</div>
+		<div class="dialog-titlebar" data-i18n="merge.title"/>
 		<div class="section">
-			<div class="title">Source Tracks</div>
+			<div class="title" data-i18n="convert.sourceTracks"/>
 			<div class="row">
 				<input type="radio" id="source-all" name="source-tracks" checked=""/>
-				<label for="source-all">All Mono Tracks</label>
+				<label for="source-all" data-i18n="convert.allMonoTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-selected" name="source-tracks"/>
-				<label for="source-selected">Selected Tracks</label>
+				<label for="source-selected" data-i18n="convert.selectedTracks"/>
 			</div>
 		</div>
 		<div class="section">
-			<div class="title">Options</div>
+			<div class="title" data-i18n="convert.options"/>
 			<div class="row">
 				<input type="radio" id="source-keep" name="source" checked=""/>
-				<label for="source-keep">Keep Source Tracks</label>
+				<label for="source-keep" data-i18n="convert.keepSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-mute" name="source"/>
-				<label for="source-mute">Mute Source Tracks</label>
+				<label for="source-mute" data-i18n="convert.muteSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-delete" name="source"/>
-				<label for="source-delete">Delete Source Tracks</label>
+				<label for="source-delete" data-i18n="convert.deleteSourceTracks"/>
 			</div>
 			<div class="row">
 				<input type="radio" id="source-newproject" name="source"/>
-				<label for="source-newproject">Create New Project</label>
+				<label for="source-newproject" data-i18n="convert.createNewProject"/>
 			</div>
 		</div>
 		<div class="section">
-			<div class="title">Destination Format</div>
+			<div class="title" data-i18n="merge.destinationFormat"/>
 			<div class="row">
-				<select id="destination-format" title="Destination Format"/>
+				<select id="destination-format" data-i18n-title="merge.destinationFormat"/>
 			</div>
 		</div>
 		<div class="row" id="merge-message"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="merge-ok" class="primary" onclick="MergeToMultiChannel.ok(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="merge-ok" class="primary" onclick="MergeToMultiChannel.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

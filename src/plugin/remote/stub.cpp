@@ -281,6 +281,49 @@ namespace gnubase::plugin::remote
 			write(reply, describe(plugin, m_active));
 			return true;
 		}
+		case Message::Presets:
+		{
+			auto* presets = gnubase::plugin::extension<Presets>(plugin);
+			if (presets == nullptr)
+			{
+				error = "the plugin has no presets";
+				return false;
+			}
+			const std::vector<PresetInfo> list = presets->presets();
+			reply.u32(static_cast<uint32_t>(list.size()));
+			for (const PresetInfo& preset : list)
+				write(reply, preset);
+			return true;
+		}
+		case Message::LoadPreset:
+		{
+			auto* presets = gnubase::plugin::extension<Presets>(plugin);
+			PresetInfo preset;
+			if (presets == nullptr || !read(request, preset) || !presets->loadPreset(preset))
+			{
+				error = "the plugin cannot load the preset";
+				return false;
+			}
+			write(reply, describe(plugin, m_active));
+			return true;
+		}
+		case Message::RemoteControls:
+		{
+			auto* controls = gnubase::plugin::extension<RemoteControls>(plugin);
+			if (controls == nullptr)
+			{
+				error = "the plugin has no remote controls";
+				return false;
+			}
+			const std::vector<RemoteControlsPage> pages = controls->remoteControlsPages();
+			if (pages.size() > g_maxRemoteControlsPages)
+			{
+				error = "too many remote control pages";
+				return false;
+			}
+			write(reply, pages);
+			return true;
+		}
 		case Message::ParamToText:
 		{
 			const auto* params = gnubase::plugin::extension<Params>(plugin);

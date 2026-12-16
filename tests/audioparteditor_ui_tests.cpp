@@ -1421,6 +1421,24 @@ TEST_CASE("the audio part editor's info line reads edits in its ruler format", "
 	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
 }
 
+TEST_CASE("the audio part editor's info line and ruler use the user frame rate setting", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=userFrames]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=userFrames]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:15"; }));
+	CHECK(f.value("length") == "00:00:00:15");
+
+	// At 24 fps the half second is twelve frames.
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:12"; }));
+	CHECK(f.value("length") == "00:00:00:12");
+}
+
 TEST_CASE("the audio part editor's ruler context menu can set the primary time format", "[ui]")
 {
 	Fixture f;
@@ -2998,4 +3016,156 @@ TEST_CASE("with snap off the audio part editor moves and splits events where the
 	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
 	const auto length = f.event(f.second).at("length").get<int64_t>();
 	CHECK(std::abs(static_cast<double>(length) - (0.3 * g_second)) < g_second / 200.0);
+}
+
+TEST_CASE("the audio part editor's ruler shows the display's stretch, which the zoom tool, the wheel and the ruler "
+		  "zoom and scroll",
+	"[ui]")
+{
+	Fixture f;
+	f.open();
+	const std::string ruler = ".ape-ruler";
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(ruler);
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const Json displayBox = f.box(".ape-display");
+	const double width = displayBox.at("width").get<double>();
+	const auto displayTarget = [&](double fraction)
+	{
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const double x = displayBox.at("x").get<double>() + (fraction * width);
+		const double y = lane.at("y").get<double>() + (lane.at("height").get<double>() / 2.0);
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	const auto xAt = [&](double fraction)
+	{
+		const Json shown = f.box(ruler);
+		return static_cast<int>(
+			std::lround(shown.at("x").get<double>() + (fraction * shown.at("width").get<double>())));
+	};
+	const auto eventWidth = [&](uint64_t id)
+	{ return f.box(eventSelector(id)).at("width").get<double>() / f.box(".ape-display").at("width").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	CHECK(std::abs(eventWidth(f.first) - 0.25) < 0.01);
+
+	// The zoom tool zooms in by 2 around the click, with Alt out again (p. 101). The click is on a whole pixel: where
+	// it is in the width.
+	const double three =
+		((static_cast<double>(pointOf(displayTarget(0.75)).x) - displayBox.at("x").get<double>()) / width);
+	const double afterZoom = three;
+	f.tool("zoom");
+	f.click(displayTarget(0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(afterZoom, afterZoom + 1.0); }));
+	CHECK(std::abs(eventWidth(f.second) - 0.5) < 0.01);
+	f.click(displayTarget(0.75), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	// It zooms out no further than the parts' range.
+	f.click(displayTarget(0.75), 1, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(0.0, 2.0));
+
+	// Ctrl (Cmd) and the wheel zoom around the mouse, 1.25 per line; Shift and the wheel scroll a tenth of what shows
+	// per line, as far as the parts' end; the plain wheel leaves the stretch.
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, -3.0F, {"ctrl"});
+	const double length = 2.0 * std::pow(1.25, -3.0);
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0 - (length / 2), 1.0 + (length / 2)); }));
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, 1.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0 - (length * 0.4), 1.0 + (length * 0.6)); }));
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, 1.0F);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(1.0 - (length * 0.4), 1.0 + (length * 0.6)));
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, 20.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(2.0 - length, 2.0); }));
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, 10.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+
+	// A drag down in the ruler's lower half zooms in by 2 per 40 dp around where it started, which follows the mouse
+	// across; up zooms out. One in its upper half doesn't zoom (p. 101).
+	const Json rulerBox = f.box(ruler);
+	const auto upper =
+		static_cast<int>(std::lround(rulerBox.at("y").get<double>() + (rulerBox.at("height").get<double>() / 4)));
+	const auto top =
+		static_cast<int>(std::lround(rulerBox.at("y").get<double>() + (rulerBox.at("height").get<double>() * 3 / 4)));
+	const auto dp40 = static_cast<int>(std::lround(40.0F * f.context().GetDensityIndependentPixelRatio()));
+	f.app.ui().drag(
+		f.window, ui::Target{"", 0, ui::Point{xAt(0.5), upper}}, ui::Target{"", 0, ui::Point{xAt(0.25), upper + dp40}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(0.0, 2.0));
+	f.app.ui().drag(
+		f.window, ui::Target{"", 0, ui::Point{xAt(0.5), top}}, ui::Target{"", 0, ui::Point{xAt(0.25), top + dp40}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shows(0.75, 1.75); }));
+	CHECK(std::abs(eventWidth(f.second) - 0.5) < 0.01);
+
+	// The tools work in the stretch shown: a click selects the event where the display shows it.
+	f.tool("objectSelection");
+	f.click(displayTarget(0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{f.second}; }));
+
+	f.app.ui().drag(f.window, ui::Target{"", 0, ui::Point{xAt(0.5), top}},
+		ui::Target{"", 0, ui::Point{xAt(0.5), top - (2 * dp40)}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+}
+
+TEST_CASE(
+	"the audio part editor's stretch stays in place at the least zoom and within the parts as they change", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto shown = [&]
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return std::pair{-1.0, -1.0};
+		const Json& attributes = found.at(0).at("attributes");
+		return std::pair{std::stod(attributes.value("start", "nan")), std::stod(attributes.value("end", "nan"))};
+	};
+	const auto shows = [&](double start, double end)
+	{
+		const auto [from, to] = shown();
+		return std::abs(from - start) < 0.01 && std::abs(to - end) < 0.01;
+	};
+	const Json displayBox = f.box(".ape-display");
+	const double width = displayBox.at("width").get<double>();
+	const auto displayTarget = [&](double fraction)
+	{
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const double x = displayBox.at("x").get<double>() + (fraction * width);
+		const double y = lane.at("y").get<double>() + (lane.at("height").get<double>() / 2.0);
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	const double three =
+		((static_cast<double>(pointOf(displayTarget(0.75)).x) - displayBox.at("x").get<double>()) / width);
+
+	// The zoom tool zooms in by 2 around the click, which stays at three quarters of the width, as far as a sixteenth
+	// note (an eighth of a second at 120 BPM); a further click there leaves the stretch where it is.
+	f.tool("zoom");
+	for (int i = 0; i < 4; ++i)
+		f.click(displayTarget(0.75));
+	const double start = three * (2.0 - 0.125);
+	REQUIRE(f.app.waitUntil([&] { return shows(start, start + 0.125); }));
+	f.click(displayTarget(0.75));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shows(start, start + 0.125));
+
+	// Zoomed in near the part's end, the stretch keeps its length inside the part as it shortens.
+	f.app.ui().wheel(f.window, displayTarget(0.5), 0.0F, 20.0F, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	f.click(displayTarget(0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(three, three + 1.0); }));
+	f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", -g_second / 2}});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+
+	// Showing the whole range, it follows the part to its new end as it grows.
+	f.click(displayTarget(0.5), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.5); }));
+	f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", g_second / 2}});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
 }

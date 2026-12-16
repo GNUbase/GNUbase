@@ -239,6 +239,11 @@ namespace gnubase::plugin::remote
 			m_activatable = info.audioPortsActivatable;
 			setParams(info);
 		}
+		if (!fetchRemoteControls(*current))
+		{
+			release(*current);
+			return false;
+		}
 		return true;
 	}
 
@@ -348,6 +353,7 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(info, false);
+		fetchRemoteControls(*current);
 		m_flags = 0;
 		m_processing = false;
 		publish(current.get());
@@ -484,6 +490,7 @@ namespace gnubase::plugin::remote
 				const std::vector<double> values = info.values;
 				applyInfo(std::move(info), true);
 				rescanValues(values);
+				fetchRemoteControls(*current);
 			}
 			else
 			{
@@ -616,7 +623,8 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Latency, Tail, Render, KeySwitches, Voices, ContextMenu, TrackInfoListener>(this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, TrackInfoListener>(
+			this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1253,6 +1261,39 @@ namespace gnubase::plugin::remote
 		return performed && reader.ok();
 	}
 
+	std::vector<RemoteControlsPage> RemotePlugin::remoteControlsPages()
+	{
+		rt::assertNotRealtime("RemotePlugin::remoteControlsPages");
+		const std::scoped_lock lock(m_mutex);
+		return m_remoteControls;
+	}
+
+	bool RemotePlugin::fetchRemoteControls(Binding& binding)
+	{
+		if (!has(RemoteControls::extensionId()))
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_remoteControls.clear();
+			return true;
+		}
+		const HostConnection::Reply reply = call(binding, Message::RemoteControls, {}, m_deadlines.query);
+		if (!reply.ok)
+		{
+			logging::warning("Cannot read the remote controls of {}: {}", m_id, reply.error);
+			return false;
+		}
+		Reader reader(reply.body);
+		std::vector<RemoteControlsPage> pages;
+		if (!read(reader, pages) || !reader.ok())
+		{
+			logging::warning("The plugin host sent invalid remote controls for {}", m_id);
+			return false;
+		}
+		const std::scoped_lock lock(m_mutex);
+		m_remoteControls = std::move(pages);
+		return true;
+	}
+
 	void RemotePlugin::trackInfoChanged()
 	{
 		rt::assertNotRealtime("RemotePlugin::trackInfoChanged");
@@ -1509,12 +1550,57 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		applyInfo(std::move(info), false);
+		fetchRemoteControls(*binding());
 		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
 		if (data != nullptr)
 			m_lastState.assign(data, data + size);
 		else
 			m_lastState.clear();
 		m_hasState = true;
+		return true;
+	}
+
+	std::vector<PresetInfo> RemotePlugin::presets()
+	{
+		rt::assertNotRealtime("RemotePlugin::presets");
+		const std::scoped_lock calls(m_callMutex);
+		const HostConnection::Reply reply = call(*binding(), Message::Presets, {}, m_deadlines.job);
+		std::vector<PresetInfo> list;
+		if (!reply.ok)
+		{
+			logging::warning("Cannot list the presets of {}: {}", m_id, reply.error);
+			return list;
+		}
+		Reader reader(reply.body);
+		const uint32_t count = reader.count(5 * sizeof(uint32_t));
+		list.reserve(std::min<uint32_t>(count, 65536));
+		for (uint32_t i = 0; i < count && reader.ok(); ++i)
+		{
+			PresetInfo preset;
+			if (read(reader, preset))
+				list.push_back(std::move(preset));
+		}
+		if (!reader.ok())
+			list.clear();
+		return list;
+	}
+
+	bool RemotePlugin::loadPreset(const PresetInfo& preset)
+	{
+		rt::assertNotRealtime("RemotePlugin::loadPreset");
+		const std::scoped_lock calls(m_callMutex);
+		Writer writer;
+		write(writer, preset);
+		const HostConnection::Reply reply = call(*binding(), Message::LoadPreset, writer.data(), m_deadlines.job);
+		PluginInfo info;
+		Reader reader(reply.body);
+		if (!reply.ok || !read(reader, info))
+		{
+			logging::warning("Cannot load the preset of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
+			return false;
+		}
+		applyInfo(std::move(info), false);
+		fetchRemoteControls(*binding());
 		return true;
 	}
 
@@ -1597,8 +1683,12 @@ namespace gnubase::plugin::remote
 			if (!ok && error.empty())
 				error = "the plugin has other ports in the other host";
 		}
+		if (ok)
+			ok = fetchRemoteControls(*fresh);
 		if (!ok)
 		{
+			if (error.empty())
+				error = "cannot read the plugin's remote controls";
 			release(*fresh);
 			return false;
 		}
@@ -1655,8 +1745,12 @@ namespace gnubase::plugin::remote
 		PluginInfo activeInfo;
 		if (ok && old->active)
 			ok = activateIn(*fresh, activeInfo, error);
+		if (ok)
+			ok = fetchRemoteControls(*fresh);
 		if (!ok)
 		{
+			if (error.empty())
+				error = "cannot read the plugin's remote controls";
 			release(*fresh);
 			return false;
 		}

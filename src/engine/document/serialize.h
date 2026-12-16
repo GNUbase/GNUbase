@@ -77,7 +77,8 @@ namespace gnubase::engine
 	std::vector<std::string> ccControllerMergeModeNames();
 	Json toJson(const CcAutomationSettings& settings);
 	// Changes those the JSON has with a valid value and leaves the rest as they are; a controllers array replaces the
-	// individual settings it has. Unknown names and out-of-range values throw std::invalid_argument.
+	// individual settings it has. Unknown names, out-of-range values and a controller listed more than once throw
+	// std::invalid_argument.
 	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings = {});
 
 	// The project setup's settings, which project.get has at its top level. projectSetupFromJson changes those the
@@ -112,6 +113,10 @@ namespace gnubase::engine
 	// (processors::parameterKey).
 	Json toJson(const midi::EffectRack& rack, bool sends);
 	midi::EffectRack effectRackFromJson(const Json& json, const midi::EffectRack& fallback, bool sends);
+	// Standard base64 with padding, as a slot's state is stored in the project.
+	std::string toBase64(const std::vector<uint8_t>& bytes);
+	// The inverse of toBase64; nothing for text that isn't base64 with padding.
+	std::optional<std::vector<uint8_t>> fromBase64(const std::string& text);
 	Json toJson(const Slot& slot); // its state as base64
 	// A plugin slot as toJson(const Slot&) has it, and back, checked as the slot commands check it: throws
 	// std::invalid_argument for a slot they wouldn't make.

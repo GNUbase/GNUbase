@@ -16,10 +16,13 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 - **Events, both ways:** notes (on, off, choke, end), the seven common note expressions (CLAP has no others, so GNUbase's MIDI expressions and plugins' own are dropped), parameter values and modulation with their note match and the parameter's cookie, gestures (outputs), MIDI 1.0, MIDI 2.0 and system exclusive messages, and the live and don't-record flags. Output transport events and events of other spaces are ignored.
 - **Extensions:** audio ports (mono and stereo layouts, the main flag), note ports (CLAP's dialect bits are
   GNUbase's), note names, parameters (flags, module, stepped and enum, values, texts, flush), state (the plugin's own
-  stream, with the state context where the plugin has the extension), latency, tail (in samples, so read again for
-  each activation; `INT32_MAX` and more is infinite), remote controls (pages of eight parameters) and render.
-- **The host (`clap_host_t`):** thread check, params, latency, tail, state, audio ports, note ports, timers and POSIX
-  file descriptor watches.
+  stream, with the state context where the plugin has the extension), presets (the entry's `preset-discovery-factory/2`
+  providers declare locations and filetypes; their metadata becomes `PresetInfo`s for this plugin, with the location
+  flags inherited when a preset sets none, and `preset-load/2` loads one by location and load key; internal presets
+  have an empty location and the plugin location kind), latency, tail (in samples, so read again for each activation;
+  `INT32_MAX` and more is infinite), remote controls (pages of eight parameters) and render.
+- **The host (`clap_host_t`):** thread check, params, latency, tail, state, preset load, audio ports, note ports, timers
+  and POSIX file descriptor watches.
   - The main thread is the thread that made the instance. The audio thread is whichever thread runs one of its [audio]
     calls, and a parameter flush of an active plugin, as CLAP's flush is an audio-thread call while the plugin is
     active.
@@ -35,22 +38,22 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 ## Not yet
 
-Editors (#69), preset discovery and loading, configurable ports, port activation, surround and ambisonic layouts, voice
-info, track info, the host's log and context menus. The engine's remote proxy now carries configurable ports, port
-activation, voices, track info and context menus for the adapters that implement them (#283); remote controls are still
-to come.
+Editors (#69), configurable ports, port activation, surround and ambisonic layouts, voice info, track info, the host's
+log and context menus. The engine's remote proxy now carries configurable ports, port activation, voices, track info,
+context menus, presets and remote controls for the adapters that implement them (#283, #72).
 
 ## Tests
 
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,
 audio and output events of 40 blocks with parameter changes and notes) and through the shipped host's CLAP format in a
-plugin host process; the hosted comparison also checks note ports and the render extension. It also checks the state
-round trip, latency and restart requests, the tail, the absence of allocations while processing, and, with a recording
-CLAP plugin, every conversion, the thread check, which host calls wait for the main thread, note names and remote
-controls, and the timers and file descriptor watches the plugin asks its host for. `tests/pluginhost_tests.cpp` checks
-that the host process serves a plugin's timers and file descriptor watches from its main loop. `tests/pluginparameters_tests.cpp`
-runs the parameter stress plugin through a host process and checks that its gestures arrive with their sample offsets and
-one gesture id per begin, change and end (
-[automation.md](automation.md)). Crash and hang are only
-described in the test process, never processed there.
+plugin host process; the hosted comparison also checks note ports, remote controls and the render extension. It also
+checks the state round trip, latency and restart requests, the tail, the absence of allocations while processing,
+preset discovery of the wrapped test plugins and of preset files (flags, plugin ids, extensions and loading by location
+and key), and, with a recording CLAP plugin, every conversion, the thread check, which host calls wait for the main
+thread, note names and remote controls, and the timers and file descriptor watches the plugin asks its host for.
+`tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches from its
+main loop, and that presets and remote controls pass through a host process in every hosting mode.
+`tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host process and checks that its gestures
+arrive with their sample offsets and one gesture id per begin, change and end ([automation.md](automation.md)). Crash
+and hang are only described in the test process, never processed there.
