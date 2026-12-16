@@ -6270,3 +6270,41 @@ TEST_CASE("a drag of the handle in the middle of an event's right border repeats
 		CHECK(f.parts().size() == 1);
 	}
 }
+
+TEST_CASE("on a vertically zoomed-out lane a lower-corner press over a fade handle agrees with the pointer", "[unit]")
+{
+	Fixture f;
+	const auto track = f.audioEvents()[0].at("track").get<uint64_t>();
+	f.display.setTrackHeights({track}, 20.0);
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").at(0).height == 20.0F; }));
+	f.run("zoom.outVertically");
+	f.run("zoom.outVertically");
+	// 20 dp zoomed out twice is 12.8 dp: its lower half starts at 6.4 dp, under the 8 dp fade handle at the top.
+	REQUIRE(f.waitUntil([&f] { return std::abs(f.lanes("events").at(0).height - 12.8F) < 1e-3F; }));
+	f.display.select({f.event});
+	f.step();
+	const Rml::Element* area = f.document.QuerySelector(".event-area");
+	const auto pointerAt = [&f, area](double x, double y, const std::vector<std::string>& modifiers = {})
+	{
+		f.automation.move(std::nullopt, f.at(x, y), modifiers);
+		f.step();
+		return area->GetAttribute<std::string>("pointer", "");
+	};
+	CHECK(pointerAt(201, 7) == "objectSelection");
+	CHECK(pointerAt(200, 7) == "objectSelection");
+	SECTION("without a modifier the press drags the fade in, not the edge")
+	{
+		f.drag(200, 7, 210, 7);
+		REQUIRE(f.waitUntil([&f] { return fadeLength(f.audioEvents()[0], "fadeIn") == 4800; }));
+		CHECK(f.audioEvents()[0].at("position") == 96000);
+		CHECK(f.audioEvents()[0].at("length") == 24000);
+	}
+	SECTION("with Alt the press resizes the start")
+	{
+		CHECK(pointerAt(201, 7, {"alt"}) == "resize");
+		f.drag(200, 7, 210, 7, {"alt"});
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 100800; }));
+		CHECK(f.audioEvents()[0].at("length") == 19200);
+		CHECK(fadeLength(f.audioEvents()[0], "fadeIn") == 0);
+	}
+}

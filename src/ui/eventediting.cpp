@@ -1358,8 +1358,8 @@ namespace gnubase::ui
 			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
-		if (edge != 0)
-			return "resize";
+		if (edge != 0) // resizes it, unless the press drags a fade
+			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
 		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
 		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
 		if (copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys)))
