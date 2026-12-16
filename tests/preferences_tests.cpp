@@ -213,6 +213,19 @@ TEST_CASE("the drag delay and Constraint Direction are preferences", "[unit]")
 	CHECK(entryOf(list, "ui.toolModifiers").at("preference") == true);
 }
 
+TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	CHECK(entryOf(list, "ui.selectOnSolo").at("preference") == true);
+	CHECK(entryOf(list, "ui.selectOnSolo").at("schema").at("type") == "boolean");
+	CHECK(setting(client, "ui.selectOnSolo") == false);
+	CHECK(run(client, "settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}}).at("value") == true);
+	CHECK(setting(client, "ui.selectOnSolo") == true);
+}
+
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
 {
 	// Reference manual pp. 1603-1604, 1607 (#1313): what the event display shows of events and parts.

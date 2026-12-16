@@ -3257,3 +3257,33 @@ TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui
 	app.call("transport.stop");
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing"); }));
 }
+
+// Reference manual p. 1600: Select Channel/Track on Solo.
+TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo only while the preference is on", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t a = tracks.add({{"type", "audio"}, {"name", "A"}});
+	const uint64_t b = tracks.add({{"type", "audio"}, {"name", "B"}});
+	tracks.rows(2);
+	tracks.click(row(a) + " .track-name");
+	REQUIRE(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// Off by default: a click on Solo leaves the selection as it is, also an exclusive Ctrl-click.
+	tracks.click(row(b) + " button.solo");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(b).at("solo") == true; }));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+	tracks.click(row(a) + " button.solo", {"ctrl"});
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// On from another client: a click on Solo selects the track.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(b) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+
+	// Off again: the selection stays where it is.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", false}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(a) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+}

@@ -4625,3 +4625,50 @@ TEST_CASE("a channel locked in one linked window doesn't shift the chain", "[ui]
 		}));
 	REQUIRE(app.waitUntil([&] { return near(at(second), visible(first) + 1); }));
 }
+
+// Reference manual p. 1600: Select Channel/Track on Solo.
+TEST_CASE(
+	"Select Channel/Track on Solo selects the mixer channel on a click on Solo only while the preference is on", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto selected = [&app, window]
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& strip : elements(app, window, ".mixer-channel.selected"))
+			ids.push_back(std::stoull(strip.at("attributes").at("channel").get<std::string>()));
+		return ids;
+	};
+	const std::string nameA = strip(a.channel) + " .mixer-channel-name";
+	const std::string nameB = strip(b.channel) + " .mixer-channel-name";
+	const std::string soloA = strip(a.channel) + " button[control=solo]";
+	const std::string soloB = strip(b.channel) + " button[control=solo]";
+	click(app, window, nameA);
+	REQUIRE(selected() == std::vector<uint64_t>{a.channel});
+
+	// Off by default: a click on Solo leaves the selection as it is, including a multi-selection.
+	click(app, window, soloB);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, b.channel).at("solo") == true; }));
+	CHECK(selected() == std::vector<uint64_t>{a.channel});
+	app.ui().click(window, {nameB, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(selected() == std::vector<uint64_t>{a.channel, b.channel});
+	click(app, window, soloA);
+	CHECK(selected() == std::vector<uint64_t>{a.channel, b.channel});
+
+	// On from another client: a click on Solo selects that channel alone.
+	app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, soloB);
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+
+	// Off again: the selection stays where it is.
+	app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", false}});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, window, soloA);
+	CHECK(selected() == std::vector<uint64_t>{b.channel});
+}
