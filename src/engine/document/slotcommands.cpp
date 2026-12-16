@@ -341,6 +341,54 @@ namespace gnubase::engine
 			return engine.settingsDirectory() / "Plugin Presets" / safeFileName(slot.plugin);
 		}
 
+		constexpr std::array<const char*, 7> g_presetAttributes = {
+			"category", "subCategory", "style", "subStyle", "character", "author", "comment"};
+
+		Json presetAttributesSchema()
+		{
+			Json properties = Json::object();
+			for (const char* attribute : g_presetAttributes)
+				properties[attribute] = {{"type", "string"}};
+			return objectSchema(std::move(properties));
+		}
+
+		std::filesystem::path presetAttributesFile(const std::filesystem::path& folder)
+		{
+			return folder / "Preset Attributes.json";
+		}
+
+		Json readPresetAttributes(const std::filesystem::path& file)
+		{
+			const std::optional<std::string> text = files::readFile(file);
+			const Json attributes = text ? Json::parse(*text, nullptr, false) : Json::object();
+			return attributes.is_object() ? attributes : Json::object();
+		}
+
+		Json presetAttributes(const Engine& engine, const Slot& slot)
+		{
+			if (engine.settingsDirectory().empty())
+				return Json::object();
+			return readPresetAttributes(presetAttributesFile(presetFolder(engine, slot)));
+		}
+
+		void setPresetAttributes(const std::filesystem::path& file, const std::string& name, const Json& attributes)
+		{
+			Json all = readPresetAttributes(file);
+			if (attributes.empty() && !all.contains(name))
+				return;
+			if (attributes.empty())
+				all.erase(name);
+			else
+				all[name] = attributes;
+			files::writeAtomically(file, all.dump(1, '\t'));
+		}
+
+		void setPresetAttributes(
+			const Engine& engine, const Slot& slot, const std::string& name, const Json& attributes)
+		{
+			setPresetAttributes(presetAttributesFile(presetFolder(engine, slot)), name, attributes);
+		}
+
 		std::filesystem::path presetFile(const Engine& engine, const Slot& slot, const std::string& name)
 		{
 			const std::string problem = fileNameProblem(name);
@@ -362,7 +410,7 @@ namespace gnubase::engine
 				{"category", preset.category}, {"source", source},
 				{"factory", (preset.flags & plugin::PresetInfo::Factory) != 0},
 				{"user", (preset.flags & plugin::PresetInfo::User) != 0},
-				{"favorite", (preset.flags & plugin::PresetInfo::Favorite) != 0}};
+				{"favorite", (preset.flags & plugin::PresetInfo::Favorite) != 0}, {"attributes", Json::object()}};
 		}
 
 		std::vector<std::filesystem::path> userPresetFiles(const Engine& engine, const Slot& slot)
@@ -549,16 +597,18 @@ namespace gnubase::engine
 			with(getPlugin));
 
 		const Json booleanSchema = {{"type", "boolean"}};
-		const Json preset = objectSchema(
-			{{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}}, {"key", {{"type", "string"}}},
-				{"category", {{"type", "string"}}}, {"source", enumSchema({"plugin", "user"})},
-				{"factory", booleanSchema}, {"user", booleanSchema}, {"favorite", booleanSchema}});
+		const Json attributesSchema = presetAttributesSchema();
+		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
+			{"key", {{"type", "string"}}}, {"category", {{"type", "string"}}},
+			{"source", enumSchema({"plugin", "user"})}, {"factory", booleanSchema}, {"user", booleanSchema},
+			{"favorite", booleanSchema}, {"attributes", attributesSchema}});
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
 		addControl(engine,
 			{"plugin.presets", 1,
 				"The presets of a slot's plugin: the factory presets it reported (source \"plugin\") and GNUbase user "
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
-				"its flags (factory, user, favorite). A plugin preset's location is its file, empty for one inside "
+				"its flags (factory, user, favorite), and the attributes it was saved with (empty without). A plugin "
+				"preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
 				"settings folder. A plugin's presets are discovered once and cached by plugin id and its file's "
 				"modification time and size; "
@@ -573,13 +623,16 @@ namespace gnubase::engine
 				const Slot& slot = findSlot(m_project, context.parameters());
 				const ProjectModel::SlotPresets::List listed =
 					m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
+				const Json attributes = presetAttributes(engine, slot);
 				Json list = Json::array();
 				for (const plugin::PresetInfo& each : listed.presets)
 					list.push_back(presetJson(each, "plugin"));
 				for (const std::filesystem::path& file : userPresetFiles(engine, slot))
 				{
-					list.push_back({{"name", file.stem().u8string()}, {"location", file.u8string()}, {"key", ""},
-						{"category", ""}, {"source", "user"}, {"factory", false}, {"user", true}, {"favorite", false}});
+					const std::string name = file.stem().u8string();
+					list.push_back({{"name", name}, {"location", file.u8string()}, {"key", ""}, {"category", ""},
+						{"source", "user"}, {"factory", false}, {"user", true}, {"favorite", false},
+						{"attributes", attributes.value(name, Json::object())}});
 				}
 				return Json{{"presets", std::move(list)}, {"pending", listed.pending}};
 			});
@@ -666,9 +719,13 @@ namespace gnubase::engine
 		addControl(engine,
 			{"plugin.savePreset", 1,
 				"Saves a slot's plugin state as a GNUbase user preset named name in Plugin Presets in the settings "
-				"folder, in the plugin format's own preset file extension, replacing one of that name. Runs as a "
+				"folder, in the plugin format's own preset file extension, replacing one of that name. Optional "
+				"attributes describe the preset (the Attribute Inspector, reference manual p. 568): category, "
+				"subCategory, style, subStyle, character, author and comment, as text; empty ones are left out, and "
+				"saving replaces the ones the name had. Runs as a "
 				"background job: the job's result has name and file. Changes no project or history.",
-				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}}, {"slot", "name"}),
+				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"attributes", attributesSchema}},
+					{"slot", "name"}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[this, &engine](CommandContext& context)
 			{
@@ -676,6 +733,9 @@ namespace gnubase::engine
 				const Slot& slot = findSlot(m_project, parameters);
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::filesystem::path file = presetFile(engine, slot, name);
+				Json attributes = parameters.value("attributes", Json::object());
+				for (auto entry = attributes.begin(); entry != attributes.end();)
+					entry = entry->get<std::string>().empty() ? attributes.erase(entry) : std::next(entry);
 				const ObjectId slotId = slot.id;
 				const auto saveState = m_slotPresets.saveState;
 				require(static_cast<bool>(saveState), "plugin presets are not available");
@@ -683,22 +743,23 @@ namespace gnubase::engine
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
 				return engine.startJob("plugin.savePreset",
-					[slotId, name, file, result](JobContext& job)
+					[slotId, name, file, attributes, result](JobContext& job)
 					{
 						const plugins::SlotInstances::StateResult saved = result->get();
 						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its state");
 						files::writeAtomically(file, std::string(saved.data.begin(), saved.data.end()));
-						return job.command(
-							"plugin.finishSavePreset", {{"slot", slotId}, {"name", name}, {"file", file.u8string()}});
+						return job.command("plugin.finishSavePreset",
+							{{"slot", slotId}, {"name", name}, {"file", file.u8string()}, {"attributes", attributes}});
 					});
 			});
 		addControl(engine,
 			{"plugin.finishSavePreset", 1,
-				"Internal save-preset job completion: announces plugin.presetsChanged with the slot and the preset "
-				"name, and returns name and file. Engine-posted work only.",
-				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}},
-					{"slot", "name", "file"}),
+				"Internal save-preset job completion: stores the preset's attributes, announces plugin.presetsChanged "
+				"with the slot and the preset name, and returns name and file. Engine-posted work only.",
+				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}},
+								 {"attributes", attributesSchema}},
+					{"slot", "name", "file", "attributes"}),
 				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
 				false},
 			[](CommandContext& context)
@@ -707,6 +768,8 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const ObjectId slot = parameters.at("slot").get<ObjectId>();
 				const std::string name = parameters.at("name").get<std::string>();
+				const std::filesystem::path file = std::filesystem::u8path(parameters.at("file").get<std::string>());
+				setPresetAttributes(presetAttributesFile(file.parent_path()), name, parameters.at("attributes"));
 				context.emit("plugin.presetsChanged", {{"slot", slot}, {"name", name}});
 				return Json{{"name", name}, {"file", parameters.at("file")}};
 			});
@@ -726,6 +789,7 @@ namespace gnubase::engine
 				std::error_code error;
 				require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
 				require(std::filesystem::remove(file, error) && !error, "cannot remove plugin preset " + name);
+				setPresetAttributes(engine, slot, name, Json::object());
 				const Json result = {{"name", name}, {"file", file.u8string()}};
 				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", name}});
 				return result;
