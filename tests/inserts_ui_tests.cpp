@@ -2,6 +2,7 @@
 // The Inserts rack in the mixer strips and the channel settings window (#113, docs/features/plugin-slots.md): the same
 // rack as the inspector's, driven with ui::Automation as MCP's UI tools drive it, including a pseudo-localization
 // audit.
+#include "engine/plugins/hostmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
@@ -12,9 +13,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using namespace gnubase;
 using engine::Json;
@@ -193,6 +200,93 @@ TEST_CASE("the channel settings window shows the insert rack and edits the chann
 		}));
 	CHECK(app.call("history.get").at("position").get<int64_t>() == position - 1);
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the insert effect selector offers scanned third-party effects from the active collection", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const auto writePlugin = [&dir](const std::string& name)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		return file.u8string();
+	};
+	app.call("plugins.scan",
+		{{"paths", Json::array({writePlugin("gain.test"), writePlugin("synth.test")})}, {"timeout", 30000}});
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+	// A scanned instrument stays out of the effect selector, and the built-in effects stay listed.
+	CHECK(elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:synth\"]").empty());
+	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+
+	// The search matches the third-party effect's name.
+	click(app, window, "#mixer-effect-menu input.insert-search");
+	app.ui().text(window, "GNUbase");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "hidden"));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]"), "hidden"));
+	app.ui().key(window, "Mod+A");
+	app.ui().key(window, "Backspace");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A star keeps it under Favorites, like a built-in effect.
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"] .effect-favorite");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value") == Json::array({"test:gain"});
+		}));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu .effect-header").empty(); }));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "favorite"));
+
+	// Choosing it inserts the plugin into the slot and opens its control panel.
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
+	CHECK(slotsOf(app, guitar.channel)[0].at("plugin") == "test:gain");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+
+	// Hidden through the plugin manager, it leaves the open selector; the loaded slot keeps its name.
+	const std::string second = rack + " .insert[slot=1]";
+	click(app, window, second + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", true}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").empty(); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+
+	// Only the active collection's effects show: another collection leaves it out until Default is active again.
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Few"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Few"}, {"entries", Json::array({{{"type", "plugin"}, {"id", "builtin:eq"}}})}});
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Few"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").empty(); }));
+	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+}
+#endif
 
 TEST_CASE("the insert rack in the mixer and channel settings window has no untranslated text in pseudo mode", "[ui]")
 {

@@ -11,6 +11,35 @@
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
 		local function state(document) return panels[document:GetAttribute("window")] end
+		local function withName(message, name)
+			return (escape(message):gsub("\x1f", function()
+				return '<span data-i18n-user="">' .. escape(name) .. "</span>"
+			end))
+		end
+		local function fillParameterMenu(document, parameter)
+			local marker = "\x1f"
+			local name = '"' .. parameter.name .. '"'
+			local add = document:QuerySelector("#instrument-parameter-menu .insert-menu-add-qc .qc-label")
+			if add then
+				add.inner_rml = withName(gnubase.ui.translate{
+					id="inserts.addQuickControl", arguments={name=marker}}, name)
+			end
+			local slot = document:QuerySelector("#instrument-parameter-menu .insert-menu-qc-slot .qc-label")
+			if slot then
+				slot.inner_rml = withName(gnubase.ui.translate{
+					id="inserts.addQuickControlSlot", arguments={name=marker}}, name)
+			end
+		end
+		local function fillQuickControlSlots(document, count)
+			local items = {}
+			for slot = 0, count - 1 do
+				items[#items + 1] = '<menuitem qc-insert-slot="' .. slot ..
+					'" onclick="InstrumentPanels.assignQuickControl(document, ' .. slot .. ')">' ..
+					escape(gnubase.ui.translate{
+						id="inserts.quickControlSlot", arguments={number=tostring(slot + 1)}}) .. "</menuitem>"
+			end
+			document:GetElementById("instrument-parameter-slots").inner_rml = table.concat(items)
+		end
 		local function call(st, command, arguments)
 			local ok, result = pcall(command, arguments)
 			st.document:GetElementById("instrument-message").inner_rml = ok and "" or escape(result)
@@ -81,8 +110,10 @@
 							'" default="' .. parameter.default .. '" step="' .. (parameter.stepped and 1 or 0.01) ..
 							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) .. '"/>'
 					end
-					controls[#controls + 1] = '<div class="parameter-row"><label>' .. escape(parameter.name) ..
-						'</label>' .. field .. '</div>'
+					controls[#controls + 1] = '<div class="parameter-row" parameter="' .. id ..
+						'" contextmenu="instrument-parameter-menu" ' ..
+						'onmousedown="InstrumentPanels.pressParameter(document, element, event)"><label>' ..
+						escape(parameter.name) .. '</label>' .. field .. '</div>'
 				end
 			end
 			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
@@ -118,6 +149,33 @@
 			local write = st.document:GetElementById("instrument-write")
 			checked(write, writing)
 			if #st.lanes > 0 then write:RemoveAttribute("disabled") else write:SetAttribute("disabled", "") end
+		end
+		function panels.pressParameter(document, element, event)
+			local st = state(document)
+			if not st or tonumber(event.parameters.button) ~= 1 then return end
+			local id = tonumber(element:GetAttribute("parameter"))
+			for _, each in ipairs(st.parameters or {}) do
+				if each.target.parameter == id then
+					st.parameterMenu = each
+					fillParameterMenu(document, each)
+					return
+				end
+			end
+			st.parameterMenu = nil
+		end
+		function panels.assignQuickControl(document, slot)
+			local st = state(document)
+			if not st or st.parameterMenu == nil then return end
+			local target = st.parameterMenu.target
+			if slot < 0 then
+				local listed = gnubase.quickControl.list{track = st.track}
+				slot = nil
+				for index, each in ipairs(listed.quickControls) do
+					if each.target == nil then slot = index - 1; break end
+				end
+				if slot == nil then return end
+			end
+			call(st, gnubase.quickControl.assign, {track = st.track, slot = slot, target = target})
 		end
 		function panels.change(document, element, event)
 			local st = state(document)
@@ -215,6 +273,8 @@
 			end
 			for _, track in ipairs(project.tracks) do if track.id == st.track then st.name = track.name end end
 			if not st.channel or st.channel.instrument == "" then close(st); return end
+			local listed = gnubase.quickControl.list{track = st.track}
+			fillQuickControlSlots(document, #listed.quickControls)
 			parameters(st)
 			automation(st)
 			st.follow = function(event)
@@ -263,6 +323,12 @@
 	</div>
 	<div id="instrument-parameters"/>
 	<p id="instrument-message"/>
+	<menu id="instrument-parameter-menu">
+		<menuitem class="insert-menu-add-qc" onclick="InstrumentPanels.assignQuickControl(document, -1)">
+			<span class="qc-label"/></menuitem>
+		<menuitem class="insert-menu-qc-slot" submenu="qc-slot"><span class="qc-label"/>
+			<menu id="instrument-parameter-slots"/></menuitem>
+	</menu>
 	<menu id="instrument-settings-menu">
 		<menuitem id="instrument-preset-menu-load" onclick="InstrumentPanels.presets(document)">Load Preset</menuitem>
 		<menuitem id="instrument-preset-menu-save" onclick="InstrumentPanels.presets(document)">Save Preset</menuitem>

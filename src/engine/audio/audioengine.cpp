@@ -2918,10 +2918,11 @@ namespace gnubase::engine
 				// it is the one that failed. Then the dummy device without capture memory. Both at the sample rate
 				// and block size asked for, unless the dummy device's parameters are given.
 				std::vector<Json> fallbacks;
-				const bool known = std::any_of(m_backends.begin(), m_backends.end(),
+				const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
 					[&backend](const std::unique_ptr<audio::Backend>& candidate)
 					{ return candidate->name() == backend; });
-				if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() && known)
+				if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() &&
+					configured != m_backends.end() && (*configured)->defaultDevice() != device)
 					fallbacks.push_back({{"backend", backend}});
 				fallbacks.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
 				for (Json& fallback : fallbacks)
@@ -3206,7 +3207,13 @@ namespace gnubase::engine
 		// The dummy device without capture memory, which it would only fill with what can't be heard.
 		std::vector<Json> candidates;
 		if (fallback == "default" && lost.backend != "dummy")
-			candidates.push_back({{"backend", lost.backend}});
+		{
+			const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
+				[&lost](const std::unique_ptr<audio::Backend>& candidate)
+				{ return candidate->name() == lost.backend; });
+			if (configured != m_backends.end() && (*configured)->defaultDevice() != lost.device)
+				candidates.push_back({{"backend", lost.backend}});
+		}
 		candidates.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
 		for (const Json& parameters : candidates)
 		{

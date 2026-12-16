@@ -229,8 +229,9 @@ pointer's scale-1 picture. The Preferences dialog's Editing - Tools page shows t
   with a length and running with one; the notification after a key, not after a button or with the setting off, on
   RmlUi's frozen clock; the pointer as `ui_windows` reports it, also right after a tool is chosen in the toolbox.
   `tests/automationtracks_tests.cpp`: an automation track's pointer with the selection tools combined.
-  `tests/keyeditor_ui_tests.cpp`: the key editor's toolbox by the setting and modifiers. `tests/pointers_ui_tests.cpp`:
-  the time warp tool's pointer. The project window's golden image shows the toolbar.
+  `tests/keyeditor_ui_tests.cpp`: the key editor's toolbox by the setting and modifiers, its checked tool moving on a
+  choice in the toolbox or the toolbar. `tests/pointers_ui_tests.cpp`: the time warp tool's pointer. The project
+  window's golden image shows the toolbar.
 - `tests/audioparteditor_ui_tests.cpp`, `tests/sampleeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp`: the audio
   part, sample and drum editors' toolboxes by the setting and modifiers.
 - `tests/widgets_tests.cpp`: `modifiercontextmenu` with each modifier key, and notifications.

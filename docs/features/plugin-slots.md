@@ -160,14 +160,16 @@ after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the i
 Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
 channels and VCA faders have no section.
 
-A click on an empty slot's name opens the effect selector, which lists the effects of `processor.list` (not the
-instruments) with a search field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with
-`plugin.insert` at the end of the packed slot list when the row is empty past the last plugin, while a loaded slot's
-selector replaces its effect in one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and
-offers No Effect to remove it; a loaded slot's name or its edit button opens its control panel, whose parameter controls
-send `parameter.set`. Bypass and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for
-the slot or removes it. Its labels, tooltips and selector text come from the string table (`inserts.*`), with plugin,
-parameter and track names as user data ([localization.md](localization.md)).
+A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
+built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
+hidden and are in the active effect collection (not the instruments) — with a search field and favorites (the user
+setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
+row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
+and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name or its edit
+button opens its control panel, whose parameter controls send `parameter.set`. Bypass and Activate per slot send
+`plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
+text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
+([localization.md](localization.md)).
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
@@ -199,7 +201,9 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
   split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
   loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector and
-  its slot context menu.
+  its slot context menu. It also scans test plugins and checks that the effect selector lists the scanned
+  third-party effect and not the scanned instrument, searches it, marks it as a favorite, inserts it, leaves it out
+  while hidden or outside the active effect collection, and lists it again.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
@@ -287,8 +291,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
-- The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan
-  knows can be inserted through the engine API and MCP, but the selector does not offer them yet.
+- The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
+  third-party effect has no parameter controls in its panel yet.
 - FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
   preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.

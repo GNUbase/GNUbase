@@ -741,6 +741,7 @@ namespace gnubase::audio
 			explicit JackBackend(std::string library) : m_library(std::move(library)) {}
 
 			std::string name() const override { return "jack"; }
+			std::string defaultDevice() override { return "default"; }
 
 			std::vector<DeviceInfo> devices() override
 			{
