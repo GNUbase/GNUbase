@@ -15,7 +15,9 @@ namespace gnubase::audio
 	// cycle is processed in blocks of at most the block size, whatever the server's buffer size is. The device asks
 	// for a reset when the server goes away, changes its sample rate or buffer size, a physical port goes away or the
 	// latency changes, and counts the server's xruns as overloads. Under jackd2, devices() lists through one client,
-	// "gnubase-devices", that stays open for the rest of the run: closing a client can deadlock jackd2's libjack.
+	// "gnubase-devices", and the device keeps its client open across a reset or a close and the next open: both stay
+	// open for the rest of the run and are closed only once their server is gone, since closing a client can deadlock
+	// jackd2's libjack. PipeWire's JACK layer closes its clients as usual.
 	//
 	// libjack is loaded when the backend is first used, so GNUbase runs where it isn't installed; library is the one to
 	// load, e.g. PipeWire's.
