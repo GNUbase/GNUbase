@@ -111,6 +111,10 @@ the pool and conforming files to the project's sample rate. The engine commands 
   one undo step unless something else was done in between ([project-setup.md](project-setup.md)). Being jobs,
   neither can be part of a `history.transaction`, which is one step on the command thread and can't wait for one;
   so no file is written for a transaction that then fails.
+- **`media.convert`** converts a media file in a job, off the command thread: the command checks its parameters and
+  returns the job at once, `job.progress` says how far the conversion is, and `job.cancel` stops it. Once done, the
+  converted file is added as a media file in one undo step ("Convert media file"); a cancelled or failed conversion
+  changes nothing and removes the file it wrote. Its job result is `media` (`tests/streaming_tests.cpp`).
 - **The project a job started for.** The final command of `media.locate`'s and `media.conform`'s jobs, and of the
   media copy jobs (`startMediaCopy`, [backup.md](backup.md)), gives `project`: `ProjectModel::openedRevision` when
   the job started, as `recording.add` does. If another project was opened meanwhile, e.g. another version of the

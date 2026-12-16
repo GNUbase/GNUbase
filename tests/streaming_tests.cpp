@@ -3,6 +3,7 @@
 #include "engine/audiofile/diskstream.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -501,7 +503,11 @@ TEST_CASE("media.convert writes a copy at the project's sample rate", "[integrat
 		client.call("media.convert", {{"media", added.value.at("media").at("id")}, {"path", output}});
 	INFO(converted.error);
 	REQUIRE(converted.ok());
-	const Json& media = converted.value.at("media");
+	REQUIRE(converted.value.at("job").is_object());
+	const Json job = test::waitForJob(client, converted.value.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json& media = job.at("result").at("media");
 	CHECK(media.at("sampleRate").get<double>() == 48000.0);
 	CHECK(media.at("length") == 48000);
 	CHECK(media.at("path") == output);
@@ -513,4 +519,17 @@ TEST_CASE("media.convert writes a copy at the project's sample rate", "[integrat
 	// Never over a file of the project, such as the source: undo couldn't bring it back.
 	CHECK(!client.call("media.convert", {{"media", added.value.at("media").at("id")}, {"path", input}}).ok());
 	CHECK(AudioFileReader::open(input)->info().frames == 44100);
+
+	// A cancelled conversion removes the file it wrote and adds no media file or undo step.
+	const std::string cancelledPath = (dir.path() / "cancelled.wav").u8string();
+	const Json cancelled = test::whileHeld(engine, client, "media.convert",
+		{{"media", added.value.at("media").at("id")}, {"path", cancelledPath}},
+		[&](uint64_t jobId)
+		{
+			const Result cancelledResult = client.call("job.cancel", {{"job", jobId}});
+			REQUIRE(cancelledResult.ok());
+		});
+	CHECK(cancelled.at("state") == "cancelled");
+	CHECK(!std::filesystem::exists(cancelledPath));
+	CHECK(client.call("project.get").value.at("media").size() == 2); // the source and the converted copy
 }

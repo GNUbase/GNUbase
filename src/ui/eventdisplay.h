@@ -739,6 +739,9 @@ namespace gnubase::ui
 		void sendMidiImport(const std::vector<std::string>& files, const Import& import, bool newProject);
 		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one.
 		std::function<void(const engine::Result&)> importDone();
+		// An import job ended: tells onImportFailed's listener why it failed, or logs it without one.
+		void importJobEnded(const engine::Json& job);
+		void reportImportFailure(const std::string& error);
 		void dropFiles(Rml::Event& event);
 		void openImportOptions(Import import, const ImportOptions& options, bool saved);
 		void importAudio(Rml::Element& dialog);
@@ -1222,6 +1225,7 @@ namespace gnubase::ui
 		std::function<void()> m_addTrack;                       // onAddTrack
 		std::function<void(uint64_t)> m_openEditor;             // onOpenEditor
 		std::function<void(const std::string&)> m_importFailed; // onImportFailed
+		std::set<uint64_t> m_importJobs;                        // imports whose job runs, until they finish or fail
 		std::function<void()> m_toolColorListener;              // onToolColor
 		std::function<void(float, float)> m_chooseColor;        // onChooseColor
 		std::string m_toolColor;                                // empty: the color set's first

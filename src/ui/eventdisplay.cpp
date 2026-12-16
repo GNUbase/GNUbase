@@ -221,6 +221,8 @@ namespace gnubase::ui
 			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
+		m_subscriptions.push_back(
+			m_binding.on("job.finished", [this](const engine::Event& event) { importJobEnded(event.data.at("job")); }));
 		// A dialog for the old project's events or parts closes: OK would act on whatever has those ids in the new
 		// project (#1586).
 		m_subscriptions.push_back(m_binding.on("project.reset",
@@ -236,6 +238,7 @@ namespace gnubase::ui
 				m_selectedPoints.clear();
 				m_targets.clear();
 				m_targetsKeys.clear();
+				m_importJobs.clear(); // an import of the old project has nothing to say any more
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));

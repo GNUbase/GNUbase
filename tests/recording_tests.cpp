@@ -1721,6 +1721,36 @@ TEST_CASE("the first save of a project copies its recordings into the project's 
 	}
 }
 
+TEST_CASE("a recording of an unsaved project stays in Recordings when it closes without saving (#611)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path recordings = dir.path() / "settings" / "Recordings";
+	std::filesystem::path recording;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+		Client client(engine);
+		run(client, "audio.setDevice", {{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 640}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}});
+		REQUIRE(waitForRecording(client).is_object());
+		const std::vector<Json> events = eventsOn(client, idOf(added, "track"));
+		REQUIRE(events.size() == 1);
+		recording = std::filesystem::u8path(pathOf(client, events[0]));
+		CHECK(recording.parent_path() == recordings);
+		CHECK(std::filesystem::exists(recording));
+
+		// Closing the unsaved project deletes nothing.
+		run(client, "project.new");
+		CHECK(std::filesystem::exists(recording));
+	}
+	CHECK(std::filesystem::exists(recording));
+	CHECK(!channelOf(recording.u8string(), 0).empty());
+}
+
 TEST_CASE("a recording that adds nothing leaves the project unmodified (#546)", "[integration]")
 {
 	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});

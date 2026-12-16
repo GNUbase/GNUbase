@@ -1653,6 +1653,14 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		REQUIRE(result.ok());
 		return result.value;
 	};
+	const auto importAudio = [&](const Json& parameters)
+	{
+		const Json started = call("audioFile.import", parameters);
+		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	};
 	const Loop loop = rockLoop();
 	const std::string file = (dir.path() / "loop.wav").u8string();
 	test::writeWav(file, loop.audio);
@@ -1692,7 +1700,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 
 	SECTION("audioFile.import detects the hitpoints of the imported file's clip")
 	{
-		const Json result = call("audioFile.import", {{"files", Json::array({file})}});
+		const Json result = importAudio({{"files", Json::array({file})}});
 		REQUIRE(result.at("job").is_null()); // no copy job
 		REQUIRE(result.at("events").size() == 1);
 		CHECK(detectJobs().size() == 1);
@@ -1701,7 +1709,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 
 	SECTION("audioFile.import into the pool only (clipsOnly) detects them too")
 	{
-		const Json result = call("audioFile.import", {{"files", Json::array({file})}, {"clipsOnly", true}});
+		const Json result = importAudio({{"files", Json::array({file})}, {"clipsOnly", true}});
 		CHECK(result.at("events").empty());
 		CHECK(detectJobs().size() == 1);
 		waitForDetection(call("project.get").at("clips").at(0).at("id").get<int64_t>());
@@ -1726,7 +1734,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	// doesn't add a step or drop the redo history meanwhile.
 	SECTION("the detection adds no undo step: one Undo after its job ended removes the import")
 	{
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		call("track.add", {{"type", "midi"}}); // another step, then undone, so that a redo history is there to keep
 		call("history.undo");
@@ -1773,7 +1781,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("clip.detectHitpoints while the detection runs is that job, with no undo step")
 	{
 		test::HeldJob held(engine, "clip.detectHitpoints");
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		REQUIRE(held.waitUntilHeld());
 		CHECK(call("clip.detectHitpoints", {{"clip", clip}}).at("job").at("id") == held.job());
@@ -1785,7 +1793,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("hitpoints inserted by hand while the detection runs stay")
 	{
 		test::HeldJob held(engine, "clip.detectHitpoints");
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		REQUIRE(held.waitUntilHeld());
 		const Json inserted = call("clip.addHitpoint", {{"clip", clip}, {"position", 3000}}).at("hitpoints");
@@ -1797,7 +1805,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("with Enable Automatic Hitpoint Detection off, no job starts")
 	{
 		call("settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		CHECK(detectJobs().empty());
 		CHECK(call("project.get").at("clips").at(0).at("hitpoints").empty());
 		const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");

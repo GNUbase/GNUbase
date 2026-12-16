@@ -3554,18 +3554,66 @@ namespace gnubase::engine
 			return {{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
 
-		Json convertMedia(Project& project, CommandContext& context)
+		// media.convert's job: writes the converted file on the job's thread, then adds it as a media file in one
+		// undo step when it finishes. A cancelled or failed conversion removes the file it wrote.
+		Json startConvertMedia(const Project& project, Jobs& jobs, uint64_t opened, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			const MediaFile& source = find(project.media, parameters.at("media").get<ObjectId>(), "media file");
+			const std::string path = parameters.at("path").get<std::string>();
+			requireNewMediaPath(project, path);
+			const double sampleRate = parameters.value("sampleRate", project.sampleRate);
+			require(sampleRate > 0.0, "sampleRate must be positive");
+			const ObjectId mediaId = source.id;
+			const std::string from = source.path;
+			return Json{{"job",
+				jobs.start(
+					"media.convert",
+					[mediaId, from, path, sampleRate, opened](JobContext& job)
+					{
+						std::vector<std::string> written;
+						try
+						{
+							const std::string detail = std::filesystem::u8path(path).filename().u8string();
+							job.checkCancelled();
+							job.progress(0.0, detail);
+							job.checkCancelled();
+							written.push_back(path);
+							convertSampleRate(from, {path}, sampleRate,
+								[&](double fraction)
+								{
+									job.checkCancelled();
+									job.progress(fraction, detail);
+									job.checkCancelled();
+								});
+							job.checkCancelled();
+							if (!projectStillOpen(job, opened))
+								throw std::runtime_error("another project was opened meanwhile");
+							return job.command(
+								"media.finishConvert", {{"media", mediaId}, {"from", from}, {"path", path}});
+						}
+						catch (...)
+						{
+							removeFiles(written);
+							throw;
+						}
+					},
+					std::filesystem::u8path(path).parent_path())}};
+		}
+
+		Json finishConvertMedia(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const ObjectId id = parameters.at("media").get<ObjectId>();
+			const MediaFile& source = find(project.media, id, "media file");
+			require(source.path == parameters.at("from").get<std::string>(),
+				"media file " + idText(id) + " changed meanwhile");
 			MediaFile media;
 			media.path = parameters.at("path").get<std::string>();
 			requireNewMediaPath(project, media.path);
-			const double sampleRate = parameters.value("sampleRate", project.sampleRate);
-			require(sampleRate > 0.0, "sampleRate must be positive");
 			try
 			{
-				const AudioFileInfo info = convertSampleRate(source.path, {media.path}, sampleRate);
+				const AudioFileInfo info = AudioFileReader::open(media.path)->info();
 				media.sampleRate = info.sampleRate;
 				media.channels = info.channels;
 				media.length = info.frames;
@@ -6863,15 +6911,32 @@ namespace gnubase::engine
 				false},
 			[this](Project& project, CommandContext& context)
 			{ return relinkMedia(project, context, m_openedRevision); });
-		add(engine,
-			{"media.convert", 1,
+		addControl(engine,
+			{"media.convert", 2,
 				"Converts a media file to another sample rate (by default the project's), writes the result to path as "
 				"a 32-bit float WAV file and adds it as a new media file. path must not be one of the project's media "
-				"files.",
+				"files. Runs as a job, off the command thread: returns the job at once, job.progress says how far the "
+				"conversion is, and job.cancel stops it. Once it finishes the media file is added as one undo step "
+				"(\"Convert media file\"); a cancelled or failed conversion changes nothing and removes the file it "
+				"wrote. job.result is {media}.",
 				objectSchema(
 					{{"media", idSchema}, {"path", stringSchema}, {"sampleRate", numberSchema}}, {"media", "path"}),
+				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
+			[this, &jobs](CommandContext& context)
+			{ return startConvertMedia(project(), jobs, m_openedRevision, context); });
+		addEdit(engine,
+			{"media.finishConvert", 1,
+				"Internal Convert media job edit: adds the converted file as a media file, as one undo step named "
+				"Convert media file. Engine-posted work only; clients use media.convert.",
+				objectSchema(
+					{{"media", idSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"media", "from", "path"}),
 				resultSchema({"media"}), false},
-			convertMedia);
+			"Convert media file",
+			[this](Project& project, CommandContext& context)
+			{
+				require(context.internal(), "only a Convert media job can finish it");
+				return finishConvertMedia(project, context);
+			});
 		add(engine,
 			{"media.stretch", 1,
 				"Time-stretches and pitch-shifts a media file, writes the result to path as a 32-bit float WAV file "
