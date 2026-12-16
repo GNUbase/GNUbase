@@ -3187,16 +3187,35 @@ menuitem svg.effect-favorite
 	height: 22dp;
 }
 
+.inspector .signature-event-bar, .inspector .signature-event-name
+{
+	height: 20dp;
+	min-width: 0;
+	padding: 2dp 4dp;
+}
+
 .inspector .signature-event-bar
 {
 	width: 32dp;
-	flex-shrink: 0;
+	flex: 0 0 32dp;
+	text-align: right;
+}
+
+.inspector .signature-event-bar input.text
+{
+	text-align: right;
 }
 
 .inspector .signature-event-name
 {
 	width: 40dp;
-	flex-shrink: 0;
+	flex: 0 0 40dp;
+	text-align: left;
+}
+
+.inspector .signature-event-name input.text
+{
+	text-align: left;
 }
 
 .inspector .signature-event-pattern

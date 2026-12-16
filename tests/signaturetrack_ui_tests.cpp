@@ -1021,3 +1021,140 @@ TEST_CASE(
 	REQUIRE(app.waitUntil(
 		[&app] { return app.ui().dom(std::nullopt, "#click-pattern-editor", 0).at("elements").empty(); }));
 }
+
+TEST_CASE("the signature track's inspector edits time signature events' bars and signatures", "[ui]")
+{
+	// Reference manual pp. 183-184: the Signature Track Inspector lists each time signature event's bar and
+	// signature. A double click on a bar changes the event's position (the first event stays at bar 1), and a double
+	// click on the signature changes the time signature. Each is one undo step, keeps the event's click pattern, and
+	// a refused or invalid edit shows the event's values again.
+	test::UiApp app{{1200, 700}};
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.appUi().docking().open("inspector");
+	app.shell().step(milliseconds(0));
+	const uint64_t track = app.call("track.add", {{"type", "signature"}}).at("track").at("id").get<uint64_t>();
+	Json patterned = change(2, 5, 8);
+	patterned["clickPattern"] = {1, 0, 3};
+	app.call("signature.add", patterned);
+	app.call("signature.add", change(4, 3, 4));
+	app.appUi().trackList()->select({track});
+	const auto elements = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements"); };
+	const auto text = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).value("text", ""); };
+	const auto hasAttribute = [&app](const std::string& selector, const std::string& name)
+	{
+		const Json attributes =
+			app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).value("attributes", Json::object());
+		return attributes.contains(name);
+	};
+	const auto signatures = [&app] { return app.call("project.get").at("signatures"); };
+	const auto field = [](int64_t bar, const std::string& name)
+	{
+		return ".inspector .signature-event-row[signature-bar=\"" + std::to_string(bar) + "\"] .signature-event-" +
+			name;
+	};
+	const auto type = [&app](const std::string& selector, const std::string& typed)
+	{
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.shell().step(milliseconds(0));
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, typed);
+		app.ui().key(std::nullopt, "Enter");
+		app.shell().step(milliseconds(0));
+	};
+	REQUIRE(app.waitUntil(
+		[&elements] { return elements(".inspector [section=signature] .signature-event-row").size() == 3; }));
+	// The rows show the bar numbers from 1 and the events' signatures.
+	CHECK(text(field(0, "bar")) == "1");
+	CHECK(text(field(2, "bar")) == "3");
+	CHECK(text(field(0, "name")) == "4/4");
+	CHECK(text(field(2, "name")) == "5/8");
+	// The first signature event always stays at bar 1.
+	CHECK(hasAttribute(field(0, "bar"), "disabled"));
+	CHECK(!hasAttribute(field(2, "bar"), "disabled"));
+
+	// Editing a signature changes it in one undo step and keeps the event's click pattern.
+	int64_t position = app.call("history.get").at("position").get<int64_t>();
+	type(field(2, "name"), "7/16");
+	REQUIRE(app.waitUntil(
+		[&signatures]
+		{
+			const Json event = signatures().at(1);
+			return event.value("numerator", 0) == 7 && event.value("denominator", 0) == 16;
+		}));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	CHECK(signatures().at(1).value("clickPattern", Json()) == Json{1, 0, 3});
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(2, "name")) == "7/16"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&signatures] { return signatures().at(1).value("denominator", 0) == 8; }));
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(2, "name")) == "5/8"; }));
+
+	// The first event's signature changes too, while its bar stays 1.
+	position = app.call("history.get").at("position").get<int64_t>();
+	type(field(0, "name"), "6/8");
+	REQUIRE(app.waitUntil([&signatures] { return signatures().at(0).value("numerator", 0) == 6; }));
+	CHECK(signatures().at(0).value("bar", int64_t{0}) == 0);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(0, "name")) == "6/8"; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&signatures] { return signatures().at(0).value("numerator", 0) == 4; }));
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(0, "name")) == "4/4"; }));
+
+	// Editing the bar moves the event, keeping its signature and click pattern, in one undo step.
+	position = app.call("history.get").at("position").get<int64_t>();
+	type(field(2, "bar"), "6");
+	REQUIRE(app.waitUntil(
+		[&signatures]
+		{
+			const Json all = signatures();
+			return std::any_of(all.begin(), all.end(), [](const Json& event)
+				{ return event.value("bar", int64_t{0}) == 5 && event.value("numerator", 0) == 5; });
+		}));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	for (const Json& event : signatures())
+		if (event.value("bar", int64_t{0}) == 5)
+			CHECK(event.value("clickPattern", Json()) == Json{1, 0, 3});
+	REQUIRE(app.waitUntil([&elements, &field] { return !elements(field(5, "bar")).empty(); }));
+	CHECK(text(field(5, "bar")) == "6");
+	CHECK(text(field(5, "name")) == "5/8");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&elements, &field] { return !elements(field(2, "bar")).empty(); }));
+	CHECK(text(field(2, "bar")) == "3");
+
+	// Invalid text, the bar of another event and edits while the signature track is locked keep the event's values
+	// and add no undo step.
+	position = app.call("history.get").at("position").get<int64_t>();
+	type(field(2, "bar"), "x");
+	CHECK(signatures().at(1).value("bar", int64_t{0}) == 2);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	CHECK(text(field(2, "bar")) == "3");
+	type(field(2, "bar"), "0");
+	CHECK(signatures().at(1).value("bar", int64_t{0}) == 2);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	CHECK(text(field(2, "bar")) == "3");
+	type(field(2, "bar"), "5");
+	CHECK(signatures().at(1).value("bar", int64_t{0}) == 2);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	CHECK(text(field(2, "bar")) == "3");
+	type(field(2, "name"), "x");
+	CHECK(signatures().at(1).value("numerator", 0) == 5);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	CHECK(text(field(2, "name")) == "5/8");
+	type(field(2, "name"), "4/5");
+	CHECK(signatures().at(1).value("denominator", 0) == 8);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	CHECK(text(field(2, "name")) == "5/8");
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	position = app.call("history.get").at("position").get<int64_t>();
+	type(field(2, "bar"), "8");
+	CHECK(signatures().at(1).value("bar", int64_t{0}) == 2);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(2, "bar")) == "3"; }));
+	type(field(2, "name"), "2/4");
+	CHECK(signatures().at(1).value("numerator", 0) == 5);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position);
+	REQUIRE(app.waitUntil([&text, &field] { return text(field(2, "name")) == "5/8"; }));
+	app.call("track.set", {{"track", track}, {"lock", false}});
+}
