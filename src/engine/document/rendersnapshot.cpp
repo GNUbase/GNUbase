@@ -254,8 +254,10 @@ namespace gnubase::engine
 		// Adds the values of the ramps between a part's controller events (reference manual pp. 1181-1182): an event
 		// whose curve is a ramp gets a value every g_automationInterval frames from the event before it on its lane
 		// until its own, where the event's MIDI 1.0 value changes, as automation lanes' MIDI ramps do. Playback thus
-		// sends the ramp without allocating on the audio thread.
-		void expandRamps(std::vector<RenderController>& events, size_t begin)
+		// sends the ramp without allocating on the audio thread. A poly pressure ramp only sends values while a note
+		// of its pitch plays (#2550): the notes are the part's, from firstNote on, that play.
+		void expandRamps(
+			std::vector<RenderController>& events, size_t begin, const std::vector<RenderNote>& notes, size_t firstNote)
 		{
 			std::map<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>, std::vector<size_t>> lanes;
 			for (size_t i = begin; i < events.size(); ++i)
@@ -264,6 +266,18 @@ namespace gnubase::engine
 				if (canCurve(event.type))
 					lanes[{event.type, event.number, event.channel, event.output}].push_back(i);
 			}
+			const auto held = [&notes, firstNote](const RenderController& event, time::Samples at)
+			{
+				if (event.type != ControllerType::PolyPressure)
+					return true;
+				return std::any_of(notes.begin() + static_cast<std::ptrdiff_t>(firstNote), notes.end(),
+					[&event, at](const RenderNote& note)
+					{
+						return !note.keySwitch && static_cast<uint16_t>(note.pitch) == event.number &&
+							note.channel == event.channel && note.output == event.output && note.start <= at &&
+							at < note.end;
+					});
+			};
 			std::vector<RenderController> generated;
 			for (auto& entry : lanes)
 			{
@@ -285,6 +299,8 @@ namespace gnubase::engine
 							from.value, to.value, static_cast<double>(at - from.position) / static_cast<double>(span));
 						const uint32_t midi1 = midi::curveMidi1Value(to.type, value);
 						if (midi1 == last)
+							continue;
+						if (!held(to, at))
 							continue;
 						last = midi1;
 						RenderController point = to;
@@ -338,6 +354,7 @@ namespace gnubase::engine
 			const time::Position endPosition{part.position.base, part.position.value + part.length};
 			const time::Ticks end = time::toTicks(endPosition, project.tempo, project.sampleRate);
 			const auto index = static_cast<int32_t>(channel.midiParts.size());
+			const size_t firstNote = channel.notes.size();
 			channel.midiParts.push_back({toSamples(project, start), toSamples(project, end)});
 			// The part's velocity adds to the track's modifiers, also while those are bypassed; its transpose plays
 			// in globalTranspose's sum per note, which Keep Transpose in Octave Range folds as one (#896).
@@ -455,7 +472,7 @@ namespace gnubase::engine
 					controller.value, midiChannel, controller.data, index, output,
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type)});
 			}
-			expandRamps(channel.controllers, firstController);
+			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 			flattenParameters(channel.controllers, firstController);
 		}
 
