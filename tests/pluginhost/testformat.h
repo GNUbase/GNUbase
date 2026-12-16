@@ -19,8 +19,8 @@
 // what its Voices extension reports and asks for a voice-info rescan, Track Channels (id 9) is written by its
 // TrackInfoListener, and Side-chain (id 10) shows whether its side-chain is active. Its audio ports accept mono and
 // stereo layouts, it has a context menu whose actions change Value, its remote controls are one page of its first
-// parameters, and it can switch ports while processing. Its
-// state shows what reached it. The format has no files: it ignores plugin paths.
+// parameters, its Gui extension is a fake editor that records the calls and its size without any OS window, and it can
+// switch ports while processing. Its state shows what reached it. The format has no files: it ignores plugin paths.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

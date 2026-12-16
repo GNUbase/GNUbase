@@ -3,6 +3,7 @@
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginslot.h"
+#include "engine/processors/builtinplugin.h"
 #include "ipc/connection.h"
 #include "platform/process.h"
 #include "platform/rt/workerpool.h"
@@ -13,6 +14,7 @@
 #include "plugin/remote/proxy.h"
 #include "plugin/remote/stub.h"
 #include "pluginhost/testformat.h"
+#include "testutils/heldjob.h"
 #include "testutils/stopandjoin.h"
 #include "testutils/testutils.h"
 
@@ -770,7 +772,7 @@ TEST_CASE("the host process answers control calls and exits when the engine clos
 		CHECK(remote->descriptor().vendor == "GNUbase");
 		CHECK(remote->audioPortCount(true) == 1);
 		CHECK(remote->paramCount() == 1);
-		CHECK(remote->extension("gnubase.gui") == nullptr);
+		CHECK(plugin::extension<plugin::Gui>(*remote) != nullptr);
 		CHECK(remote->setProcessMode(plugin::ProcessMode::Offline));
 
 		std::string text;
@@ -969,6 +971,202 @@ TEST_CASE("remote controls pass through a host process in every hosting mode", "
 	auto* controls = plugin::extension<plugin::RemoteControls>(*remote);
 	REQUIRE(controls != nullptr);
 	CHECK(controls->remoteControlsPages().size() == expected.size());
+}
+
+TEST_CASE("the gui extension reaches a plugin in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	LocalHost host;
+	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
+	auto* localGui = plugin::extension<plugin::Gui>(*local);
+	REQUIRE(localGui != nullptr);
+
+	const auto exercise = [](plugin::Gui& gui)
+	{
+		CHECK(gui.guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Wayland, false));
+		CHECK(gui.guiIsApiSupported(plugin::WindowApi::Wayland, true));
+		uint32_t width = 0;
+		uint32_t height = 0;
+		CHECK(!gui.guiSize(width, height));
+		CHECK(!gui.guiCreate(plugin::WindowApi::Wayland, false));
+		CHECK(gui.guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(!gui.guiCreate(plugin::WindowApi::Win32, false));
+		width = 0;
+		height = 0;
+		REQUIRE(gui.guiSize(width, height));
+		CHECK(width == 640);
+		CHECK(height == 480);
+		CHECK(gui.guiCanResize());
+		width = 101;
+		height = 37;
+		REQUIRE(gui.guiAdjustSize(width, height));
+		CHECK(width == 112);
+		CHECK(height == 48);
+		CHECK(gui.guiSetSize(800, 600));
+		width = 0;
+		height = 0;
+		REQUIRE(gui.guiSize(width, height));
+		CHECK(width == 800);
+		CHECK(height == 600);
+		CHECK(!gui.guiSetSize(0, 600));
+		CHECK(gui.guiSetScale(1.5));
+		CHECK(!gui.guiSetScale(0.0));
+		CHECK(gui.guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+		CHECK(!gui.guiSetParent({plugin::WindowApi::Cocoa, 0x1234, {}}));
+		CHECK(!gui.guiSetParent({plugin::WindowApi::Win32, 0, {}}));
+		CHECK(!gui.guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+		CHECK(gui.guiShow());
+		CHECK(gui.guiHide());
+		gui.guiDestroy();
+		CHECK(!gui.guiSize(width, height));
+		CHECK(gui.guiCreate(plugin::WindowApi::Wayland, true));
+		CHECK(gui.guiSetTransient({plugin::WindowApi::Wayland, 0, "xdg-7"}));
+		CHECK(!gui.guiSetTransient({plugin::WindowApi::Wayland, 0, {}}));
+		CHECK(!gui.guiSetParent({plugin::WindowApi::Wayland, 0, "xdg-7"}));
+		CHECK(gui.guiShow());
+		CHECK(gui.guiHide());
+		gui.guiDestroy();
+		CHECK(!gui.guiSize(width, height));
+	};
+	exercise(*localGui);
+
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		auto* gui = plugin::extension<plugin::Gui>(*remote);
+		REQUIRE(gui != nullptr);
+		exercise(*gui);
+	}
+
+	// With an editor open in the host process, a crash makes the calls fail instead of waiting for a dead host.
+	auto* gui = plugin::extension<plugin::Gui>(*remote);
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(gui->guiShow());
+	const uint32_t process = remote->host()->processId();
+	REQUIRE(manager.kill(process));
+	CHECK(eventually([&] { return !platform::processExists(process); }));
+	uint32_t width = 0;
+	uint32_t height = 0;
+	CHECK(!gui->guiSize(width, height));
+	CHECK(!gui->guiHide());
+	gui->guiDestroy();
+}
+
+TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	manager.setDeadlines(patientOptions().deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "builtin:gainPan")
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			return engine.pluginHosts().loadHere(plugins::PluginRef{"test:gain", "", "GNUbase"}, &host);
+		});
+	const auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json track = run("track.add", {{"type", "audio"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot =
+		run("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id").get<ObjectId>();
+	// Make the slot name the test format's plugin, which the render factory creates in a host process.
+	const test::TempDir dir;
+	const std::string saved = (dir.path() / "editor.dawproject").u8string();
+	run("project.save", {{"path", saved}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(saved);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:gain";
+	entries["gnubase.json"] = extension.dump();
+	const std::string loaded = (dir.path() / "editor-test.dawproject").u8string();
+	test::writeZip(loaded, entries);
+	run("project.load", {{"path", loaded}});
+	run("audio.updatePlugins");
+	test::waitForPlugin(client, slot);
+
+	const auto openAndClose = [&](bool floating)
+	{
+		const Json opened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
+		const uint64_t openJob = opened.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> openedEvent = test::waitForEvent(
+			client, "plugin.editorOpened", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(openedEvent.has_value());
+		CHECK(openedEvent->at("slot") == slot);
+		CHECK(openedEvent->at("floating") == floating);
+		CHECK(openedEvent->at("width") == 640);
+		CHECK(openedEvent->at("height") == 480);
+		CHECK(openedEvent->at("canResize") == true);
+		const Json openDone = test::waitForJob(client, openJob);
+		INFO(openDone.dump());
+		REQUIRE(openDone.at("state") == "done");
+		CHECK(openDone.at("result").at("slot") == slot);
+		CHECK(openDone.at("result").at("floating") == floating);
+		CHECK(openDone.at("result").at("width") == 640);
+		CHECK(openDone.at("result").at("height") == 480);
+		CHECK(openDone.at("result").at("canResize") == true);
+
+		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
+		const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> closedEvent = test::waitForEvent(
+			client, "plugin.editorClosed", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(closedEvent.has_value());
+		CHECK(closedEvent->at("slot") == slot);
+		const Json closeDone = test::waitForJob(client, closeJob);
+		INFO(closeDone.dump());
+		REQUIRE(closeDone.at("state") == "done");
+		CHECK(closeDone.at("result").at("slot") == slot);
+	};
+
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		test::waitForPlugin(client, slot);
+		openAndClose(mode == plugins::HostingMode::PerInstance);
+	}
+
+	// A host crash while an editor is open leaves GNUbase running and able to close the editor.
+	const Json opened = run("plugin.openEditor", {{"slot", slot}});
+	const uint64_t openJob = opened.at("job").at("id").get<uint64_t>();
+	REQUIRE(test::waitForEvent(client, "plugin.editorOpened",
+		[slot](const Json& data)
+		{
+			return data.at("slot") == slot;
+		}).has_value());
+	REQUIRE(test::waitForJob(client, openJob).at("state") == "done");
+	const Json hosts = run("pluginhost.get");
+	REQUIRE(hosts.at("hosts").size() == 1);
+	const uint32_t process = hosts.at("hosts").at(0).at("process").get<uint32_t>();
+	REQUIRE(manager.kill(process));
+	CHECK(eventually([&] { return !platform::processExists(process); }));
+	const std::optional<Json> failed =
+		test::waitForEvent(client, "plugin.failed", [](const Json& data) { return data.at("plugin") == "test:gain"; });
+	REQUIRE(failed.has_value());
+	CHECK(!run("engine.version").at("version").get<std::string>().empty());
+
+	const Json closed = run("plugin.closeEditor", {{"slot", slot}});
+	const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
+	const std::optional<Json> closedEvent =
+		test::waitForEvent(client, "plugin.editorClosed", [slot](const Json& data) { return data.at("slot") == slot; });
+	REQUIRE(closedEvent.has_value());
+	const Json closeDone = test::waitForJob(client, closeJob);
+	INFO(closeDone.dump());
+	REQUIRE(closeDone.at("state") == "done");
 }
 
 TEST_CASE("voices, context menus and track info pass through a host process in every hosting mode", "[integration]")
@@ -1301,6 +1499,53 @@ TEST_CASE("a checked plugin checks the remote controls extension", "[unit]")
 	CHECK(checked.violations() == violations + 1);
 	CHECK(handled == 1);
 	threads.audio = false;
+}
+
+TEST_CASE("a checked plugin checks the gui extension", "[unit]")
+{
+	LocalHost host;
+	CheckThreads threads;
+	int handled = 0;
+	std::unique_ptr<plugin::Plugin> core = testformat::createTestPlugin("test:synth", host);
+	REQUIRE(core);
+	plugin::CheckedPlugin checked(std::move(core), threads, &countCheckedViolation, &handled);
+	REQUIRE(checked.init());
+
+	auto* gui = plugin::extension<plugin::Gui>(checked);
+	REQUIRE(gui != nullptr);
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiSetScale(1.0));
+	CHECK(gui->guiShow());
+
+	// On the audio thread each call is refused and reported, in place of the plugin's own.
+	const uint32_t violations = checked.violations();
+	threads.audio = true;
+	uint32_t width = 10;
+	uint32_t height = 20;
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	gui->guiDestroy();
+	CHECK(!gui->guiSetScale(1.0));
+	CHECK(!gui->guiSize(width, height));
+	CHECK(!gui->guiCanResize());
+	CHECK(!gui->guiAdjustSize(width, height));
+	CHECK(!gui->guiSetSize(100, 100));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 1, {}}));
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Wayland, 0, "x"}));
+	CHECK(!gui->guiShow());
+	CHECK(!gui->guiHide());
+	CHECK(checked.violations() == violations + 12);
+	CHECK(handled == 12);
+	threads.audio = false;
+
+	// The refused calls changed nothing: the editor is still open.
+	CHECK(gui->guiSize(width, height));
+	CHECK(width == 640);
+	CHECK(height == 480);
+	CHECK(gui->guiHide());
+	gui->guiDestroy();
+	CHECK(!gui->guiCanResize());
 }
 
 TEST_CASE("a checked plugin checks the voices, context menu, track info and audio port extensions", "[unit]")

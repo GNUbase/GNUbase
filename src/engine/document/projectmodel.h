@@ -351,6 +351,15 @@ namespace gnubase::engine
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
+		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor and
+		// closeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		struct SlotEditors
+		{
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
+			std::function<uint64_t(ObjectId slot)> generation;
+		};
+		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
 		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
 		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
@@ -638,6 +647,7 @@ namespace gnubase::engine
 		std::function<std::string(ObjectId)> m_slotStatus;
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
+		SlotEditors m_slotEditors;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste
