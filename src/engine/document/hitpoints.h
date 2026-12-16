@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/midi/quantizesettings.h"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,6 +50,14 @@ namespace gnubase::engine
 		time::Ticks origin = 0;
 	};
 	HitpointGroove hitpointGroove(const Project& project, const AudioEvent& event);
+
+	// The hitpoints that count of the clips that have a Beats filter, by clip id.
+	std::map<ObjectId, std::vector<bool>> beatFilterStates(const Project& project);
+
+	// Announces clip.changed for the clips that still have a Beats filter and whose hitpoints that count differ from
+	// before (beatFilterStates), as when a tempo, time signature or event move changes their grid.
+	void announceBeatFilterChanges(
+		const std::map<ObjectId, std::vector<bool>>& before, const Project& project, CommandContext& context);
 
 	// clip.detectHitpoints (a job), clip.setHitpoints, clip.setHitpointFilter, clip.addHitpoint, clip.setHitpoint,
 	// clip.removeHitpoints, event.fromHitpoints, event.closeGaps, event.deleteOverlaps, track.divideAtHitpoints and

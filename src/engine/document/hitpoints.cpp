@@ -24,6 +24,7 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -179,6 +180,29 @@ namespace gnubase::engine
 			last = hitpoint.position;
 		}
 		return active;
+	}
+
+	std::map<ObjectId, std::vector<bool>> beatFilterStates(const Project& project)
+	{
+		std::map<ObjectId, std::vector<bool>> states;
+		for (const auto& [id, clip] : project.clips)
+			if (clip.hitpointFilter.beats)
+				states.emplace(id, activeHitpoints(project, clip));
+		return states;
+	}
+
+	void announceBeatFilterChanges(
+		const std::map<ObjectId, std::vector<bool>>& before, const Project& project, CommandContext& context)
+	{
+		for (const auto& [id, active] : before)
+		{
+			const auto found = project.clips.find(id);
+			if (found == project.clips.end() || !found->second.hitpointFilter.beats)
+				continue;
+			if (activeHitpoints(project, found->second) == active)
+				continue;
+			context.emit("clip.changed", {{"clip", toJson(project, found->second)}});
+		}
 	}
 
 	namespace
