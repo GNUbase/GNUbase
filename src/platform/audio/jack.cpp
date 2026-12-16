@@ -40,6 +40,8 @@ namespace gnubase::audio
 			return (static_cast<uint64_t>(blockSize) << 32U) | bufferSize;
 		}
 
+		class JackDevice;
+
 		// A connection to the server as client "gnubase" or another name (or "gnubase-2" and so on, if that name is
 		// taken).
 		class Client
@@ -59,34 +61,73 @@ namespace gnubase::audio
 
 			jack_client_t* get() const { return m_client; }
 
-			// The physical audio ports of this direction: playback ports take input, capture ports give output.
-			std::vector<std::string> physicalPorts(bool playback) const
-			{
-				std::vector<std::string> names;
-				const char** ports = m_jack.getPorts(m_client, nullptr, JACK_DEFAULT_AUDIO_TYPE,
-					JackPortIsPhysical | (playback ? JackPortIsInput : JackPortIsOutput));
-				for (size_t i = 0; ports != nullptr && ports[i] != nullptr; ++i)
-					names.emplace_back(ports[i]);
-				if (ports != nullptr)
-					m_jack.free(static_cast<void*>(ports));
-				return names;
-			}
-
 		private:
 			const JackLibrary& m_jack;
 			jack_client_t* m_client = nullptr;
 		};
 
-		DeviceInfo makeInfo(const JackLibrary& jack, const Client& client)
+		// The callbacks of a device client point at this slot, which stays put for the client's lifetime, so that a
+		// client kept for reuse never holds on to a JackDevice that is gone.
+		struct ClientSlot
+		{
+			std::unique_ptr<Client> client;
+			std::atomic<JackDevice*> device{nullptr}; // the process callback's only reader
+			std::atomic<uint32_t> sampleRate{0};
+			std::atomic<bool> graphChanged{false};
+			std::atomic<bool> rateChanged{false};
+			std::atomic<bool> shutdown{false};
+			std::atomic<uint64_t> xruns{0};
+		};
+
+		int dispatchProcess(jack_nframes_t frames, void* data);
+		int dispatchXrun(void* data);
+		int dispatchSampleRate(jack_nframes_t rate, void* data);
+		void dispatchLatency(jack_latency_callback_mode_t mode, void* data);
+		void dispatchPortRegistration(jack_port_id_t port, int registered, void* data);
+		void dispatchShutdown(jack_status_t code, const char* reason, void* data);
+
+		// Opens the client a slot holds and points its callbacks at the slot.
+		void openClient(const JackLibrary& jack, ClientSlot& slot)
+		{
+			slot.device.store(nullptr);
+			slot.sampleRate.store(0);
+			slot.graphChanged.store(false);
+			slot.rateChanged.store(false);
+			slot.shutdown.store(false);
+			slot.xruns.store(0);
+			slot.client = std::make_unique<Client>(jack, "gnubase");
+			jack_client_t* const handle = slot.client->get();
+			jack.setProcessCallback(handle, &dispatchProcess, &slot);
+			jack.setXrunCallback(handle, &dispatchXrun, &slot);
+			jack.setSampleRateCallback(handle, &dispatchSampleRate, &slot);
+			jack.setLatencyCallback(handle, &dispatchLatency, &slot);
+			jack.setPortRegistrationCallback(handle, &dispatchPortRegistration, &slot);
+			jack.onInfoShutdown(handle, &dispatchShutdown, &slot);
+		}
+
+		// The physical audio ports of this direction: playback ports take input, capture ports give output.
+		std::vector<std::string> physicalPorts(const JackLibrary& jack, jack_client_t* client, bool playback)
+		{
+			std::vector<std::string> names;
+			const char** ports = jack.getPorts(client, nullptr, JACK_DEFAULT_AUDIO_TYPE,
+				JackPortIsPhysical | (playback ? JackPortIsInput : JackPortIsOutput));
+			for (size_t i = 0; ports != nullptr && ports[i] != nullptr; ++i)
+				names.emplace_back(ports[i]);
+			if (ports != nullptr)
+				jack.free(static_cast<void*>(ports));
+			return names;
+		}
+
+		DeviceInfo makeInfo(const JackLibrary& jack, jack_client_t* client)
 		{
 			DeviceInfo info;
 			info.id = "default";
 			info.name = "JACK system ports";
-			info.inputs = client.physicalPorts(false);
-			info.outputs = client.physicalPorts(true);
-			info.sampleRates = {static_cast<double>(jack.getSampleRate(client.get()))};
+			info.inputs = physicalPorts(jack, client, false);
+			info.outputs = physicalPorts(jack, client, true);
+			info.sampleRates = {static_cast<double>(jack.getSampleRate(client))};
 			info.blockSizes = {g_blockSizes.begin(), g_blockSizes.end()};
-			const uint32_t current = jack.getBufferSize(client.get());
+			const uint32_t current = jack.getBufferSize(client);
 			if (std::find(info.blockSizes.begin(), info.blockSizes.end(), current) == info.blockSizes.end())
 			{
 				info.blockSizes.push_back(current);
@@ -94,6 +135,132 @@ namespace gnubase::audio
 			}
 			return info;
 		}
+
+		// Under jackd2, the device clients stay open for the rest of the run, as Lister's does: closing one can
+		// deadlock libjack. A closed device returns its client, deactivated and without ports, for the next device to
+		// use; it is closed only once its server is gone. PipeWire's JACK layer has no such lock, so a device there
+		// keeps a client of its own and closes it.
+		class DevicePool
+		{
+		public:
+			static DevicePool& of(const JackLibrary& jack)
+			{
+				static std::mutex mutex;
+				static auto& pools =
+					*std::make_unique<std::map<const JackLibrary*, std::unique_ptr<DevicePool>>>().release();
+				const std::scoped_lock lock(mutex);
+				std::unique_ptr<DevicePool>& pool = pools[&jack];
+				if (!pool)
+					pool = std::make_unique<DevicePool>(jack);
+				return *pool;
+			}
+
+			explicit DevicePool(const JackLibrary& jack) : m_jack(jack) {}
+
+			ClientSlot* acquire()
+			{
+				const std::scoped_lock lock(m_mutex);
+				for (auto entry = m_clients.begin(); entry != m_clients.end();)
+				{
+					if (!(*entry)->inUse && (*entry)->slot.shutdown) // no client comes or goes on a server that is gone
+					{
+						(*entry)->slot.client.reset();
+						entry = m_clients.erase(entry);
+						continue;
+					}
+					if (!(*entry)->inUse)
+					{
+						(*entry)->inUse = true;
+						(*entry)->slot.device.store(nullptr);
+						return &(*entry)->slot;
+					}
+					++entry;
+				}
+				auto entry = std::make_unique<Entry>();
+				openClient(m_jack, entry->slot);
+				entry->inUse = true;
+				ClientSlot* const slot = &entry->slot;
+				m_clients.push_back(std::move(entry));
+				return slot;
+			}
+
+			void release(ClientSlot* slot)
+			{
+				slot->device.store(nullptr);
+				const std::scoped_lock lock(m_mutex);
+				for (const std::unique_ptr<Entry>& entry : m_clients)
+					if (&entry->slot == slot)
+					{
+						entry->inUse = false;
+						return;
+					}
+			}
+
+		private:
+			struct Entry
+			{
+				ClientSlot slot;
+				bool inUse = false;
+			};
+
+			const JackLibrary& m_jack;
+			std::mutex m_mutex;
+			std::vector<std::unique_ptr<Entry>> m_clients;
+		};
+
+		// A device's connection to the server: its reusable client under jackd2, or one of its own that it closes under
+		// PipeWire.
+		class DeviceClient
+		{
+		public:
+			explicit DeviceClient(const JackLibrary& jack) : m_jack(jack)
+			{
+				if (jack.pipeWire)
+				{
+					m_ownSlot = std::make_unique<ClientSlot>();
+					m_slot = m_ownSlot.get();
+					openClient(m_jack, *m_slot);
+				}
+				else
+				{
+					m_pool = &DevicePool::of(jack);
+					m_slot = m_pool->acquire();
+				}
+			}
+
+			~DeviceClient()
+			{
+				m_slot->device.store(nullptr);
+				if (m_pool != nullptr)
+					m_pool->release(m_slot);
+				else
+					m_slot->client.reset();
+			}
+
+			DeviceClient(const DeviceClient&) = delete;
+			DeviceClient& operator=(const DeviceClient&) = delete;
+
+			jack_client_t* get() const { return m_slot->client->get(); }
+			void bind(JackDevice* device, uint32_t sampleRate)
+			{
+				m_slot->graphChanged.store(false);
+				m_slot->rateChanged.store(false);
+				m_slot->xruns.store(0);
+				m_slot->sampleRate.store(sampleRate);
+				m_slot->device.store(device);
+			}
+			bool takeGraphChanged() { return m_slot->graphChanged.exchange(false); }
+			bool rateChanged() const { return m_slot->rateChanged.load(); }
+			uint64_t xruns() const { return m_slot->xruns.load(); }
+			bool shutdown() const { return m_slot->shutdown.load(); }
+			bool pooled() const { return m_pool != nullptr; }
+
+		private:
+			const JackLibrary& m_jack;
+			DevicePool* m_pool = nullptr;
+			ClientSlot* m_slot = nullptr;
+			std::unique_ptr<ClientSlot> m_ownSlot;
+		};
 
 		// The client that lists a jackd2 server's ports: one per libjack for the rest of the run, opened by the first
 		// listing and closed only once its server is gone. jackd2's jack_client_close cancels the client's notification
@@ -133,7 +300,7 @@ namespace gnubase::audio
 					m_client = std::make_unique<Client>(m_jack, "gnubase-devices");
 					m_jack.onInfoShutdown(m_client->get(), &Lister::onShutdown, this);
 				}
-				return makeInfo(m_jack, *m_client);
+				return makeInfo(m_jack, m_client->get());
 			}
 
 		private:
@@ -151,8 +318,8 @@ namespace gnubase::audio
 		class JackDevice : public Device
 		{
 		public:
-			JackDevice(const JackLibrary& jack, std::unique_ptr<Client> client, DeviceInfo info, uint32_t blockSize,
-				std::shared_ptr<Yielded> yielded)
+			JackDevice(const JackLibrary& jack, std::unique_ptr<DeviceClient> client, DeviceInfo info,
+				uint32_t blockSize, std::shared_ptr<Yielded> yielded)
 				: m_jack(jack), m_client(std::move(client)), m_info(std::move(info)), m_blockSize(blockSize),
 				  m_yielded(std::move(yielded))
 			{
@@ -169,48 +336,56 @@ namespace gnubase::audio
 					std::sort(m_info.blockSizes.begin(), m_info.blockSizes.end());
 				}
 
-				const auto registerPorts = [&jack, handle](const char* prefix, size_t count, unsigned long flags)
+				try
 				{
-					std::vector<jack_port_t*> ports;
-					for (size_t c = 0; c < count; ++c)
+					m_client->bind(this, static_cast<uint32_t>(std::lround(m_format.sampleRate)));
+					const auto registerPorts = [&jack, handle](const char* prefix, size_t count, unsigned long flags,
+												   std::vector<jack_port_t*>& ports)
 					{
-						const std::string name = prefix + std::to_string(c + 1);
-						ports.push_back(jack.portRegister(handle, name.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags, 0));
-						if (ports.back() == nullptr)
-							throw DeviceError("JACK: cannot register the port " + name);
+						for (size_t c = 0; c < count; ++c)
+						{
+							const std::string name = prefix + std::to_string(c + 1);
+							ports.push_back(jack.portRegister(handle, name.c_str(), JACK_DEFAULT_AUDIO_TYPE, flags, 0));
+							if (ports.back() == nullptr)
+								throw DeviceError("JACK: cannot register the port " + name);
+						}
+					};
+					registerPorts("in_", m_info.inputs.size(), JackPortIsInput | JackPortIsTerminal, m_inputPorts);
+					registerPorts("out_", m_info.outputs.size(), JackPortIsOutput | JackPortIsTerminal, m_outputPorts);
+					m_inputBuffers.resize(m_inputPorts.size());
+					m_outputBuffers.resize(m_outputPorts.size());
+					m_inputs.resize(m_inputPorts.size());
+					m_outputs.resize(m_outputPorts.size());
+
+					// The server's buffer size is everybody's: GNUbase asks for its block size only if it was given
+					// one, and not again after another client set another size over it, which would only make that
+					// client ask again, and so on (#433). It processes in blocks of at most its block size at any
+					// buffer size.
+					m_requestedBufferSize = m_previousBufferSize;
+					m_openedLatency = JackDevice::latency(); // not virtually, as in the destructor
+					if (blockSize != 0 && blockSize != m_previousBufferSize &&
+						m_yielded->load() != yieldKey(blockSize, m_previousBufferSize))
+					{
+						m_requestedBufferSize = blockSize;
+						if (jack.setBufferSize(handle, blockSize) != 0)
+							logging::warning("The JACK server doesn't take a buffer size of {} frames", blockSize);
 					}
-					return ports;
-				};
-				m_inputPorts = registerPorts("in_", m_info.inputs.size(), JackPortIsInput | JackPortIsTerminal);
-				m_outputPorts = registerPorts("out_", m_info.outputs.size(), JackPortIsOutput | JackPortIsTerminal);
-				m_inputBuffers.resize(m_inputPorts.size());
-				m_outputBuffers.resize(m_outputPorts.size());
-				m_inputs.resize(m_inputPorts.size());
-				m_outputs.resize(m_outputPorts.size());
-
-				jack.setProcessCallback(handle, &JackDevice::onProcess, this);
-				jack.setXrunCallback(handle, &JackDevice::onXrun, this);
-				jack.setSampleRateCallback(handle, &JackDevice::onSampleRate, this);
-				jack.setLatencyCallback(handle, &JackDevice::onLatency, this);
-				jack.setPortRegistrationCallback(handle, &JackDevice::onPortRegistration, this);
-				jack.onInfoShutdown(handle, &JackDevice::onShutdown, this);
-
-				// The server's buffer size is everybody's: GNUbase asks for its block size only if it was given one,
-				// and not again after another client set another size over it, which would only make that client ask
-				// again, and so on (#433). It processes in blocks of at most its block size at any buffer size.
-				m_requestedBufferSize = m_previousBufferSize;
-				m_openedLatency = JackDevice::latency(); // not virtually, as in the destructor
-				if (blockSize != 0 && blockSize != m_previousBufferSize &&
-					m_yielded->load() != yieldKey(blockSize, m_previousBufferSize))
-				{
-					m_requestedBufferSize = blockSize;
-					if (jack.setBufferSize(handle, blockSize) != 0)
-						logging::warning("The JACK server doesn't take a buffer size of {} frames", blockSize);
+					m_openedBufferSize = jack.getBufferSize(handle);
+					if (m_openedBufferSize == m_requestedBufferSize && m_requestedBufferSize != m_previousBufferSize)
+						followOwnBufferSize();
+					m_watcher = std::thread([this] { watch(); });
 				}
-				m_openedBufferSize = jack.getBufferSize(handle);
-				if (m_openedBufferSize == m_requestedBufferSize && m_requestedBufferSize != m_previousBufferSize)
-					followOwnBufferSize();
-				m_watcher = std::thread([this] { watch(); });
+				catch (...)
+				{
+					m_watching = false;
+					if (m_watcher.joinable())
+						m_watcher.join();
+					giveBufferSizeBack();
+					if (m_client->pooled())
+						unregisterPorts();
+					m_client.reset();
+					throw;
+				}
 				++g_jackAudioDevicesOpen;
 			}
 
@@ -220,7 +395,17 @@ namespace gnubase::audio
 				JackDevice::stop(); // not virtually: a derived device would be gone already
 				m_watching = false;
 				m_watcher.join();
+				forwardXruns();
+				// If the server runs at another size than the device asked for, another client changed it since, so
+				// the next open with the same block size yields to it, also when the reset came before the watcher
+				// saw the change (#433).
+				const uint32_t size = m_jack.getBufferSize(m_client->get());
+				if (m_blockSize != 0 && size != 0 && m_openedBufferSize == m_requestedBufferSize &&
+					size != m_requestedBufferSize)
+					m_yielded->store(yieldKey(m_blockSize, size));
 				giveBufferSizeBack();
+				if (m_client->pooled())
+					unregisterPorts();
 				m_client.reset(); // before the members its callbacks use go
 			}
 
@@ -285,6 +470,24 @@ namespace gnubase::audio
 			}
 
 		private:
+			friend int dispatchProcess(jack_nframes_t frames, void* data);
+
+			void unregisterPorts()
+			{
+				for (jack_port_t*& port : m_inputPorts)
+					if (port != nullptr)
+					{
+						m_jack.portUnregister(m_client->get(), port);
+						port = nullptr;
+					}
+				for (jack_port_t*& port : m_outputPorts)
+					if (port != nullptr)
+					{
+						m_jack.portUnregister(m_client->get(), port);
+						port = nullptr;
+					}
+			}
+
 			// Undoes the device's buffer size request, unless another client has set a size since (#371). jackd gets
 			// the size it had back. PipeWire's JACK layer may have turned the request into the graph's
 			// clock.force-quantum, which would outlast the client, so a size of 0 clears it instead (#389); it may not
@@ -374,39 +577,16 @@ namespace gnubase::audio
 				}
 			}
 
-			// The callbacks below may come on the process thread (JACK 1 has no other), so they only take notes, which
-			// the watcher thread acts on.
-
-			static int onXrun(void* data)
+			// The xrun callback may come on the process thread (JACK 1 has no other), so it only notes the overloads,
+			// which the watcher thread reports.
+			void forwardXruns()
 			{
-				static_cast<JackDevice*>(data)->reportOverload();
-				return 0;
-			}
-
-			static int onSampleRate(jack_nframes_t rate, void* data)
-			{
-				auto& self = *static_cast<JackDevice*>(data);
-				if (static_cast<double>(rate) != self.m_format.sampleRate)
-					self.m_rateChanged = true;
-				return 0;
-			}
-
-			// GNUbase's ports are terminal: its outputs carry no latency of its inputs, so there is nothing to set.
-			static void onLatency(jack_latency_callback_mode_t /*mode*/, void* data)
-			{
-				static_cast<JackDevice*>(data)->m_graphChanged = true;
-			}
-
-			static void onPortRegistration(jack_port_id_t /*port*/, int registered, void* data)
-			{
-				if (registered == 0)
-					static_cast<JackDevice*>(data)->m_graphChanged = true;
-			}
-
-			// Like a signal handler: nothing but a note, not even a log entry.
-			static void onShutdown(jack_status_t /*code*/, const char* /*reason*/, void* data)
-			{
-				static_cast<JackDevice*>(data)->m_shutdown = true;
+				const uint64_t xruns = m_client->xruns();
+				while (m_forwardedXruns < xruns)
+				{
+					reportOverload();
+					++m_forwardedXruns;
+				}
 			}
 
 			// Asks for a reset, once, when the server goes away, changes its sample rate or buffer size, a physical
@@ -416,6 +596,7 @@ namespace gnubase::audio
 				while (m_watching)
 				{
 					std::this_thread::sleep_for(std::chrono::milliseconds(20));
+					forwardXruns();
 					if (const char* reason = whyReset())
 					{
 						logging::info("The JACK device asks for a reset: {}", reason);
@@ -427,12 +608,13 @@ namespace gnubase::audio
 
 			const char* whyReset()
 			{
-				if (m_shutdown)
+				if (m_client->shutdown())
 					return "the server went away";
 				// Polled too, as PipeWire calls the callbacks only once the graph runs at a new rate or size. It says 0
 				// while the client is inactive. The process callback plays silence from now on.
 				const uint32_t rate = m_jack.getSampleRate(m_client->get());
-				if (m_rateChanged || (rate != 0 && static_cast<double>(rate) != m_format.sampleRate))
+				if (m_rateChanged || m_client->rateChanged() ||
+					(rate != 0 && static_cast<double>(rate) != m_format.sampleRate))
 				{
 					m_rateChanged = true;
 					return "the sample rate changed";
@@ -450,7 +632,7 @@ namespace gnubase::audio
 					m_openedBufferSize = size;
 					followOwnBufferSize();
 				}
-				if (!m_graphChanged.exchange(false))
+				if (!m_client->takeGraphChanged())
 					return nullptr;
 				for (const std::vector<std::string>* names : {&m_info.inputs, &m_info.outputs})
 					for (const std::string& name : *names)
@@ -483,7 +665,7 @@ namespace gnubase::audio
 			}
 
 			const JackLibrary& m_jack;
-			std::unique_ptr<Client> m_client;
+			std::unique_ptr<DeviceClient> m_client;
 			DeviceInfo m_info;
 			DeviceFormat m_format;
 			std::vector<jack_port_t*> m_inputPorts;
@@ -510,11 +692,48 @@ namespace gnubase::audio
 			std::atomic<AudioCallback*> m_callback{nullptr};
 			std::atomic<uint64_t> m_position{0};
 			std::atomic<bool> m_rateChanged{false};
-			std::atomic<bool> m_graphChanged{false};
-			std::atomic<bool> m_shutdown{false};
 			std::atomic<bool> m_watching{true};
+			uint64_t m_forwardedXruns = 0;
 			std::thread m_watcher;
 		};
+
+		int dispatchProcess(jack_nframes_t frames, void* data)
+		{
+			JackDevice* const device = static_cast<ClientSlot*>(data)->device.load();
+			return device != nullptr ? JackDevice::onProcess(frames, device) : 0;
+		}
+
+		int dispatchXrun(void* data)
+		{
+			static_cast<ClientSlot*>(data)->xruns.fetch_add(1);
+			return 0;
+		}
+
+		int dispatchSampleRate(jack_nframes_t rate, void* data)
+		{
+			ClientSlot& slot = *static_cast<ClientSlot*>(data);
+			if (rate != slot.sampleRate.load())
+				slot.rateChanged.store(true);
+			return 0;
+		}
+
+		// GNUbase's ports are terminal: its outputs carry no latency of its inputs, so there is nothing to set.
+		void dispatchLatency(jack_latency_callback_mode_t /*mode*/, void* data)
+		{
+			static_cast<ClientSlot*>(data)->graphChanged.store(true);
+		}
+
+		void dispatchPortRegistration(jack_port_id_t /*port*/, int registered, void* data)
+		{
+			if (registered == 0)
+				static_cast<ClientSlot*>(data)->graphChanged.store(true);
+		}
+
+		// Like a signal handler: nothing but a note, not even a log entry.
+		void dispatchShutdown(jack_status_t /*code*/, const char* /*reason*/, void* data)
+		{
+			static_cast<ClientSlot*>(data)->shutdown.store(true);
+		}
 
 		class JackBackend : public Backend
 		{
@@ -522,6 +741,7 @@ namespace gnubase::audio
 			explicit JackBackend(std::string library) : m_library(std::move(library)) {}
 
 			std::string name() const override { return "jack"; }
+			std::string defaultDevice() override { return "default"; }
 
 			std::vector<DeviceInfo> devices() override
 			{
@@ -529,7 +749,7 @@ namespace gnubase::audio
 				if (!jack.pipeWire)
 					return {Lister::of(jack).list()};
 				const Client client(jack);
-				return {makeInfo(jack, client)};
+				return {makeInfo(jack, client.get())};
 			}
 
 			std::unique_ptr<Device> open(const DeviceConfig& config) override
@@ -541,8 +761,8 @@ namespace gnubase::audio
 				if (config.blockSize > g_maxBlockSize)
 					throw DeviceError("JACK blocks have at most 8192 frames");
 				const JackLibrary& jack = JackLibrary::get(m_library);
-				auto client = std::make_unique<Client>(jack);
-				DeviceInfo info = makeInfo(jack, *client);
+				auto client = std::make_unique<DeviceClient>(jack);
+				DeviceInfo info = makeInfo(jack, client->get());
 				if (config.sampleRate != 0.0 && config.sampleRate != info.sampleRates.front())
 					throw DeviceError("the JACK server runs at " +
 						std::to_string(std::lround(info.sampleRates.front())) + " Hz, not at " +

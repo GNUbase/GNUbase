@@ -297,6 +297,7 @@ TEST_CASE("the ASIO backend keeps the device contract with a driver", "[unit]")
 {
 	FakeDriver driver;
 	const std::unique_ptr<Backend> backend = makeAsioBackend(fake(driver));
+	CHECK(backend->defaultDevice() == "Fake ASIO");
 	checkDeviceContract(*backend, true); // as with hardware
 	CHECK(driver.references == 0);       // every driver loaded was released
 }

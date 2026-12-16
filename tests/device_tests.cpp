@@ -360,6 +360,7 @@ TEST_CASE("the dummy backend keeps the device contract", "[unit]")
 {
 	DummyBackend backend;
 	REQUIRE(backend.devices().size() == 1);
+	CHECK(backend.defaultDevice() == "dummy");
 	checkDeviceContract(backend);
 }
 
@@ -635,6 +636,7 @@ TEST_CASE("the WASAPI backends list their devices and refuse unknown ones", "[un
 	{
 		const std::unique_ptr<Backend> backend = makeWasapiBackend(exclusive);
 		INFO("backend " << backend->name());
+		CHECK(backend->defaultDevice() == "default");
 		for (const DeviceInfo& device : backend->devices())
 		{
 			CHECK(!device.outputs.empty());
@@ -1352,6 +1354,7 @@ TEST_CASE("the PipeWire backend lists sinks with sources and names their channel
 	const std::unique_ptr<Backend> backend = pipeWireOrSkip();
 	if (!backend)
 		SKIP("no PipeWire daemon runs here");
+	CHECK(backend->defaultDevice() == "default");
 	const std::vector<DeviceInfo> devices = backend->devices();
 	for (const DeviceInfo& device : devices)
 	{
@@ -1987,6 +1990,7 @@ TEST_CASE("the JACK backend lists jackd's devices through one client that stays 
 	const std::unique_ptr<Backend> backend = jackOrSkip("libjack.so.0", "GNUBASE_REQUIRE_JACK");
 	if (!backend)
 		SKIP("no JACK server runs here");
+	CHECK(backend->defaultDevice() == "default");
 	ClientWatcher watcher("libjack.so.0");
 	for (int i = 0; i < 10; ++i)
 		CHECK(backend->devices().size() == 1);
@@ -2009,6 +2013,72 @@ TEST_CASE("the JACK backend lists jackd's devices through one client that stays 
 			event != "-gnubase-test-marker")
 			cameAndWent.push_back(event.substr(1));
 	CHECK(cameAndWent.empty());
+}
+
+// jackd2's jack_client_close can wait forever when another client comes or goes while it closes. The device keeps its
+// client open across a reset and across a close and the next open, deactivated and without ports, and closes it only
+// once its server is gone (DeviceClient in jack.cpp).
+TEST_CASE("the JACK backend keeps the device client open across a reset and a close", "[integration][jack]")
+{
+	const std::unique_ptr<Backend> backend = jackOrSkip("libjack.so.0", "GNUBASE_REQUIRE_JACK");
+	if (!backend)
+		SKIP("no JACK server runs here");
+	if (gnubase::JackLibrary::get("libjack.so.0").pipeWire)
+		SKIP("PipeWire's libjack closes the device's clients");
+	ClientWatcher watcher("libjack.so.0");
+	// A close followed by an open.
+	for (int i = 0; i < 2; ++i)
+	{
+		const std::unique_ptr<Device> device = backend->open(config("default"));
+		ContractCallback callback(device->format());
+		device->start(callback);
+		REQUIRE(callback.waitFor(4));
+		device->stop();
+	}
+	// A reset as the engine does it: the device asks for one, then it closes and opens again.
+	const TestClient other("libjack.so.0", "gnubase-test-client", false);
+	const uint32_t found = other.bufferSize();
+	const uint32_t changed = found != 512 ? 512 : 1024;
+	{
+		std::unique_ptr<Device> device = backend->open(config("default"));
+		std::atomic<bool> reset{false};
+		device->onReset([&reset] { reset = true; });
+		ContractCallback callback(device->format());
+		device->start(callback);
+		REQUIRE(callback.waitFor(4));
+		REQUIRE(other.setBufferSize(changed) == 0);
+		REQUIRE(waitUntil([&reset] { return reset.load(); }));
+		device->stop();
+		device = backend->open(config("default"));
+		ContractCallback reopened(device->format());
+		device->start(reopened);
+		REQUIRE(reopened.waitFor(4));
+		device->stop();
+	}
+	REQUIRE(other.setBufferSize(found) == 0);
+	// The server tells the watcher about clients in the order they come and go: once it saw this one go, it saw them
+	// all. Only a client that came and went in that time can be a device's, not another program's that came or went.
+	{
+		const TestClient marker("libjack.so.0", "gnubase-test-marker", false);
+	}
+	REQUIRE(waitUntil(
+		[&watcher]
+		{
+			const std::vector<std::string> seen = watcher.seen();
+			return std::find(seen.begin(), seen.end(), "-gnubase-test-marker") != seen.end();
+		}));
+	std::vector<std::string> wentAway;
+	for (const std::string& event : watcher.seen())
+	{
+		if (event.empty() || event.front() != '-')
+			continue;
+		const std::string name = event.substr(1);
+		const bool deviceClient = name == "gnubase" ||
+			(name.rfind("gnubase-", 0) == 0 && name.size() > 8 && name[8] >= '0' && name[8] <= '9');
+		if (deviceClient)
+			wentAway.push_back(name);
+	}
+	CHECK(wentAway.empty());
 }
 
 TEST_CASE("the JACK backend reports a missing libjack as a device error", "[unit]")

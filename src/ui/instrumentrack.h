@@ -3,6 +3,7 @@
 
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -25,15 +26,20 @@ namespace gnubase::ui
 	class InstrumentRack final : private Rml::EventListener
 	{
 	public:
-		InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads, Rml::Element& element,
-			std::function<void()> addTrack, std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
-			std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
+		InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads, const StringTable& strings,
+			Rml::Element& element, std::function<void()> addTrack, std::function<void()> addRack,
+			std::function<void(uint64_t)> editInstrument, std::function<void(uint64_t)> selectTrack,
+			std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 			std::function<void(Rml::Element&, uint64_t)> presetInstrument);
 		~InstrumentRack() override;
 		InstrumentRack(const InstrumentRack&) = delete;
 		InstrumentRack& operator=(const InstrumentRack&) = delete;
 		InstrumentRack(InstrumentRack&&) = delete;
 		InstrumentRack& operator=(InstrumentRack&&) = delete;
+
+		// The project window's selected tracks, as the track selection changes: the remote-control focus of the VST
+		// quick controls follows them while that mode is on (reference manual pp. 94-95, 986-987).
+		void selectionChanged(const std::vector<uint64_t>& selection);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -52,10 +58,23 @@ namespace gnubase::ui
 		void quickControls();
 		void showQuickControls(uint64_t track, const engine::Json& slots);
 		std::string quickControlKey(uint64_t track, int slot) const;
+		// The global (VST) quick controls (reference manual pp. 243-244, 985-986, 1089-1090): the instrument's own 8
+		// slots from quickControl.globalList, edited through parameter.set. These helpers query and show them, decide
+		// whether an entry shows them, and keep the toolbar, focus and modes in step.
+		void globalQuickControls();
+		void showGlobalQuickControls(uint64_t track, const engine::Json& slots);
+		std::string globalQuickControlKey(uint64_t track, int slot) const;
+		bool globalControlShows(uint64_t track) const;
+		const engine::Json* entryFor(uint64_t track) const;
+		std::vector<uint64_t> loadedTracks() const;
+		uint64_t focusedFromSelection(const std::vector<uint64_t>& selection) const;
+		void refreshGlobalControls();
+		void setGlobalFocus(uint64_t track);
 		void message(const std::string& text);
 
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
+		const StringTable& m_strings;
 		std::function<void()> m_addTrack;
 		std::function<void()> m_addRack;
 		std::function<void(uint64_t)> m_editInstrument;
@@ -66,6 +85,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		Rml::ObserverPtr<Rml::Element> m_inputsMenu;
 		Rml::ObserverPtr<Rml::Element> m_selectorMenu;
+		Rml::ObserverPtr<Rml::Element> m_globalSettingsMenu;
 		uint64_t m_selectorFor = 0; // the channel the selector opened for
 		std::string m_sort;         // the Default collection's sorting: empty, "category" or "vendor"
 		engine::Json m_plugins;     // plugins.get: the collections and each plugin's vendor and features
@@ -77,6 +97,13 @@ namespace gnubase::ui
 		std::map<std::string, engine::Json> m_processorInfo;
 		uint64_t m_located = 0;
 		std::set<uint64_t> m_expanded; // quick controls start collapsed, including in compact windows
+		std::set<uint64_t> m_globalExpanded;
+		std::map<uint64_t, engine::Json> m_globalControls;
+		uint64_t m_globalFocus = 0;
+		uint64_t m_globalGeneration = 0;
+		bool m_globalOneSlot = false;
+		bool m_globalFocusFollows = false;
+		std::vector<uint64_t> m_selection;
 		uint64_t m_quickGeneration = 0;
 		std::string m_stepOwner;
 		std::string m_shown;

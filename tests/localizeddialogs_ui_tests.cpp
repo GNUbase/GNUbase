@@ -8,6 +8,7 @@
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
+#include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
@@ -137,6 +138,14 @@ namespace
 		app.ui().click(std::nullopt, {row, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 		app.shell().step(std::chrono::milliseconds(0));
 		app.ui().click(std::nullopt, {"#" + item, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
+	void typeText(test::UiApp& app, ui::WindowId window, const std::string& selector, const std::string& text)
+	{
+		click(app, window, selector);
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, text);
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 }
@@ -382,6 +391,78 @@ TEST_CASE("the track preset, import and conversion dialogs have no untranslated 
 	auditAndCancel(app, "merge-to-multichannel");
 }
 
+TEST_CASE("the export and render dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	test::writeWav(file, {std::vector<float>(4800, 0.25F), 2, 48000});
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Lead"}}).at("track").at("id").get<uint64_t>();
+	const Json media =
+		app.call("media.add", {{"path", file.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 4800}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event = app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 4800}})
+						   .at("event")
+						   .at("id");
+	REQUIRE(app.waitUntil([&display, &event] { return showsObject(display, "audioEvents", event); }));
+	app.call("transport.set", {{"left", 0}, {"right", 4800}});
+	app.call("settings.set", {{"key", "ui.mixdownRecentPaths"}, {"value", Json::array({dir.path().u8string()})}});
+
+	// The Export Audio Mixdown dialog with its format options, presets, recent paths, queue details and progress.
+	run(app, "file.exportMixdown");
+	const ui::WindowId mixdown = audit(app, "export-mixdown");
+	click(app, mixdown, "#mixdown-format-options-toggle");
+	audit(app, "export-mixdown");
+	typeText(app, mixdown, "#mixdown-preset-name", "Delivery <preset>");
+	click(app, mixdown, "#mixdown-preset-save");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.formatPresets").at("presets").size() == 1; }));
+	click(app, mixdown, "#mixdown-queue-toggle");
+	click(app, mixdown, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	click(app, mixdown, "#mixdown-queue-expand");
+	audit(app, "export-mixdown");
+	typeText(app, mixdown, "#mixdown-folder", dir.path().u8string());
+	test::HeldJob held(app.engine(), "mixdown.export");
+	click(app, mixdown, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return held.held() && shown(app, "render-progress"); }, std::chrono::seconds(30)));
+	audit(app, "render-progress");
+	app.engine().broadcast("job.progress",
+		{{"job", held.job()}, {"kind", "mixdown.export"}, {"progress", 0.5}, {"detail", "Rendering detail"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.ui().dom(std::nullopt, "#render-progress-file", 0).at("elements").at(0).at("text") ==
+				"Rendering detail";
+		}));
+	audit(app, "render-progress");
+	app.engine().broadcast("job.progress",
+		{{"job", held.job()}, {"kind", "mixdown.export"}, {"progress", 1.0}, {"detail", "Rendering detail"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.ui().dom(std::nullopt, "#render-progress-time", 0).at("elements").at(0).at("text") ==
+				ui::pseudoLocalize("Finalizing export...");
+		}));
+	audit(app, "render-progress");
+	click(app, std::nullopt, "#render-progress-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !shown(app, "render-progress"); }));
+	CHECK(held.release());
+	REQUIRE(
+		app.waitUntil([&] { return app.call("job.get", {{"job", held.job()}}).at("job").at("state") == "cancelled"; }));
+
+	// Render Tracks and Render Selection, with the title TrackList writes for a selection.
+	display.select({});
+	selectTrack(app, track);
+	run(app, "track.renderSettings");
+	auditAndCancel(app, "render-settings", "#render-settings-dialog");
+	select(app, display, track, {event.get<uint64_t>()});
+	run(app, "track.renderSettings");
+	auditAndCancel(app, "render-settings", "#render-settings-dialog");
+}
+
 TEST_CASE("the freeze and unfreeze options dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -407,4 +488,83 @@ TEST_CASE("the freeze and unfreeze options dialogs have no untranslated text in 
 		std::chrono::seconds(60)));
 	run(app, "track.freezeSelectedSettings");
 	auditAndCancel(app, "unfreeze-options");
+}
+
+TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.appUi().showProject();
+	const Json guitar = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	const Json bass = app.call("track.add", {{"type", "audio"}, {"name", "Bass"}});
+	const uint64_t guitarChannel = guitar.at("channel").at("id").get<uint64_t>();
+	const uint64_t guitarTrack = guitar.at("track").at("id").get<uint64_t>();
+	const uint64_t bassChannel = bass.at("channel").at("id").get<uint64_t>();
+	const uint64_t bandChannel =
+		app.call("track.add", {{"type", "vca"}, {"name", "Band"}}).at("channel").at("id").get<uint64_t>();
+	app.call("track.add", {{"type", "vca"}, {"name", "Crew"}});
+	app.call("linkGroup.add", {{"channels", {guitarChannel, bassChannel}}, {"name", "Rhythm"}, {"vca", bandChannel}});
+
+	// A snapshot and automation data on the guitar track, so that recalling asks before it might delete it.
+	app.call("mixer.saveSnapshot", {{"name", "Verse"}});
+	const uint64_t lane = app.call("automationLane.add", {{"track", guitarTrack}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -3.0}}}}});
+
+	// A limiter in a slot gives the guitar channel latency to show in the overview.
+	const Json slot = app.call("plugin.insert", {{"channel", guitarChannel}, {"plugin", "builtin:limiter"}}).at("slot");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("plugin.get", {{"slot", slot.at("id")}}).at("slot").at("status") == "active"; }));
+
+	run(app, "window.mixer");
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const auto menuOpen = [&](const std::string& menu)
+	{ return app.waitUntil([&] { return !app.ui().dom(window, menu + ".open", 0).at("elements").empty(); }); };
+
+	// Link Group Settings from the VCA fader's menu, whose Select VCA Fader list mixes VCA names with New VCA Fader,
+	// then VCA Fader Automation from leaving the VCA fader with OK.
+	click(app, window, ".mixer-channel[channel=" + std::to_string(bandChannel) + "] .mixer-vca-menu");
+	REQUIRE(menuOpen("#mixer-link-menu"));
+	click(app, window, "#mixer-link-menu menuitem[link=settings]");
+	const ui::WindowId link = audit(app, "link-group-settings");
+	click(app, link, "#link-group-settings-dialog [link=vca]");
+	click(app, link, "#link-group-settings-dialog button[result=ok]");
+	auditAndCancel(app, "link-group-automation");
+
+	// Mixer Snapshot Recall Settings, and the warning before a recall might delete plug-in automation.
+	click(app, window, "#mixer-snapshot-functions");
+	REQUIRE(menuOpen("#mixer-snapshot-menu"));
+	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	auditAndCancel(app, "mixer-snapshot-recall");
+	click(app, window, "#mixer-snapshot-functions");
+	REQUIRE(menuOpen("#mixer-snapshot-menu"));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !app.ui()
+						.dom(window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]", 0)
+						.at("elements")
+						.empty();
+		}));
+	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	auditAndCancel(app, "mixer-snapshot-warning");
+
+	// The Channel Latency Overview, with its rows of the channel's name, translated type and total.
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(guitarChannel) + "]";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=latency]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json button = app.ui().dom(window, strip + " .mixer-latency-overview", 0).at("elements");
+			return !button.empty() && !button[0].at("attributes").contains("disabled");
+		}));
+	click(app, window, strip + " .mixer-latency-overview");
+	REQUIRE(app.waitUntil([&]
+		{ return app.ui().dom(window, "#channel-latency-dialog .latency-rows tr", 0).at("elements").size() == 2; }));
+	const ui::WindowId latency = audit(app, "channel-latency");
+	click(app, latency, "#channel-latency-dialog .buttons button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "channel-latency"); }));
 }

@@ -3644,7 +3644,7 @@ namespace gnubase::engine
 			clip.name = parameters.value("name", std::filesystem::path(media.path).stem().string());
 			clip.id = project.newId();
 			project.clips[clip.id] = clip;
-			Json result = {{"clip", toJson(clip)}};
+			Json result = {{"clip", toJson(project, clip)}};
 			context.emit("clip.added", result);
 			return result;
 		}
@@ -4384,8 +4384,17 @@ namespace gnubase::engine
 
 		// Announces undone or redone objects with the same events as the commands that change them; a track and
 		// its channel come as separate track and channel events.
-		template <typename T> void announceObjects(const std::vector<ObjectChange<T>>& changes, Direction direction,
-			const std::string& kind, const char* key, CommandContext& context)
+		template <typename T> Json objectJson(const Project& project, const T& value)
+		{
+			(void)project;
+			return toJson(value);
+		}
+		inline Json objectJson(const Project& project, const Clip& clip)
+		{
+			return toJson(project, clip);
+		}
+		template <typename T> void announceObjects(const Project& project, const std::vector<ObjectChange<T>>& changes,
+			Direction direction, const std::string& kind, const char* key, CommandContext& context)
 		{
 			for (const ObjectChange<T>& change : changes)
 			{
@@ -4394,7 +4403,7 @@ namespace gnubase::engine
 				if (!current)
 					context.emit(kind + ".removed", {{key, change.id}});
 				else
-					context.emit(kind + (previous ? ".changed" : ".added"), {{key, toJson(*current)}});
+					context.emit(kind + (previous ? ".changed" : ".added"), {{key, objectJson(project, *current)}});
 			}
 		}
 
@@ -4438,18 +4447,18 @@ namespace gnubase::engine
 			for (const ObjectChange<Track>& track : change.tracks)
 				reordered = reordered || !track.before || !track.after || track.before->parent != track.after->parent ||
 					track.before->children != track.after->children;
-			announceObjects(change.tracks, direction, "track", "track", context);
-			announceObjects(change.channels, direction, "channel", "channel", context);
-			announceObjects(change.media, direction, "media", "media", context);
-			announceObjects(change.poolFolders, direction, "poolFolder", "folder", context);
-			announceObjects(change.clips, direction, "clip", "clip", context);
-			announceObjects(change.audioParts, direction, "audioPart", "part", context);
-			announceObjects(change.audioEvents, direction, "audioEvent", "event", context);
-			announceObjects(change.markers, direction, "marker", "marker", context);
-			announceObjects(change.linkGroups, direction, "linkGroup", "group", context);
-			announceObjects(change.drumMaps, direction, "drumMap", "map", context);
-			announceObjects(change.articulationMaps, direction, "articulationMap", "map", context);
-			announceObjects(change.patterns, direction, "pattern", "pattern", context);
+			announceObjects(project, change.tracks, direction, "track", "track", context);
+			announceObjects(project, change.channels, direction, "channel", "channel", context);
+			announceObjects(project, change.media, direction, "media", "media", context);
+			announceObjects(project, change.poolFolders, direction, "poolFolder", "folder", context);
+			announceObjects(project, change.clips, direction, "clip", "clip", context);
+			announceObjects(project, change.audioParts, direction, "audioPart", "part", context);
+			announceObjects(project, change.audioEvents, direction, "audioEvent", "event", context);
+			announceObjects(project, change.markers, direction, "marker", "marker", context);
+			announceObjects(project, change.linkGroups, direction, "linkGroup", "group", context);
+			announceObjects(project, change.drumMaps, direction, "drumMap", "map", context);
+			announceObjects(project, change.articulationMaps, direction, "articulationMap", "map", context);
+			announceObjects(project, change.patterns, direction, "pattern", "pattern", context);
 			// Slots as plugin.insert, plugin.remove and the other plugin.* commands announce them. Those of a channel
 			// that came or went are in its events.
 			std::set<ObjectId> channels; // that came or went
@@ -6490,8 +6499,10 @@ namespace gnubase::engine
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
 				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
-				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
-				"Names. pitchbendGrid, for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), device for the "
+				"patch names of the MIDI device the track plays through (channel.set device), by program from the "
+				"bank Bank Assignment gives its MIDI channel and else all banks, none for No Names. pitchbendGrid, "
+				"for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
@@ -6516,7 +6527,7 @@ namespace gnubase::engine
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"nameList", enumSchema({"none", "gm", "pads"})},
+						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},

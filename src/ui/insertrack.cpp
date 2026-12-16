@@ -69,6 +69,48 @@ namespace gnubase::ui
 			return found != processors.end() ? &*found : nullptr;
 		}
 
+		struct EffectItem
+		{
+			std::string id;
+			std::string name;
+		};
+
+		// The effects the selector offers: built-in ones processor.list marks offered, and third-party ones
+		// plugins.get lists as effects that are not hidden and in the active effect collection.
+		std::vector<EffectItem> offeredEffects(const Json& processors, const Json& plugins)
+		{
+			std::vector<EffectItem> effects;
+			for (const Json& effect : processors)
+			{
+				if (effect.at("instrument") == true || !effect.value("offered", true))
+					continue;
+				effects.push_back(
+					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>()});
+			}
+			if (!plugins.is_object())
+				return effects;
+			const auto collections = plugins.find("collections");
+			if (collections == plugins.end() || !collections->is_object())
+				return effects;
+			const auto kind = collections->find("effect");
+			if (kind == collections->end() || !kind->is_object())
+				return effects;
+			const std::string active = kind->value("activeCollection", std::string());
+			if (active.empty())
+				return effects;
+			for (const Json& plugin : plugins.value("plugins", Json::array()))
+			{
+				if (plugin.value("format", std::string()) == "builtin" || plugin.at("kind") != "effect" ||
+					plugin.value("hidden", false) || plugin.value("blocklisted", false))
+					continue;
+				const auto in = plugin.find("collections");
+				if (in == plugin.end() || !in->is_array() || std::find(in->begin(), in->end(), active) == in->end())
+					continue;
+				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>()});
+			}
+			return effects;
+		}
+
 		widgets::Options splitDestinations(const Json& project, uint64_t own)
 		{
 			widgets::Options options;
@@ -134,7 +176,12 @@ namespace gnubase::ui
 						  fillEffectMenu();
 				  }
 			  })),
-		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { readProcessors(); }))
+		  m_pluginsChanged(binding.on("plugins.changed",
+			  [this](const engine::Event&)
+			  {
+				  readProcessors();
+				  readPlugins();
+			  }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -164,6 +211,7 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Change, this);
 
 		readProcessors();
+		readPlugins();
 		m_binding.send("settings.get", {{"key", "ui.effectFavorites"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -383,6 +431,19 @@ namespace gnubase::ui
 				if (m_effectMenu && m_effectMenu->IsClassSet("open"))
 					fillEffectMenu();
 				showAgain();
+			});
+	}
+
+	void InsertRack::readPlugins()
+	{
+		m_binding.send("plugins.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_plugins = result.value;
+				if (m_effectMenu && m_effectMenu->IsClassSet("open"))
+					fillEffectMenu();
 			});
 	}
 
@@ -635,7 +696,7 @@ namespace gnubase::ui
 	{
 		if (m_effectMenu == nullptr)
 			return;
-		const auto encode = [](const Json& value) { return Rml::StringUtilities::EncodeRml(value.get<std::string>()); };
+		const auto encode = [](const std::string& value) { return Rml::StringUtilities::EncodeRml(value); };
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.search")) + R"("/>)";
 		const Json* channel = projectChannel(m_effectMenuChannel);
@@ -646,32 +707,36 @@ namespace gnubase::ui
 				rml += R"(<menuitem class="no-effect">)" +
 					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.noEffect")) + "</menuitem><menuseparator/>";
 		}
-		std::vector<const Json*> favorites;
+		const std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
+		std::vector<const EffectItem*> favorites;
 		for (const Json& plugin : m_effectFavorites)
-			if (const Json* effect = builtinEffect(m_processors, plugin.get<std::string>()))
-				if (effect->value("offered", true))
-					favorites.push_back(effect);
+		{
+			const auto id = plugin.get<std::string>();
+			const auto found = std::find_if(
+				effects.begin(), effects.end(), [&id](const EffectItem& effect) { return effect.id == id; });
+			if (found != effects.end())
+				favorites.push_back(&*found);
+		}
+		const auto item = [&encode](const EffectItem& effect, const char* extra)
+		{
+			return R"(<menuitem )" + std::string(extra) + R"(effect=")" + encode(effect.id) + R"(" match=")" +
+				encode(text::asciiLower(effect.name)) + R"("><span data-i18n-user="">)" + encode(effect.name) +
+				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+		};
 		if (!favorites.empty())
 		{
 			rml += R"(<menuitem class="effect-header" disabled>)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.favorites")) + "</menuitem>";
-			for (const Json* effect : favorites)
-				rml += R"(<menuitem class="favorite" effect="builtin:)" + encode(effect->at("id")) +
-					R"("><span data-i18n-user="">)" + encode(effect->at("name")) +
-					R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+			for (const EffectItem* effect : favorites)
+				rml += item(*effect, R"(class="favorite" )");
 			rml += "<menuseparator/>";
 		}
-		for (const Json& effect : m_processors)
+		for (const EffectItem& effect : effects)
 		{
-			if (effect.at("instrument") == true || !effect.value("offered", true))
+			if (std::any_of(favorites.begin(), favorites.end(),
+					[&effect](const EffectItem* each) { return each->id == effect.id; }))
 				continue;
-			const bool favorite = std::any_of(favorites.begin(), favorites.end(),
-				[&effect](const Json* each) { return each->at("id") == effect.at("id"); });
-			if (favorite)
-				continue;
-			rml += R"(<menuitem effect="builtin:)" + encode(effect.at("id")) + R"("><span data-i18n-user="">)" +
-				encode(effect.at("name")) +
-				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+			rml += item(effect, "");
 		}
 		m_effectMenu->SetInnerRML(rml);
 	}
@@ -976,13 +1041,8 @@ namespace gnubase::ui
 					const std::string search = text::asciiLower(target->GetAttribute<Rml::String>("value", ""));
 					for (int i = 0; i < m_effectMenu->GetNumChildren(); ++i)
 						if (Rml::Element* item = m_effectMenu->GetChild(i); item->HasAttribute("effect"))
-						{
-							const Json* effect =
-								builtinEffect(m_processors, item->GetAttribute<Rml::String>("effect", ""));
-							const std::string name =
-								effect != nullptr ? text::asciiLower(effect->at("name").get<std::string>()) : "";
-							setClass(*item, "hidden", name.find(search) == std::string::npos);
-						}
+							setClass(*item, "hidden",
+								item->GetAttribute<Rml::String>("match", "").find(search) == std::string::npos);
 				}
 				break;
 			}

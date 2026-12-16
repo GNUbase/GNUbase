@@ -2184,6 +2184,14 @@ TEST_CASE("the track name width and each track type's controls area width come f
 	CHECK(value("#controls-area-width") == "120");
 	tracks.click("#controls-types > [value=audio]");
 	CHECK(value("#controls-area-width") == "48");
+	// Ctrl-click sets the type's default from the engine's setting defaults.
+	tracks.click("#controls-types > [value=tempo]");
+	CHECK(value("#controls-area-width") == "144");
+	type("#controls-area-width", "100");
+	CHECK(value("#controls-area-width") == "100");
+	tracks.click("#controls-area-width", {"ctrl"});
+	CHECK(value("#controls-area-width") == "144");
+	tracks.click("#controls-types > [value=audio]");
 	// Out of range, it is held at the field's limits; Ctrl-click sets the default.
 	type("#track-name-width", "5000");
 	CHECK(value("#track-name-width") == "400");
@@ -2254,6 +2262,48 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.app.call(
 		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 90}, {"controls", {{"tempo", 0}}}}}});
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.box(row(tempo) + " .track-controls").at("width") == 0; }));
+}
+
+TEST_CASE("an empty controls area takes no room in a narrow track list", "[ui]")
+{
+	Tracks tracks;
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"marker", Json::array()}}}});
+	const uint64_t marker = tracks.add({{"type", "marker"}, {"name", "Markers"}});
+	tracks.rows(1);
+	tracks.app.call("settings.set",
+		{{"key", "ui.layout"}, {"value", {{"windows", {{"project", {{"sizes", {{"trackList", 120}}}}}}}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.box("#track-list").at("width") == 120; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 0);
+	const Json name = tracks.box(row(marker) + " .track-name");
+	CHECK(name.at("width").get<int>() > 0);
+	CHECK(name.at("x").get<int>() + name.at("width").get<int>() <=
+		tracks.box(row(marker)).at("x").get<int>() + tracks.box(row(marker)).at("width").get<int>());
+}
+
+TEST_CASE("a size set before a window is attached isn't stored as a zone's", "[ui]")
+{
+	test::UiApp app({1000, 500});
+	app.setDpRatio(1.0F);
+	ui::Docking& docking = app.appUi().docking();
+	docking.setSize("project", "trackList", 333);
+	const auto project = [&docking]
+	{
+		const Json layout = docking.layout();
+		return layout.value("windows", Json::object()).value("project", Json::object());
+	};
+	CHECK(!project().value("zones", Json::object()).contains("trackList"));
+	CHECK(!project().value("sizes", Json::object()).contains("trackList"));
+	app.appUi().showProject();
+	const uint64_t audio = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return elements(app, row(audio)).size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#track-list").at(0).at("box").at("width") == 280);
+	// Attached, the window knows the name, and a size set now applies.
+	docking.setSize("project", "trackList", 333);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list").at(0).at("box").at("width") == 333; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(docking.layout().at("windows").at("project").at("sizes").at("trackList") == 333.0);
 }
 
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")
@@ -3256,4 +3306,34 @@ TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui
 	CHECK(has(write, "writing"));
 	app.call("transport.stop");
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing"); }));
+}
+
+// Reference manual p. 1600: Select Channel/Track on Solo.
+TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo only while the preference is on", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t a = tracks.add({{"type", "audio"}, {"name", "A"}});
+	const uint64_t b = tracks.add({{"type", "audio"}, {"name", "B"}});
+	tracks.rows(2);
+	tracks.click(row(a) + " .track-name");
+	REQUIRE(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// Off by default: a click on Solo leaves the selection as it is, also an exclusive Ctrl-click.
+	tracks.click(row(b) + " button.solo");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(b).at("solo") == true; }));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+	tracks.click(row(a) + " button.solo", {"ctrl"});
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// On from another client: a click on Solo selects the track.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(b) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+
+	// Off again: the selection stays where it is.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", false}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(a) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
 }

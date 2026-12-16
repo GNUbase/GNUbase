@@ -4,6 +4,8 @@
 #include "engine/document/document.h"
 #include "engine/midi/quantizesettings.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
 // Hitpoints and slices (#143, docs/features/hitpoints.md): finding where sounds start in a clip, editing and filtering
@@ -31,6 +33,12 @@ namespace gnubase::engine
 	// Whether the user setting editing.automaticHitpointDetection is on (reference manual p. 1598): imported or newly
 	// recorded audio gets its hitpoints detected automatically.
 	bool automaticHitpointDetection(CommandContext& context);
+
+	// The Beats filter's beat values (reference manual p. 638, #753): "off" and the note values it offers, and the
+	// text it stores them as. parseHitpointBeats leaves beats empty for "off" and returns false for another text.
+	const std::vector<std::string>& hitpointBeatsNames();
+	std::string hitpointBeatsText(const std::optional<midi::NoteValue>& beats);
+	bool parseHitpointBeats(const std::string& text, std::optional<midi::NoteValue>& beats);
 
 	// The groove of an audio event's hitpoints that count (event.fromHitpoints with groove, quantize.extractGroove): a
 	// position at each, the groove as long as the event and its origin the tick where the event starts. Throws
