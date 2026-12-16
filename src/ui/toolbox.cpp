@@ -42,9 +42,9 @@ namespace gnubase::ui
 		setUp(std::move(itemAttribute), items, std::move(chosen));
 	}
 
-	Toolbox::Toolbox(EngineBinding& binding, Rml::Element& target, const std::string& id, std::string itemAttribute,
+	Toolbox::Toolbox(EngineBinding& binding, Rml::Element& target, std::string id, std::string itemAttribute,
 		const std::vector<ToolboxItem>& items, std::function<void(const std::string&)> chosen)
-		: m_binding(binding), m_target(target.GetObserverPtr()), m_id(id), m_ownedMenu(true)
+		: m_binding(binding), m_target(target.GetObserverPtr()), m_id(std::move(id)), m_ownedMenu(true)
 	{
 		if (Rml::ElementDocument* document = target.GetOwnerDocument())
 		{
@@ -120,13 +120,13 @@ namespace gnubase::ui
 
 	void Toolbox::check(const std::string& value)
 	{
-		Rml::Element* menu = m_menu.get();
+		const Rml::Element* menu = m_menu.get();
 		if (menu == nullptr)
 			return;
 		for (int i = 0; i < menu->GetNumChildren(); ++i)
 		{
 			Rml::Element* item = menu->GetChild(i);
-			if (item == nullptr || !item->HasAttribute(m_itemAttribute.c_str()))
+			if (item == nullptr || !item->HasAttribute(m_itemAttribute))
 				continue;
 			const bool chosen = attribute(*item, m_itemAttribute.c_str()) == value;
 			if (chosen != item->HasAttribute("checked"))
@@ -143,10 +143,10 @@ namespace gnubase::ui
 	{
 		if (event.GetId() != Rml::EventId::Click)
 			return;
-		Rml::Element* menu = m_menu.get();
-		for (Rml::Element* element = event.GetTargetElement(); element != nullptr && element != menu;
+		const Rml::Element* menu = m_menu.get();
+		for (const Rml::Element* element = event.GetTargetElement(); element != nullptr && element != menu;
 			element = element->GetParentNode())
-			if (element->HasAttribute(m_itemAttribute.c_str()))
+			if (element->HasAttribute(m_itemAttribute))
 			{
 				if (m_chosen)
 					m_chosen(attribute(*element, m_itemAttribute.c_str()));

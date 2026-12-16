@@ -285,6 +285,7 @@ namespace gnubase::ui
 			R"(<menuitem zoom="outWaveform">Zoom Out Of Waveform Vertically</menuitem>)"
 			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu></div>)");
 		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
 				std::string(g_toolIcons[i]).empty() ? std::string(g_toolTitles[i]) : std::string()});

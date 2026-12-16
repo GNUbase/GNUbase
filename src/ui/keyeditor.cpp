@@ -559,6 +559,7 @@ namespace gnubase::ui
 			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
 		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
 		{
 			if (inPlace && g_tools[i].first == KeyTool::Zoom)

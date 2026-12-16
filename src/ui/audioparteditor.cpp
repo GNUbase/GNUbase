@@ -161,6 +161,7 @@ namespace gnubase::ui
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
 		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
 				g_toolIcons[i][0] == '\0' ? std::string(g_toolLabels[i]) : std::string()});

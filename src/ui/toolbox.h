@@ -41,7 +41,7 @@ namespace gnubase::ui
 		Toolbox(EngineBinding& binding, Rml::Element& menu, Rml::Element& target, std::string itemAttribute,
 			const std::vector<ToolboxItem>& items, std::function<void(const std::string&)> chosen);
 		// A menu of this id, created and appended to target's document, outside any clipped zone.
-		Toolbox(EngineBinding& binding, Rml::Element& target, const std::string& id, std::string itemAttribute,
+		Toolbox(EngineBinding& binding, Rml::Element& target, std::string id, std::string itemAttribute,
 			const std::vector<ToolboxItem>& items, std::function<void(const std::string&)> chosen);
 		~Toolbox() override;
 		Toolbox(const Toolbox&) = delete;
