@@ -83,7 +83,7 @@ namespace
 			}
 			INFO(name << " did not arrive");
 			REQUIRE(false);
-			return Json();
+			return {};
 		}
 
 		// Waits for a background job to end, 30 seconds at most.
