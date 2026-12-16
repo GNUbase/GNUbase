@@ -112,11 +112,6 @@ namespace gnubase::ui
 		OwnColors ownColors();
 		// event-inset in pixels.
 		float eventInset();
-		// The timeline position and scale and the top scrolled to, as the attributes set them.
-		double start() const { return m_start; }
-		double scale() const { return m_scale; }
-		double scrollTop() const { return m_scrollTop; }
-
 		void OnRender() override;
 		void OnAttributeChange(const Rml::ElementAttributes& changed) override;
 		void OnPropertyChange(const Rml::PropertyIdSet& changed) override;
@@ -167,8 +162,6 @@ namespace gnubase::ui
 
 		void setLanes(std::vector<Lane> lanes);
 		const std::vector<Lane>& lanes() const { return m_lanes; }
-		// Whether an event is at x dp across from the element's left and y dp down from its top.
-		bool eventAt(double x, double y) const;
 
 	protected:
 		void build(const Frame& frame, Rml::TexturedMeshList& meshes) override;

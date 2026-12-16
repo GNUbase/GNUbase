@@ -183,8 +183,8 @@ while the mouse keeps the snap grid (p. 258).
   `editing.dragDelay` in milliseconds (default 200, 0 to 1000; 0 moves them at once), so that a click doesn't move them
   by accident; a drag released sooner does nothing. The display reads the setting when it starts and follows
   `settings.changed`. `ui::Automation::drag`, and so MCP's `ui_drag` and the UI tests, holds the button long enough for
-  that: when the drag starts on an event it moves RmlUi's clock on by a second between the press and the first step, and
-  leaves the clock there, so a drag never sets it back and a click right after isn't taken for a double click.
+  that: it moves RmlUi's clock on by a second between the press and the first step, and leaves the clock there, so a
+  drag never sets it back and neither a click nor another drag right after is taken for a double click.
 - **Restricted drags.** With the Constraint Direction tool modifier held while dragging (default Ctrl or Cmd; the user
   setting `ui.toolModifiers` action `dragDrop.constraintDirection`), a move or copy goes across, keeping its tracks, or
   up and down, keeping its time, whichever way the mouse went further. The modifier held at the press counts too: a

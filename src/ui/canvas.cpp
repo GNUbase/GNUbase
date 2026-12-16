@@ -386,22 +386,6 @@ namespace gnubase::ui
 		changed();
 	}
 
-	bool EventLanes::eventAt(double x, double y) const
-	{
-		const double down = y + scrollTop();
-		if (down < 0.0 || m_lanes.empty())
-			return false;
-		const auto found = std::upper_bound(m_tops.begin(), m_tops.end(), down);
-		if (found == m_tops.begin())
-			return false;
-		const size_t lane = static_cast<size_t>(found - m_tops.begin()) - 1;
-		if (lane >= m_lanes.size())
-			return false;
-		const double time = start() + (x * scale());
-		return std::any_of(m_lanes[lane].events.begin(), m_lanes[lane].events.end(),
-			[time](const TimeSpan& event) { return time >= event.start && time < event.end(); });
-	}
-
 	void EventLanes::build(const Frame& frame, Rml::TexturedMeshList& meshes)
 	{
 		if (m_lanes.empty())

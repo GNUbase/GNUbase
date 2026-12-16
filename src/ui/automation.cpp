@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/automation.h"
 
-#include "ui/canvas.h"
 #include "ui/keycommands.h"
 #include "ui/rmlui.h"
 
@@ -288,24 +287,6 @@ namespace gnubase::ui
 			return context;
 		}
 
-		// Whether the point is over an event in an event display: a drag there waits for the event display's drag
-		// delay, so Automation::drag moves RmlUi's clock on by the hold before it moves the mouse.
-		bool startsOnEvent(Window& window, Rml::Context& context, Point point)
-		{
-			Rml::Element* element =
-				context.GetElementAtPoint({static_cast<float>(point.x), static_cast<float>(point.y)});
-			while (element != nullptr && !element->IsClassSet("event-display"))
-				element = element->GetParentNode();
-			if (element == nullptr)
-				return false;
-			auto* lanes = dynamic_cast<EventLanes*>(element->QuerySelector("event-lanes.events"));
-			if (lanes == nullptr)
-				return false;
-			const float ratio = window.dpRatio();
-			return lanes->eventAt((static_cast<float>(point.x) - lanes->GetAbsoluteLeft()) / ratio,
-				(static_cast<float>(point.y) - lanes->GetAbsoluteTop()) / ratio);
-		}
-
 		// While it exists RmlUi's clock stands still, unless it stands still already: the presses of a double click
 		// are within its double click time however long the frames between them take in a slow build or on a busy
 		// machine.
@@ -469,14 +450,10 @@ namespace gnubase::ui
 		// Scrolling the end into view can move the start, e.g. within one list: where it is now, if still in view.
 		const Point start = targetPoint(shown, from, false);
 		const int state = modifierState(modifiers);
-		const bool delayed = startsOnEvent(shown, context, start);
 		context.ProcessMouseMove(start.x, start.y, state);
 		context.ProcessMouseButtonDown(0, state);
-		if (delayed)
-		{
-			if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
-				clock->advance(g_dragHold);
-		}
+		if (auto* clock = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface()))
+			clock->advance(g_dragHold);
 		for (int step = 1; step <= g_dragSteps; ++step)
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);
