@@ -757,6 +757,8 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 	};
 	struct Follower
 	{
+		explicit Follower(engine::Client& source) : client(source) {}
+
 		engine::Client& client;
 		std::map<int64_t, Json> clips;
 		std::vector<Json> clipChanges;
@@ -821,7 +823,7 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
 						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
 		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
-		Follower follower{client};
+		Follower follower(client);
 		follower.drain();
 		follower.clipChanges.clear();
 		REQUIRE(follower.clips.at(clip) == projectClip(clip));
@@ -843,7 +845,7 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 					Json::array({{{"position", 84000}, {"peak", -3.0}, {"intensity", 1.0}},
 						{{"position", 132000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
 		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/1"}, {"beatsTolerance", 10.0}});
-		Follower follower{client};
+		Follower follower(client);
 		follower.drain();
 		follower.clipChanges.clear();
 		REQUIRE(follower.clips.at(clip) == projectClip(clip));
@@ -871,7 +873,7 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
 						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
 		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
-		Follower follower{client};
+		Follower follower(client);
 		follower.drain();
 		follower.clipChanges.clear();
 		REQUIRE(follower.clips.at(clip) == projectClip(clip));
