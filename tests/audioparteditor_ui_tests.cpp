@@ -2468,7 +2468,7 @@ TEST_CASE("the audio part editor shows events of clips with real-time warping at
 				if (wave != nullptr && !wave->channels().empty() &&
 					((std::abs(wave->span().start) < 0.01 && std::abs(wave->span().end() - 1.0) < 0.01) ||
 						(std::abs(wave->span().start - 1.0) < 0.01 && std::abs(wave->span().end() - 2.0) < 0.01)))
-					++spans;
+					spans = spans + 1;
 			}
 			return spans == 2;
 		}));
