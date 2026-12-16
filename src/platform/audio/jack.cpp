@@ -396,6 +396,13 @@ namespace gnubase::audio
 				m_watching = false;
 				m_watcher.join();
 				forwardXruns();
+				// If the server runs at another size than the device asked for, another client changed it since, so
+				// the next open with the same block size yields to it, also when the reset came before the watcher
+				// saw the change (#433).
+				const uint32_t size = m_jack.getBufferSize(m_client->get());
+				if (m_blockSize != 0 && size != 0 && m_openedBufferSize == m_requestedBufferSize &&
+					size != m_requestedBufferSize)
+					m_yielded->store(yieldKey(m_blockSize, size));
 				giveBufferSizeBack();
 				if (m_client->pooled())
 					unregisterPorts();
