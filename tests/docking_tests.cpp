@@ -121,21 +121,23 @@ namespace
 	{
 		explicit TestPanel(test::UiApp& app, const std::string& id = "test")
 		{
-			app.appUi().docking().add(
-				{id, "Test", "project", "lower", [this, content = id + "-content"](Rml::Element& element)
-					{
-						element.SetInnerRML("<div id='" + content + "'>Test</div>");
-						++*alive;
-						return std::shared_ptr<void>(nullptr,
-							[count = alive, late = late, filled = element.GetObserverPtr()](void*)
-							{
-								--*count;
-								if (!filled)
-									++*late;
-							});
-					}});
+			app.appUi().docking().add({id, "Test", "project", "lower",
+				[this, created = created, content = id + "-content"](Rml::Element& element)
+				{
+					++*created;
+					element.SetInnerRML("<div id='" + content + "'>Test</div>");
+					++*alive;
+					return std::shared_ptr<void>(nullptr,
+						[count = alive, late = late, filled = element.GetObserverPtr()](void*)
+						{
+							--*count;
+							if (!filled)
+								++*late;
+						});
+				}});
 		}
 
+		std::shared_ptr<int> created = std::make_shared<int>(0);
 		std::shared_ptr<int> alive = std::make_shared<int>(0);
 		std::shared_ptr<int> late = std::make_shared<int>(0);
 	};
@@ -828,9 +830,29 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	docking.setVisible("project", "lower", true);
 	docking.showTab("test");
 	docking.setFloating("floating", true);
+	docking.setSize("project", "lower", 200);
+	docking.setVisible("project", "left", true);
+	docking.showTab("inspector");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(docking.windowOf("floating") != nullptr);
 	const ui::WindowId window = docking.windowOf("floating")->id();
+
+	// Set the layout before the reloads: the lower zone's size, a tab hidden through its menu, and the inspector's
+	// section order and hidden sections.
+	REQUIRE(docking.sections("project", "inspector").size() > 1);
+	const std::vector<std::string> inspector = docking.sections("project", "inspector");
+	docking.moveSection("project", "inspector", inspector.back(), inspector.front());
+	docking.setSectionHidden("project", "inspector", "notepad", true);
+	app.ui().click(std::nullopt, at("tab[panel=chordPads]"), ui::MouseButton::Right, 1, {});
+	CHECK(has(element(app, "#tab-menu-lower"), "open"));
+	app.ui().click(std::nullopt, at("menuitem[tab=chordPads]"), ui::MouseButton::Left, 1, {});
+	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "test"};
+	REQUIRE(app.waitUntil([&app, &lowerTabs] { return tabs(app, "lower") == lowerTabs; }));
+	waitUntilSaved(app);
+	const int lowerHeight = boxOf(app, "#lower-zone", "height");
+	CHECK(lowerHeight == 200);
+	const std::vector<std::string> inspectorOrder = docking.sections("project", "inspector");
+	CHECK(inspectorOrder.front() == inspector.back());
 
 	// The project window's document and the panel window's are loaded again, once for each file that changes. What
 	// the panels' create returned for the old documents goes, and they fill the new ones.
@@ -849,8 +871,12 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(shown(app, "#test-content"));
 		CHECK(docking.showing("test"));
 		CHECK(element(app, "#floating-content", window).at("visible") == true);
-		CHECK(tabs(app, "lower") ==
-			std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "test"});
+		CHECK(boxOf(app, "#lower-zone", "height") == lowerHeight);
+		CHECK(tabs(app, "lower") == lowerTabs);
+		CHECK(docking.sections("project", "inspector") == inspectorOrder);
+		CHECK(sections(app, ".inspector [sections=inspector]", true) == inspectorOrder);
+		for (const Json& section : elements(app, ".inspector [sections=inspector] > [section]"))
+			CHECK(has(section, "hidden") == (section.at("attributes").at("section") == "notepad"));
 		CHECK(shown(app, "#lower-zone"));
 	}
 
@@ -873,12 +899,16 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	ui::Window* panelWindow = app.shell().find(window);
 	REQUIRE(project != nullptr);
 	REQUIRE(panelWindow != nullptr);
+	const int dockedCreated = *docked.created;
+	const int floatingCreated = *floating.created;
 	for (void* named : {static_cast<void*>(project->GetElementById("event-display")),
 			 static_cast<void*>(panelWindow->context().GetDocument(0)), static_cast<void*>(project),
 			 static_cast<void*>(nullptr)})
 	{
 		project->DispatchEvent(ui::g_documentReloadEvent, {{"document", Rml::Variant(named)}});
 		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(*docked.created == dockedCreated);
+		CHECK(*floating.created == floatingCreated);
 		CHECK(*docked.alive == 1);
 		CHECK(elements(app, "#test-content").size() == 1);
 		CHECK(docking.showing("test"));
@@ -900,6 +930,25 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	CHECK(!docking.showing("floating"));
 	CHECK(app.shell().find(window) != nullptr);
 	CHECK(*docked.alive == 1);
+
+	// Loaded again with #panel-content, the window is filled again.
+	std::filesystem::copy_file(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml", panelFile,
+		std::filesystem::copy_options::overwrite_existing);
+	std::filesystem::last_write_time(panelFile, before + std::chrono::seconds(6));
+	CHECK(ui::reloadChangedDocuments(app.appUi().rmlui().files(), app.shell()) >= 2);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(*floating.alive == 1);
+	CHECK(*floating.late == 0);
+	CHECK(docking.showing("floating"));
+	CHECK(app.shell().find(window) != nullptr);
+	CHECK(elements(app, "#floating-content", window).size() == 1);
+	CHECK(element(app, "#floating-content", window).at("visible") == true);
+	CHECK(*docked.alive == 1);
+
+	// Hide the left zone again for the toggles below.
+	docking.setVisible("project", "left", false);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!shown(app, "#left-zone"));
 
 	// Toggles, keys and splitters show and hide zones.
 	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
@@ -924,8 +973,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
-			return tabs(app, "lower") ==
-				std::vector<std::string>{"editor", "mixer", "chordPads", "sampler", "drumMachine", "test"};
+			return tabs(app, "lower") == std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test"};
 		}));
 
 	// The panel window's Dock button puts its panel back into its zone.
@@ -933,7 +981,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("floating") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "chordPads", "sampler", "drumMachine", "test", "floating"});
+		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*docked.alive == 1);
 
