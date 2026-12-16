@@ -2580,6 +2580,7 @@ TEST_CASE("a mixer control shows what another client sets at once, and during a 
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	addTrack(app, "effect", "Reverb");
 	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1000, 684}); // tall enough for the sends section and the strip
 	const std::string fader = strip(guitar.channel) + " fader";
 	const std::string pan = strip(guitar.channel) + " [param=pan]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, fader).size() == 1; }));

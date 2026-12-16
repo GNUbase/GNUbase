@@ -224,6 +224,7 @@ TEST_CASE("the mixer's channel meters and the meter display read the same frames
 	app.call("channel.set", {{"channel", channel}, {"monitor", true}});
 	app.appUi().docking().open("meter");
 	app.appUi().docking().open("mixer");
+	app.appUi().docking().setSize("project", "lower", 320); // tall enough for the whole strips
 	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "] ";
 	const auto mixer = [&app, &strip](const std::string& selector)
 	{ return app.ui().dom(std::nullopt, strip + selector, 0).at("elements"); };
