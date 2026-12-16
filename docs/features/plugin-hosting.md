@@ -46,5 +46,8 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
   `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts and that every measurement is a
   positive number.
+- `tests/pluginhost_tests.cpp` ("remote controls pass through a host process in every hosting mode"): compares a
+  plugin's remote control pages in process and through a host process in every hosting mode, and reads them from the
+  proxy's cache after the host process is gone.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.

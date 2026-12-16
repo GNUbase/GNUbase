@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 5;
+	inline constexpr uint32_t g_protocolVersion = 6;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -52,6 +52,7 @@ namespace gnubase::plugin::remote
 		Scan = 20,                // plugin file path; Reply: ScanResult. Only in a scan host (--scan)
 		Presets = 21,             // Reply: a count, then each PresetInfo (Presets::presets)
 		LoadPreset = 22,          // a PresetInfo; Reply: PluginInfo after loading it
+		RemoteControls = 23,      // Reply: the remote control pages (RemoteControls::remoteControlsPages)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -270,9 +271,13 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, TrackInfo& info);
 	void write(Writer& writer, const PresetInfo& preset);
 	bool read(Reader& reader, PresetInfo& preset);
+	void write(Writer& writer, const std::vector<RemoteControlsPage>& pages);
+	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages);
 
 	// The most entries a plugin's context menu may have. The menu is built for display, not for large data.
 	inline constexpr uint32_t g_maxMenuItems = 1024;
+	// The most remote control pages a plugin may have.
+	inline constexpr uint32_t g_maxRemoteControlsPages = 1024;
 
 	void write(Writer& writer, const EventList& events);
 	// Appends the events to the list; false if they don't fit or are invalid.

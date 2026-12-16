@@ -14,8 +14,8 @@
 // wrap plugins in it in debug builds: the engine around every plugin of a slot, the plugin host process around every
 // adapter (docs/plugin-api.md, "Threading rules"). A call on the wrong thread or in the wrong state is reported and
 // not passed on: it returns false, ProcessStatus::Error or nullptr instead. The extensions NotePorts, NoteNames,
-// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu and TrackInfoListener are checked the same
-// way and returned from extension() in place of the plugin's own.
+// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu, RemoteControls and TrackInfoListener are
+// checked the same way and returned from extension() in place of the plugin's own.
 namespace gnubase::plugin
 {
 	class CheckedPlugin final : public Plugin,
@@ -26,6 +26,7 @@ namespace gnubase::plugin
 								public AudioPortsActivation,
 								public Voices,
 								public ContextMenu,
+								public RemoteControls,
 								public TrackInfoListener
 	{
 	public:
@@ -161,7 +162,7 @@ namespace gnubase::plugin
 			if (wrapped == nullptr)
 				return nullptr;
 			if (void* checked = provide<NotePorts, NoteNames, Render, ConfigurableAudioPorts, AudioPortsActivation,
-					Voices, ContextMenu, TrackInfoListener>(this, id))
+					Voices, ContextMenu, RemoteControls, TrackInfoListener>(this, id))
 				return checked;
 			return wrapped;
 		}
@@ -251,6 +252,14 @@ namespace gnubase::plugin
 			auto* menu =
 				checked<ContextMenu>("ContextMenu::performContextMenuAction: not on the main thread or before init");
 			return menu != nullptr && menu->performContextMenuAction(param, action);
+		}
+
+		// RemoteControls
+		std::vector<RemoteControlsPage> remoteControlsPages() override
+		{
+			auto* controls =
+				checked<RemoteControls>("RemoteControls::remoteControlsPages: not on the main thread or before init");
+			return controls != nullptr ? controls->remoteControlsPages() : std::vector<RemoteControlsPage>{};
 		}
 
 		// TrackInfoListener

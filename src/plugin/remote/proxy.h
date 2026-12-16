@@ -76,8 +76,8 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices and ContextMenu, for the ids the remote plugin has, and
-	// TrackInfoListener for the engine. The others come with their tickets (#69 editors).
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu and RemoteControls, for the ids the remote
+	// plugin has, and TrackInfoListener for the engine. The others come with their tickets (#69 editors).
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -93,6 +93,7 @@ namespace gnubase::plugin::remote
 							   public KeySwitches,
 							   public Voices,
 							   public ContextMenu,
+							   public RemoteControls,
 							   public TrackInfoListener
 	{
 	public:
@@ -134,6 +135,9 @@ namespace gnubase::plugin::remote
 		// ContextMenu
 		bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override;
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
+
+		// RemoteControls: from the proxy's cache, so reading them never waits for the host.
+		std::vector<RemoteControlsPage> remoteControlsPages() override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;
@@ -273,6 +277,7 @@ namespace gnubase::plugin::remote
 			ProcessStatus& status) noexcept;
 		void sendTrackInfo(Binding& binding); // [main] under m_callMutex
 		bool trackInfo(TrackInfo& info) const;
+		bool fetchRemoteControls(Binding& binding);                               // [main] under m_callMutex
 		bool replayPorts(Binding& binding, PluginInfo& info, std::string& error); // under m_callMutex
 		void keepPortActive(bool input, uint32_t index, bool active) noexcept;
 
@@ -317,6 +322,8 @@ namespace gnubase::plugin::remote
 		std::array<std::atomic<uint8_t>, size_t{2} * g_maxPorts> m_portActive{};
 		// A track info change that waits for a slow call of the plugin: refresh() sends it.
 		std::atomic<bool> m_trackInfoPending{false};
+		// The remote control pages last read from the host, under m_mutex.
+		std::vector<RemoteControlsPage> m_remoteControls;
 
 		// The parameter mirror: ids sorted, with their index in m_info.params; values written by the audio thread and
 		// read anywhere. While a move runs, every parameter that changes is marked dirty.
