@@ -360,6 +360,7 @@ TEST_CASE("the dummy backend keeps the device contract", "[unit]")
 {
 	DummyBackend backend;
 	REQUIRE(backend.devices().size() == 1);
+	CHECK(backend.defaultDevice() == "dummy");
 	checkDeviceContract(backend);
 }
 
@@ -635,6 +636,7 @@ TEST_CASE("the WASAPI backends list their devices and refuse unknown ones", "[un
 	{
 		const std::unique_ptr<Backend> backend = makeWasapiBackend(exclusive);
 		INFO("backend " << backend->name());
+		CHECK(backend->defaultDevice() == "default");
 		for (const DeviceInfo& device : backend->devices())
 		{
 			CHECK(!device.outputs.empty());
@@ -1352,6 +1354,7 @@ TEST_CASE("the PipeWire backend lists sinks with sources and names their channel
 	const std::unique_ptr<Backend> backend = pipeWireOrSkip();
 	if (!backend)
 		SKIP("no PipeWire daemon runs here");
+	CHECK(backend->defaultDevice() == "default");
 	const std::vector<DeviceInfo> devices = backend->devices();
 	for (const DeviceInfo& device : devices)
 	{
@@ -1987,6 +1990,7 @@ TEST_CASE("the JACK backend lists jackd's devices through one client that stays 
 	const std::unique_ptr<Backend> backend = jackOrSkip("libjack.so.0", "GNUBASE_REQUIRE_JACK");
 	if (!backend)
 		SKIP("no JACK server runs here");
+	CHECK(backend->defaultDevice() == "default");
 	ClientWatcher watcher("libjack.so.0");
 	for (int i = 0; i < 10; ++i)
 		CHECK(backend->devices().size() == 1);
