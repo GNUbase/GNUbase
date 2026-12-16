@@ -1159,8 +1159,9 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 	REQUIRE(failed.has_value());
 	const std::optional<Json> closedEvent =
 		test::waitForEvent(client, "plugin.editorClosed", [slot](const Json& data) { return data.at("slot") == slot; });
-	REQUIRE(closedEvent.has_value());
-	const Json& closedData = closedEvent.value();
+	if (!closedEvent.has_value())
+		throw std::runtime_error("no plugin.editorClosed event after the host crash");
+	const Json& closedData = *closedEvent;
 	CHECK(closedData.at("slot") == slot);
 	CHECK(!run("engine.version").at("version").get<std::string>().empty());
 
@@ -1226,8 +1227,9 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 	{
 		const Json opened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
 		const std::optional<Json> openedEvent = test::waitForEvent(client, "plugin.editorOpened", matchesSlot);
-		REQUIRE(openedEvent.has_value());
-		const Json& openedData = openedEvent.value();
+		if (!openedEvent.has_value())
+			throw std::runtime_error("no plugin.editorOpened event");
+		const Json& openedData = *openedEvent;
 		CHECK(openedData.at("slot") == slot);
 		CHECK(openedData.at("floating") == floating);
 		CHECK(openedData.at("width") == 640);
@@ -1246,8 +1248,9 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 	{
 		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
 		const std::optional<Json> closedEvent = test::waitForEvent(client, "plugin.editorClosed", matchesSlot);
-		REQUIRE(closedEvent.has_value());
-		CHECK(closedEvent.value().at("slot") == slot);
+		if (!closedEvent.has_value())
+			throw std::runtime_error("no plugin.editorClosed event");
+		CHECK(closedEvent->at("slot") == slot);
 		const Json done = test::waitForJob(client, closed.at("job").at("id").get<uint64_t>());
 		INFO(done.dump());
 		REQUIRE(done.at("state") == "done");
@@ -1271,8 +1274,9 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 	const auto waitForEditorClosed = [&]()
 	{
 		const std::optional<Json> closedEvent = test::waitForEvent(client, "plugin.editorClosed", matchesSlot);
-		REQUIRE(closedEvent.has_value());
-		CHECK(closedEvent.value().at("slot") == slot);
+		if (!closedEvent.has_value())
+			throw std::runtime_error("no plugin.editorClosed event");
+		CHECK(closedEvent->at("slot") == slot);
 		CHECK(noEvent("plugin.editorClosed", slot, std::chrono::milliseconds(100)));
 	};
 
