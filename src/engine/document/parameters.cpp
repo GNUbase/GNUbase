@@ -82,7 +82,7 @@ namespace gnubase::engine
 		{
 			ChannelParameter() = default;
 			ChannelParameter(AutomationTarget parameterTarget, processors::ParameterInfo parameterInfo)
-				: target(std::move(parameterTarget)), info(std::move(parameterInfo))
+				: target(parameterTarget), info(std::move(parameterInfo))
 			{
 			}
 			AutomationTarget target;
