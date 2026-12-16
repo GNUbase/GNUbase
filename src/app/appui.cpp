@@ -1130,6 +1130,22 @@ namespace gnubase::app
 										{{"track", track}, {"path", path}, {"keepSettings", keepSettings}});
 							});
 					});
+				sampler->onPhraseDrop(
+					[this](uint64_t track, float x, float y)
+					{
+						const ui::Window* window = m_docking.windowOf("sampler");
+						if (window == nullptr || !m_eventDisplay)
+							return;
+						const std::optional<Rml::Vector2f> point = inWindow(m_shell.bounds(window->id()),
+							window->pixelSize(), m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y);
+						if (!point)
+							return;
+						const ui::Size pixels = m_main.pixelSize();
+						if (point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(pixels.width) ||
+							point->y >= static_cast<float>(pixels.height))
+							return;
+						m_eventDisplay->dropPhrase(track, point->x, point->y);
+					});
 				m_sampler = sampler;
 				return sampler;
 			}});
@@ -2617,17 +2633,40 @@ namespace gnubase::app
 		// A double click on a part opens it where the preference says (p. 1603).
 		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
+		const auto isAudioEvent = [this](uint64_t event)
+		{
+			const engine::Json& project = m_eventDisplay->project();
+			if (!project.is_object())
+				return false;
+			const engine::Json events = project.value("audioEvents", engine::Json::array());
+			return std::any_of(events.begin(), events.end(),
+				[event](const engine::Json& each) { return each.value("id", uint64_t{0}) == event; });
+		};
 		m_eventDisplay->onDropEvent(
-			[this](uint64_t event, Rml::Element& target)
+			[this, isAudioEvent](uint64_t event, Rml::Element& target)
 			{
 				const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
-				const engine::Json& project = m_eventDisplay->project();
-				if (!panel || !project.is_object())
-					return false;
-				const engine::Json events = project.value("audioEvents", engine::Json::array());
-				return std::any_of(events.begin(), events.end(),
-						   [event](const engine::Json& each) { return each.value("id", uint64_t{0}) == event; }) &&
-					panel->dropEvent(event, target);
+				return panel && isAudioEvent(event) && panel->dropEvent(event, target);
+			});
+		m_eventDisplay->onDropEventElsewhere(
+			[this, isAudioEvent](uint64_t event, float x, float y)
+			{
+				const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
+				if (!panel || !isAudioEvent(event))
+					return;
+				const ui::Window* window = m_docking.windowOf("sampler");
+				if (window == nullptr || window->id() == m_main.id())
+					return;
+				const std::optional<Rml::Vector2f> point = inWindow(m_shell.bounds(m_main.id()), m_main.pixelSize(),
+					m_shell.bounds(window->id()), window->pixelSize(), x, y);
+				if (!point)
+					return;
+				const ui::Size pixels = window->pixelSize();
+				if (point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(pixels.width) ||
+					point->y >= static_cast<float>(pixels.height))
+					return;
+				if (Rml::Element* target = window->context().GetElementAtPoint(*point))
+					panel->dropEvent(event, *target);
 			});
 		// Paste goes onto the selected track (reference manual p. 270).
 		m_eventDisplay->useTrackSelection(
