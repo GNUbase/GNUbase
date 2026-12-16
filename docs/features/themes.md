@@ -43,26 +43,28 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
   names over an accent line, zones are rounded panels over the window's background, the zone with the keyboard focus
   framed by a hairline in the accent, the event display's lanes are on the panels' surface with the track list a step
   lighter, track list rows are raised with the track's color a bar at their left edge, a folder's row tinted and the
-  selected row lit and outlined in its track's color, names in medium weight and Record Enable's icon in the record
-  color (#1314, [track-list.md](track-list.md)), a selected list item is tinted and outlined in the second accent, the
-  inspector's track name is in the titles' font, not in a display, after a swatch in the track's color, none for a track
-  without a color, over section headers that are bold names after a disclosure arrow without a bar, tinted under the
-  mouse, the info line's values are plain text in the UI font after their muted labels, the selected event's name after
-  a swatch in its color, with thin lines between the info line's and the status line's fields, before each field after a
-  shown one (#1316), value and text fields and drop-down lists are raised fields lighter than their panel, without the
-  accent line, mute, solo and record buttons are filled boxes, mixer channel strips are raised panels with light fader
-  caps over thin slots, whose round ends don't stretch, and knobs without the fixed accent arc, a selected strip lit and
-  outlined in the second accent, its Edit Channel Settings button in the toggles' look and its meter scale's marks muted
-  (#1317), and the transport bar's time displays, signature and tempo are plain digits. The generator's `flat_rules`
-  gives every theme the same selectors (the check below): the default theme its flat look, the others what their general
-  rules already give, so they keep their framed look. Their drop-down button and disclosure skins are the plain
-  button's, in each state. Rules for buttons in bars skip toggle and primary buttons (`:not(.toggle):not(.primary)`),
-  which keep their skins, and reach the transport's sections (`.transport-section`), not the setup pane that comes into
-  the transport bar and the transport panel with them: it keeps framed buttons, as every setup pane (#1342). Each bar
-  rule that gives a skin gets a `:focus-visible` twin with the focus ring over it, as the general rules do, hovered and
-  pressed states too, so a hovered bar button with the focus shows the ring over its hover skin (#543). A disabled bar
-  button looks disabled also when it is checked, a menu button that shows a value too, in every theme: in the framed
-  themes such a menu button showed the checked skin before (#1711).
+  selected row lit and outlined in its track's color, hover skins for colored folder and selected rows, names in medium
+  weight, the row buttons compact at 20 × 18 dp and Record Enable's icon in the record color while it is off, on audio
+  tracks and the chord track (#1314, #1800, [track-list.md](track-list.md)), a selected list item is tinted and outlined
+  in the second accent, the inspector's track name is in the titles' font, not in a display, after a swatch in the
+  track's color, none for a track without a color, over section headers that are bold names after a disclosure arrow
+  without a bar, tinted under the mouse, the info line's values are plain text in the UI font after their muted labels,
+  the selected event's name after a swatch in its color, with thin lines between the info line's and the status line's
+  fields, before each field after a shown one (#1316), value and text fields and drop-down lists are raised fields
+  lighter than their panel, without the accent line, mute, solo and record buttons are filled boxes, mixer channel
+  strips are raised panels with light fader caps over thin slots, whose round ends don't stretch, and knobs without the
+  fixed accent arc, a selected strip lit and outlined in the second accent, its Edit Channel Settings button in the
+  toggles' look and its meter scale's marks muted (#1317), and the transport bar's time displays, signature and tempo
+  are plain digits. The generator's `flat_rules` gives every theme the same selectors (the check below): the default
+  theme its flat look, the others what their general rules already give, so they keep their framed look. Their drop-down
+  button and disclosure skins are the plain button's, in each state. Rules for buttons in bars skip toggle and primary
+  buttons (`:not(.toggle):not(.primary)`), which keep their skins, and reach the transport's sections
+  (`.transport-section`), not the setup pane that comes into the transport bar and the transport panel with them: it
+  keeps framed buttons, as every setup pane (#1342). Each bar rule that gives a skin gets a `:focus-visible` twin with
+  the focus ring over it, as the general rules do, hovered and pressed states too, so a hovered bar button with the
+  focus shows the ring over its hover skin (#543). A disabled bar button looks disabled also when it is checked, a menu
+  button that shows a value too, in every theme: in the framed themes such a menu button showed the checked skin before
+  (#1711).
 - **Every document gets them.** While a `ui::Themes` exists, every document RmlUi loads gets the shared style sheets
   and every theme's style sheet ahead of its own style (an RmlUi plugin, on document load). Documents name neither a
   theme nor a shared style sheet, and their own rules, which only lay out, come last. Live reload in Debug builds picks
@@ -123,18 +125,19 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
   theme falls back to the default.
 - `tests/svg_tests.cpp`: a 9-slice skin keeps its corners at their size at 100, 150 and 200 %, and is rasterized once
   per scale for any number of widgets of any size; decorators find their files next to the style sheet.
-- `tests/theme_tests.cpp`: every theme's style sheet uses all its skins but those its manifest marks `unused`, the
-  flat look's own (#1314), and none of those, styles the same widgets and states as the others, draws the focus ring
-  on every focusable widget in each of its states, gives the key editor's piano keyboard
-  white keys lighter than its black keys, gives mixer strip names text with WCAG's 4.5:1 contrast on any track color,
-  dims the audio part editor's events that their part hides entirely, gives checked toggles of no kind a skin unlike
-  unchecked ones', after their rules, and the high contrast theme meets WCAG's
-  contrast ratios. The default theme's bar buttons, tabs and inspector headers are flat, the other themes' framed,
-  their arrow skins the plain button's, and no bar rule reaches toggle or primary buttons; the disabled menu button's
-  rule comes after the checked one's; the default theme's primary time display is in the titles' size; its lanes
-  and track list are off the window's background, the other themes' lanes on it, and its mixer strips and transport
-  displays follow the mockup; the zone with the focus is framed in the accent, and the fader slot's round ends and
-  the selected track list row's rounded corners lie in the skins' corners.
+- `tests/theme_tests.cpp`: every theme's style sheet uses all its skins but those its manifest marks `unused`, the flat
+  look's own (#1314), and none of those, styles the same widgets and states as the others, draws the focus ring on every
+  focusable widget in each of its states, gives the key editor's piano keyboard white keys lighter than its black keys,
+  gives mixer strip names text with WCAG's 4.5:1 contrast on any track color, dims the audio part editor's events that
+  their part hides entirely, gives checked toggles of no kind a skin unlike unchecked ones', after their rules, and the
+  high contrast theme meets WCAG's contrast ratios. The default theme's bar buttons, tabs and inspector headers are
+  flat, the other themes' framed, their arrow skins the plain button's, and no bar rule reaches toggle or primary
+  buttons; the disabled menu button's rule comes after the checked one's; the default theme's primary time display is in
+  the titles' size; its lanes and track list are off the window's background, the other themes' lanes on it, and its
+  mixer strips and transport displays follow the mockup; the zone with the focus is framed in the accent, the fader
+  slot's round ends and the selected track list row's rounded corners lie in the skins' corners, the track list's names
+  are medium weight, its buttons compact and its hover skins lighter, Record Enable's icon is the danger token on audio
+  and chord tracks, and the controls' select boxes are above the folder toggles.
 - `tests/stylerules_tests.cpp`: C++ and Lua code (`src`, `resources`, `tests/lua`) never sets a style property other
   than geometry from data (position, size, transform), and documents and shared style sheets never name a theme.
 - `tests/rmlui_tests.cpp`: every style sheet under `resources` loads without RmlUi logging a parse warning or error.

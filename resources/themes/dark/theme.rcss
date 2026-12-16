@@ -2297,13 +2297,25 @@
 	.track-list .track-name
 	{
 	}
+	.track-list .track-controls button
+	{
+	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
 	}
-	.track-list listitem.selected .track-color[color]
+	.track-list listitem.selected[type] .track-color[color]
+	{
+	}
+	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
+	{
+	}
+	.track-list listitem.selected[type]:hover .track-color[color]
 	{
 	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
+	{
+	}
+	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
 	}
 	.inspector-header .inspector-color[color]

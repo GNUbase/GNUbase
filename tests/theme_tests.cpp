@@ -605,6 +605,33 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(last(".track-list").find("background-color: " + background) == std::string::npos);
 			CHECK(last(".track-list listitem.selected").find("list-item-selected.svg") != std::string::npos);
 			CHECK(file("list-item-selected.svg").find("stroke=") != std::string::npos);
+			// Track list rows: medium-weight names, Record Enable in the record color on both tracks that have one,
+			// compact buttons, hover skins for colored folder and selected rows, and selects above the folder toggles
+			// (#1314, #1800).
+			CHECK(value(last(".track-list .track-name"), "font-weight") == "500");
+			CHECK(value(last(".track-list .track-controls button[control=record]:not(.checked) svg.icon"),
+					  "image-color") == token("danger"));
+			CHECK(value(last(".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon"),
+					  "image-color") == token("danger"));
+			CHECK(value(last(".track-list .track-controls button"), "width") == "20dp");
+			CHECK(value(last(".track-list .track-controls button"), "height") == "18dp");
+			// The toggle stays below the z-index 1 RmlUi gives select boxes, so an open list over it takes the mouse.
+			CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index") == "0.5");
+			const std::string folderHover =
+				".track-list listitem[type=folder]:not(.colorized):hover .track-color[color]";
+			const std::string selectedHover = ".track-list listitem.selected[type]:hover .track-color[color]";
+			CHECK(value(last(folderHover), "decorator").find("track-row-folder-hover.svg") != std::string::npos);
+			CHECK(value(last(selectedHover), "decorator").find("track-row-selected-hover.svg") != std::string::npos);
+			const auto fillOpacity = [&file](const char* asset)
+			{
+				const std::string svg = file(asset);
+				const size_t at = svg.find("fill-opacity=\"");
+				REQUIRE(at != std::string::npos);
+				const size_t from = at + std::string_view("fill-opacity=\"").size();
+				return std::stod(svg.substr(from, svg.find('"', from) - from));
+			};
+			CHECK(fillOpacity("track-row-folder-hover.svg") < fillOpacity("track-row-folder.svg"));
+			CHECK(fillOpacity("track-row-selected-hover.svg") < fillOpacity("track-row-selected.svg"));
 			// Mixer channel strips as raised panels, a selected one lit as the track list's selected row, its Edit
 			// Channel Settings button in the toggles' look (#1317); the transport bar's time displays as plain digits.
 			CHECK(last(".mixer-channel").find("border-radius") != std::string::npos);
@@ -627,6 +654,9 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 		}
 		else
 		{
+			// The track list rows keep their buttons' size and the shared style sheet's stacking of their toggles.
+			CHECK(value(last(".track-list .track-controls button"), "width").empty());
+			CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index").empty());
 			CHECK(last(bar).find("button-normal.svg") != std::string::npos);
 			CHECK(last("tabset tab").find("tab-normal.svg") != std::string::npos);
 			CHECK(last(".toolbar").find("toolbar.svg") != std::string::npos);
