@@ -4,6 +4,7 @@
 // and the output is the same for any number of processing threads; mixdown exports, render in place and freeze skip
 // the latency of their paths so their files line up with the project timeline.
 #include "engine/audiofile/audiofile.h"
+#include "engine/dawproject/dawproject.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/pluginmanager.h"
@@ -421,10 +422,26 @@ namespace
 			return samples;
 		}
 
+		std::vector<float> preview()
+		{
+			run(client, "project.createPreview");
+			const std::string path =
+				(dir.path() / ("preview-" + std::to_string(++previewCount) + ".dawproject")).u8string();
+			run(client, "project.save", {{"path", path}});
+			const std::optional<DawProjectPreview> rendered = readDawProjectPreview(path);
+			REQUIRE(rendered.has_value());
+			if (!rendered.has_value())
+				return {};
+			REQUIRE(rendered->channels == 2);
+			REQUIRE(rendered->sampleRate == 48000.0);
+			return rendered->samples;
+		}
+
 		Engine engine;
 		Client client{engine};
 		gnubase::test::TempDir dir;
 		ObjectId clip = 0;
+		int previewCount = 0;
 	};
 
 	std::vector<float> ramp(int64_t frames, float gain = 1.0f)
@@ -456,6 +473,18 @@ TEST_CASE("mixdown exports skip the plugin latency of their paths", "[integratio
 	checkSame(mix, referenceMix);
 	checkSame(project.exported(with(range, {{"channels", {a.channel}}}), "latencyA"), referenceA);
 	checkSame(project.exported(with(range, {{"channels", {b.channel}}}), "latencyB"), referenceB);
+}
+
+TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
+{
+	RenderSession project;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	const std::vector<float> reference = project.preview();
+	project.addLatency(a.channel);
+	const Json latency = run(project.client, "channel.latency", {{"channels", {a.channel}}});
+	CHECK(latency.at("channels").at(0).at("total") == g_testLatency);
+	checkSame(project.preview(), reference);
 }
 
 TEST_CASE("render points skip the latency of their path", "[integration]")

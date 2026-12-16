@@ -136,16 +136,16 @@ attributes, through a data model or directly.
   stays hidden unless Right opened it, so that two submenus never show at once.
 - Keys: Down and Up move the focus between the items that are shown and not disabled, round the ends, skipping items
   hidden with `display: none` such as those a search leaves out; in a menu without items, such as a setup pane of
-  toggle buttons ([docking.md](docking.md)), between its controls as Tab does. Tab and Shift+Tab (with Ctrl, Alt or Cmd too) do the
-  same and also reach the menu's other controls, such as a search field, so that the focus doesn't leave an open menu
-  for a control outside it while the menu stays open (#524). Enter clicks the focused item. Right opens the focused
-  item's submenu (with the state class `.open`) and focuses its first item, unless all its items are disabled; Left
-  closes the submenu and goes back to its item. A submenu that keys opened closes when the mouse goes to another item of
-  its menu or moves within one, and with its menu. Escape closes the innermost submenu that keys opened and, with none
-  open, every open menu. A menu that closes with the focus in it gives the focus to its item, if it is a submenu, or
-  else back to the element that had it when the menu opened (a text field or list that keeps its keys and its focus
-  zone), or to its document if that is gone, hidden, disabled, or the title that opened the menu, whose Space and Enter
-  would open it again. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+  toggle buttons ([docking.md](docking.md)), between its controls as Tab does. Tab and Shift+Tab (with Ctrl, Alt or Cmd
+  too) do the same and also reach the menu's other controls, such as a search field, so that the focus doesn't leave an
+  open menu for a control outside it while the menu stays open (#524). Enter clicks the focused item. Right opens the
+  focused item's submenu (with the state class `.open`) and focuses its first item, unless all its items are disabled;
+  Left closes the submenu and goes back to its item. A submenu that keys opened closes when the mouse goes to another
+  item of its menu or moves within one, and with its menu. Escape closes the innermost submenu that keys opened and,
+  with none open, every open menu. A menu that closes with the focus in it gives the focus to its item, if it is a
+  submenu, or else back to the element that had it when the menu opened (a text field or list that keeps its keys and
+  its focus zone), or to its document if that is gone, hidden, disabled, or the title that opened the menu, whose Space
+  and Enter would open it again. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
 - `<menubar>` holds the titles of menus: elements with a `menu` attribute, usually buttons. While one title's menu is
   open, the mouse over another title opens that one's menu instead; in a title's menu (and its submenus) Right and
   Left open the next and previous title's menu where they don't go into or out of a submenu, with its first item
@@ -274,10 +274,11 @@ picker next to their OK and Cancel buttons. Not yet: the reference's context men
 takes a fade: `shape`, `interpolation`, and `points` as `position:gain` pairs separated by spaces, a fade out's
 (`fade="out"`) backwards. A press on a point grabs it, elsewhere it adds a point there; a drag moves it between its
 neighbours, and a release outside the display removes it. Each change sets `points` and sends `change` with them as
-`value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. The curve and the points' handles are two `<curve>` elements over it, which the themes style as they style
-the automation curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's
-stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared
-style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
+`value`. A `disabled` attribute makes it take no edits, as the crossfade editor's Equal Power mode has it. The curve
+and the points' handles are two `<curve>` elements over it, which the themes style as they style the automation
+curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's stretch, as
+`media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared style sheet
+makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
 ([fades.md](fades.md)).
 
 ## Checks

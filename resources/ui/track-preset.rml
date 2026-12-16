@@ -62,8 +62,9 @@
 			for id in (document:GetAttribute("tracks") or ""):gmatch("%d+") do
 				dialog.tracks[#dialog.tracks + 1] = math.tointeger(tonumber(id))
 			end
-			local titles = {save = "Save Track Preset", load = "Load Track Preset", add = "Add Track from Preset"}
-			document:GetElementById("preset-title").inner_rml = titles[dialog.mode]
+			local titles = {save = gnubase.ui.translate{id="preset.saveTitle"},
+				load = gnubase.ui.translate{id="preset.loadTitle"}, add = gnubase.ui.translate{id="preset.addTitle"}}
+			document:GetElementById("preset-title").inner_rml = escape(titles[dialog.mode])
 			local types = {}
 			if dialog.mode ~= "add" then
 				local byId = {}
@@ -79,14 +80,18 @@
 			keepRow.inner_rml = ""
 			if dialog.mode == "save" then
 				document:GetElementById("preset-row").inner_rml =
-					'<label for="preset-name">Preset Name</label><input type="text" id="preset-name"/>'
+					'<label for="preset-name">' .. escape(gnubase.ui.translate{id="preset.name"}) ..
+					'</label><input type="text" id="preset-name"/>'
 				-- MIDI tracks' presets keep their channel, their patch or both (reference manual p. 238).
 				for _, type in ipairs(types) do
 					if type == "midi" then
 						keepRow:SetClass("row", true)
-						keepRow.inner_rml = '<label for="preset-keep">MIDI Tracks Keep</label><select id="preset-keep">' ..
-							'<option value="" selected>Channel and Patch</option><option value="channel">Channel</option>' ..
-							'<option value="patch">Patch</option></select>'
+						keepRow.inner_rml = '<label for="preset-keep">' ..
+							escape(gnubase.ui.translate{id="preset.midiKeep"}) .. '</label><select id="preset-keep">' ..
+							'<option value="" selected>' .. escape(gnubase.ui.translate{id="preset.keepBoth"}) ..
+							'</option><option value="channel">' .. escape(gnubase.ui.translate{id="preset.keepChannel"}) ..
+							'</option><option value="patch">' .. escape(gnubase.ui.translate{id="preset.keepPatch"}) ..
+							'</option></select>'
 						break
 					end
 				end
@@ -95,16 +100,18 @@
 			end
 			-- Load lists the presets for the selected tracks' types, in their order (reference manual p. 241), with
 			-- what a preset that keeps only one of them keeps of MIDI tracks.
-			local keeps = {channel = " (Channel only)", patch = " (Patch only)"}
+			local keeps = {channel = gnubase.ui.translate{id="preset.keepsChannel"},
+				patch = gnubase.ui.translate{id="preset.keepsPatch"}}
 			local options = {}
 			for _, preset in ipairs(gnubase.track.presets().presets) do
 				if dialog.mode == "add" or table.concat(preset.tracks, ",") == table.concat(types, ",") then
 					options[#options + 1] = '<option value="' .. escape(preset.name) .. '">' .. escape(preset.name) ..
-						(keeps[preset.keeps] or "") .. "</option>"
+						escape(keeps[preset.keeps] or "") .. "</option>"
 				end
 			end
 			document:GetElementById("preset-row").inner_rml =
-				'<label for="preset-list">Preset</label><select id="preset-list">' .. table.concat(options) .. "</select>"
+				'<label for="preset-list">' .. escape(gnubase.ui.translate{id="preset.preset"}) ..
+				'</label><select id="preset-list" data-i18n-user="">' .. table.concat(options) .. "</select>"
 		end
 
 		function dialog.confirm(document)
@@ -120,7 +127,7 @@
 				end
 				ok, problem = pcall(gnubase.track.savePreset, parameters)
 			elseif value(document, "preset-list") == "" then
-				ok, problem = false, "There is no track preset to choose."
+				ok, problem = false, gnubase.ui.translate{id="preset.noPreset"}
 			elseif dialog.mode == "load" then
 				ok, problem = pcall(gnubase.track.loadPreset, {tracks = dialog.tracks, name = value(document, "preset-list")})
 			else
@@ -136,9 +143,13 @@
 				dialog.saved = true
 				document:GetElementById("preset-row").inner_rml = ""
 				document:GetElementById("preset-keep-row").inner_rml = ""
-				document:GetElementById("preset-message").inner_rml = escape(
-					"The preset was saved without the media files that are missing; it refers to them where they were: " ..
-					table.concat(problem.missing, ", ") .. ".")
+				local marker = "\x1f"
+				local message = escape(gnubase.ui.translate{
+					id="preset.missingMedia", arguments={files=marker}})
+				message = message:gsub(marker,
+					function() return '<span data-i18n-user="">' ..
+						escape(table.concat(problem.missing, ", ")) .. "</span>" end)
+				document:GetElementById("preset-message").inner_rml = message
 			elseif ok then
 				document:Close()
 			else
@@ -147,15 +158,15 @@
 		end
 	</script>
 </head>
-<body onshow="TrackPreset.load(document)">
+<body onshow="TrackPreset.load(document)" data-i18n-document-title="preset.title">
 	<dialog id="track-preset-dialog">
-		<div class="dialog-titlebar" id="preset-title">Track Preset</div>
+		<div class="dialog-titlebar" id="preset-title" data-i18n="preset.title"/>
 		<div class="row" id="preset-row"/>
 		<div id="preset-keep-row"/>
 		<div class="row" id="preset-message"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="preset-confirm" class="primary" onclick="TrackPreset.confirm(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="preset-confirm" class="primary" onclick="TrackPreset.confirm(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

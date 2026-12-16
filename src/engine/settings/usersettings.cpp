@@ -1143,21 +1143,20 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.scanCache",
-					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, size "
-					"and a hash of what it holds, its format and its plugins. A scan of a file whose path, "
-					"modification "
-					"time and size are the same as the entry's skips hashing its contents and its host process; a new "
-					"or changed file is hashed and scanned (docs/features/plugin-manager.md).",
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
+					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
+					"as the entry's skips its host process; a new or changed file is scanned "
+					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
 								{"properties",
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
 										{"modified", {{"type", "integer"}}},
-										{"size", {{"type", "integer"}, {"minimum", 0}}}, {"hash", {{"type", "string"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}},
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
-								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},
+								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",

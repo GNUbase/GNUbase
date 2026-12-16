@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/processors/gainpan.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -28,6 +30,10 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
@@ -811,11 +817,54 @@ TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("plugin.insert accepts a scanned effect plugin and follows its kind and selectors", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const gnubase::test::TempDir dir;
+	const auto writePlugin = [&dir](const std::string& name)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		return file.u8string();
+	};
+	const std::string gain = writePlugin("gain.test");
+	const std::string synth = writePlugin("synth.test");
+	run(client, "plugins.scan", {{"paths", Json::array({gain, synth})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	const TestTrack audio = addTrack(client, "audio");
+
+	// The scan knows the test effect: plugin.insert takes it, names the slot after it, and undo removes it.
+	const Json slot = run(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}}).at("slot");
+	CHECK(slot.at("plugin") == "test:gain");
+	CHECK(slot.at("name") == "GNUbase Test Gain");
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Insert plugin");
+	run(client, "history.undo");
+	CHECK(slotIds(client, audio.channel).empty());
+
+	// A scanned instrument is not an effect.
+	CHECK_THAT(reject(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:synth"}}),
+		ContainsSubstring("instrument"));
+	// The selectors leave a hidden plugin out.
+	run(client, "plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", true}});
+	CHECK_THAT(reject(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}}),
+		ContainsSubstring("hidden"));
+	run(client, "plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", false}});
+	// And the safe mode refuses third-party effects, as it refuses third-party instruments.
+	engine.pluginHosts().setDeactivated(true);
+	CHECK_THAT(reject(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}}),
+		ContainsSubstring("deactivated"));
+	engine.pluginHosts().setDeactivated(false);
+	run(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}});
+}
+
 TEST_CASE("a side-chain source reaches a plugin's side-chain input in a mixdown", "[integration]")
 {
 	Engine engine;
 	// The test side-chain plugin adds its side-chain input to its main input, so its output is what reached it. The
-	// project names it: plugin.insert takes built-ins only.
+	// project names it: the render factory makes it in process.
 	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
 									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
 		{ return gnubase::testformat::createTestPlugin(plugin, host); });

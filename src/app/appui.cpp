@@ -460,15 +460,18 @@ namespace gnubase::app
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
 		constexpr std::array<ProjectCommand, 40> g_trackCommands{{
 			{"track.selectPrevious",
-				"Selects the track above the selected one, and its first event while an event is selected (unless "
-				"ui.upDownSelectsTracksOnly).",
+				"Selects the track above the topmost selected track, and its first event while an event is selected "
+				"(unless ui.upDownSelectsTracksOnly).",
 				"Up"},
 			{"track.selectNext",
-				"Selects the track below the selected one, and its first event while an event is selected (unless "
-				"ui.upDownSelectsTracksOnly).",
+				"Selects the track below the bottommost selected track, and its first event while an event is "
+				"selected (unless ui.upDownSelectsTracksOnly).",
 				"Down"},
 			{"track.rename", "Renames the first selected track.", "Alt+F2"},
-			{"track.removeSelected", "Removes the selected tracks.", nullptr},
+			{"track.removeSelected",
+				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
+				"is off.",
+				nullptr},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},

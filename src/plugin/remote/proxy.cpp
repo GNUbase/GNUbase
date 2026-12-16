@@ -616,7 +616,7 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Latency, Tail, Render, KeySwitches, Voices, ContextMenu, TrackInfoListener>(this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, TrackInfoListener>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1515,6 +1515,49 @@ namespace gnubase::plugin::remote
 		else
 			m_lastState.clear();
 		m_hasState = true;
+		return true;
+	}
+
+	std::vector<PresetInfo> RemotePlugin::presets()
+	{
+		rt::assertNotRealtime("RemotePlugin::presets");
+		const std::scoped_lock calls(m_callMutex);
+		const HostConnection::Reply reply = call(*binding(), Message::Presets, {}, m_deadlines.job);
+		std::vector<PresetInfo> list;
+		if (!reply.ok)
+		{
+			logging::warning("Cannot list the presets of {}: {}", m_id, reply.error);
+			return list;
+		}
+		Reader reader(reply.body);
+		const uint32_t count = reader.count(5 * sizeof(uint32_t));
+		list.reserve(std::min<uint32_t>(count, 65536));
+		for (uint32_t i = 0; i < count && reader.ok(); ++i)
+		{
+			PresetInfo preset;
+			if (read(reader, preset))
+				list.push_back(std::move(preset));
+		}
+		if (!reader.ok())
+			list.clear();
+		return list;
+	}
+
+	bool RemotePlugin::loadPreset(const PresetInfo& preset)
+	{
+		rt::assertNotRealtime("RemotePlugin::loadPreset");
+		const std::scoped_lock calls(m_callMutex);
+		Writer writer;
+		write(writer, preset);
+		const HostConnection::Reply reply = call(*binding(), Message::LoadPreset, writer.data(), m_deadlines.job);
+		PluginInfo info;
+		Reader reader(reply.body);
+		if (!reply.ok || !read(reader, info))
+		{
+			logging::warning("Cannot load the preset of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
+			return false;
+		}
+		applyInfo(std::move(info), false);
 		return true;
 	}
 
