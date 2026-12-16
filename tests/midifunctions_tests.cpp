@@ -2,6 +2,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/devices.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
 
@@ -2091,6 +2092,17 @@ TEST_CASE("merge leaves out muted parts and, by default, the tracks that don't p
 		channel(strings).midiPort.clear();
 		CHECK(playingTracks(project) == std::vector<ObjectId>{piano, organ});
 	}
+	SECTION("a MIDI track playing through a MIDI device with an output")
+	{
+		channel(strings).output = 0;
+		channel(strings).device = "Synth";
+		const Json devices = {{"Synth", {{"banks", Json::array()}, {"output", "dummy/out/Synth"}}}};
+		CHECK(playingTracks(project, deviceOutputs(devices)) == std::vector<ObjectId>{piano, organ, strings});
+		const Json withoutOutput = {{"Synth", {{"banks", Json::array()}}}};
+		CHECK(playingTracks(project, deviceOutputs(withoutOutput)) == std::vector<ObjectId>{piano, organ});
+		channel(strings).device.clear();
+		CHECK(playingTracks(project, deviceOutputs(devices)) == std::vector<ObjectId>{piano, organ});
+	}
 }
 
 TEST_CASE("velocity adds, compresses, limits, fixes and varies the velocities of the selected notes", "[unit]")
@@ -4000,6 +4012,36 @@ TEST_CASE("merge refuses when no MIDI track plays; extract MIDI automation annou
 	CHECK(partChanged);
 	// Once more, nothing is left to extract.
 	CHECK(run(client, "midi.extractAutomation", {{"parts", {fixture.part}}}).at("parts").empty());
+}
+
+TEST_CASE("merge counts a MIDI track playing through an installed MIDI device with an output", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	const ObjectId track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const Json channel = run(client, "project.get").at("tracks")[0].at("channel");
+	const ObjectId part =
+		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 8 * g_quarter}, {"name", "Keys"}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part},
+			{"notes", Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}})}});
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	run(client, "channel.set", {{"channel", channel}, {"device", "Rack"}});
+	// A device without an output plays nowhere, so the track isn't heard and merge refuses.
+	CHECK_THAT(reject(client, "midi.merge", {{"start", 0}, {"end", 480000}}), ContainsSubstring("plays"));
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
+	const Json merged = run(client, "midi.merge", {{"start", 0}, {"end", 480000}});
+	REQUIRE(merged.at("tracks").size() == 1);
+	REQUIRE(merged.at("parts").size() == 1);
+	const ObjectId added = merged.at("parts").at(0).get<ObjectId>();
+	const Json parts = run(client, "project.get").at("midiParts");
+	const auto found =
+		std::find_if(parts.begin(), parts.end(), [added](const Json& each) { return each.at("id") == added; });
+	REQUIRE(found != parts.end());
+	CHECK(found->at("notes").size() == 1);
 }
 
 TEST_CASE("sustain pedal to note length holds notes to the end of a part on a linear track", "[integration]")

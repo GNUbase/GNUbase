@@ -22,13 +22,14 @@ Functions that edit MIDI parts as a whole (#133, #838).
   on some tracks into a new part, leaving out muted parts (p. 1119). Without `tracks` it takes the MIDI and instrument
   tracks that play, which `playingTracks` finds by playback's rules: it compiles a render snapshot, and a track plays if
   neither its channel nor a channel its output leads into is silent there (muted, silenced by another channel's solo, or
-  on a disabled track), its output leads to a bus, or it is a MIDI track playing to a MIDI output port (`midiPort`): a
-  channel whose output is None goes nowhere, also an instrument track's without an output; sends aren't followed, so a
-  track heard only through a send doesn't count. With none, it refuses. The merged notes get their parts' transpose and
-  velocity, which the new part doesn't have, as playback applies them, and with `includeInserts` (Include Inserts, pp.
-  1096 and 1120) also their tracks' MIDI modifiers ([midi-modifiers.md](midi-modifiers.md)), with the random values
-  playback draws for them; notes the modifiers filter out or move out of the range are left out. Merged onto a track
-  whose modifiers are on, they play twice: turn them off or merge onto another track. Merged notes are written as their
+  on a disabled track), its output leads to a bus, or it is a MIDI track playing to a MIDI output port (`midiPort`) or
+  through an installed MIDI device with an output (`device`, [midi-output.md](midi-output.md)): a channel whose output
+  is None goes nowhere otherwise, also an instrument track's without an output; sends aren't followed, so a track heard
+  only through a send doesn't count. With none, it refuses. The merged notes get their parts' transpose and velocity,
+  which the new part doesn't have, as playback applies them, and with `includeInserts` (Include Inserts, pp. 1096 and
+  1120) also their tracks' MIDI modifiers ([midi-modifiers.md](midi-modifiers.md)), with the random values playback
+  draws for them; notes the modifiers filter out or move out of the range are left out. Merged onto a track whose
+  modifiers are on, they play twice: turn them off or merge onto another track. Merged notes are written as their
   tracks' drum maps and the chord track play them: playback transposes a note after its track's drum map has played its
   O-note and after the chord track has mapped its pitch, so the notes get the O-notes and channels of their sounds
   (those of muted sounds are left out) and the chord track's pitches, which a new track, without either, plays the same.
@@ -152,13 +153,14 @@ Functions that edit MIDI parts as a whole (#133, #838).
 - **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
 - **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
 ## Checks
-`tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and
-alternating with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside
-the chord window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales
-notes, their expression and the given controllers linearly, as a ritardando and as an accelerando, and `midi.stretch`
-over two parts from either end, refusing a note before its part, undone and redone exactly — including `playingTracks`
-with solo, mute, a muted group channel, a disabled track, a track whose output is None and a MIDI track playing to a
-MIDI output port, merge with and without `includeInserts`, merge with the MIDI insert effects (an arpeggio in time, a
+`tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and alternating
+with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside the chord
+window alone, keeps the minimum length, and gives the same random variation for a fixed seed; stretch's scales notes,
+their expression and the given controllers linearly, as a ritardando and as an accelerando, and `midi.stretch` over two
+parts from either end, refusing a note before its part, undone and redone exactly — including `playingTracks` with solo,
+mute, a muted group channel, a disabled track, a track whose output is None, a MIDI track playing to a MIDI output port
+and one playing through an installed MIDI device with an output (and one whose device has none; the merge command
+refuses likewise), merge with and without `includeInserts`, merge with the MIDI insert effects (an arpeggio in time, a
 second insert on what the first played, after the modifiers; slots above the divider, off, bypassed or unknown left out;
 the same every time), merge through a transformer insert and a send keeping the per-note expression and attributes of
 the notes they play, which then play as before, merge through inserts playing a transposed part's controllers and poly

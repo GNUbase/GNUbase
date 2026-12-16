@@ -6,6 +6,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/midi/devices.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/slotinstances.h"
@@ -961,11 +962,7 @@ namespace gnubase::engine
 
 	std::map<std::string, std::string> AudioEngine::deviceOutputs() const
 	{
-		std::map<std::string, std::string> outputs;
-		for (const auto& [name, device] : m_settings.value("midi.devices").items())
-			if (std::string output = device.value("output", std::string()); !output.empty())
-				outputs.emplace(name, std::move(output));
-		return outputs;
+		return midi::deviceOutputs(m_settings.value("midi.devices"));
 	}
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)

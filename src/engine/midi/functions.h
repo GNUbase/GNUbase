@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -291,12 +292,18 @@ namespace gnubase::engine::midi
 		bool includeInserts = false; // also the tracks' MIDI modifiers and MIDI insert effects (Include Inserts)
 		bool includeSends = false;   // also what the tracks' MIDI send effects play (Include Sends)
 		std::string name;            // the new part's; empty: the destination track's
+		// The output ports of the installed MIDI devices that have one, by name (midi.devices), which a MIDI track
+		// without an output of its own plays through.
+		std::map<std::string, std::string> midiDeviceOutputs;
 	};
 
 	// The MIDI and instrument tracks that play, in track order, by playback's rules: neither their channel nor a
-	// channel it plays into is muted, silenced by another channel's solo or on a disabled track. Sends aren't
-	// followed: a track heard only through a send doesn't count.
-	std::vector<ObjectId> playingTracks(const Project& project);
+	// channel it plays into is muted, silenced by another channel's solo or on a disabled track, their output leads to
+	// a bus, or they are MIDI tracks playing to a MIDI output port: their own, or their MIDI device's
+	// (midiDeviceOutputs, as midi.devices gives them). Sends aren't followed: a track heard only through a send doesn't
+	// count.
+	std::vector<ObjectId> playingTracks(
+		const Project& project, const std::map<std::string, std::string>& midiDeviceOutputs = {});
 
 	// Copies the notes and controllers that start in the range on the tracks into a new part between start and end
 	// on the destination track, leaving out muted parts, which don't play. Events are in the range when their
