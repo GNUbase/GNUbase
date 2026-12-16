@@ -7,6 +7,7 @@
 #include "platform/text.h"
 #include "ui/docking.h"
 #include "ui/insertrack.h"
+#include "ui/localization.h"
 #include "ui/metercolors.h"
 #include "ui/stringtable.h"
 #include "ui/widgets.h"
@@ -17,6 +18,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -3405,11 +3407,18 @@ namespace gnubase::ui
 				faders.emplace_back(std::to_string(channel.id), channel.name);
 		const auto vca = group->at("vca").get<uint64_t>();
 		std::string fader = vca != 0 ? std::to_string(vca) : std::string();
-		faders.emplace_back("new", "New VCA Fader"); // or a new one (p. 517)
+		faders.emplace_back("new", m_strings.text("linkGroup.newVca")); // or a new one (p. 517)
 		if (fader.empty())
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
+		{
 			widgets::fill(*select, faders, fader);
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i);
+						option != nullptr && option->GetAttribute<Rml::String>("value", "") != "new")
+						option->SetAttribute("data-i18n-user", "");
+		}
 		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
 				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
@@ -3532,12 +3541,11 @@ namespace gnubase::ui
 			return;
 		m_latencyDialog = dialog->GetObserverPtr();
 		m_latencyDialogChannel = channel;
-		std::string title = "Channel Latency Overview";
-		for (const MixerChannel& each : m_channels)
-			if (each.id == channel)
-				title += " - " + each.name;
 		if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
-			setText(*bar, title);
+			if (const auto found = std::find_if(m_channels.begin(), m_channels.end(),
+					[channel](const MixerChannel& each) { return each.id == channel; });
+				found != m_channels.end())
+				bar->SetInnerRML(localizedRml(m_strings, "latency.titleNamed", {{"name", found->name}}));
 		dialog->AddEventListener(g_dialogCloseEvent, this);
 		dialog->Show(Rml::ModalFlag::Modal);
 		m_binding.send("channel.latency", Json{{"channels", {channel}}},
@@ -3561,8 +3569,11 @@ namespace gnubase::ui
 		Rml::Element* foot = dialog != nullptr ? dialog->QuerySelector(".latency-total") : nullptr;
 		if (body == nullptr || foot == nullptr)
 			return;
-		const auto cell = [](std::string& rml, const std::string& text, const char* cls)
-		{ rml += "<td class=\"" + std::string(cls) + "\">" + encode(text) + "</td>"; };
+		const auto cell = [](std::string& rml, const std::string& text, const char* cls, bool user = false)
+		{
+			rml += "<td class=\"" + std::string(cls) + "\"" + (user ? " data-i18n-user=\"\"" : "") + ">" +
+				encode(text) + "</td>";
+		};
 		const auto ms = [](double value)
 		{
 			std::ostringstream text;
@@ -3573,19 +3584,19 @@ namespace gnubase::ui
 		std::string rml;
 		for (const Json& source : latency.at("sources"))
 		{
-			std::string type = "Panner";
+			std::string type = m_strings.text("latency.panner");
 			std::string msText = ms(source.at("ms").get<double>());
 			if (source.at("type") == "insert")
 			{
-				type = "Insert effect";
+				type = m_strings.text("latency.insert");
 				msText += source.value("hasLowLatency", false) ? " (*)" : " (**)";
 			}
 			else if (source.at("type") == "strip")
 			{
-				type = "Channel strip module";
+				type = m_strings.text("latency.strip");
 			}
 			rml += "<tr>";
-			cell(rml, source.at("name").get<std::string>(), "name");
+			cell(rml, source.at("name").get<std::string>(), "name", true);
 			cell(rml, type, "type");
 			cell(rml, msText, "ms");
 			cell(rml, std::to_string(source.at("latency").get<uint64_t>()), "samples");
@@ -3593,9 +3604,9 @@ namespace gnubase::ui
 		}
 		body->SetInnerRML(rml);
 		std::string total;
-		total += R"(<tr><td class="name">Total Channel Latency</td><td class="type"></td><td class="ms">)" +
-			encode(ms(latency.at("totalMs").get<double>())) + R"(</td><td class="samples">)" +
-			std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
+		total += R"(<tr><td class="name">)" + encode(m_strings.text("latency.total")) +
+			R"(</td><td class="type"></td><td class="ms">)" + encode(ms(latency.at("totalMs").get<double>())) +
+			R"(</td><td class="samples">)" + std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
 		foot->SetInnerRML(total);
 	}
 

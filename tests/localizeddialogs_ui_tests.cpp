@@ -489,3 +489,82 @@ TEST_CASE("the freeze and unfreeze options dialogs have no untranslated text in 
 	run(app, "track.freezeSelectedSettings");
 	auditAndCancel(app, "unfreeze-options");
 }
+
+TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.appUi().showProject();
+	const Json guitar = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	const Json bass = app.call("track.add", {{"type", "audio"}, {"name", "Bass"}});
+	const uint64_t guitarChannel = guitar.at("channel").at("id").get<uint64_t>();
+	const uint64_t guitarTrack = guitar.at("track").at("id").get<uint64_t>();
+	const uint64_t bassChannel = bass.at("channel").at("id").get<uint64_t>();
+	const uint64_t bandChannel =
+		app.call("track.add", {{"type", "vca"}, {"name", "Band"}}).at("channel").at("id").get<uint64_t>();
+	app.call("track.add", {{"type", "vca"}, {"name", "Crew"}});
+	app.call("linkGroup.add", {{"channels", {guitarChannel, bassChannel}}, {"name", "Rhythm"}, {"vca", bandChannel}});
+
+	// A snapshot and automation data on the guitar track, so that recalling asks before it might delete it.
+	app.call("mixer.saveSnapshot", {{"name", "Verse"}});
+	const uint64_t lane = app.call("automationLane.add", {{"track", guitarTrack}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -3.0}}}}});
+
+	// A limiter in a slot gives the guitar channel latency to show in the overview.
+	const Json slot = app.call("plugin.insert", {{"channel", guitarChannel}, {"plugin", "builtin:limiter"}}).at("slot");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("plugin.get", {{"slot", slot.at("id")}}).at("slot").at("status") == "active"; }));
+
+	run(app, "window.mixer");
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const auto menuOpen = [&](const std::string& menu)
+	{ return app.waitUntil([&] { return !app.ui().dom(window, menu + ".open", 0).at("elements").empty(); }); };
+
+	// Link Group Settings from the VCA fader's menu, whose Select VCA Fader list mixes VCA names with New VCA Fader,
+	// then VCA Fader Automation from leaving the VCA fader with OK.
+	click(app, window, ".mixer-channel[channel=" + std::to_string(bandChannel) + "] .mixer-vca-menu");
+	REQUIRE(menuOpen("#mixer-link-menu"));
+	click(app, window, "#mixer-link-menu menuitem[link=settings]");
+	const ui::WindowId link = audit(app, "link-group-settings");
+	click(app, link, "#link-group-settings-dialog [link=vca]");
+	click(app, link, "#link-group-settings-dialog button[result=ok]");
+	auditAndCancel(app, "link-group-automation");
+
+	// Mixer Snapshot Recall Settings, and the warning before a recall might delete plug-in automation.
+	click(app, window, "#mixer-snapshot-functions");
+	REQUIRE(menuOpen("#mixer-snapshot-menu"));
+	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	auditAndCancel(app, "mixer-snapshot-recall");
+	click(app, window, "#mixer-snapshot-functions");
+	REQUIRE(menuOpen("#mixer-snapshot-menu"));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !app.ui()
+						.dom(window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]", 0)
+						.at("elements")
+						.empty();
+		}));
+	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	auditAndCancel(app, "mixer-snapshot-warning");
+
+	// The Channel Latency Overview, with its rows of the channel's name, translated type and total.
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(guitarChannel) + "]";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=latency]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json button = app.ui().dom(window, strip + " .mixer-latency-overview", 0).at("elements");
+			return !button.empty() && !button[0].at("attributes").contains("disabled");
+		}));
+	click(app, window, strip + " .mixer-latency-overview");
+	REQUIRE(app.waitUntil([&]
+		{ return app.ui().dom(window, "#channel-latency-dialog .latency-rows tr", 0).at("elements").size() == 2; }));
+	const ui::WindowId latency = audit(app, "channel-latency");
+	click(app, latency, "#channel-latency-dialog .buttons button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "channel-latency"); }));
+}

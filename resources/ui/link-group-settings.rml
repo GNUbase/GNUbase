@@ -41,40 +41,40 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="linkGroup.settingsTitle">
 	<dialog id="link-group-settings-dialog">
-		<div class="dialog-titlebar">Link Group Settings</div>
-		<div class="row"><label for="link-group-name">Link Group Name</label>
+		<div class="dialog-titlebar" data-i18n="linkGroup.settingsTitle"/>
+		<div class="row"><label for="link-group-name" data-i18n="linkGroup.name"/>
 			<input type="text" id="link-group-name" link="name"/></div>
-		<div class="row"><label for="link-group-vca">Use VCA Fader</label>
+		<div class="row"><label for="link-group-vca" data-i18n="linkGroup.useVca"/>
 			<input type="checkbox" id="link-group-vca" link="vca"/></div>
-		<div class="row"><label for="link-group-vca-fader">Select VCA Fader</label>
+		<div class="row"><label for="link-group-vca-fader" data-i18n="linkGroup.selectVca"/>
 			<select id="link-group-vca-fader" link="vcaFader"/></div>
-		<div class="row"><label for="link-group-volume">Volume</label>
+		<div class="row"><label for="link-group-volume" data-i18n="linkGroup.volume"/>
 			<input type="checkbox" id="link-group-volume" link="volume"/></div>
-		<div class="row"><label for="link-group-pan">Pan</label>
+		<div class="row"><label for="link-group-pan" data-i18n="linkGroup.pan"/>
 			<input type="checkbox" id="link-group-pan" link="pan"/></div>
-		<div class="row"><label for="link-group-eq">EQ</label>
+		<div class="row"><label for="link-group-eq" data-i18n="linkGroup.eq"/>
 			<input type="checkbox" id="link-group-eq" link="eq"/></div>
-		<div class="row"><label for="link-group-dynamics">Dynamics (Compressor, Gate, etc.)</label>
+		<div class="row"><label for="link-group-dynamics" data-i18n="linkGroup.dynamics"/>
 			<input type="checkbox" id="link-group-dynamics" link="dynamics"/></div>
-		<div class="row"><label for="link-group-sends">Sends</label>
+		<div class="row"><label for="link-group-sends" data-i18n="linkGroup.sends"/>
 			<input type="checkbox" id="link-group-sends" link="sends"/></div>
-		<div class="row"><label for="link-group-inserts">Inserts</label>
+		<div class="row"><label for="link-group-inserts" data-i18n="linkGroup.inserts"/>
 			<input type="checkbox" id="link-group-inserts" link="inserts"/></div>
-		<div class="row"><label for="link-group-mute">Mute/Solo/Listen</label>
+		<div class="row"><label for="link-group-mute" data-i18n="linkGroup.mute"/>
 			<input type="checkbox" id="link-group-mute" link="mute"/></div>
-		<div class="row"><label for="link-group-automation">Automation Read/Write</label>
+		<div class="row"><label for="link-group-automation" data-i18n="linkGroup.automation"/>
 			<input type="checkbox" id="link-group-automation" link="automation"/></div>
-		<div class="row"><label for="link-group-routing">Routing</label>
+		<div class="row"><label for="link-group-routing" data-i18n="linkGroup.routing"/>
 			<input type="checkbox" id="link-group-routing" link="routing"/></div>
-		<div class="row"><label for="link-group-selection">Selection</label>
+		<div class="row"><label for="link-group-selection" data-i18n="linkGroup.selection"/>
 			<input type="checkbox" id="link-group-selection" link="selection"/></div>
-		<div class="row"><label for="link-group-record">Record Enable/Monitor</label>
+		<div class="row"><label for="link-group-record" data-i18n="linkGroup.record"/>
 			<input type="checkbox" id="link-group-record" link="record"/></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>
