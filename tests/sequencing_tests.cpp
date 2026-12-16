@@ -1817,7 +1817,9 @@ TEST_CASE("a locate while playing and a cycle jump into a muted stretch release 
 	run(song.client, "transport.play");
 	run(song.client, "audio.render", {{"frames", 64}});
 	if (cycle)
+	{
 		run(song.client, "audio.render", {{"frames", 1000}});
+	}
 	else
 	{
 		run(song.client, "transport.locate", {{"position", 1500}});
