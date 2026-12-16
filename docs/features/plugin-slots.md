@@ -275,8 +275,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
 - Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor`,
   `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no
   OS window yet, and the MCP UI tools reach them later.
-- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
-  editor when its slot is removed or moved are follow-ups in #69.
+- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor
+  headers and closing an editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
