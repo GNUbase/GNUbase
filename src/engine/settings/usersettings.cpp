@@ -1106,6 +1106,29 @@ namespace gnubase::engine::settings
 					"settings.set with its values.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				// The plugin manager window's settings (docs/features/plugin-manager.md, #117).
+				{"plugins.folders",
+					"Folders to scan for CLAP and VST3 plug-ins in addition to the standard folders and CLAP_PATH: "
+					"plugins.scan without paths scans them, and a scan runs at startup "
+					"(docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.hostingMode",
+					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
+					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
+					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor until #76 "
+					"decides "
+					"by benchmark.",
+					Json{
+						{"type", "string"}, {"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}},
+					"perVendor"},
+				{"plugins.hostingOverrides",
+					"Hosting modes of individual plugins, by plugin id, that differ from plugins.hostingMode "
+					"(pluginhost.setOverride): each shared, perVendor, perPlugin or perInstance. Restored when GNUbase "
+					"starts.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "string"},
+								{"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}}}},
+					Json::object()},
 				{"plugins.blocklist",
 					"The blocklist (reference manual pp. 1000, 1005-1006): the plug-ins that are installed but not "
 					"loaded, because they can lead to stability problems or even crash GNUbase, each with its id, "
@@ -1120,19 +1143,20 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"id"})}, {"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.scanCache",
-					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, a "
-					"hash of what it holds, its format and its plugins. A scan of a file whose path, modification time "
-					"and hash are the same as the entry's skips the file's host process "
+					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
+					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
+					"as the entry's skips its host process; a new or changed file is scanned "
 					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
 								{"properties",
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
-										{"modified", {{"type", "integer"}}}, {"hash", {{"type", "string"}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}},
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
-								{"required", Json::array({"path", "modified", "hash", "format", "plugins"})},
+								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",

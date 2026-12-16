@@ -53,20 +53,30 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
-		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot
-		// for which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host
-		// process
-		// (#73).
-		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, bool instrument,
-			plugin::Host& host, const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
+		// A temporary plugin's host while its presets are listed: it asks nothing of the engine.
+		class DiscoverHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
+		};
+
+		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. A plugin id that
+		// isn't built in and for which the factory knows no plugin falls back to the remote factory, which runs it in
+		// a plugin host process (#73, #282).
+		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
+			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
 			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes)
 		{
 			std::unique_ptr<plugin::Plugin> plugin =
 				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
 			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
 			// again would make a second instance in the host process and orphan the first, whose listener then
-			// points at a proxy that is freed once the slot goes (#73).
-			const bool fromRemote = !plugin && !factory && instrument && remote;
+			// points at a proxy that is freed once the slot goes (#73). Built-in ids stay local, so an audio slot
+			// that names a built-in MIDI effect stays unavailable instead of being sent to a host process.
+			const bool fromRemote = !plugin && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
 			if (fromRemote)
 				plugin = remote(wanted.plugin, host);
 			if (!plugin)
@@ -168,6 +178,7 @@ namespace gnubase::engine::plugins
 		std::string status = "loading";
 
 		// Command thread.
+		uint64_t generation = 0;
 		bool inGraph = false;
 		bool leaving = false;            // waits for retire
 		Action action = Action::Destroy; // what retire does with it
@@ -284,15 +295,15 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				instrument = wanted.instrument, sampleRate, maxFrames]
+				sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
 				try
 				{
 					const auto [factory, remote] = shared->factories();
-					instance->set(make(factory, remote, instrument, *instance->host, *slot, channels, sampleRate,
-						maxFrames, shared->mode.load(), shared->changes));
+					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
+						shared->mode.load(), shared->changes));
 				}
 				catch (const std::exception& error)
 				{
@@ -329,6 +340,7 @@ namespace gnubase::engine::plugins
 			if (!instance)
 			{
 				instance = std::make_shared<Instance>();
+				instance->generation = ++m_nextGeneration;
 				instance->plugin = slot.plugin;
 				instance->channels = want.channels;
 				instance->instrument = want.instrument;
@@ -435,6 +447,159 @@ namespace gnubase::engine::plugins
 			return {};
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
+	}
+
+	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
+	{
+		const auto found = m_instances.find(slot);
+		if (found != m_instances.end())
+			found->second->state = std::move(state);
+	}
+
+	SlotInstances::PendingLoad SlotInstances::load(uint64_t slot, std::function<bool(PluginSlot&)> action)
+	{
+		auto promise = std::make_shared<std::promise<PresetResult>>();
+		std::future<PresetResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			promise->set_value({});
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, action = std::move(action)]
+				{
+					try
+					{
+						PresetResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor && action(*processor))
+						{
+							result.ok = true;
+							result.parameters = processor->parameters();
+							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
+						}
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
+	{
+		auto promise = std::make_shared<std::promise<StateResult>>();
+		std::future<StateResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			promise->set_value({});
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, context]
+				{
+					try
+					{
+						StateResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor)
+							result.ok = processor->saveState(result.data, context);
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	uint64_t SlotInstances::slotGeneration(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		return found != m_instances.end() ? found->second->generation : 0;
+	}
+
+	std::future<std::vector<plugin::PresetInfo>> SlotInstances::discoverPresets(const std::string& plugin)
+	{
+		auto promise = std::make_shared<std::promise<std::vector<plugin::PresetInfo>>>();
+		std::future<std::vector<plugin::PresetInfo>> future = promise->get_future();
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, plugin, promise]
+				{
+					std::vector<plugin::PresetInfo> result;
+					try
+					{
+						if (!shared->closing)
+						{
+							const auto [factory, remote] = shared->factories();
+							DiscoverHost host;
+							std::unique_ptr<plugin::Plugin> created;
+							if (factory)
+							{
+								created = factory(plugin, 2, host);
+							}
+							else
+							{
+								created = makeBuiltin(plugin, 2, host);
+								if (!created && remote)
+									created = remote(plugin, host);
+							}
+							if (created && !created->init())
+							{
+								logging::warning("Plugin presets: {} doesn't initialize", plugin);
+								created = nullptr;
+							}
+							if (created)
+							{
+								if (auto* presets = plugin::extension<plugin::Presets>(*created))
+									result = presets->presets();
+								created = nullptr;
+							}
+						}
+					}
+					catch (const std::exception& error)
+					{
+						logging::warning("Plugin presets: discovering {} failed: {}", plugin, error.what());
+						result.clear();
+					}
+					promise->set_value(std::move(result));
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return future;
 	}
 
 	void SlotInstances::setProcessMode(plugin::ProcessMode mode) const

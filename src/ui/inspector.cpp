@@ -1373,6 +1373,7 @@ namespace gnubase::ui
 		if (track == nullptr)
 			return;
 		m_showing = true;
+		const bool frozenLocked = lockedByFreeze(*m_project, m_track);
 		const std::string type = track->at("type").get<std::string>();
 		const bool vca = channel != nullptr && type == "vca";            // a VCA fader: a fader and buttons
 		const bool audio = channel != nullptr && type != "midi" && !vca; // a MIDI channel has no audio
@@ -1592,6 +1593,15 @@ namespace gnubase::ui
 						button->SetAttribute("checked", "");
 					else
 						button->RemoveAttribute("checked");
+					const bool disabled = frozenLocked &&
+						(std::string_view(control) == "record" || std::string_view(control) == "monitor");
+					if (disabled != button->HasAttribute("disabled"))
+					{
+						if (disabled)
+							button->SetAttribute("disabled", "");
+						else
+							button->RemoveAttribute("disabled");
+					}
 				}
 			// S and L, which take their clicks themselves (Click), as the mixer's do.
 			for (const char* control : {"solo", "listen"})
@@ -3404,6 +3414,11 @@ namespace gnubase::ui
 		Json value;
 		if (name == "mute" || name == "monitor" || name == "record")
 		{
+			if (control.HasAttribute("disabled"))
+			{
+				m_stale = true; // shows the channel's state again
+				return;
+			}
 			key = name == "record" ? "recordEnable" : name;
 			value = event.GetParameter<bool>("value", false);
 		}

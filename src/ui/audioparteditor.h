@@ -6,6 +6,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
+#include "ui/timelinezoom.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -36,6 +37,7 @@ namespace gnubase::ui
 		Split,
 		Glue,
 		Mute,
+		Zoom,
 		Play,
 		Scrub,
 	};
@@ -108,6 +110,7 @@ namespace gnubase::ui
 			ResizeEnd,
 			SelectRectangle,
 			MuteRectangle,
+			Zoom, // a drag in the ruler
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -145,10 +148,20 @@ namespace gnubase::ui
 
 		void render();
 		void renderEvents(Rml::Element& events);
+		// Places the parts, lanes and events in the stretch shown, the waveforms over it, and sets the ruler to it:
+		// all that a zoom or scroll changes.
+		void placeRange();
+		void placeParts();
 		void renderInfo();
 		void makeColorMenu();
 		void renderColors();
 		void renderRuler();
+		// The display's zoom and scroll, TimelineZoom's: shows a stretch length long within the parts' range and at
+		// least a sixteenth note, with the time at fraction of the width.
+		bool showRange(double at, double fraction, double length);
+		void zoomAround(double factor, double at, double fraction);
+		// Ctrl (Cmd) and the wheel over the display or the ruler zoom, Shift and the wheel scroll (p. 101).
+		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
 		void makeNudgeMenu();
 		void renderNudge();
@@ -195,9 +208,8 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_selection;
 		int m_selecting = 0; // editor.set commands of select() that the engine hasn't answered
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
-		double m_from = 0.0;                                          // the time axis, seconds
-		double m_to = 1.0;
-		std::string m_shownEvents; // what the events' elements were last made from
+		TimelineZoom<double> m_zoom;                                  // the time axis, seconds
+		std::string m_shownEvents;                                    // what the events' elements were last made from
 		std::unique_ptr<EventWaveforms> m_waveforms;
 		std::optional<TimeFormat> m_rulerFormat;   // no separate choice yet: follows the project's primary format
 		std::optional<TimeFormat> m_primaryFormat; // project.changed reports primary changes without an undo step
@@ -217,7 +229,12 @@ namespace gnubase::ui
 		// which a resize or a split of the event during the drag keeps.
 		double m_pressedInClip = 0.0;
 		Rml::Vector2f m_pressedMouse; // px
-		float m_intoEvent = 0.0F;     // px that bring the press into its event's element (movedAt())
+		float m_zoomLeft = 0.0F;      // the ruler's left edge and width at a press in it, in px
+		float m_zoomWidth = 1.0F;
+		float m_zoomPressY = 0.0F;
+		double m_zoomAnchor = 0.0; // seconds at the ruler drag's press, which stays at the fraction of the width
+		double m_zoomLength = 1.0; // seconds the display showed at the press
+		float m_intoEvent = 0.0F;  // px that bring the press into its event's element (movedAt())
 		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
 		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).
 		std::pair<double, int> m_pressedAhead;

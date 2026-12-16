@@ -139,6 +139,14 @@ namespace gnubase::ui
 		}
 	}
 
+	bool inside(const Rml::Element* element, const Rml::Element* ancestor)
+	{
+		for (; element != nullptr; element = element->GetParentNode())
+			if (element == ancestor)
+				return true;
+		return false;
+	}
+
 	void registerWidgets(RmlUi& rmlui)
 	{
 		rmlui.registerElement<Button>("button");

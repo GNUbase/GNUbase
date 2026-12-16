@@ -46,6 +46,10 @@ namespace gnubase::engine::plugins
 	const char* toString(HostingMode mode);
 	std::optional<HostingMode> parseHostingMode(std::string_view name);
 
+	// The user settings for the hosting mode and the overrides: plugins.hostingMode, plugins.hostingOverrides.
+	inline constexpr const char* g_hostingModeSetting = "plugins.hostingMode";
+	inline constexpr const char* g_hostingOverridesSetting = "plugins.hostingOverrides";
+
 	// Until the IPC budget benchmark (#76) decides: one process per vendor, so a crash takes down one vendor's plugins
 	// only, while the number of processes stays small.
 	inline constexpr HostingMode g_defaultHostingMode = HostingMode::PerVendor;
@@ -152,6 +156,16 @@ namespace gnubase::engine::plugins
 
 		HostingMode mode() const;
 		std::map<std::string, HostingMode> overrides() const;
+
+		// Restores the hosting mode and the overrides from the user settings when the engine starts, before any
+		// plugin exists: nothing moves and nothing is reported.
+		void restoreHosting(HostingMode mode, std::map<std::string, HostingMode> overrides);
+
+		// [any] Changes the hosting mode and the overrides at once, and moves the plugins whose process changes with
+		// their state on the job thread. The future has the plugins that could not move, with the reason; they stay
+		// where they are. When the moves are done, onReport is called.
+		std::future<std::vector<std::string>> setHosting(
+			HostingMode mode, std::map<std::string, HostingMode> overrides);
 
 		// [any] Change the hosting mode, or a plugin's override (nothing: none), at once, and move the plugins whose
 		// process changes with their state on the job thread. The future has the plugins that could not move, with the

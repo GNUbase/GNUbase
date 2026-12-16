@@ -139,6 +139,7 @@ add_library(gnubase-ui STATIC
 	themes.h
 	timeformat.cpp
 	timeformat.h
+	timelinezoom.h
 	tracklist.cpp
 	tracklist.h
 	trackvisibility.cpp
