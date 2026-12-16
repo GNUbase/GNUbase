@@ -292,10 +292,14 @@ namespace gnubase::ui
 				if (main != m_open.end())
 					m_signalQuit(*main->second);
 				else
+				{
 					quit();
+				}
 			}
 			else
+			{
 				quit();
+			}
 			return;
 		case WindowEventKind::Wake:
 			return; // step runs the posted work

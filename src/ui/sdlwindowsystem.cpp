@@ -684,7 +684,7 @@ namespace gnubase::ui
 				return WindowEvent{WindowEventKind::SignalQuit};
 			}
 			// Wake once in a while to notice a signal while the shell waits for events.
-			Sint32 wait = static_cast<Sint32>(checkSignal.count());
+			auto wait = static_cast<Sint32>(checkSignal.count());
 			if (timeout)
 			{
 				const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
