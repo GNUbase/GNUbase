@@ -198,6 +198,13 @@ namespace gnubase::ui
 				m_view = event.data;
 				show();
 			}));
+		// A device's patches name the drum sounds of a track whose name list is device (editor.get's soundNames).
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				if (event.data.at("values").contains("midi.devices"))
+					requestView();
+			}));
 		requestView();
 		requestProject();
 	}

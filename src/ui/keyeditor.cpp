@@ -591,7 +591,8 @@ namespace gnubase::ui
 						m_menuSuffix +
 						R"("><menuitem type="toggle" name-list="none">No Names</menuitem>)"
 						R"(<menuitem type="toggle" name-list="gm">GM Default</menuitem>)"
-						R"(<menuitem type="toggle" name-list="pads">Pad Names</menuitem></menu>)"
+						R"(<menuitem type="toggle" name-list="pads">Pad Names</menuitem>)"
+						R"(<menuitem type="toggle" name-list="device">Device Names</menuitem></menu>)"
 				  : R"(<menu id="key-expression-menu)" + m_menuSuffix + R"(">)" + expressions + "</menu>") +
 			// The Event Colors menu (pp. 1133-1134), and Setup for the schemes with colors of their own.
 			R"(<menu id="key-event-colors-menu)" + m_menuSuffix +
@@ -1532,13 +1533,16 @@ namespace gnubase::ui
 			listName = "GM Default";
 		else if (nameList == "pads")
 			listName = "Pad Names";
+		else if (nameList == "device")
+			listName = "Device Names";
 		setInner(root->QuerySelector("#drum-names"), listName);
 		for (const auto& [index, selector, on] :
 			{std::make_tuple(size_t{4}, "menuitem[visible-sounds=withEvents]", visibleSounds == "withEvents"),
 				std::make_tuple(size_t{4}, "menuitem[visible-sounds=inUse]", visibleSounds == "inUse"),
 				std::make_tuple(size_t{6}, "menuitem[name-list=none]", nameList == "none"),
 				std::make_tuple(size_t{6}, "menuitem[name-list=gm]", nameList == "gm"),
-				std::make_tuple(size_t{6}, "menuitem[name-list=pads]", nameList == "pads")})
+				std::make_tuple(size_t{6}, "menuitem[name-list=pads]", nameList == "pads"),
+				std::make_tuple(size_t{6}, "menuitem[name-list=device]", nameList == "device")})
 			if (Rml::Element* menu = m_drum && m_menus.size() > index ? m_menus[index].get() : nullptr)
 				if (Rml::Element* item = menu->QuerySelector(selector);
 					item != nullptr && on != item->HasAttribute("checked"))
