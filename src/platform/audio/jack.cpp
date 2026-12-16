@@ -105,16 +105,18 @@ namespace gnubase::audio
 		class Lister
 		{
 		public:
-			// The library's lister, made by the first call. It is never destroyed, so that the end of the run doesn't
-			// close its client either: the server drops the client when the process ends.
+			// The library's lister, made by the first call. The listers and their map are never destroyed, so that the
+			// end of the run doesn't close a client either: the server drops the client when the process ends. A map
+			// that static destruction freed would leave them unreachable, and LeakSanitizer would report them.
 			static Lister& of(const JackLibrary& jack)
 			{
 				static std::mutex mutex;
-				static std::map<const JackLibrary*, Lister*> listers;
+				static auto& listers =
+					*std::make_unique<std::map<const JackLibrary*, std::unique_ptr<Lister>>>().release();
 				const std::scoped_lock lock(mutex);
-				Lister*& lister = listers[&jack];
-				if (lister == nullptr)
-					lister = std::make_unique<Lister>(jack).release();
+				std::unique_ptr<Lister>& lister = listers[&jack];
+				if (!lister)
+					lister = std::make_unique<Lister>(jack);
 				return *lister;
 			}
 
