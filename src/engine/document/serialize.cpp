@@ -3301,15 +3301,16 @@ namespace gnubase::engine
 				channel.instrumentSideChain.clear();
 				continue;
 			}
+			const ObjectId channelId = id;
 			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
 			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, id](const SideChainSource& source)
+							  [&project, channelId](const SideChainSource& source)
 							  {
 								  const auto found = project.channels.find(source.channel);
 								  return found == project.channels.end() ||
 									  found->second.format == ChannelFormat::None ||
 									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, id);
+									  routingLoops(project, source.channel, channelId);
 							  }),
 				sources.end());
 		}

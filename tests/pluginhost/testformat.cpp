@@ -429,8 +429,11 @@ namespace gnubase::testformat
 				{
 					if (request.input && m_instrument && !m_entry.sideChainInput)
 						return false;
-					const uint32_t inputs =
-						m_instrument ? (m_entry.sideChainInput ? 1U : 0U) : (m_entry.sideChainInput ? 2U : 1U);
+					uint32_t inputs = 1;
+					if (m_instrument)
+						inputs = m_entry.sideChainInput ? 1U : 0U;
+					else if (m_entry.sideChainInput)
+						inputs = 2;
 					if (request.index >= (request.input ? inputs : 1) || request.channelCount == 0 ||
 						request.channelCount > 2)
 						return false;
