@@ -255,6 +255,15 @@ namespace gnubase::ui
 		void show();
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
+		// Drops pending clicks that the mixer's project has caught up with.
+		void settleClicks();
+		struct PendingClick;
+		// Shows a Mute or Solo click on its button, keeps it there while its channel.set is out, and returns the
+		// command's done: a refused command shows the engine's state again.
+		std::function<void(const engine::Result&)> showClick(
+			Rml::Element& button, uint64_t channel, const std::string& control, bool checked, bool defeated = false);
+		// The click a Mute or Solo button shows instead of the mixer's project, or null once it has caught up with it.
+		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
@@ -405,6 +414,18 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
+		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
+		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
+		// read or channel change from before a command doesn't take its click back. A click stays until the project has
+		// caught up with the last command's answer, which shows what the engine made of it.
+		struct PendingClick
+		{
+			int out = 0;           // its commands not answered yet
+			uint64_t answered = 0; // when the last one's answer was handed on (EngineBinding::handed)
+			bool checked = false;
+			bool defeated = false; // solo defeat
+		};
+		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		std::vector<MixerChannel> m_channels;
 		std::set<uint64_t> m_hidden;
 		std::set<std::string> m_hiddenTypes;
