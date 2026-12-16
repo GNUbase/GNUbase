@@ -104,7 +104,7 @@ namespace gnubase::engine
 		Json job = Jobs::schema();
 		job["type"] = {"object", "null"};
 		const Json jobSchema = Jobs::schema();
-		Json importProperties = {{"type", "object"}, {"additionalProperties", false},
+		const Json importProperties = {{"type", "object"}, {"additionalProperties", false},
 			{"properties",
 				{{"files", strings}, {"track", integer}, {"position", integer}, {"oneTrack", boolean},
 					{"copy", boolean}, {"convert", boolean}, {"splitChannels", boolean},

@@ -6932,7 +6932,7 @@ namespace gnubase::engine
 					{{"media", idSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"media", "from", "path"}),
 				resultSchema({"media"}), false},
 			"Convert media file",
-			[this](Project& project, CommandContext& context)
+			[](Project& project, CommandContext& context)
 			{
 				require(context.internal(), "only a Convert media job can finish it");
 				return finishConvertMedia(project, context);

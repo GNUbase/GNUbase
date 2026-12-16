@@ -859,7 +859,7 @@ TEST_CASE("a cancelled conversion removes its partial file and adds no undo step
 	{
 		Engine& engine;
 		~ClearHook() { engine.setJobProgressHook({}); }
-	} clear{song.engine};
+	} const clear{song.engine};
 
 	const Json started =
 		run(song.client, "audioFile.import", {{"files", {utf8(song.library / "long.wav")}}, {"convert", true}});
