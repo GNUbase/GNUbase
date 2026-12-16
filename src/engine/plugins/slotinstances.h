@@ -88,7 +88,7 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
-		// What opening or closing a slot's plugin editor returned.
+		// What opening, closing or resizing a slot's plugin editor returned.
 		struct EditorResult
 		{
 			bool ok = false;
@@ -119,9 +119,10 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
-		// [command thread] Starts opening or closing the slot's plugin editor on the plugin job thread.
+		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
+		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;

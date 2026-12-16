@@ -123,9 +123,14 @@ result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `h
 `plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
 `plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
 internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
-plugin fails as usual, GNUbase keeps running and closing the editor still completes. Real OS windows, editor frames
-and embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
-without a window.
+plugin fails as usual, GNUbase keeps running and closing the editor still completes.
+`plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts
+the requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports
+the editor's size (`guiSize`) in its host process. The job's result and a `plugin.editorResized` event carry the slot
+and the resulting `width` and `height`. It requires the same plugin instance as its internal completion command checks,
+and fails when the slot's plugin has no editor, the editor cannot be resized or the plugin refuses the size. Real OS
+windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui` calls and
+its size so tests run without a window.
 
 ## Status and events
 
@@ -257,18 +262,19 @@ while the slot is empty, and follows the slot: a removed destination turns the s
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
-- `tests/pluginhost_tests.cpp` (`plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode`):
-  opens and closes the test format's fake editor through both commands in every hosting mode, checks the job results
-  and the `plugin.editorOpened` and `plugin.editorClosed` events, and checks that a host crash while the editor is
-  open leaves GNUbase running and able to close the editor.
+- `tests/pluginhost_tests.cpp` (`plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every
+  hosting mode`): opens, resizes and closes the test format's fake editor through the three commands in every hosting
+  mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and `plugin.editorClosed` events,
+  checks that resizing a closed editor fails, and checks that a host crash while the editor is open leaves GNUbase
+  running and able to close the editor.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor` and
-  `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no OS window yet, and the
-  MCP UI tools reach them later.
+- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor`,
+  `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no
+  OS window yet, and the MCP UI tools reach them later.
 - `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
   editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs

@@ -687,6 +687,80 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future)};
 	}
 
+	SlotInstances::PendingEditor SlotInstances::resizeEditor(uint64_t slot, uint32_t width, uint32_t height)
+	{
+		auto promise = std::make_shared<std::promise<EditorResult>>();
+		std::future<EditorResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			EditorResult failed;
+			failed.error = "the slot has no plugin";
+			promise->set_value(std::move(failed));
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, width, height]
+				{
+					try
+					{
+						EditorResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						if (!processor)
+						{
+							result.error = "the slot has no plugin";
+						}
+						else if (gui == nullptr)
+						{
+							result.error = "the plugin has no editor";
+						}
+						else if (!gui->guiCanResize())
+						{
+							result.error = "the plugin's editor cannot be resized";
+						}
+						else
+						{
+							uint32_t adjustedWidth = width;
+							uint32_t adjustedHeight = height;
+							if (!gui->guiAdjustSize(adjustedWidth, adjustedHeight))
+							{
+								result.error = "the plugin's editor has no size";
+							}
+							else if (!gui->guiSetSize(adjustedWidth, adjustedHeight))
+							{
+								result.error = "the plugin cannot resize its editor";
+							}
+							else if (!gui->guiSize(result.width, result.height))
+							{
+								result.error = "the plugin's editor has no size";
+							}
+							else
+							{
+								result.ok = true;
+							}
+						}
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
 	uint64_t SlotInstances::slotGeneration(uint64_t slot) const
 	{
 		const auto found = m_instances.find(slot);

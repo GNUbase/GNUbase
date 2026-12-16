@@ -351,12 +351,13 @@ namespace gnubase::engine
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
-		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor and
-		// closeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
+		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
