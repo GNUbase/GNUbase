@@ -492,6 +492,7 @@ namespace gnubase::ui
 		bool m_quickControlsVisible = false;
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
+		bool m_selectOnSolo = false;     // ui.selectOnSolo: a click on Solo selects the channel
 		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,
 		// ui.showSelectedChannelColor and ui.selectionBrightness, which tintStrip applies.
 		bool m_colorize = false;

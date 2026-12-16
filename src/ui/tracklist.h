@@ -353,6 +353,7 @@ namespace gnubase::ui
 		std::string m_renamed;                         // the name before renaming
 		bool m_warnBeforeRemoving = true;              // ui.removeTracksWarning
 		bool m_upDownTracksOnly = false;               // ui.upDownSelectsTracksOnly
+		bool m_selectOnSolo = false;                   // ui.selectOnSolo
 		bool m_showVersionName = true;                 // ui.showVersionName
 		bool m_colorizeTracks = false;                 // ui.colorizeTracks
 		bool m_colorizeFolders = false;                // ui.colorizeFolderTracks

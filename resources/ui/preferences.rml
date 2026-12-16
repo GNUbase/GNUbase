@@ -302,6 +302,7 @@
 				{key = "editing.rangeToolSplitsPartlySelectedEvents", label = "Range Tool Splits Partly Selected Events"},
 				{key = "ui.upDownSelectsTracksOnly",
 					label = "Use Up/Down Navigation Commands for Selecting Tracks only"},
+				{key = "ui.selectOnSolo", label = "Select Channel/Track on Solo"},
 				{key = "editing.dragDelay", label = "Drag Delay", unit = "ms"}}},
 			{id = "editing-audio", parent = "Editing", name = "Audio", items = {
 				{key = "editing.treatMutedAudioLikeDeleted", label = "Treat Muted Audio Events like Deleted"},
