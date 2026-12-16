@@ -29,7 +29,7 @@ namespace gnubase::engine::settings
 		bool preference = false;
 		// Brings a value a later GNUbase saved within this version's accepted range before validation, such as holding
 		// out-of-range numbers at the schema's limits. Empty leaves the value as it is.
-		std::function<Json(const Json&)> normalize;
+		std::function<Json(const Json&)> normalize = {};
 	};
 
 	// Turns the values of a file at version from into those of version from + 1: renames keys, converts values.
