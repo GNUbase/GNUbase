@@ -154,12 +154,13 @@ themes.
   Region. Detect Silence, Spectrum Analyzer and Statistics open separate windows on the captured range, or the event
   without one ([audio-functions.md](audio-functions.md)).
 - **Layout and axes** (pp. 621-622): the ruler stays above the waveform and follows its horizontal zoom and scroll,
-  using the project's time format, tempo, sample rate and the event's clip-to-project mapping. The level scale beside
-  each channel shows percentages or dB, chosen from its Level menu, and follows vertical waveform zoom. Its labels use
-  the design system's `text-small` class, whose font size belongs to the theme. The regions list occupies the zone to
-  the right of the waveform. Show Half Level Axis in the Level menu toggles guides halfway between each channel's center
-  and its top and bottom. The bottom sliders scroll and zoom horizontally; the vertical slider zooms in when dragged
-  down. The controls follow the zoom menu and overview.
+  using the project's time format, tempo, sample rate and the event's clip-to-project mapping; fps (User) uses
+  `transport.userFramesPerSecond` and follows changes to it. The level scale beside each channel shows percentages or
+  dB, chosen from its Level menu, and follows vertical waveform zoom. Its labels use the design system's `text-small`
+  class, whose font size belongs to the theme. The regions list occupies the zone to the right of the waveform. Show
+  Half Level Axis in the Level menu toggles guides halfway between each channel's center and its top and bottom. The
+  bottom sliders scroll and zoom horizontally; the vertical slider zooms in when dragged down. The controls follow the
+  zoom menu and overview.
 - **Zoom menu** (p. 623): Zoom In/Out, Full, Selection, Selection (Horiz.), Event, vertical zoom and waveform vertical
   zoom, Undo/Redo Zoom. Zoom In and Out center the display on the project cursor, mapped to clip frames and clamped to
   the clip. Full and Selection show the whole clip, as clip-based zoom does without pitch analysis; Selection (Horiz.)

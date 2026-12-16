@@ -445,8 +445,14 @@ namespace gnubase::ui
 	}
 
 	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_outputStep(binding.stepOwner("track list output")),
-		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+		: m_display(display), m_binding(binding), m_userFrames(binding,
+													  [this](int)
+													  {
+														  if (alive())
+															  showState();
+													  }),
+		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
+		  m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1388,7 +1394,8 @@ namespace gnubase::ui
 		const Json& tracks = project.at("tracks");
 		TimeContext time;
 		readTimeContext(project, time);
-		const ProjectMarkers markers = readMarkers(project);
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
+		const ProjectMarkers markers = readMarkers(project, time.userFramesPerSecond);
 		const Json& arranger = this->arranger();
 		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name"));
 		const Json controlsWidths = m_widths.value("controls", Json::object());
@@ -2482,7 +2489,7 @@ namespace gnubase::ui
 			return;
 		char* end = nullptr;
 		const double bpm = std::strtod(value.c_str(), &end);
-		const TimeContext context = projectTime(project);
+		const TimeContext context = projectTime(project, m_userFrames.framesPerSecond());
 		const auto cursor = static_cast<int64_t>(std::llround(m_display.cursor() * context.sampleRate));
 		if (end != value.c_str() && bpm >= time::g_minBpm && bpm <= time::g_maxBpm)
 		{
@@ -2703,7 +2710,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			for (const MarkerItem& item : readMarkers(m_display.project()).markers)
+			for (const MarkerItem& item : readMarkers(m_display.project(), m_userFrames.framesPerSecond()).markers)
 				if (item.id == marker)
 					m_display.zoomTo(item.start, item.end);
 		}
@@ -2870,7 +2877,8 @@ namespace gnubase::ui
 			return;
 		// A position typed in the track's time format; the display shows the offset again for anything else, and for
 		// the offset it has, which no undo step changes to itself (#814).
-		const TimeContext& time = m_display.time();
+		TimeContext time = m_display.time();
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
 		const std::optional<TimeFormat> format = timeFormatFromName(track.value("timeFormat", std::string()));
 		const std::optional<double> seconds = format ? parseTime(*format, value, time) : std::nullopt;
 		if (seconds && inTimeBase(track, *seconds, time) != track.value("timeOffset", int64_t{0}))

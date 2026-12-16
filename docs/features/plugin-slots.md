@@ -99,10 +99,10 @@ factory programs and format-native preset files, such as CLAP preset discovery p
 GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
 settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
 `.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
-plugin, so a plugin's list is discovered once and cached by plugin id and file hash: the first `plugin.presets` for a
-plugin starts a background job and answers `pending: true` with the user presets it knows already, and
-`plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance or loading
-a state into it never starts a discovery.
+plugin, so a plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size:
+the first `plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it
+knows already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin
+instance or loading a state into it never starts a discovery.
 
 `plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
 command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
@@ -216,8 +216,10 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   `plugin.presetsChanged` when a plugin's discovery finishes, `plugin.loadPreset` restores its state through a job and
   updates the parameter values in one undo step that undoes and redoes, a missing user preset fails its job, a load is
   dropped when the slot's plugin instance changed meanwhile, 20 instances of a plugin cause one discovery and neither
-  creating them nor loading a state discovers presets, and `plugin.removePreset` deletes the preset and announces
-  `plugin.presetsChanged`; invalid names and missing presets are refused.
+  creating them nor loading a state discovers presets, a scanned plugin's discovery is cached by its file's modification
+  time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
+  `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
+  refused.
 
 ## Not yet
 

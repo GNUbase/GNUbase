@@ -26,6 +26,41 @@ namespace gnubase::ui
 		return g_projectTimeBuilds;
 	}
 
+	UserFramesSetting::UserFramesSetting(EngineBinding& binding, std::function<void(int)> changed)
+		: m_notify(std::move(changed))
+	{
+		m_changed.emplace(binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const engine::Json& values = event.data.at("values");
+				if (const auto rate = values.find(g_userFramesPerSecondKey); rate != values.end())
+					apply(*rate, true);
+			}));
+		binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					apply(result.value.at("value"), false);
+			});
+	}
+
+	UserFramesSetting::~UserFramesSetting() = default;
+
+	void UserFramesSetting::apply(const engine::Json& value, bool fromChange)
+	{
+		if (!value.is_number_integer())
+			return;
+		if (fromChange)
+			m_known = true;
+		else if (m_known)
+			return;
+		const int rate = std::max(1, value.get<int>());
+		if (rate == m_framesPerSecond)
+			return;
+		m_framesPerSecond = rate;
+		m_notify(rate);
+	}
+
 	std::optional<int64_t> gridMatchCell(int64_t position, int64_t grid, const TimeContext& time, int64_t cells)
 	{
 		if (grid <= 0 || position < 0)
@@ -333,10 +368,11 @@ namespace gnubase::ui
 		}
 	}
 
-	TimeContext projectTime(const engine::Json& project)
+	TimeContext projectTime(const engine::Json& project, int userFramesPerSecond)
 	{
 		++g_projectTimeBuilds;
 		TimeContext context;
+		context.userFramesPerSecond = std::max(1, userFramesPerSecond);
 		readSetup(project, context);
 		context.sampleRate = project.at("sampleRate").get<double>();
 		std::vector<time::TempoPoint> tempo;

@@ -228,7 +228,8 @@ keys, so Delete deletes the notes, not the project window's selected events.
   -8192 to 8191, 14 bits, or a program change's program number), Channel 1-16 and Curve Type as a drop-down list of Step
   and Ramp (pp. 1159, 1181); changing it sets the selected controller events that can curve, several at once in one undo
   step, and the field is unavailable for a type that cannot curve. The other fields show only. Which was selected last
-  decides which fields show: the line's class is `controllers` then.
+  decides which fields show: the line's class is `controllers` then. Fps (User) shows and reads at
+  `transport.userFramesPerSecond`, following changes to the setting.
 - **Chord Editing** (pp. 1215-1218) is in the editor window's inspector, under Global Tracks, and, for the editor in
   the lower zone, in the project window's left zone's Editor tab (pp. 77, 1200), where it is empty while the lower
   zone shows no key editor (the drum editor's inspector has no Chord Editing, p. 1232): the chord the selected notes
@@ -348,3 +349,6 @@ Start, Range End and Range Length (p. 1199).
   event shown and played by Acoustic Feedback at the pitch it lands on, before and after the release; the drum editor,
   which keeps the view's setting, without the toggle and with the notes on their own rows; the toolbar's sections of
   the key editor and the drum editor in the editor window.
+
+- `tests/keyeditor_ui_tests.cpp` also checks the info line showing user frames at `transport.userFramesPerSecond`,
+  both the default 30 and 24 fps.
