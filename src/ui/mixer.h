@@ -6,6 +6,7 @@
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -333,6 +334,14 @@ namespace gnubase::ui
 		void showQuickControls();
 		void changeQuickControl(Rml::Element& control, Rml::Event& event);
 		bool quickControlShows(uint64_t track, uint64_t channel) const;
+		// The Quick Controls section header's Show Quick Controls as menu (reference manual pp. 495-496): whether the
+		// slots show destination and value separately or combined, and updating the strips and menu to it.
+		enum class QuickControlsView : uint8_t
+		{
+			Separate,
+			Combined,
+		};
+		void showQuickControlsView();
 		// The meters' values, per channel in m_metered: each audio channel's peak and its peak mark, held as the
 		// Global Meter Settings say (empty without Hold Peaks), then the peak level.
 		std::vector<std::vector<std::string>> readMeters();
@@ -490,6 +499,7 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_quickControls;
 		std::map<uint64_t, engine::Json> m_quickParameters;
 		bool m_quickControlsVisible = false;
+		QuickControlsView m_quickControlsView = QuickControlsView::Separate;
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
 		bool m_selectOnSolo = false;     // ui.selectOnSolo: a click on Solo selects the channel

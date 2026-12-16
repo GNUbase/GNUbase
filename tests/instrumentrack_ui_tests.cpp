@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
 
 #include <catch2/catch_approx.hpp>
@@ -1579,4 +1581,187 @@ TEST_CASE("the Window menu hides, shows and closes the instrument panels", "[ui]
 	CHECK(app.shell().find(two) == nullptr);
 	// With no panel left, nothing is hidden any more and both items are disabled.
 	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled") && !has(hide, "checked"); }));
+}
+
+TEST_CASE("rack global quick controls show the instrument's own slots and edit them without project reads", "[ui]")
+{
+	test::UiApp app({1024, 640});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	open(app);
+	const std::string toggle = row(synth) + " .instrument-global-toggle";
+	REQUIRE(app.waitUntil([&] { return elements(app, toggle).size() == 1; }));
+	CHECK(elements(app, row(synth) + " .instrument-global-control").empty());
+	click(app, toggle);
+	const std::string value = row(synth) + " valuefield.instrument-global-value[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, value).size() == 1; }));
+	CHECK(elements(app, row(synth) + " .instrument-global-control").size() == 8);
+	CHECK(elements(app, row(synth) + " .instrument-global-control[slot=0] > span")[0].at("text") == "1. Level");
+	CHECK(elements(app, value)[0].at("attributes").at("value") == "0.25");
+
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	const int position = app.call("history.get").at("position").get<int>();
+	app.ui().wheel(std::nullopt, {value, 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	const double changed =
+		app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value").get<double>();
+	CHECK(changed != 0.25);
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+	CHECK(reads == 0);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, value)[0].at("attributes").at("value") == "0.25"; }));
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	reads = 0;
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.6}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, value)[0].at("attributes").at("value") == "0.6" && binding.waiting() == 0; }));
+	CHECK(reads == 0);
+
+	// The slots follow the instrument the track plays.
+	app.call("channel.set", {{"channel", channel}, {"instrument", "drumMachine"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json names = elements(app, row(synth) + " .instrument-global-control > span");
+			return names.size() == 8 && names[1].at("text") == "2. Delay time";
+		}));
+	CHECK(elements(app, row(synth) + " .instrument-global-control").size() == 8);
+	CHECK(elements(app, row(rack) + " .instrument-global-control").empty());
+}
+
+TEST_CASE("rack global quick controls show/hide all, focus and follow the track selection", "[ui]")
+{
+	test::UiApp app({1024, 640});
+	const Json first = app.call("track.add", {{"type", "instrument"}, {"name", "First"}, {"instrument", "testSynth"}});
+	const Json second =
+		app.call("track.add", {{"type", "rackInstrument"}, {"name", "Second"}, {"instrument", "testSynth"}});
+	const Json unloaded = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Empty"}});
+	const Json midi =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys"}, {"output", second.at("channel").at("id")}});
+	open(app);
+	const std::string all = "#instrument-global-all";
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, all).size() == 1 && elements(app, ".instrument-global-control").empty(); }));
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting() == 0; }));
+	CHECK(elements(app, row(unloaded) + " .instrument-global-toggle")[0]
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	CHECK(elements(app, row(unloaded) + " .instrument-global-focus")[0]
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	const int position = app.call("history.get").at("position").get<int>();
+	const auto checked = [&](const std::string& selector)
+	{ return elements(app, selector)[0].value("attributes", Json::object()).contains("checked"); };
+
+	// Show All global quick controls expands every loaded instrument's slots.
+	click(app, all);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".instrument-global-control").size() == 16 && binding.waiting() == 0; }));
+	CHECK(checked(all));
+	click(app, row(first) + " .instrument-global-toggle");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-global-control").size() == 8; }));
+	CHECK(!checked(all));
+	click(app, all);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-global-control").size() == 16; }));
+
+	// Remote-control focus: per-instrument button and Previous/Next with wrapping among loaded instruments.
+	CHECK(checked(row(first) + " .instrument-global-focus"));
+	CHECK(!checked(row(second) + " .instrument-global-focus"));
+	click(app, row(second) + " .instrument-global-focus");
+	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
+	CHECK(!checked(row(first) + " .instrument-global-focus"));
+	click(app, "#instrument-focus-prev");
+	REQUIRE(app.waitUntil([&] { return checked(row(first) + " .instrument-global-focus"); }));
+	click(app, "#instrument-focus-prev");
+	REQUIRE(app.waitUntil([&] { return checked(row(second) + " .instrument-global-focus"); }));
+	click(app, "#instrument-focus-next");
+	REQUIRE(app.waitUntil([&] { return checked(row(first) + " .instrument-global-focus"); }));
+
+	// Show global quick controls for One Slot Only shows only the focused instrument's controls.
+	click(app, "#instrument-global-settings");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-global-settings-menu.open").size() == 1; }));
+	click(app, "#instrument-global-one");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, row(first) + " .instrument-global-control").size() == 8 &&
+				elements(app, row(second) + " .instrument-global-control").empty();
+		}));
+	click(app, row(second) + " .instrument-global-focus");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, row(second) + " .instrument-global-control").size() == 8 &&
+				elements(app, row(first) + " .instrument-global-control").empty();
+		}));
+
+	// Remote-Control Focus for global quick controls follows track selection: an instrument track, a rack return, and
+	// a MIDI track routed to one.
+	click(app, "#instrument-global-settings");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-global-settings-menu.open").size() == 1; }));
+	click(app, "#instrument-focus-follow");
+	ui::TrackList& list = *app.appUi().trackList();
+	const uint64_t firstTrack = first.at("track").at("id").get<uint64_t>();
+	const uint64_t midiTrack = midi.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			list.select({firstTrack});
+			return list.selection() == std::vector<uint64_t>{firstTrack} &&
+				checked(row(first) + " .instrument-global-focus");
+		}));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			list.select({midiTrack});
+			return list.selection() == std::vector<uint64_t>{midiTrack} &&
+				checked(row(second) + " .instrument-global-focus");
+		}));
+	CHECK(app.call("history.get").at("position").get<int>() == position);
+}
+
+TEST_CASE("the rack's global quick controls are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string toggle = row(synth) + " .instrument-global-toggle";
+	REQUIRE(app.waitUntil([&] { return elements(app, toggle).size() == 1; }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit("#instrument-global-all");
+	audit("#instrument-focus-prev");
+	audit("#instrument-focus-next");
+	audit("#instrument-global-settings");
+	audit(toggle);
+	audit(row(synth) + " .instrument-global-focus");
+	click(app, toggle);
+	const std::string name = row(synth) + " .instrument-global-control[slot=0] > span";
+	const std::string empty = row(synth) + " .instrument-global-control[slot=3] > span";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, name);
+			return found.size() == 1 && found[0].value("text", std::string("")) == "1. Level";
+		}));
+	audit(row(synth) + " .instrument-global-controls");
+	const Json rows = elements(app, row(synth) + " .instrument-global-control");
+	REQUIRE(rows.size() == 8);
+	CHECK(!rows[0].value("attributes", Json::object()).contains("data-i18n-user"));
+	CHECK(!rows[3].value("attributes", Json::object()).contains("data-i18n-user"));
+	CHECK(elements(app, empty)[0].at("text") == "4. " + ui::pseudoLocalize("No Parameter"));
+	click(app, "#instrument-global-settings");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-global-settings-menu.open").size() == 1; }));
+	audit("#instrument-global-settings-menu");
 }
