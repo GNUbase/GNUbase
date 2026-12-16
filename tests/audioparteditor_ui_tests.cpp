@@ -2500,6 +2500,88 @@ TEST_CASE(
 	f.settle();
 }
 
+// A clip without a tempo of its own takes the project's tempo at its earliest event, which project.get reports as
+// the clip's definitionTempo. The editor maps drags through it, not through the tempo at each event: two events of
+// one musical-mode clip at different tempos keep their pressed content under the mouse as it resizes during a drag
+// (#1293).
+TEST_CASE("a move of the audio part editor maps a clip through the definition tempo project.get reports for both "
+		  "events at different tempos",
+	"[ui]")
+{
+	Fixture f;
+	// The track becomes musical at the default 120 BPM: the first event stays at the start, the second at two
+	// quarters, where the tempo changes to 140.
+	f.app.call("track.set", {{"track", f.track}, {"timeBase", "musical"}});
+	f.app.call("tempo.add", {{"position", 0}, {"bpm", 120.0}});
+	f.app.call("tempo.add", {{"position", 2 * time::g_ticksPerQuarter}, {"bpm", 140.0}, {"ramp", false}});
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	// Musical mode takes the project's tempo at the first event, 120 BPM, as the clip's definition.
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"musical", true}});
+	f.openParts({f.part}); // not open(): settle() reads the positions in samples
+	f.snapOff();
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 2; }));
+	const auto pixelsPerSecond = [&]()
+	{
+		const Rml::Element* ruler = f.context().GetDocument(0)->QuerySelector(".ape-ruler");
+		const double from = std::stod(ruler->GetAttribute<Rml::String>("start", "0"));
+		const double to = std::stod(ruler->GetAttribute<Rml::String>("end", "1"));
+		return f.box(".ape-display").at("width").get<double>() / (to - from);
+	};
+	const int64_t delta = g_second / 10;
+	const double deltaX = (static_cast<double>(delta) / g_second) * pixelsPerSecond();
+	for (const uint64_t id : {f.first, f.second})
+	{
+		f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {id}}});
+		f.selects({id});
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const ui::EngineBinding& binding = f.app.appUi().binding();
+				return binding.waiting("project.get") == 0 && binding.waiting("editor.get") == 0;
+			}));
+		// As project.get reports a clip without a tempo of its own: its warp tempo is 0 and definitionTempo says
+		// which tempo the engine plays its definition grid at.
+		const auto showWithoutTempo = [&]()
+		{
+			Json project = f.app.call("project.get");
+			for (Json& clip : project.at("clips"))
+				if (clip.at("id") == f.clip)
+					clip.at("warp")["tempo"] = 0.0;
+			f.app.appUi().editorWindow()->audioPartEditor()->show(project, f.view());
+			f.context().GetDocument(0)->UpdateDocument();
+		};
+		showWithoutTempo();
+		const Json shown = f.box(eventSelector(id));
+		const double startX = shown.at("x").get<double>();
+		const double pressX = std::round(startX + (shown.at("width").get<double>() / 4.0));
+		const double targetX = std::round(startX + (shown.at("width").get<double>() * 3.0 / 4.0));
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const int y =
+			static_cast<int>(std::lround(lane.at("y").get<double>() + (lane.at("height").get<double>() / 2.0)));
+		f.press({"", 0, ui::Point{static_cast<int>(pressX), y}});
+		f.moveTo({"", 0, ui::Point{static_cast<int>(targetX), y}});
+		REQUIRE(std::abs(f.shownX(id) - (startX + (targetX - pressX))) <= 2.0);
+		// From MCP or Lua, with the button held, normal sizing moves its start a tenth of a second later, leaving
+		// its content in place; the pressed content then goes from the press to the mouse under the clip's
+		// definition tempo, and the event's start follows it.
+		const Json before = f.event(id);
+		f.app.call("event.resize", {{"events", {id}}, {"edge", "start"}, {"delta", delta}, {"mode", "normal"}});
+		f.knows(id, [&](const Json& each) { return each.at("position") != before.at("position"); });
+		showWithoutTempo();
+		const double expected = startX + deltaX + (targetX - pressX);
+		CHECK(std::abs(f.shownX(id) - expected) <= 2.5);
+		const Json resized = f.event(id);
+		f.release();
+		REQUIRE(f.app.waitUntil([&] { return f.event(id).at("position") != resized.at("position"); }));
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				f.context().GetDocument(0)->UpdateDocument();
+				return std::abs(f.shownX(id) - expected) <= 2.5;
+			}));
+	}
+}
+
 TEST_CASE("a move of the audio part editor moves the other selected events as far as the pressed one", "[ui]")
 {
 	Fixture f;

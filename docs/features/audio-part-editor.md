@@ -79,36 +79,36 @@ gesture's mouseup in the editor's whole document or the drag element's dragend e
 goes up, also outside the window, with its effect there. A press anywhere in the document while one goes on, whose end
 never came, ends it without its effect: a move moves nothing, an audition stops, and the events show where they are
 again. A move keeps the press as a frame in the pressed event's clip, mapped through the clip's warp when it plays
-warped ([warp.md](warp.md)), and takes the event to where that point is under the mouse, on the grid as it is now, and
-onto the lane under the mouse; the other selected events move by as much. So the pressed point stays under the mouse on
-both axes whatever else changes during the drag: the display's range (an event moved out of its part), the event itself
-(`event.move`, `event.set` with a `lane` or `event.resize` of its start from MCP or Lua; normal sizing moves the event's
-start and leaves its content where it is), the content in the event without its start (`event.resize` of its end with
-sizing that moves the contents, `audioEvent.set` with an `offset`: the event goes along by as much, so that the content
-pressed stays under the mouse) and both together (a move of the part, or its undo, which moves its events and the range;
-on a musical track a tempo change, which changes the events' time and the display's scale): the display shows what it
-showed and the event goes where the mouse is, not that much further. A command that moves the pressed event doesn't
-carry the move along, so the other selected events go back by as much as it moved it. A split of the pressed event goes
-on with the piece before the cut, which keeps the event's id, as if the pressed point were still in it. An event that
-plays another clip after a command (`audioEvent.set` with a `clip`, or flattening it into a new file) keeps the press
-where it was in the event. A drag with Ctrl that ends over the pressed event's own lane moves nothing and leaves the
-selection as it is: only a click with Ctrl adds the event or takes it out. The other selected events go by as many lanes
-as the pressed one, none above lane 0. A press on an event whose element still shows a move the editor hasn't shown the
-engine's answer to goes from where the element shows, in time and lane, also when it ends before that answer: its
-preview and its own move start from there, and a drag with Ctrl keeps the element's time. The mouse is read in the
-display's padding box, where RmlUi places the lanes and the events, so a border a theme gives the display doesn't shift
-them. A press on the pixel row at an event's bottom edge, which RmlUi's hit test gives the event and the display's lanes
-the next lane, or on its top row, which at a scale whose pixels aren't whole dp may read as the lane above, counts as on
-the lane the event shows on: a drag along that row leaves the event there, with and without Ctrl. While a move drags,
-the events it moves show where it takes them, also after the editor shows the project again (as when the selection of
-the press comes back, or after a change of snap, which shows at once) and after the display is laid out again: a window
-that changes its size, a wheel scroll of the lanes and the scrollbar that a new lane brings change which time and lane
-are under the mouse, and the move is worked out again then, before the mouse moves; other changes of layout, as of a
-docking zone, wait for the mouse. The pressed event's element stays when the events are drawn again during the drag, as
-when a command adds one to the part: RmlUi drops a drag without a dragend when its element goes. A command that removes
-the pressed event, or takes its part out of the part editing mode, ends the move without its effect. A click shows its
-selection at once, and a view that comes before the engine has answered it, which may be older than it, leaves that
-selection as it is.
+warped, whose definition tempo `project.get` reports ([warp.md](warp.md)), and takes the event to where that point is
+under the mouse, on the grid as it is now, and onto the lane under the mouse; the other selected events move by as much.
+So the pressed point stays under the mouse on both axes whatever else changes during the drag: the display's range (an
+event moved out of its part), the event itself (`event.move`, `event.set` with a `lane` or `event.resize` of its start
+from MCP or Lua; normal sizing moves the event's start and leaves its content where it is), the content in the event
+without its start (`event.resize` of its end with sizing that moves the contents, `audioEvent.set` with an `offset`: the
+event goes along by as much, so that the content pressed stays under the mouse) and both together (a move of the part,
+or its undo, which moves its events and the range; on a musical track a tempo change, which changes the events' time and
+the display's scale): the display shows what it showed and the event goes where the mouse is, not that much further. A
+command that moves the pressed event doesn't carry the move along, so the other selected events go back by as much as it
+moved it. A split of the pressed event goes on with the piece before the cut, which keeps the event's id, as if the
+pressed point were still in it. An event that plays another clip after a command (`audioEvent.set` with a `clip`, or
+flattening it into a new file) keeps the press where it was in the event. A drag with Ctrl that ends over the pressed
+event's own lane moves nothing and leaves the selection as it is: only a click with Ctrl adds the event or takes it out.
+The other selected events go by as many lanes as the pressed one, none above lane 0. A press on an event whose element
+still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane,
+also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps the
+element's time. The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border
+a theme gives the display doesn't shift them. A press on the pixel row at an event's bottom edge, which RmlUi's hit test
+gives the event and the display's lanes the next lane, or on its top row, which at a scale whose pixels aren't whole dp
+may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the event there, with
+and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
+project again (as when the selection of the press comes back, or after a change of snap, which shows at once) and after
+the display is laid out again: a window that changes its size, a wheel scroll of the lanes and the scrollbar that a new
+lane brings change which time and lane are under the mouse, and the move is worked out again then, before the mouse
+moves; other changes of layout, as of a docking zone, wait for the mouse. The pressed event's element stays when the
+events are drawn again during the drag, as when a command adds one to the part: RmlUi drops a drag without a dragend
+when its element goes. A command that removes the pressed event, or takes its part out of the part editing mode, ends
+the move without its effect. A click shows its selection at once, and a view that comes before the engine has answered
+it, which may be older than it, leaves that selection as it is.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -246,7 +246,8 @@ waveforms follow a change of the window's size, not yet one of the lower zone's.
 - `tests/eventediting_tests.cpp`: a double click on an audio part opens it in the audio part editor.
 - `tests/audioparteditor_ui_tests.cpp`: events of clips with real-time warping shown at their played length, with their
   waveforms over it, and a move of a warped event keeping its pressed point under the mouse when a normal-sizing resize
-  of its start changes it during the drag.
+  of its start changes it during the drag, and two events of one musical-mode clip at different tempos keeping their
+  pressed content under the mouse through its definition tempo.
 - `tests/audioparteditor_ui_tests.cpp` also checks the ruler's range after an event leaves its part, undo and a move of
   the part; alignment beside a scrollbar, after a window resize and when the scrollbar goes; following the primary
   format, choosing each independent format and retaining it across unrelated project answers; showing and reading

@@ -5940,6 +5940,16 @@ namespace gnubase::engine
 		const plugins::PluginManager& manager = engine.pluginManager();
 		const plugins::HostManager& hosts = engine.pluginHosts();
 
+		const Json clipWithDefinitionTempo = {{"type", "object"},
+			{"properties",
+				{{"definitionTempo",
+					{{"type", "number"},
+						{"description",
+							"The clip's definition tempo in BPM: its own, or without one the project's at "
+							"the start of the first event that plays it on the active track versions, or on an "
+							"inactive version."}}}}}};
+		const Json projectResultSchema = {
+			{"type", "object"}, {"properties", {{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}}}}};
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -5948,13 +5958,19 @@ namespace gnubase::engine
 				"clip has "
 				"playedLength, the project samples from its start to where it ends through the warp, and fadeRoom, "
 				"the frames its fades may take together; audioEvent.changed announces them when they change. Each "
-				"marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in the "
-				"project's samples (null for position markers), as marker.list gives them.",
-				objectSchema({}), {{"type", "object"}}, true},
+				"clip has definitionTempo too, its definition tempo in BPM: its own, or without one the project's at "
+				"the start of the first event that plays it on the active track versions, or on an inactive version. "
+				"Each marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in "
+				"the project's samples (null for position markers), as marker.list gives them.",
+				objectSchema({}), projectResultSchema, true},
 			[](Project& project, CommandContext&)
 			{
 				Json json = toJson(project);
 				// Derived, so not in the project file.
+				for (Json& clip : json.at("clips"))
+					if (const auto found = project.clips.find(clip.at("id").get<ObjectId>());
+						found != project.clips.end())
+						clip["definitionTempo"] = definitionTempo(project, found->second);
 				for (Json& part : json.at("midiParts"))
 					if (const auto found = project.midiParts.find(part.at("id").get<ObjectId>());
 						found != project.midiParts.end())

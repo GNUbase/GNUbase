@@ -93,7 +93,7 @@ namespace gnubase::ui
 			time::Position position;      // in its track's time base
 			double mediaLength = 0.0;     // the clip's media frames
 			engine::ClipWarp warp;        // its clip's
-			double definitionTempo = 0.0; // its clip's warp tempo, or the project's at the event
+			double definitionTempo = 0.0; // its clip's definition tempo, from project.get
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.

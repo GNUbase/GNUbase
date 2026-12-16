@@ -1335,6 +1335,27 @@ TEST_CASE("a warped event's JSON has what it plays for and its fade room, announ
 	CHECK(!event.contains("fadeRoom"));
 }
 
+TEST_CASE("project.get reports each clip's definition tempo", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 100.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", 4 * g_ticksPerQuarter}, {"bpm", 140.0}, {"ramp", false}});
+	const Loop loop = addLoop(client, dir, clicks({1000}, 48000));
+	run(client, "audioEvent.set", {{"event", loop.event}, {"position", 8 * g_ticksPerQuarter}});
+	const auto definitionTempo = [&]() { return byId(client, "clips", loop.clip).at("definitionTempo"); };
+	// Without a tempo of its own, the project's at the clip's earliest playing event.
+	CHECK(definitionTempo() == 140.0);
+	run(client, "audioEvent.add",
+		{{"track", loop.track}, {"clip", loop.clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	CHECK(definitionTempo() == 100.0);
+	// Its own tempo wins.
+	run(client, "clip.setWarp", {{"clip", loop.clip}, {"musical", true}, {"tempo", 120.0}});
+	CHECK(definitionTempo() == 120.0);
+}
+
 TEST_CASE("warped events reach other applications through DAWproject's Warps", "[integration]")
 {
 	const test::TempDir dir;

@@ -353,11 +353,13 @@ namespace gnubase::ui
 			media[file.at("id").get<uint64_t>()] = &file;
 		std::map<uint64_t, uint64_t> clipMedia;
 		std::map<uint64_t, const Json*> clips;
+		std::map<uint64_t, double> clipDefinitionTempos;
 		for (const Json& clip : m_project.at("clips"))
 		{
 			const auto id = clip.at("id").get<uint64_t>();
 			clipMedia[id] = clip.at("media").get<uint64_t>();
 			clips[id] = &clip;
+			clipDefinitionTempos[id] = clip.at("definitionTempo").get<double>();
 		}
 		std::map<uint64_t, engine::ClipWarp> clipWarps;
 		// The shown parts: their time and whether the editing mode reaches them.
@@ -428,9 +430,7 @@ namespace gnubase::ui
 								   : engine::ClipWarp{})
 						   .first;
 			}
-			const double definitionTempo = warp->second.tempo > 0.0
-				? warp->second.tempo
-				: time.tempo.bpmAt(time::toTicks(eventPosition, time.tempo, time.sampleRate));
+			const double definitionTempo = clipDefinitionTempos.at(clipId);
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
