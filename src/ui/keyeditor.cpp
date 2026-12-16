@@ -16,6 +16,7 @@
 #include "ui/docking.h"
 #include "ui/mixer.h"
 #include "ui/timeformat.h"
+#include "ui/toolbox.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -449,13 +450,16 @@ namespace gnubase::ui
 						: std::string()) +
 				"</div>";
 		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
-		// Its fields show only.
-		for (const auto& [field, label] :
-			std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"}, {"controllerStart", "Start"},
-				{"controllerValue", "Value"}, {"controllerChannel", "Channel"}, {"curveType", "Curve Type"}})
+		// The first four show; Curve Type is a choice of Step or Ramp, which the info line sets on the selected events.
+		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"},
+				 {"controllerStart", "Start"}, {"controllerValue", "Value"}, {"controllerChannel", "Channel"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +
 				R"(</span><textdisplay class="display" field=")" + field + R"(" disabled/></div>)";
+		info +=
+			R"(<div class="info-field" info-field="curveType" section="curveType" label="Curve Type">)"
+			R"(<span class="info-label">Curve Type</span><select class="display" field="curveType" )"
+			R"(title="Curve Type"><option value="step">Step</option><option value="ramp">Ramp</option></select></div>)";
 		// The rows of the grid from the highest pitch down, and the piano keyboard beside them: the white keys, then
 		// the black keys over them. The C keys are labelled (p. 1204). The drum editor's rows are its drum sounds
 		// (render).
@@ -554,7 +558,18 @@ namespace gnubase::ui
 		for (const auto& [mode, label] : g_lineModes)
 			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
-		const std::string toolbox = toolsRml(false);
+		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
+		for (size_t i = 0; i < g_tools.size(); ++i)
+		{
+			if (inPlace && g_tools[i].first == KeyTool::Zoom)
+				continue;
+			if (drum && !drumTool(g_tools[i].first))
+				continue;
+			const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
+			toolboxItems.push_back({g_tools[i].second, drumstick ? "Drumstick" : g_toolTitles[i],
+				drumstick ? std::string() : std::string(g_toolIcons[i]), drumstick ? "Drumstick" : std::string()});
+		}
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
@@ -562,7 +577,7 @@ namespace gnubase::ui
 				engine::g_pointExpressionNames[i] + R"(">)" + expressionLabel(i) + "</menuitem>";
 		holder->SetInnerRML(R"(<menu id="key-length-menu)" + m_menuSuffix + R"(">)" + items +
 			R"(</menu><menu id="key-line-menu)" + m_menuSuffix + R"(">)" + modes +
-			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox">)" + toolbox + "</menu>" +
+			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox"/>)" +
 			(drum ? R"(<menu id="drum-map-menu)" + m_menuSuffix + R"("/><menu id="drum-pitch-menu)" + m_menuSuffix +
 						R"("><menuitem type="toggle" visible-sounds="withEvents">Show Drum Sounds with Events</menuitem>)"
 						R"(<menuitem type="toggle" visible-sounds="inUse">Show Drum Sounds in Use by Instrument</menuitem>)"
@@ -601,9 +616,18 @@ namespace gnubase::ui
 		while (holder->HasChildNodes())
 		{
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
-			menu->AddEventListener(Rml::EventId::Click, this);
+			if (!menu->IsClassSet("toolbox"))
+				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
 		}
+		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
+			if (Rml::Element* grid = root.QuerySelector(".key-editor-grid"))
+				m_toolbox = std::make_unique<Toolbox>(m_binding, *menu, *grid, "key-tool", toolboxItems,
+					[this](const std::string& name)
+					{
+						if (const std::optional<KeyTool> chosen = keyToolFromName(name))
+							setTool(*chosen);
+					});
 		sectionsAdded(root);
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* pane = menu.get(); pane != nullptr && pane->IsClassSet("setup-pane"))
@@ -624,16 +648,22 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const Json& values = event.data.at("values");
-				if (const auto toolbox = values.find("ui.toolboxOnRightClick"); toolbox != values.end())
-				{
-					m_toolboxOnRightClick = toolbox->get<bool>();
-					m_toolboxKnown = true;
-					showToolbox();
-				}
 				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
 					showSchemeColors(*colors);
 				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
 					m_stretchCurve = curve->get<double>();
+				if (const auto rate = values.find(g_userFramesPerSecondKey);
+					rate != values.end() && rate->is_number_integer())
+				{
+					m_userFramesKnown = true;
+					const int fps = std::max(1, rate->get<int>());
+					if (fps != m_userFramesPerSecond)
+					{
+						m_userFramesPerSecond = fps;
+						if (!m_project.empty())
+							renderInfo();
+					}
+				}
 			}));
 		m_binding.send("settings.get", {{"key", "editing.stretchCurve"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -647,13 +677,19 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && m_schemeColors.empty()) // newer changes win
 					showSchemeColors(result.value.at("value"));
 			});
-		m_binding.send("settings.get", {{"key", "ui.toolboxOnRightClick"}},
+		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (alive.expired() || !result.ok() || m_toolboxKnown) // newer changes win
+				if (alive.expired() || !result.ok() || m_userFramesKnown ||
+					!result.value.at("value").is_number_integer())
 					return;
-				m_toolboxOnRightClick = result.value.at("value").get<bool>();
-				showToolbox();
+				const int fps = std::max(1, result.value.at("value").get<int>());
+				if (fps != m_userFramesPerSecond)
+				{
+					m_userFramesPerSecond = fps;
+					if (!m_project.empty())
+						renderInfo();
+				}
 			});
 		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
 		// The project's primary time format (project.setTimeFormat, project.changed): the info line follows it while
@@ -691,7 +727,6 @@ namespace gnubase::ui
 					if (m_drum)
 						show(m_project, m_view, m_read);
 				}));
-		showToolbox();
 	}
 
 	// The MIDI output ports for the drum sound list's Output chooser (p. 1238), as the inspector's lists them.
@@ -715,19 +750,6 @@ namespace gnubase::ui
 		const Json project = m_project;
 		const Json view = m_view;
 		show(project, view, m_read);
-	}
-
-	void KeyEditor::showToolbox()
-	{
-		Rml::Element* root = m_root.get();
-		Rml::Element* grid = root != nullptr ? root->QuerySelector(".key-editor-grid") : nullptr;
-		if (grid == nullptr)
-			return;
-		// Where the context menu would be, an empty attribute: no menu, nor one of the elements around the grid
-		// (docs/features/widgets.md).
-		const std::string toolbox = "key-editor-toolbox" + m_menuSuffix;
-		grid->SetAttribute("contextmenu", m_toolboxOnRightClick ? toolbox : "");
-		grid->SetAttribute("modifiercontextmenu", m_toolboxOnRightClick ? "" : toolbox);
 	}
 
 	KeyEditor::~KeyEditor()
@@ -795,15 +817,15 @@ namespace gnubase::ui
 			else if (button->HasAttribute("menu"))
 				button->RemoveAttribute("menu");
 		}
-		// The toolbox's items, by the attribute that gives them the state class .checked.
+		if (m_toolbox)
+			m_toolbox->check(keyToolName(tool));
+		// The object selection tool's sizing modes, by the attribute that gives them the state class .checked.
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (const Rml::Element* element = menu.get())
 				for (int i = 0; i < element->GetNumChildren(); ++i)
-					if (Rml::Element* item = element->GetChild(i);
-						item->HasAttribute("key-tool") || item->HasAttribute("sizing"))
+					if (Rml::Element* item = element->GetChild(i); item->HasAttribute("sizing"))
 					{
-						if (attribute(*item, "key-tool") == keyToolName(tool) ||
-							attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
+						if (attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
 							item->SetAttribute("checked", "");
 						else
 							item->RemoveAttribute("checked");
@@ -835,7 +857,7 @@ namespace gnubase::ui
 		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
@@ -2051,7 +2073,9 @@ namespace gnubase::ui
 			const std::string type = event->at("type").get<std::string>();
 			const int number = event->value("number", 0);
 			const double value = event->value("value", 0.0);
-			const TimeContext time = projectTime(m_project);
+			const bool curves = controllerTypeCanCurve(type);
+			setClass(line->QuerySelector(".info-field[info-field=curveType]"), "unavailable", !curves);
+			const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
 			// The value as the event's kind shows it, with the list editor's conversions (ui/controllerlanes.h): a
@@ -2068,18 +2092,28 @@ namespace gnubase::ui
 				controllerValue = std::to_string(controllerValueMidi1(value));
 			const std::map<std::string, std::string> texts = {{"controllerType", laneDisplayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
-				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)},
-				{"curveType", event->value("curve", std::string("step")) == "ramp" ? "Ramp" : "Step"}};
+				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)}};
 			for (const auto& [field, text] : texts)
 				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
 					display != nullptr && attribute(*display, "value") != text)
 					display->SetAttribute("value", text);
+			if (curves)
+				if (Rml::Element* select = line->QuerySelector("select[field=curveType]"))
+				{
+					// Filling the list sends a change, which is the display's, not the user's.
+					const widgets::Options options = {{"step", "Step"}, {"ramp", "Ramp"}};
+					const bool showing = m_infoShowing;
+					m_infoShowing = true;
+					widgets::fill(
+						*select, options, event->value("curve", std::string("step")) == "ramp" ? "ramp" : "step");
+					m_infoShowing = showing;
+				}
 			return;
 		}
 		if (notes.empty())
 			return;
 		const Note& first = *notes.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		const double end = time.tempo.toSeconds(first.start + first.length);
@@ -2374,6 +2408,38 @@ namespace gnubase::ui
 	// for all.
 	void KeyEditor::editInfo(const std::string& field, const std::string& text)
 	{
+		if (field == "curveType")
+		{
+			// Curve Type on the info line (p. 1181): the selected controller events that can curve take it, also
+			// several at once, in one undo step.
+			if (m_infoShowing || (text != "step" && text != "ramp") || !m_project.contains("midiParts"))
+				return;
+			std::map<uint64_t, Json> changes;
+			for (const Json& selected : m_view.value("controllerSelection", Json::array()))
+			{
+				const uint64_t partId = selected.at("part").get<uint64_t>();
+				const uint64_t controllerId = selected.at("controller").get<uint64_t>();
+				const Json* event = nullptr;
+				for (const Json& part : m_project.at("midiParts"))
+					if (part.at("id") == partId)
+						for (const Json& each : part.at("controllers"))
+							if (each.at("id") == controllerId)
+								event = &each;
+				if (event == nullptr || !controllerTypeCanCurve(event->at("type").get<std::string>()))
+					continue;
+				if (event->value("curve", std::string("step")) == text)
+					continue;
+				changes[partId].push_back({{"id", controllerId}, {"curve", text}});
+			}
+			if (changes.empty())
+				return;
+			Json commands = Json::array();
+			for (auto& [part, items] : changes)
+				commands.push_back(
+					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
+			edit("Change controllers", std::move(commands));
+			return;
+		}
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;
@@ -2396,7 +2462,7 @@ namespace gnubase::ui
 			return;
 		}
 		const Note& first = *notes.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		std::optional<int64_t> delta;
@@ -3389,7 +3455,7 @@ namespace gnubase::ui
 		if (!dragged(event))
 			return; // a click warps nothing
 		const auto [ticks, pitch] = at(event);
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		edit("Time Warp",
 			Json::array({{{"command", "tempo.warp"},
 				{"parameters",
@@ -3885,7 +3951,7 @@ namespace gnubase::ui
 		const int64_t dt = delta(Gesture::Move, ticks);
 		const int rows = row - m_rowOf.at(static_cast<size_t>(m_pressedAt.second));
 		// The target track's part where the pressed note lands, on the project's timeline.
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		std::map<uint64_t, const Json*> tracks;
 		const auto trackList = m_project.find("tracks");
 		if (trackList != m_project.end())

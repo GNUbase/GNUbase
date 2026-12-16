@@ -839,7 +839,8 @@ namespace gnubase::engine::midi
 				"preQuantize (a note value), maxMove (ticks), velocityStrength, lengthStrength and origin (where it "
 				"starts repeating, in project ticks). autoQuantize is whether recording quantizes. Settings are not "
 				"undo steps; they are saved with the project, and so is the preset they are (see quantize.get). "
-				"Announces quantize.changed with the result.",
+				"Announces quantize.changed with the result. Settings the project has already change nothing: no "
+				"event, and the project doesn't count as modified.",
 				objectSchema(
 					{{"preset", stringSchema}, {"settings", settingsSchema}, {"autoQuantize", {{"type", "boolean"}}}}),
 				settingsResultSchema, false},
@@ -847,13 +848,24 @@ namespace gnubase::engine::midi
 			[presets](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				project.quantize = settingsFor(project, *presets, parameters);
-				project.autoQuantize = parameters.value("autoQuantize", project.autoQuantize);
+				const QuantizeSettings settings = settingsFor(project, *presets, parameters);
+				const bool autoQuantize = parameters.value("autoQuantize", project.autoQuantize);
 				// The preset chosen, as long as the settings are its own, shows among presets with equal settings.
+				std::string preset = project.quantizePreset;
 				if (parameters.contains("preset"))
-					project.quantizePreset = parameters.at("preset").get<std::string>();
-				if (!presets->has(project.quantizePreset, project.quantize))
-					project.quantizePreset.clear();
+					preset = parameters.at("preset").get<std::string>();
+				if (!presets->has(preset, settings))
+					preset.clear();
+				// The settings the project has change nothing, which would count the project as modified (#1258).
+				if (toJson(settings) == toJson(project.quantize) && autoQuantize == project.autoQuantize &&
+					preset == project.quantizePreset)
+				{
+					context.markUnchanged();
+					return settingsResult(project, *presets);
+				}
+				project.quantize = settings;
+				project.autoQuantize = autoQuantize;
+				project.quantizePreset = std::move(preset);
 				Json result = settingsResult(project, *presets);
 				context.emit("quantize.changed", result);
 				return result;

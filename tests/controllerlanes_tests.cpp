@@ -7,6 +7,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
 
@@ -847,11 +848,19 @@ TEST_CASE("controller events have a Type of New Controller Events", "[unit]")
 	added = add(
 		Json::array({{{"position", 0}, {"type", "controller"}, {"number", 12}, {"value", 0.5}, {"curve", "step"}}}));
 	CHECK_FALSE(added.at(0).contains("curve"));
-	// Only continuous events curve.
+	// Continuous events curve: control changes, pitch bend, channel pressure, poly pressure and registered and
+	// assignable controllers. Program changes don't.
 	CHECK_THAT(f.fails("controller.add",
 				   {{"part", f.part},
 					   {"controllers", {{{"position", 0}, {"type", "program"}, {"number", 3}, {"curve", "ramp"}}}}}),
 		ContainsSubstring("curve"));
+	for (const Json& item : {Json{{"position", 0}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.5}},
+			 Json{{"position", 0}, {"type", "registered"}, {"number", 0}, {"value", 0.5}},
+			 Json{{"position", 0}, {"type", "assignable"}, {"number", 2}, {"value", 0.5}}})
+	{
+		const Json curved = add(Json::array({item}));
+		CHECK(curved.at(0).at("curve") == "ramp"); // from the setting
+	}
 	CHECK_THAT(
 		f.fails("controller.add",
 			{{"part", f.part},
@@ -863,6 +872,12 @@ TEST_CASE("controller events have a Type of New Controller Events", "[unit]")
 	const uint64_t id = added.at(0).at("id").get<uint64_t>();
 	Json changed = f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"curve", "ramp"}}}}});
 	CHECK(changed.at("controllers").at(0).at("curve") == "ramp");
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Change controllers");
+	f.call("history.undo");
+	for (const Json& event : f.controllers())
+		if (event.at("id") == id)
+			CHECK(!event.contains("curve"));
+	f.call("history.redo");
 	changed = f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"curve", "step"}}}}});
 	CHECK_FALSE(changed.at("controllers").at(0).contains("curve"));
 }
@@ -875,10 +890,25 @@ TEST_CASE("a controller event's curve is saved with the project", "[integration]
 		{{"part", f.part},
 			{"controllers",
 				{{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.5}, {"curve", "ramp"}}}}});
+	const Json extra = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 60}, {"value", 0.5}, {"curve", "ramp"}},
+					{{"position", 0}, {"type", "registered"}, {"number", 0}, {"value", 0.5}, {"curve", "ramp"}},
+					{{"position", 0}, {"type", "assignable"}, {"number", 1}, {"value", 0.5}, {"curve", "ramp"}}}}});
 	const std::string file = (dir.path() / "song.dawproject").u8string();
 	f.call("project.save", {{"path", file}});
 	f.call("project.load", {{"path", file}});
-	CHECK(f.controllers().at(0).at("curve") == "ramp");
+	const std::vector<Json> saved = f.controllers();
+	CHECK(saved.at(0).at("curve") == "ramp");
+	for (const Json& event : extra.at("controllers"))
+	{
+		const uint64_t id = event.at("id").get<uint64_t>();
+		const auto found =
+			std::find_if(saved.begin(), saved.end(), [id](const Json& each) { return each.at("id") == id; });
+		REQUIRE(found != saved.end());
+		CHECK(found->at("curve") == "ramp");
+	}
 	(void)added;
 }
 
@@ -918,6 +948,112 @@ TEST_CASE("controller events ramp between their values in playback", "[unit]")
 	}
 	// The step lane has only its two events.
 	CHECK(lane(11).size() == 2);
+}
+
+TEST_CASE("poly pressure and registered and assignable controllers ramp between their values in playback", "[unit]")
+{
+	// #737, reference manual pp. 1181-1182: ramps interpolate at MIDI 1.0's resolution, which is 0-127 for poly
+	// pressure and 14 bits for the data entry of registered and assignable controllers.
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", 0}, {"length", 2 * g_quarter}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
+					{{"position", g_quarter}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
+						{"curve", "ramp"}},
+					{{"position", 0}, {"type", "registered"}, {"number", 0}, {"value", 0.0}},
+					{{"position", g_quarter}, {"type", "registered"}, {"number", 0}, {"value", 1.0}, {"curve", "ramp"}},
+					{{"position", 2 * g_quarter}, {"type", "assignable"}, {"number", 5}, {"value", 0.0}},
+					{{"position", 3 * g_quarter}, {"type", "assignable"}, {"number", 5}, {"value", 1.0},
+						{"curve", "ramp"}}}}});
+	const std::vector<engine::RenderController> rendered = f.renderedControllers();
+
+	// Poly pressure keeps its type, with the values between the two events.
+	std::vector<engine::RenderController> pressure;
+	for (const engine::RenderController& controller : rendered)
+		if (controller.type == engine::ControllerType::PolyPressure && controller.number == 64)
+			pressure.push_back(controller);
+	std::stable_sort(pressure.begin(), pressure.end(),
+		[](const engine::RenderController& a, const engine::RenderController& b) { return a.position < b.position; });
+	REQUIRE(pressure.size() > 2);
+	CHECK(pressure.front().position == 0);
+	CHECK(pressure.front().value == 0);
+	CHECK(pressure.back().position == 24000);
+	CHECK(pressure.back().value == static_cast<uint32_t>(engine::g_maxControllerValue));
+	for (size_t i = 1; i < pressure.size(); ++i)
+	{
+		CHECK(pressure[i].position % 64 == 0); // g_automationInterval
+		CHECK(pressure[i].position > pressure[i - 1].position);
+		CHECK(pressure[i].value > pressure[i - 1].value);
+	}
+
+	// Registered and assignable controllers play as their four control changes, with a data entry MSB that rises
+	// from 0 to 127 over the ramp.
+	const auto entries = [&rendered](int64_t from, int64_t to, uint8_t number)
+	{
+		std::vector<std::pair<int64_t, int>> found;
+		for (const engine::RenderController& controller : rendered)
+			if (controller.type == engine::ControllerType::Control && controller.number == number &&
+				controller.position >= from && controller.position <= to)
+				found.emplace_back(controller.position, engine::midi::controllerToMidi1(controller.value));
+		std::stable_sort(found.begin(), found.end());
+		return found;
+	};
+	const std::vector<std::pair<int64_t, int>> rpnNumber = entries(0, 24000, 101);
+	const std::vector<std::pair<int64_t, int>> rpnMsb = entries(0, 24000, 6);
+	const std::vector<std::pair<int64_t, int>> rpnLsb = entries(0, 24000, 38);
+	REQUIRE(rpnMsb.size() > 2);
+	CHECK(rpnNumber.size() == rpnMsb.size());
+	CHECK(rpnLsb.size() == rpnMsb.size());
+	CHECK(rpnMsb.back().second == 127);
+	CHECK(rpnMsb.back().first == 24000);
+	for (size_t i = 1; i < rpnMsb.size(); ++i)
+		CHECK(rpnMsb[i].second >= rpnMsb[i - 1].second);
+	CHECK(std::adjacent_find(rpnLsb.begin(), rpnLsb.end(),
+			  [](const auto& a, const auto& b) { return a.second != b.second; }) != rpnLsb.end());
+	const std::vector<std::pair<int64_t, int>> nrpnNumber = entries(48000, 72000, 99);
+	const std::vector<std::pair<int64_t, int>> nrpnMsb = entries(48000, 72000, 6);
+	REQUIRE(nrpnMsb.size() > 2);
+	CHECK(nrpnNumber.size() == nrpnMsb.size());
+	CHECK(nrpnMsb.back().second == 127);
+	CHECK(nrpnMsb.back().first == 72000);
+	CHECK(nrpnMsb.front().second < nrpnMsb.back().second);
+}
+
+TEST_CASE("a poly pressure ramp sends nothing in the gap between notes of its pitch", "[unit]")
+{
+	// #2550: a poly pressure ramp only sends values while a note of its pitch plays.
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", g_sixteenth}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", g_quarter / 2}, {"length", g_quarter / 2}, {"pitch", 64}, {"velocity", 0.5}}}}});
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
+					{{"position", 3 * g_quarter / 4}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
+						{"curve", "ramp"}}}}});
+	std::vector<engine::RenderController> pressure;
+	for (const engine::RenderController& controller : f.renderedControllers())
+		if (controller.type == engine::ControllerType::PolyPressure && controller.number == 64)
+			pressure.push_back(controller);
+	std::stable_sort(pressure.begin(), pressure.end(),
+		[](const engine::RenderController& a, const engine::RenderController& b) { return a.position < b.position; });
+	// A quarter is 24000 samples at 120 BPM and 48 kHz: the notes run 0-6000 and 12000-24000, the ramp 0-18000.
+	REQUIRE(pressure.size() > 2);
+	CHECK(pressure.front().position == 0);
+	CHECK(pressure.back().position == 18000);
+	for (const engine::RenderController& controller : pressure)
+		CHECK((controller.position <= 6000 || controller.position >= 12000));
+	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)
+		{ return controller.position > 0 && controller.position < 6000; }));
+	CHECK(std::any_of(pressure.begin(), pressure.end(), [](const engine::RenderController& controller)
+		{ return controller.position > 12000 && controller.position < 18000; }));
 }
 
 TEST_CASE("controller events drawn with controller.line play back", "[integration]")

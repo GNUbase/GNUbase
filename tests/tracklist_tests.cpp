@@ -249,11 +249,23 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	ui::EngineBinding& binding = tracks.app.appUi().binding();
 	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
 	const uint64_t other = tracks.add({{"type", "audio"}, {"name", "Bass"}});
-	tracks.rows(2);
+	const uint64_t tempo = tracks.add({{"type", "tempo"}});
+	const uint64_t transpose = tracks.add({{"type", "transpose"}, {"timeBase", "linear"}});
+	const uint64_t chord = tracks.add({{"type", "chord"}});
+	tracks.rows(5);
 	const Json audioChannel = tracks.channel(audio).at("id");
 	const Json otherChannel = tracks.channel(other).at("id");
 	const auto checked = [&tracks](uint64_t track, const char* control, const char* state = "checked")
 	{ return hasClass(elements(tracks.app, row(track) + " button." + control).at(0), state); };
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			return elements(tracks.app, row(tempo) + " button.tempoTrack").size() == 1 &&
+				elements(tracks.app, row(transpose) + " button.transposeMute").size() == 1 &&
+				elements(tracks.app, row(transpose) + " button.timeBase").size() == 1 &&
+				elements(tracks.app, row(chord) + " button.chordMute").size() == 1;
+		}));
+	REQUIRE(tracks.app.waitUntil([&] { return checked(transpose, "timeBase"); }));
 	// The audio track's automation shown, a volume lane with a point, with its own Read on.
 	const Json lane =
 		tracks.app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}}).at("lane").at("id");
@@ -308,6 +320,23 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(binding.waiting("channel.set") == 5);
 	tracks.click(laneRead);
 	CHECK(!laneReads());
+	// Track Read Automation sends one history.transaction; Switch Time Base on a linear track sends musical; and
+	// the project-wide switches of the tempo, transpose and chord tracks send their commands.
+	tracks.click(row(audio) + " button.read");
+	CHECK(!checked(audio, "read"));
+	tracks.click(row(transpose) + " button.timeBase");
+	CHECK(!checked(transpose, "timeBase"));
+	tracks.click(row(tempo) + " button.tempoTrack");
+	CHECK(checked(tempo, "tempoTrack"));
+	tracks.click(row(transpose) + " button.transposeMute");
+	CHECK(checked(transpose, "transposeMute"));
+	tracks.click(row(chord) + " button.chordMute");
+	CHECK(checked(chord, "chordMute"));
+	CHECK(binding.waiting("history.transaction") == 1);
+	CHECK(binding.waiting("track.set") == 1);
+	CHECK(binding.waiting("project.set") == 1);
+	CHECK(binding.waiting("transpose.setTrack") == 1);
+	CHECK(binding.waiting("chord.setTrack") == 1);
 	// The clicks left the track selection as it was: the buttons work on their own rows.
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{audio});
 
@@ -322,6 +351,11 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(checked(other, "solo", "defeated"));
 	CHECK(!checked(other, "mute"));
 	CHECK(!laneReads());
+	CHECK(!checked(audio, "read"));
+	CHECK(!checked(transpose, "timeBase"));
+	CHECK(checked(tempo, "tempoTrack"));
+	CHECK(checked(transpose, "transposeMute"));
+	CHECK(checked(chord, "chordMute"));
 
 	// The engine takes them, and the reads after them agree.
 	holds.release(2);
@@ -329,7 +363,10 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 		[&]
 		{
 			return binding.waiting("channel.set") == 0 && binding.waiting("project.get") == 0 &&
-				shown(audioChannel).at("mute") == true && shown(otherChannel).at("soloDefeat") == true;
+				binding.waiting("history.transaction") == 0 && binding.waiting("track.set") == 0 &&
+				binding.waiting("project.set") == 0 && binding.waiting("transpose.setTrack") == 0 &&
+				binding.waiting("chord.setTrack") == 0 && shown(audioChannel).at("mute") == true &&
+				shown(otherChannel).at("soloDefeat") == true;
 		}));
 	const Json audioNow = tracks.channel(audio);
 	const Json otherNow = tracks.channel(other);
@@ -337,10 +374,19 @@ TEST_CASE("the track list's buttons show their click at once, also against a pro
 	CHECK(audioNow.at("solo") == true);
 	CHECK(otherNow.at("soloDefeat") == true);
 	CHECK(otherNow.at("mute") == false);
+	CHECK(tracks.track(transpose).at("timeBase") == "musical");
+	CHECK(tracks.app.call("project.get").at("tempoTrackActive") == true);
+	CHECK(tracks.app.call("transpose.get").at("mute") == true);
+	CHECK(tracks.app.call("chord.get").at("mute") == true);
 	CHECK(checked(audio, "mute"));
 	CHECK(checked(audio, "solo"));
 	CHECK(checked(other, "solo", "defeated"));
 	CHECK(!checked(other, "mute"));
+	CHECK(!checked(audio, "read"));
+	CHECK(!checked(transpose, "timeBase"));
+	CHECK(checked(tempo, "tempoTrack"));
+	CHECK(checked(transpose, "transposeMute"));
+	CHECK(checked(chord, "chordMute"));
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("automationLane.set") == 0; }));
 	CHECK(tracks.app.call("automationLane.list", {{"track", audio}}).at("lanes")[0].at("read") == false);
 	CHECK(!laneReads());
@@ -368,8 +414,8 @@ TEST_CASE("a click held on a track's S switches solo defeat", "[ui]")
 }
 
 // #1852: what the engine makes of a click wins over what the click showed: an exclusive solo turns the other
-// channels' solo off, and a refused command shows the engine's state again, with no project read after it.
-TEST_CASE("the track list's buttons end with what the engine made of the click, also when it refuses it", "[ui]")
+// channels' solo off, and the reads after the clicks agree.
+TEST_CASE("the track list's buttons end with what the engine made of the click", "[ui]")
 {
 	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
 	Tracks tracks;
@@ -393,20 +439,23 @@ TEST_CASE("the track list's buttons end with what the engine made of the click, 
 	{ return hasClass(elements(tracks.app, row(track) + " button." + control).at(0), "checked"); };
 	REQUIRE(tracks.app.waitUntil([&] { return checked(other, "solo"); }));
 
-	// Exclusive solo (Ctrl): the clicked button shows at once, the other channel's solo goes off with the engine.
+	// Exclusive solo (Ctrl): the clicked button shows at once, the other channel's solo goes off with the engine, and
+	// the click leaves the track selection as it was.
+	tracks.click(row(audio) + " .track-name");
+	REQUIRE(tracks.list.selection() == std::vector<uint64_t>{audio});
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
 	tracks.click(row(audio) + " button.solo", {"ctrl"});
 	CHECK(checked(audio, "solo"));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{audio});
 	holds.release(1);
 	REQUIRE(tracks.app.waitUntil([&] { return !checked(other, "solo"); }));
 	CHECK(checked(audio, "solo"));
 	CHECK(tracks.channel(other).at("solo") == false);
 	CHECK(tracks.channel(audio).at("solo") == true);
 
-	// A frozen track can't record: the click shows Record Enable until the engine refuses it, then the engine's off,
-	// with no project read after it. A Mute the engine took meanwhile shows with its channel.changed, also without a
-	// read (#1881).
+	// A frozen track's Record Enable is disabled, and a click on it sends nothing. A Mute the engine took meanwhile
+	// shows with its channel.changed, also without a read (#1881).
 	const std::chrono::seconds rendering(60);
 	tracks.app.call("track.freeze", {{"tracks", {synth}}});
 	REQUIRE(
@@ -414,15 +463,15 @@ TEST_CASE("the track list's buttons end with what the engine made of the click, 
 	ui::EngineBinding& binding = tracks.app.appUi().binding();
 	const Json audioChannel = tracks.channel(audio).at("id");
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	tracks.click(row(synth) + " button.record");
+	CHECK(!checked(synth, "record"));
+	CHECK(elements(tracks.app, row(synth) + " button.record").at(0).at("attributes").contains("disabled"));
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(2));
 	tracks.click(row(audio) + " button.mute");
-	tracks.click(row(synth) + " button.record");
 	CHECK(checked(audio, "mute"));
-	CHECK(checked(synth, "record"));
 	holds.release(2);
 	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting("channel.set") == 0; }));
-	CHECK(!checked(synth, "record"));
 	CHECK(checked(audio, "mute"));
 	const auto shownMute = [&tracks, &audioChannel]
 	{
@@ -434,6 +483,82 @@ TEST_CASE("the track list's buttons end with what the engine made of the click, 
 	CHECK(shownMute());
 	CHECK(binding.waiting("project.get") == 0);
 	CHECK(tracks.channel(synth).at("recordEnable") == false);
+}
+
+// #1880: another project drops the clicks the track list still holds for the old project's tracks.
+TEST_CASE("the track list drops pending clicks when another project opens", "[ui]")
+{
+	test::CommandHolds holds;
+	Tracks tracks;
+	const test::ReleaseHolds releaseHolds{holds};
+	tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(tracks.app.engine(), "holder");
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
+	tracks.rows(1);
+	ui::EngineBinding& binding = tracks.app.appUi().binding();
+	const auto checked = [&tracks, audio]
+	{ return hasClass(elements(tracks.app, row(audio) + " button.mute").at(0), "checked"); };
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(audio) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+
+	// The engine is held while a new project and a setting change queue, then a second hold: the clicks queue behind
+	// it, still out when the UI processes project.reset and the setting change that shows the rows' state.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("project.new");
+	holder.send("settings.set", {{"key", "ui.colorizeTracks"}, {"value", true}});
+	holder.send("test.hold");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	CHECK(checked());
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!checked()); // the new project dropped the old project's pending click
+	holds.release(2);
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.rows(0);
+}
+
+// #1880: a refused command keeps a later click of the same switch that is still out.
+TEST_CASE("a refused track list click keeps a later click still out", "[ui]")
+{
+	test::CommandHolds holds;
+	Tracks tracks;
+	const test::ReleaseHolds releaseHolds{holds};
+	tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(tracks.app.engine(), "holder");
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Vox"}});
+	tracks.rows(1);
+	ui::EngineBinding& binding = tracks.app.appUi().binding();
+	const auto checked = [&tracks, audio]
+	{ return hasClass(elements(tracks.app, row(audio) + " button.mute").at(0), "checked"); };
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(audio) + " button.mute").size() == 1; }));
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+
+	// The engine is held while the track is removed and a second hold: the first click's command runs on the removed
+	// track and is refused, while two later clicks wait behind the second hold.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	holder.send("track.remove", {{"track", audio}});
+	tracks.click(row(audio) + " button.mute");
+	holder.send("test.hold");
+	tracks.click(row(audio) + " button.mute");
+	tracks.click(row(audio) + " button.mute");
+	CHECK(checked());
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked()); // the later click stayed shown though the first command was refused
+	holds.release(2);
+	REQUIRE(tracks.app.waitUntil([&] { return binding.waiting() == 0; }));
+	tracks.rows(0);
 }
 
 TEST_CASE("tracks are selected with clicks and the arrow keys, renamed with a double click and moved by a drag", "[ui]")
@@ -593,6 +718,66 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"Up and Down with several tracks selected step from the topmost or bottommost, and at the ends change nothing",
+	"[ui]")
+{
+	Tracks tracks;
+	const uint64_t a = tracks.add({{"type", "midi"}, {"name", "A"}});
+	const uint64_t b = tracks.add({{"type", "midi"}, {"name", "B"}});
+	const uint64_t c = tracks.add({{"type", "midi"}, {"name", "C"}});
+	const uint64_t d = tracks.add({{"type", "midi"}, {"name", "D"}});
+	const auto part = [&tracks](uint64_t track)
+	{
+		return tracks.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 480}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t firstA = part(a);
+	const uint64_t firstB = part(b);
+	const uint64_t firstC = part(c);
+	part(d);
+	tracks.rows(4);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.display.project().at("midiParts").size() == 4; }));
+	using Ids = std::vector<uint64_t>;
+	const auto press = [&tracks](const char* keys)
+	{
+		tracks.app.ui().key(std::nullopt, keys);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Several selected: Up goes above the topmost, Down below the bottommost, and that track alone stays selected.
+	tracks.click(row(a) + " .track-name");
+	tracks.click(row(b) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{a, b});
+	tracks.display.select({firstB});
+	press("Up"); // at the first track nothing changes, and no other track's event is selected
+	CHECK(tracks.list.selection() == Ids{a, b});
+	CHECK(tracks.display.selection() == Ids{firstB});
+	press("Down");
+	CHECK(tracks.list.selection() == Ids{c});
+	CHECK(tracks.display.selection() == Ids{firstC});
+
+	tracks.click(row(b) + " .track-name");
+	tracks.click(row(d) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{b, d});
+	press("Down"); // at the last track nothing changes
+	CHECK(tracks.list.selection() == Ids{b, d});
+	CHECK(tracks.display.selection() == Ids{firstC});
+	press("Up");
+	CHECK(tracks.list.selection() == Ids{a});
+	CHECK(tracks.display.selection() == Ids{firstA});
+
+	// The key commands do the same.
+	tracks.click(row(a) + " .track-name");
+	tracks.click(row(b) + " .track-name", {"ctrl"});
+	REQUIRE(tracks.list.selection() == Ids{a, b});
+	tracks.app.keys().run("track.selectNext", Json::object(), tracks.app.main(), nullptr);
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks.list.selection() == Ids{c});
+}
+
+TEST_CASE(
 	"Remove Selected Tracks warns before it removes tracks that aren't empty, unless the user turned it off", "[ui]")
 {
 	Tracks tracks;
@@ -660,6 +845,124 @@ TEST_CASE(
 	tracks.app.ui().key(std::nullopt, "Escape");
 	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
 	CHECK(tracks.order() == std::vector<uint64_t>{full});
+}
+
+TEST_CASE("Remove Selected Tracks' warning follows other clients, its Cancel, and the track list's end", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t first = tracks.add({{"type", "midi"}, {"name", "First"}});
+	const uint64_t second = tracks.add({{"type", "midi"}, {"name", "Second"}});
+	for (const uint64_t track : {first, second})
+		tracks.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 1000}});
+	tracks.rows(2);
+	const auto warning = [&tracks] { return elements(tracks.app, "#remove-tracks-dialog"); };
+	const auto remove = [&tracks]
+	{
+		tracks.app.keys().run("track.removeSelected", Json::object(), tracks.app.main(), nullptr);
+		tracks.app.shell().step(std::chrono::milliseconds(0));
+	};
+	REQUIRE(tracks.list.warnsBeforeRemoving());
+
+	// "Don't show this warning again" with Cancel leaves the user setting on.
+	tracks.click(row(first) + " .track-name");
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.click("#remove-tracks-dont-warn");
+	tracks.click("#remove-tracks-dialog button[result=\"cancel\"]");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.app.call("settings.get", {{"key", "ui.removeTracksWarning"}}).at("value") == true);
+	CHECK(tracks.list.warnsBeforeRemoving());
+	CHECK(tracks.order() == std::vector<uint64_t>{first, second});
+
+	// Remove Selected Tracks does nothing while the dialog is already open, also for another selection.
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.list.select({second});
+	remove();
+	CHECK(warning().size() == 1);
+	tracks.click("#remove-tracks-dialog button[result=\"cancel\"]");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.order() == std::vector<uint64_t>{first, second});
+
+	// A track that another client removes while the dialog is open is skipped; the rest still goes.
+	tracks.list.select({first, second});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.call("track.remove", {{"track", first}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-list listitem").size() == 1; }));
+	CHECK(warning().size() == 1);
+	tracks.click("#remove-tracks");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	tracks.rows(0);
+	CHECK(tracks.order().empty());
+
+	// None left when Remove is chosen: no empty undo step.
+	const uint64_t last = tracks.add({{"type", "midi"}, {"name", "Last"}});
+	tracks.app.call("midiPart.add", {{"track", last}, {"position", 0}, {"length", 1000}});
+	tracks.rows(1);
+	tracks.list.select({last});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.call("track.remove", {{"track", last}});
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-list listitem").empty(); }));
+	const Json before = tracks.app.call("history.get");
+	tracks.click("#remove-tracks");
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(tracks.app.call("history.get") == before);
+
+	// The dialog closes when the track list goes away.
+	const uint64_t kept = tracks.add({{"type", "midi"}, {"name", "Kept"}});
+	tracks.app.call("midiPart.add", {{"track", kept}, {"position", 0}, {"length", 1000}});
+	tracks.rows(1);
+	tracks.list.select({kept});
+	remove();
+	REQUIRE(warning().size() == 1);
+	tracks.app.appUi().showProject();
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(tracks.app.waitUntil([&] { return warning().empty(); }));
+	CHECK(!tracks.app.call("project.get").at("tracks").empty());
+}
+
+TEST_CASE("the track list disables monitor and record enable on tracks a freeze locks", "[ui]")
+{
+	Tracks tracks;
+	tracks.app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const uint64_t audio = tracks.add({{"type", "audio"}, {"name", "Audio"}});
+	const uint64_t synth =
+		tracks.add({{"type", "instrument"}, {"instrument", "testSynth"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t midi = tracks.add({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t part = tracks.app.call("midiPart.add", {{"track", synth}, {"position", 0}, {"length", 4800}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	tracks.app.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 4800}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	tracks.app.call(
+		"channel.set", {{"channel", tracks.channel(midi).at("id")}, {"output", tracks.channel(synth).at("id")}});
+	tracks.rows(3);
+	const auto disabled = [&tracks](uint64_t track, const char* control)
+	{ return elements(tracks.app, row(track) + " button." + control).at(0).at("attributes").contains("disabled"); };
+	const auto locked = [&disabled](uint64_t track) { return disabled(track, "record") && disabled(track, "monitor"); };
+	CHECK(!locked(audio));
+	CHECK(!locked(synth));
+	CHECK(!locked(midi));
+
+	const std::chrono::seconds rendering(60);
+	tracks.app.call("track.freeze", {{"tracks", {synth}}});
+	REQUIRE(
+		tracks.app.waitUntil([&] { return hasClass(elements(tracks.app, row(synth)).at(0), "frozen"); }, rendering));
+	REQUIRE(tracks.app.waitUntil([&] { return locked(synth); }));
+	CHECK(locked(midi)); // it plays into the frozen instrument
+	CHECK(!locked(audio));
+	// A click on a disabled button does nothing.
+	tracks.click(row(synth) + " button.record");
+	CHECK(tracks.channel(synth).at("recordEnable") == false);
+
+	// Unfreezing enables them again.
+	tracks.app.call("track.unfreeze", {{"tracks", {synth}}});
+	REQUIRE(tracks.app.waitUntil([&] { return !locked(synth) && !locked(midi); }, rendering));
+	tracks.click(row(midi) + " button.record");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(midi).at("recordEnable") == true; }));
 }
 
 TEST_CASE("Remove Selected Tracks warns for every kind of content, each on a track that holds only that", "[ui]")

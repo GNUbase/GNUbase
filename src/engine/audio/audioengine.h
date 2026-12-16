@@ -184,11 +184,11 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from a middle section of the project, and fails without a device, a stereo main
-		// mix or audio to play. playPreview plays samples at sampleRate, named as file, on the device's first two
-		// outputs, replacing what played; stopPreview stops it; previewPlaying and previewFile say whether one plays
-		// and which. The preview belongs to the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds);
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
+		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
+		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
+		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -196,6 +196,22 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
+		// starts a background job.
+		struct PluginPresetList
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool pending = false;
+		};
+		PluginPresetList pluginPresets(const std::string& plugin);
+		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
+		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
+		// Command thread: starts saving the slot's plugin state on the plugin job thread.
+		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: identifies the slot's current plugin instance.
+		uint64_t slotGeneration(ObjectId slot) const;
+		// Command thread: the slot's plugin has this state now, so it needn't be made again.
+		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
@@ -382,8 +398,11 @@ namespace gnubase::engine
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
 		// choice as the user's if asked (start, fallBackToDummy, remember). dummy: what the dummy device opens with if
-		// it falls back to it, by default without capture memory at the sample rate and block size asked for.
-		void replaceDevice(CommandContext& context, Json parameters, const Json& dummy = nullptr);
+		// it falls back to it, by default without capture memory at the sample rate and block size asked for. With
+		// retry, a device that can't be opened or started is tried once more before falling back. announceFallback:
+		// emits audio.fallback when a fallback plays instead.
+		void replaceDevice(CommandContext& context, Json parameters, const Json& dummy = nullptr, bool retry = false,
+			bool announceFallback = false);
 		// keepMeasurement: a reset, which keeps the loudness measurement if the sample rate stays.
 		void setDevice(const Json& parameters, bool keepMeasurement = false);
 		void openDummy(const Json& parameters);
@@ -785,8 +804,26 @@ namespace gnubase::engine
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
-		std::map<ObjectId, int> m_sourceNodes;          // rebuild: per channel
-		Transport m_transport;                          // advanced by the audio thread
+		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
+		struct PluginPresetKey
+		{
+			std::string plugin;
+			int64_t modified = 0;
+			uint64_t size = 0;
+			bool operator<(const PluginPresetKey& other) const
+			{
+				return std::tie(plugin, modified, size) < std::tie(other.plugin, other.modified, other.size);
+			}
+		};
+		struct PluginPresetEntry
+		{
+			std::vector<plugin::PresetInfo> presets;
+			bool ready = false;
+		};
+		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
+		void startPresetDiscovery(const PluginPresetKey& key);
+		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
+		Transport m_transport;                 // advanced by the audio thread
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.

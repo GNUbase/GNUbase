@@ -882,6 +882,64 @@ TEST_CASE("the zoom presets menu adds, applies and organizes presets, and zooms 
 	CHECK(element(app, "#zoom-presets-menu > menuitem[preset]").at("text") == "Close-up");
 }
 
+TEST_CASE("the zoom presets organize dialog applies changes together and shows a refusal", "[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	ui::EventDisplay& display = window.display;
+	const auto presets = [&app] { return app.call("settings.get", {{"key", "ui.zoomPresets"}}).at("value"); };
+	const auto menuNames = [&app]
+	{
+		std::vector<std::string> names;
+		const Json items = app.ui().dom(std::nullopt, "#zoom-presets-menu > menuitem[preset]", 0).at("elements");
+		for (const Json& item : items)
+			names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	const auto openOrganize = [&app]
+	{
+		choose(app, "#zoom-presets", "#zoom-presets-menu", "Organize...");
+		REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-dialog") == 1; }));
+		REQUIRE(count(app, "#zoom-presets-dialog .preset") == 2);
+	};
+	const auto renameRow = [&app](int row, const char* name)
+	{
+		click(app, {"#zoom-presets-dialog .preset input", row, std::nullopt});
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, name);
+	};
+	const auto closeOrganize = [&app]
+	{
+		click(app, selector("#zoom-presets-dialog button.primary"));
+		REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-dialog") == 0; }));
+	};
+	const Json a = {{"name", "A"}, {"seconds", 1.0}};
+	const Json b = {{"name", "B"}, {"seconds", 2.0}};
+	app.call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b})}});
+	REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-menu > menuitem[preset]") == 2; }));
+
+	// Swapping the names goes to the engine as one command and succeeds.
+	openOrganize();
+	renameRow(0, "B");
+	renameRow(1, "A");
+	closeOrganize();
+	const Json swapped = Json::array({{{"name", "B"}, {"seconds", 1.0}}, {{"name", "A"}, {"seconds", 2.0}}});
+	REQUIRE(app.waitUntil([&] { return presets() == swapped; }));
+	REQUIRE(app.waitUntil([&display, &swapped] { return display.zoomPresets() == swapped; }));
+	REQUIRE(app.waitUntil([&] { return menuNames() == std::vector<std::string>{"B", "A"}; }));
+
+	// A rename onto a preset that stays is refused: the error shows, and the presets stay as the engine has them.
+	openOrganize();
+	renameRow(0, "A");
+	closeOrganize();
+	REQUIRE(app.waitUntil([&app] { return visible(app, "#edit-refused"); }));
+	CHECK(
+		element(app, "#edit-refused").value("text", std::string()).find("a zoom preset A exists") != std::string::npos);
+	REQUIRE(app.waitUntil([&] { return presets() == swapped; }));
+	REQUIRE(app.waitUntil([&display, &swapped] { return display.zoomPresets() == swapped; }));
+	REQUIRE(app.waitUntil([&] { return menuNames() == std::vector<std::string>{"B", "A"}; }));
+}
+
 TEST_CASE("the auto-scroll button switches auto-scroll, its menu sets the mode, and it shows suspension", "[ui]")
 {
 	ProjectWindow window;
@@ -1578,7 +1636,8 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	};
 	const uint64_t first = addPart(upper, 0);
 	const uint64_t second = addPart(upper, int64_t{4} * 1720320);
-	addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
+	const uint64_t lowerLater =
+		addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
 	const uint64_t lowerFirst = addPart(lower, 0);
 	REQUIRE(app.waitUntil(
 		[&app, &display]
@@ -1619,8 +1678,25 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	CHECK(tracks.selection() == track(upper));
 	CHECK(display.selection() == Ids{first});
 
+	// At the first or last track, Up and Down change nothing: the track and the selected part stay.
+	display.select({second});
+	tracks.select(track(upper));
+	press("Up");
+	CHECK(tracks.selection() == track(upper));
+	CHECK(display.selection() == Ids{second});
+	display.select({lowerLater});
+	tracks.select(track(lower));
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection() == Ids{lowerLater});
+	display.select({});
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection().empty());
+
 	// With no part selected, they select only the track.
 	display.select({});
+	tracks.select(track(upper));
 	press("Down");
 	CHECK(tracks.selection() == track(empty));
 	CHECK(display.selection().empty());

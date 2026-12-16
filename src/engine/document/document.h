@@ -1011,12 +1011,14 @@ namespace gnubase::engine
 		Ramp,
 	};
 
-	// Whether events of the type can ramp: a control change, pitch bend or channel pressure, which are continuous.
-	// A program change, SysEx, an articulation and a poly pressure, which belongs to a note, are discrete.
+	// Whether events of the type can ramp: a control change, pitch bend, channel pressure, poly pressure, or a
+	// registered or assignable controller, which are continuous. A program change, SysEx, an articulation and meta
+	// events are discrete.
 	constexpr bool canCurve(ControllerType type)
 	{
 		return type == ControllerType::Control || type == ControllerType::PitchBend ||
-			type == ControllerType::ChannelPressure;
+			type == ControllerType::ChannelPressure || type == ControllerType::PolyPressure ||
+			type == ControllerType::Registered || type == ControllerType::Assignable;
 	}
 
 	struct Controller
@@ -1894,6 +1896,13 @@ namespace gnubase::engine
 		// hide, their filter and their fader section's zoom, and scroll as one. The lower zone's mixer is never
 		// linked.
 		bool linked = false;
+
+		bool operator==(const MixerView& other) const
+		{
+			return hidden == other.hidden && hiddenTypes == other.hiddenTypes && channelWidth == other.channelWidth &&
+				sectionHeight == other.sectionHeight && channelCount == other.channelCount &&
+				lockedLeft == other.lockedLeft && lockedRight == other.lockedRight && linked == other.linked;
+		}
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
@@ -1910,6 +1919,13 @@ namespace gnubase::engine
 		ChannelSections sections = {};
 		std::array<Send, g_maxSends> sends = {};
 		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+
+		bool operator==(const SnapshotChannel& other) const
+		{
+			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
+				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
+				sections == other.sections && sends == other.sends && slots == other.slots;
+		}
 	};
 
 	// A mixer snapshot (reference manual pp. 444, 451-454): a name, notes and the settings of the channels and busses.
@@ -1918,6 +1934,11 @@ namespace gnubase::engine
 		std::string name;
 		std::string notes;
 		std::vector<SnapshotChannel> channels;
+
+		bool operator==(const MixerSnapshot& other) const
+		{
+			return name == other.name && notes == other.notes && channels == other.channels;
+		}
 	};
 
 	inline constexpr size_t g_maxMixerSnapshots = 10;
@@ -1948,6 +1969,8 @@ namespace gnubase::engine
 	{
 		std::map<ObjectId, double> heights; // in dp, before vertical zoom; tracks without one have the default
 		std::vector<ObjectId> folded;       // folder tracks, sorted
+
+		bool operator==(const TrackLayout& other) const { return heights == other.heights && folded == other.folded; }
 	};
 
 	// A workspace (#163, docs/features/workspaces.md, reference manual pp. 1576-1578): a name for a window layout, the
@@ -2039,8 +2062,8 @@ namespace gnubase::engine
 	};
 
 	// The CC Automation Setup dialog (reference manual pp. 1183-1185): global settings and individual controller
-	// settings, saved with the project, not part of undo. The merge modes are stored until playback combines part
-	// and track data.
+	// settings, saved with the project, not part of undo. Playback combines a controller's part and track data by
+	// the merge modes (rendersnapshot.cpp, mergeControllerAutomation).
 	struct CcAutomationSettings
 	{
 		CcRecordDestination recordDestinationOnConflict = CcRecordDestination::MidiPart;
@@ -2167,6 +2190,10 @@ namespace gnubase::engine
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
+
+		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
+		// of the project. A setting saved with the project, not part of undo.
+		std::optional<time::Samples> previewStart;
 
 		// Reserves the last signed integer for nextId; throws when Lua could no longer receive a positive id.
 		ObjectId newId();
@@ -2512,8 +2539,9 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted);
+		return std::tie(
+				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

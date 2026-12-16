@@ -161,6 +161,14 @@
 	{
 		decorator: svg(dropdown-arrow.svg);
 	}
+	th
+	{
+		border-bottom-color: #ffffff;
+	}
+	tfoot td
+	{
+		border-top-color: #ffffff;
+	}
 	tabset tabs
 	{
 		decorator: svg-ninepatch(tabbar.svg, 6 6 6 6);
@@ -1132,6 +1140,7 @@
 		color: #000000;
 		border-bottom-width: 1px;
 		border-bottom-color: #c8c8c8;
+		font-size: 8dp;
 	}
 	.key-editor-key.black
 	{
@@ -1192,6 +1201,7 @@
 	.key-editor-velocity
 	{
 		color: #ffffff;
+		font-size: 8dp;
 	}
 	.key-editor-grid .tool-rectangle
 	{
@@ -1219,6 +1229,10 @@
 		height: 1px;
 		background-color: #ffffff;
 	}
+	.key-expression-type
+	{
+		font-size: 9dp;
+	}
 	.key-expression-editor
 	{
 		background-color: #0d0d0d;
@@ -1239,11 +1253,28 @@
 	{
 		background-color: #0d0d0d;
 		color: #ffffff;
+		font-size: 10dp;
 	}
 	.key-editor-key.drum-sound.selected
 	{
 		background-color: #ffff00;
 		color: #000000;
+	}
+	.drum-sound-mute
+	{
+		font-size: 9dp;
+	}
+	select.drum-sound-field
+	{
+		font-size: 9dp;
+	}
+	.controller-lane-type
+	{
+		font-size: 8dp;
+	}
+	.controller-lane-value
+	{
+		font-size: 8dp;
 	}
 	.controller-lane-area
 	{
@@ -1262,6 +1293,11 @@
 	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
 		background-color: #3c3c3c;
+	}
+	.controller-curve-handle
+	{
+		background-color: #00ffff;
+		border-color: #ffffff;
 	}
 	.controller-step.muted
 	{
@@ -1293,6 +1329,7 @@
 	.articulation-name
 	{
 		color: #c8c8c8;
+		font-size: 8dp;
 	}
 	.articulation-row.sound-slots
 	{
@@ -1303,6 +1340,11 @@
 	{
 		background-color: #0d0d0d;
 		color: #ffffff;
+		font-size: 8dp;
+	}
+	.articulation-row.collapsed .articulation-item
+	{
+		font-size: 8dp;
 	}
 	.sound-slot.light
 	{
@@ -1361,6 +1403,15 @@
 	.semitone-label
 	{
 		color: #c8c8c8;
+		font-size: 8dp;
+	}
+	.poly-pressure-pitch
+	{
+		font-size: 8dp;
+	}
+	.pitchbend-control
+	{
+		font-size: 8dp;
 	}
 	.pitchbend-control.on
 	{
@@ -1824,11 +1875,11 @@
 	{
 		color: #c8c8c8;
 	}
-	.inspector .insert.bypassed, .inspector .insert.inactive
+	.insert.bypassed, .insert.inactive
 	{
 		color: #c8c8c8;
 	}
-	.inspector .insert.empty .insert-name
+	.insert.empty .insert-name
 	{
 		color: #c8c8c8;
 	}

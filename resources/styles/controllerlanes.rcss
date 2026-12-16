@@ -86,7 +86,6 @@
 	min-width: 0;
 	width: 100%;
 	padding: 2dp;
-	font-size: 8dp;
 	white-space: normal;
 }
 
@@ -110,7 +109,6 @@ menuitem.has-events > svg.lane-events
 .controller-lane-value
 {
 	padding: 1dp 4dp;
-	font-size: 8dp;
 	white-space: nowrap;
 }
 
@@ -135,6 +133,34 @@ menuitem.has-events > svg.lane-events
 	height: 1px;
 	transform-origin: left bottom;
 	pointer-events: none;
+}
+
+/* The handle between two controller events that double-clicking changes the curve type of (#737, reference manual
+   p. 1181): code places it halfway between the events, in percent of the area, and it shows while the mouse is over
+   it; the themes color it. Only the object selection tool takes its presses, so the other tools' presses reach the
+   lane underneath. */
+.controller-curve-handle
+{
+	position: absolute;
+	z-index: 1;
+	width: 10dp;
+	height: 10dp;
+	margin-left: -5dp;
+	margin-bottom: -5dp;
+	border-width: 1dp;
+	opacity: 0;
+	cursor: pointer;
+	pointer-events: none;
+}
+
+.key-editor[tool=objectSelection] .controller-curve-handle
+{
+	pointer-events: auto;
+}
+
+.controller-curve-handle:hover
+{
+	opacity: 1;
 }
 
 .controller-bar
@@ -212,7 +238,6 @@ menuitem.has-events > svg.lane-events
 	position: absolute;
 	left: 2dp;
 	top: -5dp;
-	font-size: 8dp;
 	white-space: nowrap;
 }
 
@@ -223,7 +248,6 @@ menuitem.has-events > svg.lane-events
 	width: 100%;
 	height: 14dp;
 	padding: 0 2dp;
-	font-size: 8dp;
 }
 
 /* A pitchbend lane's controls beside its name (pp. 1174-1175): Snap Pitchbend Events and Set up Grid. */
@@ -239,7 +263,6 @@ menuitem.has-events > svg.lane-events
 	flex: 1;
 	height: 14dp;
 	padding: 0 2dp;
-	font-size: 8dp;
 }
 
 /* The selection rectangle that a drag on a lane draws with the object selection tool, and the controller event
@@ -381,7 +404,6 @@ menuitem.has-events > svg.lane-events
 {
 	height: 14dp;
 	padding: 0 2dp;
-	font-size: 8dp;
 	line-height: 14dp;
 	white-space: nowrap;
 	overflow: hidden;
@@ -405,7 +427,6 @@ menuitem.has-events > svg.lane-events
 
 .sound-slot
 {
-	font-size: 8dp;
 	line-height: 12dp;
 	white-space: nowrap;
 }
@@ -419,7 +440,6 @@ menuitem.has-events > svg.lane-events
 /* A collapsed group's row (#1580, p. 1287): its articulations with their names. */
 .articulation-row.collapsed .articulation-item
 {
-	font-size: 8dp;
 	line-height: 12dp;
 	white-space: nowrap;
 }

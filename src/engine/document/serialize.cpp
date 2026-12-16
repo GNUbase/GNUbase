@@ -225,62 +225,6 @@ namespace gnubase::engine
 
 		constexpr const char* g_base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-		// Standard base64 with padding, as a slot's state is stored in the project.
-		std::string toBase64(const std::vector<uint8_t>& bytes)
-		{
-			std::string text;
-			text.reserve((bytes.size() + 2) / 3 * 4);
-			for (size_t i = 0; i < bytes.size(); i += 3)
-			{
-				const size_t left = bytes.size() - i;
-				const uint32_t triple = (uint32_t{bytes[i]} << 16) | (left > 1 ? uint32_t{bytes[i + 1]} << 8 : 0) |
-					(left > 2 ? uint32_t{bytes[i + 2]} : 0);
-				text += g_base64[(triple >> 18) & 63];
-				text += g_base64[(triple >> 12) & 63];
-				text += left > 1 ? g_base64[(triple >> 6) & 63] : '=';
-				text += left > 2 ? g_base64[triple & 63] : '=';
-			}
-			return text;
-		}
-
-		// The inverse of toBase64; nothing for text that isn't base64 with padding.
-		std::optional<std::vector<uint8_t>> fromBase64(const std::string& text)
-		{
-			if (text.size() % 4 != 0)
-				return std::nullopt;
-			const auto value = [](char c) -> int
-			{
-				const char* found = c == '\0' ? nullptr : std::strchr(g_base64, c);
-				return found == nullptr ? -1 : static_cast<int>(found - g_base64);
-			};
-			std::vector<uint8_t> bytes;
-			bytes.reserve(text.size() / 4 * 3);
-			for (size_t i = 0; i < text.size(); i += 4)
-			{
-				const bool last = i + 4 == text.size();
-				const int padding = last ? (text[i + 3] == '=' ? 1 : 0) + (text[i + 2] == '=' ? 1 : 0) : 0;
-				if (padding == 1 && text[i + 3] != '=')
-					return std::nullopt;
-				uint32_t triple = 0;
-				for (size_t j = 0; j < 4; ++j)
-				{
-					const int digit = j >= 4 - static_cast<size_t>(padding) ? 0 : value(text[i + j]);
-					if (digit < 0)
-						return std::nullopt;
-					triple = (triple << 6) | static_cast<uint32_t>(digit);
-				}
-				// The bits after the last byte are zero, so that a state has one text.
-				if ((padding == 2 && (triple & 0xFFFFU) != 0) || (padding == 1 && (triple & 0xFFU) != 0))
-					return std::nullopt;
-				bytes.push_back(static_cast<uint8_t>(triple >> 16));
-				if (padding < 2)
-					bytes.push_back(static_cast<uint8_t>(triple >> 8));
-				if (padding < 1)
-					bytes.push_back(static_cast<uint8_t>(triple));
-			}
-			return bytes;
-		}
-
 		template <typename Map> Json toJsonArray(const Map& objects)
 		{
 			Json array = Json::array();
@@ -306,6 +250,60 @@ namespace gnubase::engine
 				throw std::invalid_argument("track " + std::to_string(id) + " has a pitchbend range out of range");
 			return result;
 		}
+	}
+
+	std::string toBase64(const std::vector<uint8_t>& bytes)
+	{
+		std::string text;
+		text.reserve((bytes.size() + 2) / 3 * 4);
+		for (size_t i = 0; i < bytes.size(); i += 3)
+		{
+			const size_t left = bytes.size() - i;
+			const uint32_t triple = (uint32_t{bytes[i]} << 16) | (left > 1 ? uint32_t{bytes[i + 1]} << 8 : 0) |
+				(left > 2 ? uint32_t{bytes[i + 2]} : 0);
+			text += g_base64[(triple >> 18) & 63];
+			text += g_base64[(triple >> 12) & 63];
+			text += left > 1 ? g_base64[(triple >> 6) & 63] : '=';
+			text += left > 2 ? g_base64[triple & 63] : '=';
+		}
+		return text;
+	}
+
+	std::optional<std::vector<uint8_t>> fromBase64(const std::string& text)
+	{
+		if (text.size() % 4 != 0)
+			return std::nullopt;
+		const auto value = [](char c) -> int
+		{
+			const char* found = c == '\0' ? nullptr : std::strchr(g_base64, c);
+			return found == nullptr ? -1 : static_cast<int>(found - g_base64);
+		};
+		std::vector<uint8_t> bytes;
+		bytes.reserve(text.size() / 4 * 3);
+		for (size_t i = 0; i < text.size(); i += 4)
+		{
+			const bool last = i + 4 == text.size();
+			const int padding = last ? (text[i + 3] == '=' ? 1 : 0) + (text[i + 2] == '=' ? 1 : 0) : 0;
+			if (padding == 1 && text[i + 3] != '=')
+				return std::nullopt;
+			uint32_t triple = 0;
+			for (size_t j = 0; j < 4; ++j)
+			{
+				const int digit = j >= 4 - static_cast<size_t>(padding) ? 0 : value(text[i + j]);
+				if (digit < 0)
+					return std::nullopt;
+				triple = (triple << 6) | static_cast<uint32_t>(digit);
+			}
+			// The bits after the last byte are zero, so that a state has one text.
+			if ((padding == 2 && (triple & 0xFFFFU) != 0) || (padding == 1 && (triple & 0xFFU) != 0))
+				return std::nullopt;
+			bytes.push_back(static_cast<uint8_t>(triple >> 16));
+			if (padding < 2)
+				bytes.push_back(static_cast<uint8_t>(triple >> 8));
+			if (padding < 1)
+				bytes.push_back(static_cast<uint8_t>(triple));
+		}
+		return bytes;
 	}
 
 	const char* trackTypeName(TrackType type)
@@ -755,6 +753,8 @@ namespace gnubase::engine
 				const auto number = item.at("controller").get<int>();
 				if (number < 0 || number > 127)
 					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				if (settings.controllers.count(static_cast<uint8_t>(number)) != 0)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is listed more than once");
 				CcAutomationController controller;
 				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
 				{
@@ -1746,6 +1746,8 @@ namespace gnubase::engine
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
+		if (project.previewStart)
+			json["previewStart"] = *project.previewStart;
 		if (!project.presetKeeps.empty())
 			json["presetKeeps"] = project.presetKeeps;
 		// What the inactive track versions hold (#165).
@@ -3629,6 +3631,9 @@ namespace gnubase::engine
 		project.snap = snapSettingsFrom(json.value("snap", Json::object()), SnapSettings(), true); // before #87: none
 		project.nudge =
 			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
+		// Files from before project previews' start have none, and start from a middle section.
+		if (const auto start = json.find("previewStart"); start != json.end() && start->is_number_integer())
+			project.previewStart = std::clamp(start->get<time::Samples>(), time::Samples{0}, time::g_maxPosition);
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
 		const auto zoom = [](const Json& view, const char* key)   // before #542: none
 		{ return std::clamp(view.value(key, g_mixerZoomDefault), 1, g_mixerZoomSteps); };

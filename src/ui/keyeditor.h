@@ -27,6 +27,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ControllerLanes;
+	class Toolbox;
 	struct TimeContext;
 }
 
@@ -322,10 +323,6 @@ namespace gnubase::ui
 		// does (p. 1204), after ending the pitch played before; without one only ends it.
 		void sound(std::optional<int> pitch, int velocity = 100);
 		void toolbar(Rml::Element& target);
-		// The note display opens the toolbox on a right click with the user setting ui.toolboxOnRightClick, else on
-		// one with a modifier key.
-		void showToolbox();
-
 		void render();
 		// Places the parts' boxes, the notes, the step input cursor and the expression editor on the time axis m_from
 		// to m_to.
@@ -480,6 +477,7 @@ namespace gnubase::ui
 		// rather than the selected notes, told by which of the view's selections changed last.
 		bool m_infoControllers = false;
 		bool m_infoSeen = false;
+		bool m_infoShowing = false; // renderInfo sets the fields, not the user changing them
 		engine::Json m_infoLastNotes = engine::Json::array();
 		engine::Json m_infoLastControllers = engine::Json::array();
 		int m_selectionsOut = 0; // select()'s editor.set commands not answered yet: show() keeps m_selection then
@@ -538,6 +536,7 @@ namespace gnubase::ui
 		// the length quantize menu, the line tool's menu, the toolbox, then the drum editor's Map, Pitch Visibility
 		// Options, Grid Type and Names menus
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;
+		std::unique_ptr<Toolbox> m_toolbox;
 		std::string m_lineMode = "line"; // the line tool's (#128)
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)
 		double m_stretchCurve = 0.0;     // its accelerando (below 0) or ritardando, editing.stretchCurve
@@ -549,14 +548,14 @@ namespace gnubase::ui
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks
 		int64_t m_paintFrom = 0;             // the range it swept, project ticks
 		int64_t m_paintTo = -1;
-		uint64_t m_read = 0;                // show()'s read
-		uint64_t m_expressionEdits = 0;     // the expression editor's edits sent
-		uint64_t m_expressionAnswered = 0;  // and answered
-		uint64_t m_expressionChanged = 0;   // EngineBinding::handed() at the last answer that changed points, 0 before
-		int64_t m_linesPixel = -1;          // the ticks per pixel the notes' expression lines were built with
-		bool m_linesKept = false;           // an update laid the notes' lines out with those ticks (refitLines)
-		bool m_toolboxOnRightClick = false; // ui.toolboxOnRightClick
-		bool m_toolboxKnown = false;        // changed since it was asked for
+		uint64_t m_read = 0;               // show()'s read
+		uint64_t m_expressionEdits = 0;    // the expression editor's edits sent
+		uint64_t m_expressionAnswered = 0; // and answered
+		uint64_t m_expressionChanged = 0;  // EngineBinding::handed() at the last answer that changed points, 0 before
+		int64_t m_linesPixel = -1;         // the ticks per pixel the notes' expression lines were built with
+		bool m_linesKept = false;          // an update laid the notes' lines out with those ticks (refitLines)
+		int m_userFramesPerSecond = 30;    // transport.userFramesPerSecond
+		bool m_userFramesKnown = false;    // changed since it was asked for
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 	};

@@ -56,12 +56,14 @@ that changed.
 Like the mixer views, it is a setting, not an undo step, saved with the project in GNUbase's extra entry
 (`trackVisibility` in `project.get`), empty for files from before. Tracks that are gone are left out of what
 `trackVisibility.get` returns, and refused by `trackVisibility.set`; names of configurations are unique and not empty. A
-loaded project's values are checked the same way (`sanitizeTrackVisibility`): an unknown `sync`, a configuration name
-that is empty or there twice, an active name that isn't there and ids that aren't tracks are dropped, and hidden folders
-hide the tracks inside them (#906); the mixers that follow then hide those tracks' channels, and a mixer without a view
-gets one only for channels to hide (#1366). Files saved before #1533 hold the tracks inside hidden folders in `hidden`
-and in the configurations, as tracks hidden on their own, which is how they load: such a track stays hidden when it
-leaves the folder, as it did when the file was saved, until the folder is shown and hidden again (#1622).
+set that gives the visibility the project has changes nothing: no event, the project's revision stays and it doesn't
+count as modified (#1258). A loaded project's values are checked the same way (`sanitizeTrackVisibility`): an unknown
+`sync`, a configuration name that is empty or there twice, an active name that isn't there and ids that aren't tracks
+are dropped, and hidden folders hide the tracks inside them (#906); the mixers that follow then hide those tracks'
+channels, and a mixer without a view gets one only for channels to hide (#1366). Files saved before #1533 hold the
+tracks inside hidden folders in `hidden` and in the configurations, as tracks hidden on their own, which is how they
+load: such a track stays hidden when it leaves the folder, as it did when the file was saved, until the folder is shown
+and hidden again (#1622).
 
 ## The UI
 
@@ -114,7 +116,8 @@ dividing the track list, whose upper part the sync leaves alone.
 ## Checks
 
 - `tests/trackvisibility_tests.cpp`: hidden tracks sorted, refused for unknown ids, not undo steps, without tracks that
-  are gone, saved and loaded with the configurations; a hidden folder hiding the tracks inside it in the mixers that
+  are gone, saved and loaded with the configurations; a set that gives the visibility the project has changes nothing,
+  leaving the revision, the history and the events alone; a hidden folder hiding the tracks inside it in the mixers that
   follow both ways, showing the folder's group channel again showing them, and configurations keeping them, with a track
   that joined the folder later, not modified then, a track that joins a hidden folder later by `track.add` or
   `track.move` hidden right away with its channel, also after a `mixer.set`, and an applied configuration keeping a

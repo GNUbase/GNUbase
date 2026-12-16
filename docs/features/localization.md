@@ -3,8 +3,8 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to
-RML, Lua and C++; the script console, the tempo, signature and bar dialogs and the project file and pool dialogs are
-migrated. The rest of the UI follows in later slices of #52.
+RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs and the
+track and bus dialogs are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -54,6 +54,11 @@ migrated. The rest of the UI follows in later slices of #52.
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
   diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
+- **Insert rack.** The Inserts rack shared by the inspector, the mixer strips and the channel settings window
+  (`ui::InsertRack`, [plugin-slots.md](plugin-slots.md)) takes its labels, tooltips, menu items and selector text from
+  the `inserts.*` table entries; plugin, parameter, destination and track names stay user data, marked `data-i18n-user`
+  where the audit reads them. Its selector, slot context menu and rack are audited in pseudo mode by
+  `tests/inserts_ui_tests.cpp`.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
@@ -66,6 +71,15 @@ migrated. The rest of the UI follows in later slices of #52.
   message and OK text; those migrate with the caller's document. Engine errors shown in these dialogs stay as the engine
   words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
   acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
+- **Track and bus dialogs.** Add Track on all its pages, Add Input/Output Bus (also Add Child Bus), Add Rack
+  Instrument, Track Preset (Save, Load and Add), Import Options for tracks, Split Multi-Channel to Mono, Merge Mono to
+  Multi-Channel, Freeze Channel Options and Unfreeze Channel Options take their titles, labels, buttons, tooltips,
+  options and Lua messages from the table (`addTrack.*`, `bus.*`, `rack.*`, `preset.*`, `import.*`, `split.*`,
+  `merge.*`, `convert.*`, `freeze.*`, `unfreeze.*`, `format.*`, `trackType.*` and `common.*`). Options whose text Lua
+  builds from engine data, such as the add-track routing lists, the preset lists and the import destination lists,
+  keep track, bus and preset names as user data and mark their lists `data-i18n-user`; the Track Preset missing-media
+  message and the Import Options project settings put user data, such as file names and preset names, in
+  `data-i18n-user` spans. Engine errors shown in these dialogs stay as the engine words them.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -77,7 +91,11 @@ migrated. The rest of the UI follows in later slices of #52.
   mode through UI automation at 1024 by 600, before and after Reload and with an empty script list. The audit rejects
   untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked user data; negative
   tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
-  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file and pool dialog in
-  pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and drop-down options with
-  the same checks (`tests/testutils/pseudoaudit.h`). Existing font tests remain in `tests/fonts_tests.cpp`, and console
-  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file, pool and CC Automation
+  Setup dialog in pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and
+  drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The CC Automation Setup dialog takes its
+  title, labels, buttons and drop-down options from `ccAutomation.*`. Its track and bus tests do the same for the track
+  and bus dialogs, covering every add-track page, all three bus titles, every track preset mode, Import Options with a
+  track that can't be imported yet, both conversion dialogs and the freeze and unfreeze options. Existing font tests
+  remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

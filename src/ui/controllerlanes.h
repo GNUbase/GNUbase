@@ -44,6 +44,10 @@ namespace gnubase::ui
 	int64_t pitchBendValueMidi1(double value);
 	int64_t parameterValueMidi1(double value);
 
+	// Whether controller events of the type have a curve type, step or ramp (reference manual pp. 1181-1182): the
+	// continuous controllers, pitch bend, channel pressure, poly pressure and registered and assignable controllers.
+	bool controllerTypeCanCurve(const std::string& type);
+
 	// Fills the key editor's controller display: a lane per entry of the editor view's lanes, each showing the notes'
 	// velocities, off velocities, play probabilities or velocity variances as bars, or controller events of a type
 	// as steps, under the note display and on its time axis; a menu per lane to change its type, select its events,
@@ -130,6 +134,11 @@ namespace gnubase::ui
 			bool ramp = false;
 			int64_t rampFrom = 0;   // project ticks
 			double rampValue = 0.0; // the value at rampFrom
+			// The handle between the event and the one before it that double-clicking changes the curve type of
+			// (p. 1181): their positions and values place it halfway between them.
+			bool curveHandle = false;
+			int64_t curveFrom = 0;       // project ticks of the event before
+			double curveFromValue = 0.0; // its value
 		};
 
 		struct Lane

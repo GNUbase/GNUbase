@@ -47,12 +47,8 @@ namespace gnubase::ui
 		constexpr int64_t g_maxParameter = 16383;
 		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
 		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
-		// sixteenth note; a drag in the ruler zooms by 2 per 40 dp, the wheel with Ctrl (Cmd) by 1.25 per line, and
-		// with Shift it scrolls a tenth of what shows per line.
+		// sixteenth note; TimelineZoom has the ruler drag's and the wheel's steps.
 		constexpr int64_t g_minView = time::g_ticksPerQuarter / 4;
-		constexpr double g_zoomDrag = 40.0;
-		constexpr double g_wheelZoom = 1.25;
-		constexpr double g_wheelScroll = 0.1;
 
 		// What the root hears in the bubble phase.
 		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
@@ -365,8 +361,14 @@ namespace gnubase::ui
 
 	ListEditor::ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
 		std::function<int64_t()> playbackPosition, std::function<void(const std::string&, Rml::Element*)> runCommand)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_playbackPosition(std::move(playbackPosition)), m_runCommand(std::move(runCommand))
+		: m_binding(binding), m_userFrames(binding,
+								  [this](int)
+								  {
+									  if (!m_project.empty())
+										  show(m_project, m_view);
+								  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_playbackPosition(std::move(playbackPosition)),
+		  m_runCommand(std::move(runCommand))
 	{
 		std::string tools;
 		for (const auto& [tool, title] : g_tools)
@@ -666,7 +668,7 @@ namespace gnubase::ui
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
 		// Once per show: every cell's time and every typed one use it, and building it reads the tempo map.
-		m_time = projectTime(m_project);
+		m_time = projectTime(m_project, m_userFrames.framesPerSecond());
 		// The project's snap and nudge settings too, which the toolbar shows (snap.changed and nudge.changed bring
 		// changes that make no project update). A view can come with a project read before the last of those events,
 		// e.g. a selection's, and that project's settings are older then.
@@ -756,20 +758,19 @@ namespace gnubase::ui
 		// one.
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
-		m_partsFrom = 0;
-		m_partsTo = 1;
+		int64_t partsFrom = 0;
+		int64_t partsTo = 1;
 		if (!m_parts.empty())
 		{
-			m_partsFrom = m_parts.front().start;
-			m_partsTo = m_parts.front().end;
+			partsFrom = m_parts.front().start;
+			partsTo = m_parts.front().end;
 			for (const Part& part : m_parts)
 			{
-				m_partsFrom = std::min(m_partsFrom, part.start);
-				m_partsTo = std::max(m_partsTo, part.end);
+				partsFrom = std::min(partsFrom, part.start);
+				partsTo = std::max(partsTo, part.end);
 			}
-			m_partsTo = std::max(m_partsTo, m_partsFrom + 1);
 		}
-		fitView();
+		m_zoom.setRange(partsFrom, partsTo, g_minView);
 		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
 		// view's time format are the real times at their positions, so that they follow the project's tempo
 		// (pp. 1132, 69-70).
@@ -1088,9 +1089,9 @@ namespace gnubase::ui
 			return;
 		constexpr auto quarter = static_cast<double>(time::g_ticksPerQuarter);
 		Rml::Element* ruler = root->QuerySelector(".list-ruler");
-		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_from) / quarter));
-		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_to) / quarter));
-		const auto range = static_cast<double>(m_to - m_from);
+		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_zoom.from()) / quarter));
+		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_zoom.to()) / quarter));
+		const auto range = static_cast<double>(m_zoom.length());
 		// The rows' elements are those of m_starts, in its order: the event display's is each one's first event.
 		const int count = std::min(rows->GetNumChildren(), static_cast<int>(m_starts.size()));
 		for (int i = 0; i < count; ++i)
@@ -1100,7 +1101,7 @@ namespace gnubase::ui
 			if (event == nullptr)
 				continue;
 			const auto at = static_cast<size_t>(i);
-			const double left = static_cast<double>(m_starts[at] - m_from) / range * 100.0;
+			const double left = static_cast<double>(m_starts[at] - m_zoom.from()) / range * 100.0;
 			event->SetProperty(Rml::PropertyId::Left, percent(left));
 			if (m_lengths[at] > 0)
 				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
@@ -1232,28 +1233,12 @@ namespace gnubase::ui
 
 	double ListEditor::ticksAt(double x, float left, float width) const
 	{
-		return static_cast<double>(m_from) + ((x - left) / width * static_cast<double>(m_to - m_from));
-	}
-
-	void ListEditor::fitView()
-	{
-		const int64_t whole = m_partsTo - m_partsFrom;
-		const int64_t length = m_viewLength <= 0 ? whole : std::clamp(m_viewLength, std::min(g_minView, whole), whole);
-		m_from = std::clamp(m_viewStart, m_partsFrom, m_partsTo - length);
-		m_to = m_from + length;
+		return static_cast<double>(m_zoom.from()) + ((x - left) / width * static_cast<double>(m_zoom.length()));
 	}
 
 	void ListEditor::showRange(double ticks, double fraction, double length)
 	{
-		const int64_t whole = m_partsTo - m_partsFrom;
-		m_viewLength = std::llround(
-			std::clamp(length, static_cast<double>(std::min(g_minView, whole)), static_cast<double>(whole)));
-		m_viewStart = std::llround(ticks - (fraction * static_cast<double>(m_viewLength)));
-		if (m_viewLength >= whole)
-			m_viewLength = 0; // the whole range, also once the parts grow
-		const std::pair<int64_t, int64_t> before{m_from, m_to};
-		fitView();
-		if (before == std::pair<int64_t, int64_t>{m_from, m_to})
+		if (!m_zoom.showRange(ticks, fraction, length))
 			return;
 		// Only the events' places and the ruler change: the rows stay as they are.
 		placeEvents();
@@ -1263,7 +1248,7 @@ namespace gnubase::ui
 
 	void ListEditor::zoomAround(double factor, double ticks, double fraction)
 	{
-		showRange(ticks, fraction, static_cast<double>(m_to - m_from) * factor);
+		showRange(ticks, fraction, static_cast<double>(m_zoom.length()) * factor);
 	}
 
 	void ListEditor::wheel(Rml::Event& event)
@@ -1277,7 +1262,7 @@ namespace gnubase::ui
 		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
 		// Some systems turn the wheel with Shift into one across.
 		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
-		const auto length = static_cast<double>(m_to - m_from);
+		const auto length = static_cast<double>(m_zoom.length());
 		if (control)
 		{
 			// Around the time under the mouse.
@@ -1285,11 +1270,13 @@ namespace gnubase::ui
 			const double fraction = std::clamp(
 				(event.GetParameter("mouse_x", 0.0F) - lane->GetAbsoluteOffset(Rml::BoxArea::Border).x) / width, 0.0F,
 				1.0F);
-			zoomAround(std::pow(g_wheelZoom, turned), static_cast<double>(m_from) + (fraction * length), fraction);
+			zoomAround(std::pow(TimelineZoom<int64_t>::g_wheelZoom, turned),
+				static_cast<double>(m_zoom.from()) + (fraction * length), fraction);
 		}
 		else
 		{
-			showRange(static_cast<double>(m_from) + (turned * g_wheelScroll * length), 0.0, length);
+			showRange(static_cast<double>(m_zoom.from()) + (turned * TimelineZoom<int64_t>::g_wheelScroll * length),
+				0.0, length);
 		}
 		event.StopPropagation();
 	}
@@ -2445,7 +2432,7 @@ namespace gnubase::ui
 			m_laneWidth = std::max(ruler->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
 			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
 			m_pressY = event.GetParameter("mouse_y", 0.0F);
-			m_zoomLength = m_to - m_from;
+			m_zoomLength = m_zoom.length();
 			return;
 		}
 		if (closest(target, "list-editor-body", root) == nullptr || closest(target, "list-audition", root) != nullptr)
@@ -2464,7 +2451,7 @@ namespace gnubase::ui
 			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (p. 101).
 			const double at = ticksAt(event, *lane);
 			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, at,
-				(at - static_cast<double>(m_from)) / static_cast<double>(m_to - m_from));
+				(at - static_cast<double>(m_zoom.from())) / static_cast<double>(m_zoom.length()));
 			return;
 		}
 		if (m_tool == "draw")
@@ -2573,7 +2560,8 @@ namespace gnubase::ui
 			const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
 			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
 			const double down = (event.GetParameter("mouse_y", 0.0F) - m_pressY) / ratio;
-			const double length = static_cast<double>(m_zoomLength) * std::pow(2.0, -down / g_zoomDrag);
+			const double length =
+				static_cast<double>(m_zoomLength) * std::pow(2.0, -down / TimelineZoom<int64_t>::g_zoomDrag);
 			const double fraction = (event.GetParameter("mouse_x", 0.0F) - m_laneLeft) / m_laneWidth;
 			showRange(m_pressedAt, fraction, length);
 			return;

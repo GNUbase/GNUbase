@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <regex>
+#include <set>
 
 namespace gnubase::engine
 {
@@ -114,10 +115,9 @@ namespace gnubase::engine
 			if (const auto maximum = schema.find("exclusiveMaximum");
 				maximum != schema.end() && !(number < maximum->get<double>()))
 				return name + " must be less than " + maximum->dump();
-			// An infinity can satisfy a one-sided range, but bounded numbers must still be finite (#1228).
-			if (!std::isfinite(number) &&
-				(schema.contains("minimum") || schema.contains("maximum") || schema.contains("exclusiveMinimum") ||
-					schema.contains("exclusiveMaximum")))
+			// An infinity can satisfy a one-sided range, and naively an unbounded one none: every number must be finite
+			// (#1228, #1258).
+			if (!std::isfinite(number))
 				return name + " must be a finite number";
 		}
 		if (value.is_array())
@@ -172,6 +172,29 @@ namespace gnubase::engine
 				element += ']';
 				if (std::string problem = validate(value[i], *items, element); !problem.empty())
 					return problem;
+			}
+		}
+		if (const auto uniqueBy = schema.find("uniqueBy"); value.is_array() && uniqueBy != schema.end())
+		{
+			const auto& property = uniqueBy->get_ref<const std::string&>();
+			std::set<std::string> seen;
+			for (size_t i = 0; i < value.size(); ++i)
+			{
+				const Json& item = value[i];
+				if (!item.is_object() || !item.contains(property))
+					continue;
+				const std::string key = item.at(property).dump();
+				if (seen.insert(key).second)
+					continue;
+				std::string problem = name;
+				problem += '[';
+				problem += std::to_string(i);
+				problem += "] lists ";
+				problem += property;
+				problem += ' ';
+				problem += key;
+				problem += " more than once";
+				return problem;
 			}
 		}
 		return {};

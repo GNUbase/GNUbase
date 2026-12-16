@@ -5,6 +5,7 @@
 #include "platform/log.h"
 #include "ui/signaturetrack.h"
 #include "ui/tempotrack.h"
+#include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -40,14 +41,6 @@ namespace gnubase::ui
 		// Rewind and Forward held: how long they wait before they wind, and how many steps a second they wind.
 		constexpr std::chrono::milliseconds g_windDelay{300};
 		constexpr double g_windSpeed = 4.0;
-
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
 
 		// The element or the nearest one around it with the attribute, up to the document.
 		Rml::Element* withAttribute(Rml::Element* element, const std::string& attribute)
@@ -183,6 +176,8 @@ namespace gnubase::ui
 					followTimeDisplay(*options, event.request);
 				if (const auto mode = values.find(g_tapModeKey); mode != values.end())
 					followTapMode(*mode);
+				if (const auto rate = values.find(g_userFramesPerSecondKey); rate != values.end())
+					followUserFrames(*rate);
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
@@ -217,6 +212,15 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					followTapMode(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok() && !m_userFramesKnown)
+					followUserFrames(result.value.at("value"));
+				answered();
 			});
 		show();
 	}
@@ -920,6 +924,15 @@ namespace gnubase::ui
 	{
 		if (mode.is_string())
 			m_tapMode = mode.get<std::string>();
+		show();
+	}
+
+	void TransportControls::followUserFrames(const Json& rate)
+	{
+		if (!rate.is_number_integer())
+			return;
+		m_userFramesKnown = true;
+		m_time.userFramesPerSecond = std::max(1, rate.get<int>());
 		show();
 	}
 

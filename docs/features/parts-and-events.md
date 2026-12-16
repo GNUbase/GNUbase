@@ -125,9 +125,9 @@ modifiers, which change the keys below):
 | Ctrl (Cmd) or Shift and a click | Adds the event to the selection or takes it out, also where the keys are a drag's tool modifier (Copy, Shared Copy, Disable Snapping at an edge): a press with them released without a drag. Such a press leaves the selection as it is until the drag starts, and the release works out the click from the selection then, without events that went meanwhile | |
 | Drag | Moves the selection, also onto other tracks; snapped ([snap.md](snap.md)) | p. 256 |
 | Alt and a drag; with Shift too | Copies the selection; shared copies of parts | pp. 270–271 |
-| Ctrl (Cmd) while dragging | Keeps a move or copy across or up and down, whichever the mouse went further | pp. 256, 271 |
+| Constraint Direction modifier (Ctrl/Cmd by default) while dragging | Keeps a move or copy across or up and down, whichever the mouse went further | pp. 256, 271 |
 | Left, Right | Selects the event before or after the selected one on its track | p. 253 |
-| Up, Down | Selects the track above or below, and its first event; an empty track keeps the selected events | pp. 218, 253 |
+| Up, Down | Steps the track selection above or below, and selects the first event on the new track; an empty track keeps the selected events, and at the first or last track nothing changes | pp. 218, 253 |
 | Drag within 6 dp of an event's left or right edge | Resizes the selection: normal sizing, or sizing moves contents (`setSizingMovesContents`); Escape cancels the drag | p. 265 |
 | Drag of the repeat handle to the right; with Shift | Repeats the selection: real copies, shared ones with Shift (see below) | p. 271 |
 | Alt and a drag of the last selected event's lower right corner to the right; with Shift too | The same: real copies, shared ones with Alt and Shift | p. 271 |
@@ -179,16 +179,20 @@ attribute that runs those actions. With Mod, Move Left and Move Right run `edit.
 ([range-editing.md](range-editing.md)). The buttons and the key commands move and resize by a step of the nudge grid,
 while the mouse keeps the snap grid (p. 258).
 
-- **Drag delay** (p. 256). A press on events moves them only once it is held for 200 ms, so that a click doesn't
-  move them by accident; a drag released sooner does nothing. The reference's Drag Delay setting comes with the
-  preferences. `ui::Automation::drag`, and so MCP's `ui_drag` and the UI tests, holds the button long enough: it
-  moves RmlUi's clock on by a second between the press and the first step.
-- **Restricted drags.** With Ctrl (Cmd) held while dragging, a move or copy goes across, keeping its tracks, or up
-  and down, keeping its time, whichever way the mouse went further. Ctrl held at the press counts too: a click,
-  also one that moved a little before the drag delay, still adds the event to the selection or takes it out. With a
-  copy's tool modifier and Ctrl (Alt and Ctrl), the press acts as with the tool modifier alone and the copy is
-  restricted. Ctrl doesn't restrict when the keys held are a copy's tool modifier themselves ([tools.md](tools.md)). The reference's tool modifier for it comes with the
-  preferences; until then it is always Ctrl (Cmd).
+- **Drag delay** (p. 256). A press on events moves them only once it is held for the Drag Delay, the user setting
+  `editing.dragDelay` in milliseconds (default 200, 0 to 1000; 0 moves them at once), so that a click doesn't move them
+  by accident; a drag released sooner does nothing. The display reads the setting when it starts and follows
+  `settings.changed`. `ui::Automation::drag`, and so MCP's `ui_drag` and the UI tests, holds the button long enough for
+  that: it moves RmlUi's clock on by a second between the press and the first step, and leaves the clock there, so a
+  drag never sets it back and neither a click nor another drag right after is taken for a double click.
+- **Restricted drags.** With the Constraint Direction tool modifier held while dragging (default Ctrl or Cmd; the user
+  setting `ui.toolModifiers` action `dragDrop.constraintDirection`), a move or copy goes across, keeping its tracks, or
+  up and down, keeping its time, whichever way the mouse went further. The modifier held at the press counts too: a
+  click, also one that moved a little before the drag delay, still adds the event to the selection or takes it out. With
+  a copy's tool modifier and the constraint modifier (Alt and Ctrl by default), the press acts as with the tool modifier
+  alone and the copy is restricted. The constraint modifier doesn't restrict when the keys held are a copy's tool
+  modifier themselves ([tools.md](tools.md)). A restricted copy up or down copies onto another track of its type; when
+  it stays on its own track or points at a track of the wrong type, it does nothing rather than copy onto the original.
 - **Onto other tracks.** Every selected event goes as many tracks up or down as the mouse, onto the lanes shown
   (hidden tracks don't count). It changes tracks only when every event lands on a track of its type (audio events
   on audio tracks, MIDI parts on MIDI and instrument tracks); otherwise it only moves in time. A selection on
@@ -209,11 +213,14 @@ while the mouse keeps the snap grid (p. 258).
 - **The arrow keys** (pp. 218, 253): Left and Right (`edit.selectPrevious`, `edit.selectNext`) select the event
   before the first selected one or after the last on its track; at the first or last event, or with no event
   selected, they do nothing. Up and Down always step the track selection (`track.selectPrevious`,
-  `track.selectNext`, [track-list.md](track-list.md)); while an event is selected, they also select the first event
-  on the newly selected track. On a track without events the selected events stay selected, so the next Up or Down
-  goes on selecting events. With the user setting `ui.upDownSelectsTracksOnly` they only select tracks.
+  `track.selectNext`, [track-list.md](track-list.md)): with several tracks selected, Up selects the track above the
+  topmost selected one and Down the one below the bottommost, leaving that track alone selected; at the first or last
+  track nothing changes, and no event gets selected. While an event is selected, they also select the first event on
+  the newly selected track. On a track without events the selected events stay selected, so the next Up or Down goes
+  on selecting events. With the user setting `ui.upDownSelectsTracksOnly` they only select tracks. The event an arrow
+  key selects is scrolled into view, horizontally and onto its lane vertically.
 
-Not yet: the info line (#89, which `event.get` feeds), and scrolling an event that the arrow keys select into view.
+Not yet: the info line (#89, which `event.get` feeds).
 
 ## Checks
 
@@ -221,44 +228,49 @@ Not yet: the info line (#89, which `event.get` feeds), and scrolling an event th
   the errors; real and shared copies, edits reaching every shared copy and undone together, real copies and the last
   copy; transactions in which parts become or stop being shared, edit parts that aren't shared, and undo and redo as
   one step; only shared parts copied for the comparison; resizing both edges in both modes and its limits; splitting
-  at the cursor and the locators, with and without splitting notes; gluing; filling the locators; `event.get`;
-  `event.previewResize` agreeing with `event.resize` at the clip's limits, in both modes, for parts and audio parts,
-  and changing, announcing and recording nothing.
+  at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a partial
+  last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at the
+  clip's limits, in both modes, for parts and audio parts, and changing, announcing and recording nothing.
 - `tests/document_tests.cpp`: positions and lengths at and past the longest project, refused by the commands and cut
   by loading, a native project and a DAWproject from elsewhere, resizes kept within it, markers refused past it on
   linear and musical marker tracks (#686), and the playlist of a clip at a far lower rate than the project's (#1906).
 - `tests/eventediting_tests.cpp` (fake window system, real engine): selecting with clicks and Ctrl, moving and copying
   with drags, shared copies with Alt and Shift, onto another track; drags restricted with Ctrl, across and down, moving
-  and copying, and Ctrl and a click still deselecting; Ctrl and a click adding to the selection and taking out at an
-  edge (Disable Snapping) and with Ctrl as Copy, and a Ctrl drag then still copying; with Shift as Copy, the selection
-  unchanged while the button is held; with Ctrl as Copy, a Ctrl press moved past the drag threshold and released before
-  the drag delay as a click, one released after the drag delay without a move since, copying only the pressed event, not
-  the selection from before the press, and no event that went while the button was held selected by the release; the
-  drag delay (a drag released at once is a click, one held past it shows and moves); a selection on two tracks moved two
-  tracks down and copied back in one undo step each, and only in time when a track's type doesn't fit; the arrow keys'
-  commands along a track and at its ends; resizing at the edges, splitting with Alt, adding parts with a double click at
-  a bar and between the locators; the edit commands on the selection (delete, mute, lock, nudging, duplicating, moving
-  to the cursor, splitting at the cursor and the locators, gluing, filling the locators with the last copy cut,
-  converting a shared copy to a real one), the select submenu, muted events shown greyed out and locked ones kept; the
-  lock and shared icons inside the event's upper right corner, side by side, following `event.set`, a shared
-  `event.copy`, `event.toRealCopy` and undo; repeating by dragging: the handle's pointer, a drag over two lengths
-  showing and making two real copies in one undo step, with Shift shared ones, less than half a length none, Alt at the
-  last selected event's lower right corner, and a lane lower than two rows resizing there instead; a
-  drag of an audio event's end and start showing, at every step, the box, waveform, fades and volume line the release
-  leaves: both edges in both sizing modes, snapped and with Disable Snapping pressed and released mid-drag, while
-  another client moves the event; an audio event and a MIDI part selected together, and a second drag pressed before the
-  display has the first one's project; a locked event staying as it is; Escape cancelling it without reaching the key
-  commands; an edge on a zero crossing with Snap to Zero Crossing; a MIDI part's note drawn where the release puts it,
-  in both modes; a drag whose release the display didn't see, and one whose pressed event went, ending without their
-  preview. With the engine held,
-  a second release before the first one's project reaches the display, and the project that lands a release coming in
-  during the next drag with another client's move in it, which asks that drag's preview again.
-- `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge
-  and Backspace; Left and Right selecting parts, Up and Down stepping the tracks and selecting their first parts, also across a track
-  without parts, and only the track with no part selected; and Mod+K,
-  whose Repeat Events dialog makes three shared copies, and real copies from just a number typed and Enter; its count
-  is edited as the dialog shows, before the next update, and again when Tab or Shift+Tab moves to it. It also adds
-  MIDI and instrument parts while the start screen is open and after it closed, which show at their time and length (#1855).
+  and copying, with the Constraint Direction tool modifier changed through `settings.set` (Shift, empty), a restricted
+  copy mostly up or down onto another track of its type, one staying on its own track or pointing at a track of the
+  wrong type doing nothing, and Ctrl and a click still deselecting; Ctrl and a click adding to the selection and taking
+  out at an edge (Disable Snapping) and with Ctrl as Copy, and a Ctrl drag then still copying; with Shift as Copy, the
+  selection unchanged while the button is held; with Ctrl as Copy, a Ctrl press moved past the drag threshold and
+  released before the drag delay as a click, one released after the drag delay without a move since, copying only the
+  pressed event, not the selection from before the press, and no event that went while the button was held selected by
+  the release; the drag delay (a drag released at once is a click, one held past it shows and moves) and its
+  `editing.dragDelay` setting in milliseconds; a selection on two tracks moved two tracks down and copied back in one
+  undo step each, and only in time when a track's type doesn't fit; the arrow keys' commands along a track and at its
+  ends, and the arrow keys and Up and Down scrolling the event they select into view, across and onto its lane
+  vertically; resizing at the edges, splitting with Alt, adding parts with a double click at a bar and between the
+  locators; the edit commands on the selection (delete, mute, lock, nudging, duplicating, moving to the cursor,
+  splitting at the cursor and the locators, gluing, filling the locators with the last copy cut, converting a shared
+  copy to a real one), the select submenu, muted events shown greyed out and locked ones kept; the lock and shared icons
+  inside the event's upper right corner, side by side, following `event.set`, a shared `event.copy`, `event.toRealCopy`
+  and undo; repeating by dragging: the handle's pointer, a drag over two lengths showing and making two real copies in
+  one undo step, with Shift shared ones, less than half a length none, Alt at the last selected event's lower right
+  corner, and a lane lower than two rows resizing there instead; a drag of an audio event's end and start showing, at
+  every step, the box, waveform, fades and volume line the release leaves: both edges in both sizing modes, snapped and
+  with Disable Snapping pressed and released mid-drag, while another client moves the event; an audio event and a MIDI
+  part selected together, and a second drag pressed before the display has the first one's project; a locked event
+  staying as it is; Escape cancelling it without reaching the key commands; an edge on a zero crossing with Snap to Zero
+  Crossing; a MIDI part's note drawn where the release puts it, in both modes; a drag whose release the display didn't
+  see, and one whose pressed event went, ending without their preview. With the engine held, a second release before the
+  first one's project reaches the display, and the project that lands a release coming in during the next drag with
+  another client's move in it, which asks that drag's preview again. A click on the same event right after a scripted
+  drag is a single click.
+- `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge and
+  Backspace; Left and Right selecting parts, Up and Down stepping the tracks and selecting their first parts, also
+  across a track without parts, only the track with no part selected, and changing nothing at the first or last track;
+  and Mod+K, whose Repeat Events dialog makes three shared copies, and real copies from just a number typed and Enter;
+  its count is edited as the dialog shows, before the next update, and again when Tab or Shift+Tab moves to it. It also
+  adds MIDI and instrument parts while the start screen is open and after it closed, which show at their time and length
+  (#1855).
 - The project-start checks cover move and copy previews and release at 1024 by 600, single and multiple selections,
   snapping on and off, musical and linear tracks, other tracks, and one-step undo. The fake-window checks cover left
   nudges, moving to the cursor, a musical preview across a tempo change, and musical nudges of mixed audio/MIDI

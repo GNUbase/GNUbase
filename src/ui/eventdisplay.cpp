@@ -87,14 +87,6 @@ namespace gnubase::ui
 			return *canvas;
 		}
 
-		bool inside(const Rml::Element* element, const Rml::Element* ancestor)
-		{
-			for (; element != nullptr; element = element->GetParentNode())
-				if (element == ancestor)
-					return true;
-			return false;
-		}
-
 		// A press in an in-place editor (#131, ui/inplaceeditor.h) is the editor's, not the lanes' under it.
 		bool inInPlaceEditor(const Rml::Element* element)
 		{
@@ -300,6 +292,9 @@ namespace gnubase::ui
 					m_presetsKnown = true;
 					showPresets();
 				}
+				if (const auto rate = values.find(g_userFramesPerSecondKey);
+					rate != values.end() && rate->is_number_integer())
+					followUserFrames(rate->get<int>());
 				if (const auto mode = values.find("ui.folderData"); mode != values.end())
 					setFolderMode(mode->get<std::string>());
 				if (const auto modifiers = values.find("ui.toolModifiers"); modifiers != values.end())
@@ -339,6 +334,11 @@ namespace gnubase::ui
 					m_treatMutedKnown = true;
 					setTreatMutedAudioLikeDeleted(muted->get<bool>());
 				}
+				if (const auto delay = values.find("editing.dragDelay"); delay != values.end())
+				{
+					m_dragDelay = delay->get<double>() / 1000.0;
+					m_dragDelayKnown = true;
+				}
 				bool display = false;
 				for (const char* key : g_displayKeys)
 					if (const auto value = values.find(key); value != values.end())
@@ -366,6 +366,13 @@ namespace gnubase::ui
 					m_presets = result.value.at("value");
 					showPresets();
 				}
+			});
+		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_userFramesKnown &&
+					result.value.at("value").is_number_integer())
+					followUserFrames(result.value.at("value").get<int>());
 			});
 		// Shown once all have answered, not once each.
 		m_displayAsked = g_displayKeys.size();
@@ -432,6 +439,12 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_treatMutedKnown) // newer changes win
 					setTreatMutedAudioLikeDeleted(result.value.at("value").get<bool>());
+			});
+		m_binding.send("settings.get", {{"key", "editing.dragDelay"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_dragDelayKnown) // newer changes win
+					m_dragDelay = result.value.at("value").get<double>() / 1000.0;
 			});
 		requestMarkers();
 		showAutoScroll();
@@ -738,9 +751,9 @@ namespace gnubase::ui
 			const Json& own = event.at("color");
 			return own.is_string() ? spanColor(own.get<std::string>()) : colors[event.at("track").get<uint64_t>()];
 		};
-		// With onTrackLane false, the track's lane gets no span for it: audio events show there where they are in
+		// With wholeSpan false, the track's lane gets no span for it: audio events show there where they are in
 		// front.
-		const auto addEvent = [&](const Json& event, double start, double end, bool onTrackLane = true)
+		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const TimeSpan span{start, end - start, colorOf(event)};
@@ -755,19 +768,19 @@ namespace gnubase::ui
 				m_locked.insert(event.at("id").get<uint64_t>());
 			if (event.value("shared", uint64_t{0}) != 0)
 				m_shared.insert(event.at("id").get<uint64_t>());
-			if (onTrackLane)
+			if (wholeSpan)
 			{
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
 			}
 			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !onTrackLane, !onTrackLane, {}});
+				std::nullopt, !wholeSpan, !wholeSpan, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
 				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !onTrackLane, {}});
+					std::nullopt, false, !wholeSpan, {}});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -1760,6 +1773,32 @@ namespace gnubase::ui
 		showSnap(); // the grid types are the format's
 	}
 
+	void EventDisplay::requestPresets()
+	{
+		m_binding.send("settings.get", {{"key", "ui.zoomPresets"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_presets = result.value.at("value");
+				m_presetsKnown = true;
+				showPresets();
+			});
+	}
+
+	void EventDisplay::followUserFrames(int framesPerSecond)
+	{
+		const int rate = std::max(1, framesPerSecond);
+		m_userFramesKnown = true;
+		if (rate == m_time.userFramesPerSecond)
+			return;
+		m_time.userFramesPerSecond = rate;
+		showRuler();
+		showGrid();
+		for (const std::function<void()>& listener : m_viewListeners)
+			listener();
+	}
+
 	void EventDisplay::setCrossHair(bool shown)
 	{
 		m_crossHair = shown;
@@ -1768,13 +1807,16 @@ namespace gnubase::ui
 
 	void EventDisplay::addZoomPreset(const std::string& name)
 	{
+		const double seconds = visibleLength();
 		Json presets = Json::array();
 		for (const Json& preset : m_presets)
 			if (preset.at("name") != name)
 				presets.push_back(preset);
-		presets.push_back({{"name", name}, {"seconds", visibleLength()}});
+		presets.push_back({{"name", name}, {"seconds", seconds}});
 		m_presets = std::move(presets);
-		savePresets();
+		m_presetsKnown = true;
+		m_binding.send("zoom.savePreset", {{"name", name}, {"seconds", seconds}});
+		showPresets();
 	}
 
 	bool EventDisplay::applyZoomPreset(const std::string& name)
@@ -1794,7 +1836,9 @@ namespace gnubase::ui
 			if (preset.at("name") != name)
 				presets.push_back(preset);
 		m_presets = std::move(presets);
-		savePresets();
+		m_presetsKnown = true;
+		m_binding.send("zoom.removePreset", {{"name", name}});
+		showPresets();
 	}
 
 	void EventDisplay::renameZoomPreset(const std::string& from, const std::string& to)
@@ -1802,13 +1846,8 @@ namespace gnubase::ui
 		for (Json& preset : m_presets)
 			if (preset.at("name") == from)
 				preset["name"] = to;
-		savePresets();
-	}
-
-	void EventDisplay::savePresets()
-	{
 		m_presetsKnown = true;
-		m_binding.send("settings.set", {{"key", "ui.zoomPresets"}, {"value", m_presets}});
+		m_binding.send("zoom.renamePreset", {{"name", from}, {"newName", to}});
 		showPresets();
 	}
 

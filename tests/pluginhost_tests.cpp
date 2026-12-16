@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -853,6 +854,42 @@ TEST_CASE("note ports, note names, render and the process mode pass through a ho
 	stall->deactivate();
 }
 
+TEST_CASE("presets pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	const std::unique_ptr<plugin::remote::RemotePlugin> blob = createRemote(manager, {"test:stateblob", "", "GNUbase"});
+	CHECK(plugin::extension<plugin::Presets>(*blob) == nullptr);
+
+	const auto check = [&]
+	{
+		auto* presets = plugin::extension<plugin::Presets>(*remote);
+		REQUIRE(presets != nullptr);
+		const std::vector<plugin::PresetInfo> list = presets->presets();
+		REQUIRE(list.size() == 3);
+		CHECK(list[0].name == "Unity");
+		CHECK(list[0].key == "unity");
+		CHECK(list[0].category == "Gain");
+		CHECK(list[0].location.empty());
+		CHECK(list[0].flags == plugin::PresetInfo::Factory);
+		CHECK(list[1].name == "Loud");
+		REQUIRE(presets->loadPreset(list[1]));
+		CHECK(valueOf(*remote, g_gain) == 6.0);
+		CHECK(savedValue(*remote, "test:gain", g_gain) == 6.0);
+		REQUIRE(presets->loadPreset(list[0]));
+		CHECK(valueOf(*remote, g_gain) == 0.0);
+	};
+
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+}
+
 TEST_CASE(
 	"a remote plugin's note port and note name rescans reach the engine, and the ports are read again", "[integration]")
 {
@@ -881,6 +918,57 @@ TEST_CASE(
 			plugin::NotePortInfo current;
 			return plugin.notePortInfo(true, 0, current) && current.name == "Notes B";
 		}));
+}
+
+TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	LocalHost host;
+	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
+	auto* localControls = plugin::extension<plugin::RemoteControls>(*local);
+	REQUIRE(localControls != nullptr);
+	const std::vector<plugin::RemoteControlsPage> expected = localControls->remoteControlsPages();
+	REQUIRE(expected.size() == 1);
+	CHECK(expected[0].section == "Main");
+	CHECK(expected[0].name == "Macros");
+	CHECK(expected[0].pageId == 7);
+	CHECK(!expected[0].forPreset);
+	CHECK(expected[0].params[0] == g_gain);
+	for (size_t i = 1; i < expected[0].params.size(); ++i)
+		CHECK(expected[0].params[i] == plugin::g_noParam);
+
+	const auto check = [&]
+	{
+		auto* controls = plugin::extension<plugin::RemoteControls>(*remote);
+		REQUIRE(controls != nullptr);
+		const std::vector<plugin::RemoteControlsPage> pages = controls->remoteControlsPages();
+		REQUIRE(pages.size() == expected.size());
+		for (size_t i = 0; i < pages.size(); ++i)
+		{
+			CHECK(pages[i].section == expected[i].section);
+			CHECK(pages[i].name == expected[i].name);
+			CHECK(pages[i].pageId == expected[i].pageId);
+			CHECK(pages[i].forPreset == expected[i].forPreset);
+			CHECK(pages[i].params == expected[i].params);
+		}
+	};
+	check(); // per vendor, the default
+	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
+			 plugins::HostingMode::PerPlugin, plugins::HostingMode::PerInstance})
+	{
+		INFO(plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		check();
+	}
+
+	// Reading the pages comes from the proxy's cache: it still answers after the host process is gone.
+	const uint32_t process = remote->host()->processId();
+	REQUIRE(manager.kill(process));
+	CHECK(eventually([&] { return !platform::processExists(process); }));
+	auto* controls = plugin::extension<plugin::RemoteControls>(*remote);
+	REQUIRE(controls != nullptr);
+	CHECK(controls->remoteControlsPages().size() == expected.size());
 }
 
 TEST_CASE("voices, context menus and track info pass through a host process in every hosting mode", "[integration]")
@@ -1182,6 +1270,36 @@ TEST_CASE("a checked plugin checks the note ports, note names and render extensi
 	CHECK(!render->hasHardRealtimeRequirement());
 	CHECK(checked.violations() == violations + 4);
 	CHECK(handled == 4);
+	threads.audio = false;
+}
+
+TEST_CASE("a checked plugin checks the remote controls extension", "[unit]")
+{
+	LocalHost host;
+	CheckThreads threads;
+	int handled = 0;
+	std::unique_ptr<plugin::Plugin> core = testformat::createTestPlugin("test:synth", host);
+	REQUIRE(core);
+	plugin::CheckedPlugin checked(std::move(core), threads, &countCheckedViolation, &handled);
+	REQUIRE(checked.init());
+
+	auto* controls = plugin::extension<plugin::RemoteControls>(checked);
+	REQUIRE(controls != nullptr);
+	const std::vector<plugin::RemoteControlsPage> pages = controls->remoteControlsPages();
+	REQUIRE(pages.size() == 1);
+	CHECK(pages[0].section == "Main");
+	CHECK(pages[0].name == "Macros");
+	CHECK(pages[0].pageId == 7);
+	CHECK(pages[0].params[0] == 1);
+	CHECK(pages[0].params[1] == 2);
+	CHECK(pages[0].params[2] == plugin::g_noParam);
+
+	// On the audio thread the call is refused and reported, in place of the plugin's own.
+	const uint32_t violations = checked.violations();
+	threads.audio = true;
+	CHECK(controls->remoteControlsPages().empty());
+	CHECK(checked.violations() == violations + 1);
+	CHECK(handled == 1);
 	threads.audio = false;
 }
 
@@ -2905,4 +3023,45 @@ TEST_CASE("a plugin's side-chain input is delay-compensated in process and throu
 	rt::WorkerPool remotePool(8);
 	const std::vector<float> remoteEight = render(true, &remotePool);
 	CHECK(remoteEight == remoteOne);
+}
+
+TEST_CASE("the plugin host benchmark runs every hosting mode at every block size", "[integration]")
+{
+#ifdef GNUBASE_BENCH
+	const test::TempDir dir;
+	const std::filesystem::path json = dir.path() / "bench.json";
+	const std::filesystem::path error = dir.path() / "bench-stderr.txt";
+	platform::ChildProcess bench = platform::ChildProcess::start(
+		GNUBASE_BENCH, {"--quick", "--case", "pluginHosts", "--json", json.u8string()}, error);
+	const std::optional<int> code = bench.wait(std::chrono::seconds(120));
+	if (!code || *code != 0)
+	{
+		std::ifstream stream(error);
+		INFO(std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()));
+	}
+	REQUIRE(code.value_or(-1) == 0);
+	Json results;
+	std::ifstream(json) >> results;
+	const Json& runs = results.at("cases").at("pluginHosts");
+	REQUIRE(runs.is_array());
+	CHECK(runs.size() == 12);
+	const std::map<std::string, size_t> processes{
+		{"shared", 1}, {"perVendor", 4}, {"perPlugin", 1}, {"perInstance", 8}};
+	std::set<std::pair<std::string, int>> seen;
+	for (const Json& run : runs)
+	{
+		const std::string mode = run.at("mode").get<std::string>();
+		const int blockSize = run.at("blockSize").get<int>();
+		CHECK(processes.count(mode) == 1);
+		CHECK((blockSize == 32 || blockSize == 64 || blockSize == 128));
+		CHECK(run.at("instances").get<int>() == 8);
+		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
+		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
+		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		seen.emplace(mode, blockSize);
+	}
+	CHECK(seen.size() == 12);
+#else
+	SUCCEED();
+#endif
 }

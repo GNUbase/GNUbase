@@ -254,8 +254,10 @@ namespace gnubase::engine
 		// Adds the values of the ramps between a part's controller events (reference manual pp. 1181-1182): an event
 		// whose curve is a ramp gets a value every g_automationInterval frames from the event before it on its lane
 		// until its own, where the event's MIDI 1.0 value changes, as automation lanes' MIDI ramps do. Playback thus
-		// sends the ramp without allocating on the audio thread.
-		void expandRamps(std::vector<RenderController>& events, size_t begin)
+		// sends the ramp without allocating on the audio thread. A poly pressure ramp only sends values while a note
+		// of its pitch plays (#2550): the notes are the part's, from firstNote on, that play.
+		void expandRamps(
+			std::vector<RenderController>& events, size_t begin, const std::vector<RenderNote>& notes, size_t firstNote)
 		{
 			std::map<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>, std::vector<size_t>> lanes;
 			for (size_t i = begin; i < events.size(); ++i)
@@ -264,6 +266,18 @@ namespace gnubase::engine
 				if (canCurve(event.type))
 					lanes[{event.type, event.number, event.channel, event.output}].push_back(i);
 			}
+			const auto held = [&notes, firstNote](const RenderController& event, time::Samples at)
+			{
+				if (event.type != ControllerType::PolyPressure)
+					return true;
+				return std::any_of(notes.begin() + static_cast<std::ptrdiff_t>(firstNote), notes.end(),
+					[&event, at](const RenderNote& note)
+					{
+						return !note.keySwitch && static_cast<uint16_t>(note.pitch) == event.number &&
+							note.channel == event.channel && note.output == event.output && note.start <= at &&
+							at < note.end;
+					});
+			};
 			std::vector<RenderController> generated;
 			for (auto& entry : lanes)
 			{
@@ -286,6 +300,8 @@ namespace gnubase::engine
 						const uint32_t midi1 = midi::curveMidi1Value(to.type, value);
 						if (midi1 == last)
 							continue;
+						if (!held(to, at))
+							continue;
 						last = midi1;
 						RenderController point = to;
 						point.position = at;
@@ -296,6 +312,35 @@ namespace gnubase::engine
 				}
 			}
 			events.insert(events.end(), generated.begin(), generated.end());
+		}
+
+		// Replaces each registered or assignable controller event with the four MIDI 1.0 control changes it plays as
+		// (#177), after expandRamps has added the values of its ramp.
+		void flattenParameters(std::vector<RenderController>& events, size_t begin)
+		{
+			std::vector<RenderController> flattened;
+			flattened.reserve(events.size() - begin);
+			for (size_t i = begin; i < events.size(); ++i)
+			{
+				const RenderController& event = events[i];
+				if (event.type != ControllerType::Registered && event.type != ControllerType::Assignable)
+				{
+					flattened.push_back(event);
+					continue;
+				}
+				for (const auto& [control, byte] :
+					midi::parameterControls(event.type == ControllerType::Registered, event.number, event.value))
+				{
+					RenderController point = event;
+					point.type = ControllerType::Control;
+					point.number = control;
+					point.value = midi::controllerFromMidi1(byte);
+					point.ramp = false;
+					flattened.push_back(std::move(point));
+				}
+			}
+			events.erase(events.begin() + static_cast<std::ptrdiff_t>(begin), events.end());
+			events.insert(events.end(), flattened.begin(), flattened.end());
 		}
 
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
@@ -309,6 +354,7 @@ namespace gnubase::engine
 			const time::Position endPosition{part.position.base, part.position.value + part.length};
 			const time::Ticks end = time::toTicks(endPosition, project.tempo, project.sampleRate);
 			const auto index = static_cast<int32_t>(channel.midiParts.size());
+			const size_t firstNote = channel.notes.size();
 			channel.midiParts.push_back({toSamples(project, start), toSamples(project, end)});
 			// The part's velocity adds to the track's modifiers, also while those are bypassed; its transpose plays
 			// in globalTranspose's sum per note, which Keep Transpose in Octave Range folds as one (#896).
@@ -399,19 +445,9 @@ namespace gnubase::engine
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
 					isMeta(controller.type) || controller.muted)
 					continue;
-				auto number = static_cast<uint8_t>(controller.number);
+				auto number = static_cast<uint16_t>(controller.number);
 				uint32_t output = 0;
 				auto midiChannel = static_cast<uint8_t>(trackChannel.value_or(controller.channel));
-				// Registered and assignable controllers play as the control changes of MIDI 1.0 (#177), which every
-				// output and plugin takes, in their order.
-				if (controller.type == ControllerType::Registered || controller.type == ControllerType::Assignable)
-				{
-					for (const auto& [control, byte] : midi::parameterControls(
-							 controller.type == ControllerType::Registered, controller.number, controller.value))
-						channel.controllers.push_back({toSamples(project, start + controller.position),
-							ControllerType::Control, control, midi::controllerFromMidi1(byte), midiChannel, {}, index});
-					continue;
-				}
 				// Poly pressure presses the key of its note wherever the note plays, and goes nowhere if the note
 				// doesn't play, as live input's does (#870). Pressure without a note moves by the transposition.
 				if (controller.type == ControllerType::PolyPressure)
@@ -436,7 +472,8 @@ namespace gnubase::engine
 					controller.value, midiChannel, controller.data, index, output,
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type)});
 			}
-			expandRamps(channel.controllers, firstController);
+			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
+			flattenParameters(channel.controllers, firstController);
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -912,6 +949,365 @@ namespace gnubase::engine
 				gap = gapHere;
 			}
 			return merged;
+		}
+
+		// CC Automation Setup's Automation Merge Modes on playback (#2542, reference manual pp. 1183-1185). A MIDI
+		// part's controller data and the controller's automation lane combine into the lane's curve, and the part's
+		// events are left out of the channel's controller stream, which then plays only the combined curve.
+		struct MergeLaneSegment
+		{
+			bool beforeFirst = false;
+			bool gap = false;
+			bool hasNext = false;
+			RenderAutomationPoint active;
+			RenderAutomationPoint next;
+			double value = 0.0;
+
+			double valueAt(int64_t position) const;
+		};
+
+		double mergeLaneBetween(const RenderAutomationPoint& from, const RenderAutomationPoint& to, int64_t position)
+		{
+			if (position <= from.position)
+				return from.value;
+			if (position >= to.position)
+				return to.value;
+			const auto span = static_cast<double>(to.position - from.position);
+			if (from.shape == AutomationShape::Step)
+				return from.value;
+			if (from.shape == AutomationShape::Linear)
+			{
+				const double fraction = static_cast<double>(position - from.position) / span;
+				return from.value + ((to.value - from.value) * fraction);
+			}
+			const int64_t start =
+				from.position + (((position - from.position) / g_automationInterval) * g_automationInterval);
+			const int64_t end = std::min<int64_t>(start + g_automationInterval, to.position);
+			const double x0 = static_cast<double>(start - from.position) / span;
+			const double x1 = static_cast<double>(end - from.position) / span;
+			const double a = from.value + ((to.value - from.value) * automationBend(x0, from.curve));
+			const double b =
+				end == to.position ? to.value : from.value + ((to.value - from.value) * automationBend(x1, from.curve));
+			return a + ((b - a) * (static_cast<double>(position - start) / static_cast<double>(end - start)));
+		}
+
+		MergeLaneSegment mergeLaneSegmentAt(const Points& points, int64_t at)
+		{
+			MergeLaneSegment result;
+			const auto next = std::upper_bound(points.begin(), points.end(), at,
+				[](int64_t position, const RenderAutomationPoint& point) { return position < point.position; });
+			if (next == points.begin())
+			{
+				result.beforeFirst = true;
+				result.active = points.front();
+				result.value = points.front().value;
+				result.gap = points.front().gap;
+				return result;
+			}
+			result.active = *std::prev(next);
+			if (result.active.gap)
+			{
+				result.gap = true;
+				result.value = result.active.value;
+				return result;
+			}
+			if (next == points.end())
+			{
+				result.value = result.active.value;
+				return result;
+			}
+			result.hasNext = true;
+			result.next = *next;
+			result.value = mergeLaneBetween(result.active, result.next, at);
+			return result;
+		}
+
+		double MergeLaneSegment::valueAt(int64_t position) const
+		{
+			if (beforeFirst || gap || !hasNext)
+				return active.value;
+			return mergeLaneBetween(active, next, position);
+		}
+
+		struct MergePartCurve
+		{
+			int64_t start = 0;
+			int64_t end = 0;
+			int64_t holdEnd = std::numeric_limits<int64_t>::max();
+			std::vector<std::pair<int64_t, double>> events; // sorted by position
+		};
+
+		// The part's controller value at a position, or none where the part has no data in this merge mode.
+		std::optional<double> mergePartValue(
+			const std::vector<MergePartCurve>& parts, CcAutomationMergeMode mode, int64_t at)
+		{
+			std::optional<double> result;
+			int64_t chosen = std::numeric_limits<int64_t>::min();
+			for (const MergePartCurve& part : parts)
+			{
+				if (part.events.empty())
+					continue;
+				std::optional<double> value;
+				if (mode == CcAutomationMergeMode::Replace2LastValueContinues)
+				{
+					const int64_t first = part.events.front().first;
+					if (at >= first && at < part.end)
+					{
+						const auto found = std::upper_bound(part.events.begin(), part.events.end(), at,
+							[](int64_t position, const std::pair<int64_t, double>& event)
+							{ return position < event.first; });
+						value = std::prev(found)->second;
+					}
+					else if (at >= part.end && at < part.holdEnd)
+					{
+						value = part.events.back().second;
+					}
+				}
+				else if (at >= part.start && at < part.end)
+				{
+					const auto found = std::upper_bound(part.events.begin(), part.events.end(), at,
+						[](int64_t position, const std::pair<int64_t, double>& event)
+						{ return position < event.first; });
+					value = found == part.events.begin() ? part.events.front().second : std::prev(found)->second;
+				}
+				if (value && (!result || part.start >= chosen))
+				{
+					result = value;
+					chosen = part.start;
+				}
+			}
+			return result;
+		}
+
+		struct MergeOutput
+		{
+			bool gap = false;
+			bool usesLane = true;
+			double constant = 0.0;
+			double scale = 1.0;
+			double offset = 0.0;
+
+			double eval(double lane) const
+			{
+				if (gap)
+					return 0.0;
+				if (!usesLane)
+					return std::clamp(constant, 0.0, 1.0);
+				return std::clamp((scale * lane) + offset, 0.0, 1.0);
+			}
+		};
+
+		MergeOutput mergeOutputFor(
+			const MergeLaneSegment& segment, const std::optional<double>& part, CcAutomationMergeMode mode)
+		{
+			MergeOutput output;
+			if (segment.gap)
+			{
+				if (part)
+				{
+					output.usesLane = false;
+					output.constant = *part;
+				}
+				else
+				{
+					output.gap = true;
+				}
+				return output;
+			}
+			switch (mode)
+			{
+			case CcAutomationMergeMode::Replace1PartRange:
+			case CcAutomationMergeMode::Replace2LastValueContinues:
+				if (part)
+				{
+					output.usesLane = false;
+					output.constant = *part;
+				}
+				break;
+			case CcAutomationMergeMode::Average:
+				if (part)
+				{
+					output.scale = 0.5;
+					output.offset = 0.5 * *part;
+				}
+				break;
+			case CcAutomationMergeMode::Modulation:
+				if (part)
+				{
+					output.scale = 2.0 * *part;
+					output.offset = 0.0;
+				}
+				break;
+			case CcAutomationMergeMode::UseGlobalSettings:
+				break;
+			}
+			return output;
+		}
+
+		// Merges a controller's MIDI part data and automation lane into combined lane points, per the merge mode.
+		Points mergeControlledPoints(
+			const Points& lanePoints, const std::vector<MergePartCurve>& parts, CcAutomationMergeMode mode)
+		{
+			std::vector<int64_t> breaks;
+			for (const RenderAutomationPoint& point : lanePoints)
+				breaks.push_back(point.position);
+			// A curve plays as straight pieces on the 64-sample grid counted from the point it starts at. Break it on
+			// that grid, so the merged points keep its shape and clamping between points is seen.
+			for (size_t i = 0; i + 1 < lanePoints.size(); ++i)
+			{
+				if (lanePoints[i].shape != AutomationShape::Curve)
+					continue;
+				for (int64_t at = lanePoints[i].position + g_automationInterval; at < lanePoints[i + 1].position;
+					at += g_automationInterval)
+					breaks.push_back(at);
+			}
+			for (const MergePartCurve& part : parts)
+			{
+				breaks.push_back(part.start);
+				breaks.push_back(part.end);
+				for (const auto& event : part.events)
+					breaks.push_back(event.first);
+			}
+			std::sort(breaks.begin(), breaks.end());
+			breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+			// Where a scaled lane segment crosses 0 or 1 between two breaks, break there too: the clamp is flat past
+			// it, which endpoints clamped alone would miss.
+			std::vector<int64_t> crossings;
+			for (size_t i = 0; i + 1 < breaks.size(); ++i)
+			{
+				const int64_t a = breaks[i];
+				const int64_t b = breaks[i + 1];
+				const MergeLaneSegment segment = mergeLaneSegmentAt(lanePoints, a);
+				if (b <= a || segment.gap || segment.beforeFirst || !segment.hasNext ||
+					segment.active.shape == AutomationShape::Step)
+					continue;
+				const std::optional<double> part = mergePartValue(parts, mode, a);
+				const MergeOutput output = mergeOutputFor(segment, part, mode);
+				if (output.gap || !output.usesLane)
+					continue;
+				const double laneA = segment.valueAt(a);
+				const double laneB = segment.valueAt(b);
+				const double ua = (output.scale * laneA) + output.offset;
+				const double ub = (output.scale * laneB) + output.offset;
+				const double span = ub - ua;
+				if (std::abs(span) < 1e-12)
+					continue;
+				for (const double bound : {0.0, 1.0})
+				{
+					if ((ua - bound) * (ub - bound) >= 0.0)
+						continue;
+					const double at = static_cast<double>(a) +
+						((static_cast<double>(b) - static_cast<double>(a)) * (bound - ua) / span);
+					const auto crossing = static_cast<int64_t>(std::llround(at));
+					if (crossing > a && crossing < b)
+						crossings.push_back(crossing);
+				}
+			}
+			if (!crossings.empty())
+			{
+				breaks.insert(breaks.end(), crossings.begin(), crossings.end());
+				std::sort(breaks.begin(), breaks.end());
+				breaks.erase(std::unique(breaks.begin(), breaks.end()), breaks.end());
+			}
+
+			Points merged;
+			MergeOutput previous;
+			MergeLaneSegment previousSegment;
+			bool havePrevious = false;
+			AutomationShape previousShape = AutomationShape::Step;
+			for (const int64_t at : breaks)
+			{
+				const MergeLaneSegment segment = mergeLaneSegmentAt(lanePoints, at);
+				const std::optional<double> part = mergePartValue(parts, mode, at);
+				const MergeOutput output = mergeOutputFor(segment, part, mode);
+				const double value = output.eval(segment.value);
+				AutomationShape shape = AutomationShape::Step;
+				if (!output.gap && output.usesLane)
+				{
+					shape = segment.gap || segment.beforeFirst ? AutomationShape::Step : segment.active.shape;
+					if (!segment.hasNext)
+						shape = AutomationShape::Step;
+					if (shape == AutomationShape::Curve)
+						shape = AutomationShape::Linear; // broken into straight pieces on the grid above
+				}
+				if (havePrevious && !previous.gap && previous.usesLane && previousShape != AutomationShape::Step)
+				{
+					const double left = previous.eval(previousSegment.valueAt(at));
+					if (output.gap || std::abs(left - value) > 1e-9)
+						merged.push_back({at, left, AutomationShape::Step, 0.0, false});
+				}
+				merged.push_back({at, output.gap ? 0.0 : value, shape, 0.0, output.gap});
+				previous = output;
+				previousSegment = segment;
+				previousShape = shape;
+				havePrevious = true;
+			}
+			return merged;
+		}
+
+		void mergeControllerAutomation(const Project& project, RenderChannel& channel)
+		{
+			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
+				return;
+			std::vector<bool> removed(channel.controllers.size(), false);
+			bool changed = false;
+			for (RenderAutomationLane& lane : channel.automation)
+			{
+				if (lane.target.type != AutomationTargetType::Controller || lane.target.number >= 128 ||
+					lane.points.empty())
+					continue;
+				std::map<int32_t, std::vector<std::pair<int64_t, double>>> perPart;
+				std::vector<size_t> matched;
+				for (size_t i = 0; i < channel.controllers.size(); ++i)
+				{
+					if (removed[i])
+						continue;
+					const RenderController& controller = channel.controllers[i];
+					if (controller.type != ControllerType::Control || controller.number != lane.target.number ||
+						controller.channel != lane.target.channel || controller.part < 0 ||
+						static_cast<size_t>(controller.part) >= channel.midiParts.size())
+						continue;
+					perPart[controller.part].emplace_back(
+						controller.position, static_cast<double>(controller.value) / 4294967295.0);
+					matched.push_back(i);
+				}
+				if (matched.empty())
+					continue;
+				std::vector<MergePartCurve> parts;
+				parts.reserve(perPart.size());
+				for (auto& [index, events] : perPart)
+				{
+					std::stable_sort(
+						events.begin(), events.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+					const RenderPart& range = channel.midiParts[static_cast<size_t>(index)];
+					MergePartCurve curve;
+					curve.start = range.start;
+					curve.end = range.end;
+					const auto nextPoint = std::lower_bound(lane.points.begin(), lane.points.end(), range.end,
+						[](const RenderAutomationPoint& point, int64_t position) { return point.position < position; });
+					if (nextPoint != lane.points.end())
+						curve.holdEnd = nextPoint->position;
+					curve.events = std::move(events);
+					parts.push_back(std::move(curve));
+				}
+				std::stable_sort(parts.begin(), parts.end(),
+					[](const MergePartCurve& a, const MergePartCurve& b) { return a.start < b.start; });
+				CcAutomationMergeMode mode = project.ccAutomation.mergeMode(lane.target.number);
+				if (mode == CcAutomationMergeMode::UseGlobalSettings)
+					mode = project.ccAutomation.globalMergeMode;
+				lane.points = mergeControlledPoints(lane.points, parts, mode);
+				for (const size_t i : matched)
+					removed[i] = true;
+				changed = true;
+			}
+			if (!changed)
+				return;
+			std::vector<RenderController> kept;
+			kept.reserve(channel.controllers.size());
+			for (size_t i = 0; i < channel.controllers.size(); ++i)
+				if (!removed[i])
+					kept.push_back(std::move(channel.controllers[i]));
+			channel.controllers = std::move(kept);
 		}
 
 		// VCA faders (docs/features/link-groups.md): each channel's volume, static and automated, times the volume of
@@ -1580,6 +1976,7 @@ namespace gnubase::engine
 				for (RenderController& controller : *controllers)
 					if (controller.part >= 0)
 						controller.part = moved[static_cast<size_t>(controller.part)];
+			mergeControllerAutomation(project, channel);
 		}
 		return snapshot;
 	}

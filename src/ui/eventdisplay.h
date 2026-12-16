@@ -271,8 +271,9 @@ namespace gnubase::ui
 		// Editing parts and events (#85, eventediting.cpp, docs/features/parts-and-events.md). The selection is the
 		// display's, not the project's: audio event and MIDI part ids, ascending, also in the root's attribute
 		// selection. Edits go to the engine as event.* commands; a click selects, a drag moves once the press is held
-		// for the drag delay, Alt and a drag copies (with Shift too, shared copies), Ctrl (Cmd) while dragging keeps
-		// a move or copy across or up and down, a drag at an event's left or right edge resizes it, Alt and a click
+		// for the drag delay, Alt and a drag copies (with Shift too, shared copies), the Constraint Direction tool
+		// modifier (Ctrl or Cmd by default) while dragging keeps a move or copy across or up and down, a drag at an
+		// event's left or right edge resizes it, Alt and a click
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
@@ -630,7 +631,6 @@ namespace gnubase::ui
 		void zoomVertically(double factor);
 		void setView(TimelineView view);
 		void apply();
-		void savePresets();
 
 		// The document's menus, buttons and dialogs for the display (eventdisplaymenus.cpp).
 		struct CycleMarker
@@ -695,9 +695,11 @@ namespace gnubase::ui
 		void openDialog(const char* file);
 		void showFormat();
 		void showRuler();
+		void followUserFrames(int framesPerSecond);  // transport.userFramesPerSecond
 		void takeSnap(const engine::Json& settings); // from snap.changed or project.get
 		void followSnapFormat();                     // the ruler shows the snap settings' format
 		void showPresets();
+		void requestPresets();
 		void showAutoScroll();
 		void showSnap();
 		void showNudge();
@@ -761,7 +763,8 @@ namespace gnubase::ui
 		void narrowToPressed();
 		// Whether the keys are exactly the tool modifier of Copy or Shared Copy.
 		bool copyKeys(const std::string& keys) const;
-		// Whether the keys held restrict a drag of events: Ctrl (Cmd), unless they are a copy's tool modifier.
+		// Whether the keys held restrict a drag of events: the Constraint Direction tool modifier, unless they are a
+		// copy's tool modifier.
 		bool restricts(Rml::Event& event) const;
 		void areaUp(Rml::Event& event);
 		// A drag dx and dy dp from the press, across or up and down only when restricted.
@@ -821,6 +824,8 @@ namespace gnubase::ui
 		std::pair<engine::Json, double> moveShift(double dx) const; // a drag of the selection, dx dp across
 		// Left and Right (reference manual p. 253): the event before (-1) or after (1) the selected ones on the lane.
 		void selectNeighbour(int direction);
+		// Scrolls the lanes so that the event shows: across, and its lane vertically.
+		void revealEvent(uint64_t id);
 		// Adds a part on the lane from start to end, ticks, and selects it: an audio part on an audio track, a MIDI
 		// part on a MIDI or instrument track.
 		void addPart(size_t lane, time::Ticks start, time::Ticks end);
@@ -1020,6 +1025,10 @@ namespace gnubase::ui
 		// Whether the pressed modifiers, or the keys, are the ones the user setting ui.toolModifiers gives the action.
 		bool modifiers(const char* action) const { return modifiers(action, m_pressed); }
 		bool modifiers(const char* action, const std::string& keys) const;
+		// Whether all the keys of the action's tool modifier are held, with any more.
+		bool holdsModifier(const char* action, const std::string& keys) const;
+		// The keys without the keys of the action's tool modifier.
+		std::string withoutModifier(const char* action, const std::string& keys) const;
 		// What a press at x and y dp in the event lanes does with the tool, unless the object selection tool takes it.
 		bool toolDown(double x, double y);
 		void toolMove(double x, double y);
@@ -1303,7 +1312,8 @@ namespace gnubase::ui
 		TimeFormat m_format = TimeFormat::BarsBeats;
 		bool m_crossHair = true;
 		engine::Json m_presets = engine::Json::array();
-		bool m_presetsKnown = false; // changed since they were asked for
+		bool m_presetsKnown = false;    // changed since they were asked for
+		bool m_userFramesKnown = false; // transport.userFramesPerSecond changed since it was asked for
 
 		Drag m_drag = Drag::None;
 		float m_dragX = 0.0F; // where it started, in the window's pixels
@@ -1354,6 +1364,8 @@ namespace gnubase::ui
 		bool m_wheelVolumeKnown = false;
 		bool m_rangeSplits = false; // editing.rangeToolSplitsPartlySelectedEvents
 		bool m_rangeSplitsKnown = false;
+		double m_dragDelay = 0.2; // seconds: editing.dragDelay, in milliseconds
+		bool m_dragDelayKnown = false;
 		std::optional<std::pair<double, double>> m_mouse; // over the lanes, in dp, while the mouse is there
 		std::string m_held;           // the modifier keys held, as modifiersOf joins them, for the pointer
 		std::set<int> m_modifierKeys; // the modifier keys seen going down and not up (Rml::Input::KeyIdentifier)

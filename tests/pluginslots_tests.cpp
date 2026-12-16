@@ -744,6 +744,42 @@ TEST_CASE("a slot whose plugin can't be made is unavailable, and one whose plugi
 	CHECK(slots.status(4).empty());
 }
 
+TEST_CASE("an effect slot's plugin comes from the remote factory, and built-in ids stay local", "[unit]")
+{
+	plugins::HostManager jobs;
+	std::atomic<int> remoteCalls{0};
+	const plugins::SlotInstances::RemoteFactory remote =
+		[&remoteCalls](
+			const std::string& plugin, gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+	{
+		++remoteCalls;
+		if (plugin != "test:counting")
+			return nullptr;
+		auto made = std::make_unique<CountingPlugin>(1, true);
+		made->init();
+		return made;
+	};
+	plugins::SlotInstances slots(jobs, [] {}, [](uint64_t /*generation*/) { return true; }, {}, remote);
+	RenderSlot effect;
+	effect.id = 1;
+	effect.plugin = "test:counting";
+	RenderSlot gain;
+	gain.id = 2;
+	gain.plugin = "builtin:gainPan";
+	RenderSlot midi;
+	midi.id = 3;
+	midi.plugin = "builtin:chordGenerator";
+	const std::vector<plugins::SlotInstances::Wanted> wanted{{&effect, 2}, {&gain, 2}, {&midi, 2}};
+	slots.update(wanted, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update(wanted, 48000.0, 128); // in the graph now
+	CHECK(slots.status(1) == "active");
+	CHECK(slots.processor(1) != nullptr);
+	CHECK(slots.status(2) == "active");
+	CHECK(slots.status(3) == "unavailable");
+	CHECK(remoteCalls == 1);
+}
+
 TEST_CASE("an audio plugin slot that names a built-in MIDI effect is unavailable", "[unit]")
 {
 	plugins::HostManager jobs;
@@ -1253,3 +1289,162 @@ TEST_CASE("a split slot on a mono channel runs in stereo, so both sides of the p
 	CHECK_THAT(leftDb, WithinAbs(-24.0, 0.1));
 	CHECK_THAT(rightDb, WithinAbs(-200.0, 0.1)); // the plugin's silent right side, and the silent source channel
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_TEST_PLUGINS_DIR
+#define GNUBASE_TEST_PLUGINS_DIR "plugins"
+#endif
+
+namespace
+{
+	constexpr size_t g_vst3LatencyFrames = 64;
+	constexpr size_t g_vst3RenderFrames = 1024;
+
+	void setPatientDeadlines(Engine& engine)
+	{
+		gnubase::plugin::remote::Deadlines patient;
+		patient.realtimeMinimum = patient.offline;
+		patient.realtimeMaximum = patient.offline;
+		engine.pluginHosts().setDeadlines(patient);
+	}
+
+	std::string scanVst3LatencyPlugin(Client& client)
+	{
+		const std::string path =
+			(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3").u8string();
+		const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+		CHECK(started.at("started") == true);
+		const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+		REQUIRE(scanned.has_value());
+		const Json result = scanned.value_or(Json::object());
+		REQUIRE(result.at("plugins").size() == 1);
+		const Json& plugins = result.at("plugins").at(0).at("plugins");
+		REQUIRE(plugins.size() == 1);
+		return plugins.at(0).get<std::string>();
+	}
+
+	// Two monitored tracks with the same sine: with the plugin, one carries it through the scanned VST3 latency
+	// effect, which delays it by its reported latency; the graph compensates the other path by as much.
+	std::vector<float> renderVst3Latency(bool withPlugin, const char* mode, int threads)
+	{
+		Engine engine;
+		Client client(engine);
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		setPatientDeadlines(engine);
+		run(client, "pluginhost.setMode", {{"mode", mode}});
+		std::string plugin;
+		if (withPlugin)
+			plugin = scanVst3LatencyPlugin(client);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+		const ObjectId first = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		const ObjectId second = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", first}, {"monitor", true}});
+		run(client, "channel.set", {{"channel", second}, {"monitor", true}});
+		if (withPlugin)
+		{
+			const Json slot =
+				run(client, "plugin.insert", {{"channel", second}, {"plugin", plugin}}).at("slot").at("id");
+			waitForPlugin(client, slot, "active");
+			CHECK(run(client, "channel.latency", {{"channels", {second}}}).at("channels").at(0).at("total") ==
+				static_cast<int64_t>(g_vst3LatencyFrames));
+		}
+		run(client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		run(client, "audio.render", {{"frames", g_vst3RenderFrames}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_vst3RenderFrames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactly and latency-compensated in every "
+		  "hosting mode",
+	"[integration]")
+{
+	const std::vector<float> plain = renderVst3Latency(false, "shared", 1);
+	REQUIRE(plain.size() == g_vst3RenderFrames);
+	CHECK(std::any_of(plain.begin(), plain.end(), [](float sample) { return sample != 0.0f; }));
+	const auto check = [&plain](const std::vector<float>& rendered)
+	{
+		REQUIRE(rendered.size() == plain.size());
+		for (size_t i = 0; i < g_vst3LatencyFrames; ++i)
+			CHECK(rendered[i] == 0.0f);
+		for (size_t i = g_vst3LatencyFrames; i < g_vst3RenderFrames; ++i)
+			CHECK(rendered[i] == plain[i - g_vst3LatencyFrames]);
+	};
+	for (const char* mode : {"shared", "perVendor", "perPlugin", "perInstance"})
+	{
+		CAPTURE(mode);
+		check(renderVst3Latency(true, mode, 1));
+	}
+	check(renderVst3Latency(true, "perVendor", 8));
+}
+
+TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and passes its audio through unchanged",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	setPatientDeadlines(engine);
+	const std::string path =
+		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-analyzer.clap").u8string();
+	const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+	CHECK(started.at("started") == true);
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+
+	const std::string id = "clap:org.gnubase.test.analyzer";
+	const Json state = run(client, "plugins.get");
+	Json plugin = nullptr;
+	for (const Json& each : state.at("plugins"))
+		if (each.at("id") == id)
+			plugin = each;
+	REQUIRE(!plugin.is_null());
+	CHECK(plugin.at("kind") == "effect");
+	CHECK(plugin.at("features") == Json::array({"analyzer"}));
+	CHECK(std::find(plugin.at("collections").begin(), plugin.at("collections").end(), "Default") !=
+		plugin.at("collections").end());
+	const Json defaultCollection = state.at("collections").at("effect").at("collections").at(0);
+	REQUIRE(defaultCollection.at("name") == "Default");
+	bool listed = false;
+	for (const Json& entry : defaultCollection.at("entries"))
+		if (entry.at("type") == "plugin" && entry.at("id") == id)
+			listed = true;
+	CHECK(listed);
+
+	const auto setUpDevice = [](Client& renderClient)
+	{
+		run(renderClient, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+		const ObjectId channel =
+			run(renderClient, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(renderClient, "channel.set", {{"channel", channel}, {"monitor", true}});
+		return channel;
+	};
+	Engine dryEngine;
+	Client dryClient(dryEngine);
+	setUpDevice(dryClient);
+	run(dryClient, "audio.render", {{"frames", g_vst3RenderFrames}});
+	const std::vector<float> dry =
+		run(dryClient, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_vst3RenderFrames}})
+			.at("samples")
+			.get<std::vector<float>>();
+
+	const ObjectId channel = setUpDevice(client);
+	const Json slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id");
+	waitForPlugin(client, slot, "active");
+	run(client, "audio.render", {{"frames", g_vst3RenderFrames}});
+	const std::vector<float> wet =
+		run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_vst3RenderFrames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	REQUIRE(wet.size() == dry.size());
+	CHECK(wet == dry);
+}
+#endif

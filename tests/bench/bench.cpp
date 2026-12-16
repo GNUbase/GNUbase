@@ -9,8 +9,15 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/graph/graph.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginslot.h"
 #include "platform/process.h"
 #include "platform/rt/workerpool.h"
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -34,6 +41,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -317,6 +325,115 @@ namespace
 		return results;
 	}
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+	// The test gain plugin through the test plugin host (#76): eight instances across four vendor labels, so the
+	// hosting modes group them into one process (shared, perPlugin), four (perVendor) or eight (perInstance). Each
+	// block is processed at 32, 64 and 128 frames, and the case reports microseconds per instance and block and how
+	// many times faster than real time the whole graph renders. No budget is enforced: the measurements live in
+	// docs/features/plugin-hosting.md.
+	Json pluginHosts(const Options& options)
+	{
+		constexpr int instances = 8;
+		constexpr int vendors = 4;
+		constexpr uint32_t sampleRate = 48000;
+		constexpr uint32_t maxFrames = 128;
+		const size_t blocks = options.quick ? 200U : 1000U;
+		struct Mode
+		{
+			gnubase::engine::plugins::HostingMode mode;
+			const char* name;
+		};
+		const Mode modes[] = {
+			{gnubase::engine::plugins::HostingMode::Shared, "shared"},
+			{gnubase::engine::plugins::HostingMode::PerVendor, "perVendor"},
+			{gnubase::engine::plugins::HostingMode::PerPlugin, "perPlugin"},
+			{gnubase::engine::plugins::HostingMode::PerInstance, "perInstance"},
+		};
+		Json results = Json::array();
+		for (const Mode& mode : modes)
+		{
+			gnubase::engine::plugins::HostManager::Options hostOptions;
+			hostOptions.executable = GNUBASE_PLUGINHOST;
+			gnubase::engine::plugins::HostManager hosts(hostOptions);
+			hosts.restoreHosting(mode.mode, {});
+			std::vector<std::shared_ptr<gnubase::engine::plugins::PluginSlot>> slots;
+			slots.reserve(instances);
+			for (int i = 0; i < instances; ++i)
+			{
+				const std::string vendor = "Vendor " + std::to_string((i % vendors) + 1);
+				std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote = hosts.create({"test:gain", "", vendor});
+				if (!remote || !remote->init())
+					throw std::runtime_error("pluginHosts: cannot create test:gain in mode " + std::string(mode.name));
+				auto slot = std::make_shared<gnubase::engine::plugins::PluginSlot>(
+					std::move(remote), static_cast<uint64_t>(i + 1));
+				slot->setProcessMode(gnubase::plugin::ProcessMode::Offline);
+				slots.push_back(std::move(slot));
+			}
+			const size_t hostProcesses = hosts.hosts().size();
+			gnubase::engine::graph::GraphDesc desc;
+			desc.nodes.push_back(
+				{gnubase::engine::graph::NodeKind::InputBus, 0, gnubase::engine::ChannelFormat::Stereo, nullptr});
+			for (int i = 0; i < instances; ++i)
+				desc.nodes.push_back({gnubase::engine::graph::NodeKind::PluginSlot, static_cast<ObjectId>(i + 1),
+					gnubase::engine::ChannelFormat::Stereo, slots[static_cast<size_t>(i)]});
+			desc.nodes.push_back(
+				{gnubase::engine::graph::NodeKind::OutputBus, 0, gnubase::engine::ChannelFormat::Stereo, nullptr});
+			for (int i = 0; i < instances; ++i)
+			{
+				desc.audio.push_back({0, i + 1});
+				desc.audio.push_back({i + 1, instances + 1});
+			}
+			const gnubase::engine::graph::CompiledGraph graph(desc, sampleRate, maxFrames);
+			float* const* input = graph.audio(0);
+			std::vector<float> inputLeft(maxFrames);
+			for (uint32_t i = 0; i < maxFrames; ++i)
+			{
+				const auto sample = static_cast<float>(
+					0.25 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * static_cast<double>(i) / sampleRate));
+				inputLeft[i] = sample;
+				input[0][i] = sample;
+				input[1][i] = -0.5f * sample;
+			}
+			for (int warmup = 0; warmup < 16; ++warmup)
+				graph.process(maxFrames);
+			// The gain plugin at its default 0 dB passes every channel through; each of the instances adds to the
+			// output bus, so a host that failed or never started cannot pass as fast.
+			float* const* output = graph.audio(instances + 1);
+			for (uint32_t i = 0; i < maxFrames; ++i)
+			{
+				const float left = inputLeft[i] * static_cast<float>(instances);
+				const float right = -0.5f * inputLeft[i] * static_cast<float>(instances);
+				if (std::abs(output[0][i] - left) > 1e-3f || std::abs(output[1][i] - right) > 1e-3f)
+					throw std::runtime_error(
+						"pluginHosts: a test gain instance did not pass audio in mode " + std::string(mode.name));
+			}
+			for (uint32_t blockSize : {32U, 64U, 128U})
+			{
+				for (int warmup = 0; warmup < 4; ++warmup)
+					graph.process(blockSize);
+				const auto start = std::chrono::steady_clock::now();
+				for (size_t block = 0; block < blocks; ++block)
+					graph.process(blockSize);
+				const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+				for (const auto& slot : slots)
+					if (slot->failed())
+						throw std::runtime_error(
+							"pluginHosts: a test gain instance failed in mode " + std::string(mode.name));
+				const double microseconds = took.count() * 1e6 / (static_cast<double>(blocks) * instances);
+				const double realTime =
+					(static_cast<double>(blocks) * static_cast<double>(blockSize) / sampleRate) / took.count();
+				std::printf("pluginHosts  mode %-11s  frames %3u  processes %2zu  %8.2f us per instance and block  "
+							"%8.2fx real time\n",
+					mode.name, blockSize, hostProcesses, microseconds, realTime);
+				results.push_back({{"mode", mode.name}, {"blockSize", blockSize}, {"instances", instances},
+					{"hostProcesses", hostProcesses}, {"microsecondsPerInstanceBlock", microseconds},
+					{"realTimeFactor", realTime}});
+			}
+		}
+		return results;
+	}
+#endif
+
 	struct Case
 	{
 		const char* name;
@@ -328,6 +445,9 @@ namespace
 		{"tracks", &tracks},
 		{"blockSizes", &blockSizes},
 		{"transposedEvents", &transposedEvents},
+#ifndef GNUBASE_NO_TEST_PLUGINS
+		{"pluginHosts", &pluginHosts},
+#endif
 	};
 
 	int benchmark(int argc, char** argv)
