@@ -268,6 +268,7 @@ namespace gnubase::app
 			m_keepScriptRunning = std::move(keepRunning);
 		}
 		ui::EngineBinding& binding() { return m_binding; }
+		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
 		ui::Window& mainWindow() { return m_main; }

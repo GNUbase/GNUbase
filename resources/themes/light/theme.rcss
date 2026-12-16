@@ -1875,11 +1875,11 @@
 	{
 		color: #566273;
 	}
-	.inspector .insert.bypassed, .inspector .insert.inactive
+	.insert.bypassed, .insert.inactive
 	{
 		color: #566273;
 	}
-	.inspector .insert.empty .insert-name
+	.insert.empty .insert-name
 	{
 		color: #566273;
 	}

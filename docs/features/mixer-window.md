@@ -102,6 +102,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
+      .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
+                                        (.insert rows, plugin-slots.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md)
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
@@ -111,6 +113,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
         and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
+- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
+  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
+  `#mixer-insert-menu`.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
@@ -312,11 +317,11 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The right zone; the channel overview, the meter bridge and the inserts section (#113); channel visibility
-configurations, the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures
-browser and pictures in the track list; and the Functions menu's other items (pp. 461-462): Link Sections to
-Configurations, Control Room Cue Channels, Direct Routing's Summing Mode and After Fader Listen Mode. The windows'
-places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
+the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
+Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct Routing's
+Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.layout` and workspaces
+([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -369,6 +374,9 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
   while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
   `tests/channellatency_tests.cpp`).
+- `tests/inserts_ui_tests.cpp` checks the mixer's Inserts section: hidden until Set up Window Layout shows it, the
+  shared rack's effect selector, control panel, bypass, deactivate, split destinations and slot context menu, the same
+  rack in the channel settings window replacing an effect in one undo step, and its pseudo-localization audit.
 - `tests/mixerwindow_tests.cpp`: the zoom palette's buttons widening and narrowing the strips to their ends, where they
   are disabled, and making the notepad taller and lower, as `mixer.set` from the engine does; the Functions menu's
   Zoom items, Copy First Selected Channel's Settings and Paste Settings to Selected Channels (disabled without a

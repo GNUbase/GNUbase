@@ -6,7 +6,9 @@
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/docking.h"
+#include "ui/insertrack.h"
 #include "ui/metercolors.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -286,7 +288,8 @@ namespace gnubase::ui
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
 		// by default, the channel settings window shows them.
-		std::string sectionsRml(bool audio, bool shown, bool hasSends)
+		std::string sectionsRml(
+			bool audio, bool shown, bool hasSends, const std::string& insertsLabel, const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			const auto knob = [&number](
@@ -310,7 +313,7 @@ namespace gnubase::ui
 			{ return R"(<div class="mixer-row">)" + controls + "</div>"; };
 			const auto choice = [](const std::string& param, const char* title)
 			{ return R"(<select param=")" + param + R"(" title=")" + title + R"("/>)"; };
-			const auto section = [audio, shown](const char* id, const char* label, const std::string& controls)
+			const auto section = [audio, shown](const char* id, const std::string& label, const std::string& controls)
 			{
 				return std::string(R"(<div class="mixer-section mixer-)") + id + R"(" section=")" + id +
 					R"(" label=")" + label + (shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") +
@@ -342,15 +345,16 @@ namespace gnubase::ui
 					.append(controls)
 					.append("</div>");
 			}
-			return section("pre", "Pre",
-					   knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
-						   row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") +
-							   choice("pre.lowCut.slope", "Low-Cut Slope") +
-							   frequency("pre.lowCut.frequency", "Low-Cut Frequency", 20.0, 20.0)) +
-						   row(toggle("pre.highCut.on", "High-Cut Filter", "HC") +
-							   choice("pre.highCut.slope", "High-Cut Slope") +
-							   frequency("pre.highCut.frequency", "High-Cut Frequency", 50.0, 20000.0))) +
-				section("eq", "Equalizer", eq) +
+			std::string rml = section("pre", "Pre",
+				knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
+					row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") + choice("pre.lowCut.slope", "Low-Cut Slope") +
+						frequency("pre.lowCut.frequency", "Low-Cut Frequency", 20.0, 20.0)) +
+					row(toggle("pre.highCut.on", "High-Cut Filter", "HC") +
+						choice("pre.highCut.slope", "High-Cut Slope") +
+						frequency("pre.highCut.frequency", "High-Cut Frequency", 50.0, 20000.0)));
+			if (!insertsControls.empty())
+				rml += section("inserts", insertsLabel, insertsControls);
+			rml += section("eq", "Equalizer", eq) +
 				section("strip", "Strip",
 					row(toggle("strip.gate.on", "Noise Gate", "Gate") +
 						knob("strip.gate.threshold", "Threshold", -80.0, 0.0, -40.0) +
@@ -362,6 +366,7 @@ namespace gnubase::ui
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
 							knob("strip.limiter.threshold", "Threshold", -30.0, 0.0, 0.0))) +
 				section("sends", "Sends", hasSends ? sends : "");
+			return rml;
 		}
 
 		// The Quick Controls section (reference manual p. 495): a row per slot with the list of the track's parameters
@@ -665,9 +670,9 @@ namespace gnubase::ui
 		return result;
 	}
 
-	Mixer::Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-		MixerKind kind, MixerActions actions)
-		: m_binding(binding), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking),
+	Mixer::Mixer(EngineBinding& binding, const StringTable& strings, MeterReader& meters, Docking& docking,
+		Rml::Element& root, std::string view, MixerKind kind, MixerActions actions)
+		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("mixer")), m_docking(docking),
 		  m_root(root.GetObserverPtr()), m_view(std::move(view)), m_kind(kind), m_actions(std::move(actions)),
 		  m_meterReader(meters), m_metered(meters.show())
 	{
@@ -1052,6 +1057,8 @@ namespace gnubase::ui
 					requestQuickControls();
 			}));
 
+		m_insertRack = std::make_unique<InsertRack>(
+			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		if (!settings)
 		{
 			requestView();
@@ -2033,7 +2040,8 @@ namespace gnubase::ui
 							? R"(<div class="mixer-row"><select param="output" title="Output Routing"/></div>)"
 							: "") +
 					"</div>";
-			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio);
+			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
+				m_strings.text("inserts.title"), audio ? m_insertRack->rowsRml() : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml();
@@ -2369,6 +2377,9 @@ namespace gnubase::ui
 		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
 		if (values == nullptr)
 			return;
+		if (channel.channel != nullptr)
+			if (Rml::Element* section = strip.QuerySelector("[section=inserts]"))
+				m_insertRack->show(m_project, *channel.channel, *section, m_binding.handed());
 		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.
 		if (Rml::Element* link = strip.QuerySelector(".mixer-link"); link != nullptr && !link->IsClassSet("editing"))
@@ -4005,6 +4016,8 @@ namespace gnubase::ui
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
 					const std::string control = attribute(*target, "control");
+					if (control.rfind("inserts-", 0) == 0)
+						break; // the shared insert rack handles its own controls
 					// Channel Configuration (reference manual p. 209) switches the channel between mono and
 					// stereo; the button is disabled where it can't.
 					if (control == "channelConfiguration")

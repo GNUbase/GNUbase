@@ -68,6 +68,8 @@ add_library(gnubase-ui STATIC
 	infoline.h
 	inplaceeditor.cpp
 	inplaceeditor.h
+	insertrack.cpp
+	insertrack.h
 	inspector.cpp
 	inspector.h
 	instrumentrack.cpp

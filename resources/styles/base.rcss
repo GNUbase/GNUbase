@@ -2931,7 +2931,7 @@ splitter.column .splitter-grip-horizontal
 }
 
 .inspector-empty, .inspector.empty .inspector-header, .inspector.empty .inspector-sections,
-.inspector .unavailable, .inspector-section.collapsed .section-body
+.inspector .unavailable, .insert .unavailable, .inspector-section.collapsed .section-body
 {
 	display: none;
 }

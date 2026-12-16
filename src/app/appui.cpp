@@ -3018,8 +3018,8 @@ namespace gnubase::app
 		// The mixer in the lower zone (reference manual pp. 434-436), with a view of its own.
 		m_docking.add({"mixer", "Mixer", "project", "lower", [this](Rml::Element& element)
 			{
-				auto mixer = std::make_shared<ui::Mixer>(
-					m_binding, m_meters, m_docking, element, "lower", ui::MixerKind::LowerZone, mixerActions());
+				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
+					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				return mixer;
 			}});
@@ -3268,8 +3268,8 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the channel settings window from " + file.u8string());
 			}
 			document->Show();
-			shown->mixer = std::make_unique<ui::Mixer>(
-				m_binding, m_meters, m_docking, *root, std::string(), ui::MixerKind::ChannelSettings, mixerActions());
+			shown->mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root, std::string(),
+				ui::MixerKind::ChannelSettings, mixerActions());
 			m_docking.attach(name, *document);
 		}
 		shown->mixer->showTrack(track);
@@ -3736,7 +3736,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the mixer window from " + file.u8string());
 		}
 		document->Show();
-		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root,
+		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root,
 			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
 		m_docking.attach("mixer" + std::to_string(number), *document);
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
@@ -3995,7 +3995,8 @@ namespace gnubase::app
 	std::shared_ptr<void> AppUi::createInspector(Rml::Element& element)
 	{
 		auto inspector = std::make_shared<ui::Inspector>(
-			m_binding, element, [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
+			m_binding, m_strings, element,
+			[this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
 			[this](uint64_t track) { m_shell.post([this, track] { openArticulationMaps(m_main, track); }); },
 			[this](uint64_t track, bool project)
 			{

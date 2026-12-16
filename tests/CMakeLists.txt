@@ -109,6 +109,7 @@ add_executable(gnubase-tests
 	hitpoints_ui_tests.cpp
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
+	inserts_ui_tests.cpp
 	inspector_tests.cpp
 	instrumenthosting_tests.cpp
 	instrumentpresets_tests.cpp
