@@ -516,6 +516,7 @@ namespace gnubase::engine
 		std::array<bool, g_notes> m_routedLive{};
 		size_t m_soundingCount = 0;
 		int64_t m_next = -1;       // where playback goes on without a jump; -1 while stopped
+		uint64_t m_pass = 0;       // the current cycle pass, for play probability and velocity variance (#128)
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
 		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
 		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block

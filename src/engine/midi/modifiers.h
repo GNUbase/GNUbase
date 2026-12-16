@@ -91,6 +91,37 @@ namespace gnubase::engine::midi
 	// A seed for a note of a part, so that each note gets its own random values, the same every time it plays.
 	uint64_t noteSeed(uint64_t part, uint64_t note) noexcept;
 
+	// The velocity part of modifyNote, and its slot's velocity, as the render snapshot extracts it for a note so
+	// that playback can give the note its velocity variance on each cycle pass without allocating (audio thread).
+	struct VelocityChain
+	{
+		uint16_t base = 0; // the note's velocity before variance
+		int slotPercent = 100;
+		uint16_t slotMinimum = 1;
+		uint16_t slotMaximum = 65535;
+		bool slot = false;
+		bool changes = false;
+		uint8_t compressionNumerator = 1;
+		uint8_t compressionDenominator = 1;
+		int16_t shift = 0;
+		int16_t random = 0;
+		struct Range
+		{
+			RangeTarget target = RangeTarget::Off; // VelocityLimit or VelocityFilter
+			int minimum = 0;
+			int maximum = 127;
+		};
+		std::array<Range, 2> ranges{};
+		uint8_t rangeCount = 0;
+	};
+
+	VelocityChain makeVelocityChain(const Modifiers& modifiers, uint64_t seed, uint16_t baseVelocity, bool slot = false,
+		int slotPercent = 100, int slotMinimum = 1, int slotMaximum = 127) noexcept;
+	bool applyVelocityChain(const VelocityChain& chain, uint16_t variedVelocity, uint16_t& velocity) noexcept;
+	// The pitch part of modifyNote: transposed and randomized, then through the note ranges in order. False if it
+	// doesn't play: beyond 0 to 127 or filtered out by a range.
+	bool modifyPitch(const Modifiers& modifiers, uint64_t seed, uint8_t& pitch) noexcept;
+
 	// The pitch and velocity (16 bits) a note plays with: transposed, its velocity compressed, shifted and randomized,
 	// then through the ranges in order. False if it doesn't play: filtered out by a range or transposed beyond
 	// 0 to 127. The velocity stays as it is while no velocity modifier is on; otherwise they work in MIDI 1.0

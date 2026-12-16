@@ -4,6 +4,7 @@
 #include "engine/audio/fades.h"
 #include "engine/document/document.h"
 #include "engine/dsp/warp.h"
+#include "engine/midi/modifiers.h"
 #include "engine/midi/padvoices.h"
 
 #include <array>
@@ -98,12 +99,20 @@ namespace gnubase::engine
 		time::Samples cutEnd = 0;
 	};
 
+	struct RenderNoteRoll
+	{
+		uint64_t seed = 0; // the part's and the note's draw seed (#128)
+		double probability = 1.0;
+		double velocityVariance = 0.0;
+		midi::VelocityChain velocity{};
+	};
+
 	struct RenderNote
 	{
 		time::Samples start = 0;
 		time::Samples end = 0;
 		uint8_t pitch = 60;
-		uint16_t velocity = 0;
+		uint16_t velocity = 0; // on pass 0, and always while probability and velocity variance are their defaults
 		uint8_t channel = 0;
 		// An articulation map's key switch (#175): a jump sends the last one of its pitch before it, sounding or not.
 		bool keySwitch = false;
@@ -111,6 +120,10 @@ namespace gnubase::engine
 		// initial value of the others comes before it (addInitialExpressions).
 		uint8_t startsWith = 0;
 		uint32_t output = 0; // 0 for the track, otherwise an index into soundOutputs plus one
+		RenderNoteRoll roll{};
+		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
+		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
+		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;
 	};
 
 	// A point of a note's per-note expression (#176), with the note's played pitch and channel.

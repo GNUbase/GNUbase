@@ -1332,6 +1332,7 @@ namespace gnubase::engine
 			if (segment.position != m_next) // a start, a locate or a cycle jump
 			{
 				endAll(segment.offset, out);
+				m_pass = segment.lap ? m_pass + 1 : 0;
 				findChased(sequence, segment.position, chase, false);
 				m_chaseNotes = (chase & g_chaseNotes) != 0;
 				if (intoStrip)
@@ -1408,8 +1409,14 @@ namespace gnubase::engine
 			}
 			else if (starting == at)
 			{
-				if (note->end > note->start && !noteOn(*note, offset, out))
-					return;
+				uint16_t velocity = 0;
+				if (note->end > note->start && note->playsOn(m_pass, velocity))
+				{
+					RenderNote played = *note;
+					played.velocity = velocity;
+					if (!noteOn(played, offset, out))
+						return;
+				}
 				++note;
 			}
 			else
@@ -1608,6 +1615,10 @@ namespace gnubase::engine
 		for (size_t i = 0; i < count; ++i)
 		{
 			RenderNote note = sequence.notes[m_chasedNotes[i]];
+			uint16_t velocity = 0;
+			if (!note.playsOn(m_pass, velocity))
+				continue;
+			note.velocity = velocity;
 			note.end = std::max(note.end, position + 1);
 			const auto index = static_cast<uint16_t>(((note.channel % 16) * 128) + (note.pitch % 128));
 			if (!(note.output == 0 ? sounds(index) : routedIndex(index, note.output) < 2 * g_notes) &&
