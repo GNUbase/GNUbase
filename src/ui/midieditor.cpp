@@ -653,7 +653,7 @@ namespace gnubase::ui
 
 	void MidiEditor::filterPartMenu(const std::string& search)
 	{
-		Rml::Element* menu = m_menus.size() > 1 ? m_menus.at(1).get() : nullptr;
+		const Rml::Element* menu = m_menus.size() > 1 ? m_menus.at(1).get() : nullptr;
 		if (menu == nullptr)
 			return;
 		Rml::Element* heading = nullptr;
@@ -694,9 +694,13 @@ namespace gnubase::ui
 				current = i;
 				break;
 			}
-		const size_t target = current == parts.size() ? (next ? 0 : parts.size() - 1)
-			: next                                    ? (current + 1) % parts.size()
-													  : (current + parts.size() - 1) % parts.size();
+		size_t target = 0;
+		if (current == parts.size())
+			target = next ? 0 : parts.size() - 1;
+		else if (next)
+			target = (current + 1) % parts.size();
+		else
+			target = (current + parts.size() - 1) % parts.size();
 		if (parts.at(target).get<uint64_t>() != active)
 		{
 			m_pendingActivePart = parts.at(target).get<uint64_t>();

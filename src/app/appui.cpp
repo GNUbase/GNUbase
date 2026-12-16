@@ -3484,9 +3484,9 @@ namespace gnubase::app
 		ui::MidiEditor* lower = lowerZoneEditor();
 		if (lower == nullptr)
 			return nullptr;
-		if (Rml::Element* focus = window.context().GetFocusElement(); focus != nullptr && lower->owns(focus))
+		if (const Rml::Element* focus = window.context().GetFocusElement(); focus != nullptr && lower->owns(focus))
 			return lower;
-		for (Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
+		for (const Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
 			if (each->GetId() == "lower-zone")
 				return lower;
 		return nullptr;

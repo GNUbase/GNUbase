@@ -3295,7 +3295,11 @@ TEST_CASE("the audio part editor's Activate Part menu searches parts and key com
 	// Chorus is active; the parts follow in the menu's order and go round at the ends.
 	const auto activate = [&](const std::string& keys, uint64_t expected)
 	{
-		const std::string name = expected == f.part ? "Verse" : expected == f.other ? "Chorus" : "Bridge";
+		std::string name = "Bridge";
+		if (expected == f.part)
+			name = "Verse";
+		else if (expected == f.other)
+			name = "Chorus";
 		f.app.ui().key(f.window, keys);
 		REQUIRE(f.app.waitUntil([&] { return f.view().at("activePart") == expected; }));
 		REQUIRE(f.app.waitUntil([&] { return f.elements("#editor-active-part").at(0).at("text") == name; }));
