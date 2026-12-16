@@ -184,11 +184,11 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from a middle section of the project, and fails without a device, a stereo main
-		// mix or audio to play. playPreview plays samples at sampleRate, named as file, on the device's first two
-		// outputs, replacing what played; stopPreview stops it; previewPlaying and previewFile say whether one plays
-		// and which. The preview belongs to the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds);
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
+		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
+		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
+		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
