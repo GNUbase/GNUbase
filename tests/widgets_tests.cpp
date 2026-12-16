@@ -1475,6 +1475,53 @@ TEST_CASE("an element that replaces the one under a resting mouse gets its toolt
 	parked.reset();
 }
 
+TEST_CASE("a shown tooltip stays when its element is rendered anew with the same title", "[ui][slow]")
+{
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	Rml::Element& tooltip = *document.QuerySelector("tooltip");
+	const auto replace = [&document](const char* title)
+	{
+		Rml::Element* old = document.GetElementById("track");
+		Rml::ElementPtr created = document.CreateElement("div");
+		created->SetId("track");
+		created->SetClassNames("panel");
+		if (title != nullptr)
+			created->SetAttribute("title", title);
+		document.AppendChild(std::move(created));
+		old->GetParentNode()->RemoveChild(old);
+		document.GetContext()->RequestNextUpdate(0.0); // as code that changes elements does
+	};
+	const auto showsAudio01 = [&tooltip] { return tooltip.IsClassSet("shown") && tooltip.GetInnerRML() == "Audio 01"; };
+
+	app.ui().move(std::nullopt, at("#track"));
+	REQUIRE(app.waitUntil(showsAudio01));
+
+	// The update that finds the old element gone keeps the shown tooltip, and so does the one after it that looks
+	// for what is under the mouse now: no hiding and no rest again.
+	replace("Audio 01");
+	Rml::Context& context = *document.GetContext();
+	context.Update();
+	CHECK(showsAudio01());
+	context.Update();
+	CHECK(showsAudio01());
+
+	// Rendered anew again and again, more often than the rest: it stays shown throughout.
+	for (int render = 0; render < 10; ++render)
+	{
+		replace("Audio 01");
+		for (int frame = 0; frame < 10; ++frame)
+		{
+			app.shell().step(std::chrono::milliseconds(10));
+			CHECK(showsAudio01());
+		}
+	}
+
+	// It follows the new element: without a title in its place, it goes.
+	replace(nullptr);
+	CHECK(app.waitUntil([&tooltip] { return !tooltip.IsClassSet("shown"); }));
+}
+
 TEST_CASE("a tooltip asks for one more update when its element is gone, not for update after update", "[ui]")
 {
 	test::UiApp app;
