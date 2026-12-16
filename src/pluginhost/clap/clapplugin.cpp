@@ -4,12 +4,15 @@
 #include "plugin/remote/protocol.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace gnubase::pluginhost::clap
@@ -235,6 +238,19 @@ namespace gnubase::pluginhost::clap
 		const clap_host_state_t g_hostState = {markStateDirty};
 		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+		void hostPresetError(const clap_host_t* host, uint32_t /*locationKind*/, const char* /*location*/,
+			const char* /*loadKey*/, int32_t /*osError*/, const char* /*message*/) noexcept
+		{
+			ClapPlugin::host(host).presetError();
+		}
+
+		void hostPresetLoaded(const clap_host_t* host, uint32_t /*locationKind*/, const char* /*location*/,
+			const char* /*loadKey*/) noexcept
+		{
+			ClapPlugin::host(host).presetLoaded();
+		}
+
+		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
@@ -261,6 +277,11 @@ namespace gnubase::pluginhost::clap
 			entry.deinit();
 			throw std::runtime_error("the CLAP plugin has no plugin factory: " + path);
 		}
+		m_presetDiscovery =
+			static_cast<const clap_preset_discovery_factory_t*>(entry.get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
+		if (m_presetDiscovery == nullptr)
+			m_presetDiscovery = static_cast<const clap_preset_discovery_factory_t*>(
+				entry.get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT));
 	}
 
 	Module::~Module()
@@ -354,6 +375,9 @@ namespace gnubase::pluginhost::clap
 		m_params = static_cast<const clap_plugin_params_t*>(find(CLAP_EXT_PARAMS));
 		m_state = static_cast<const clap_plugin_state_t*>(find(CLAP_EXT_STATE));
 		m_stateContext = static_cast<const clap_plugin_state_context_t*>(find(CLAP_EXT_STATE_CONTEXT));
+		m_presetLoad = static_cast<const clap_plugin_preset_load_t*>(find(CLAP_EXT_PRESET_LOAD));
+		if (m_presetLoad == nullptr)
+			m_presetLoad = static_cast<const clap_plugin_preset_load_t*>(find(CLAP_EXT_PRESET_LOAD_COMPAT));
 		m_latency = static_cast<const clap_plugin_latency_t*>(find(CLAP_EXT_LATENCY));
 		m_tail = static_cast<const clap_plugin_tail_t*>(find(CLAP_EXT_TAIL));
 		m_render = static_cast<const clap_plugin_render_t*>(find(CLAP_EXT_RENDER));
@@ -441,6 +465,8 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
 			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
+			(id == plugin::Presets::extensionId() && m_module->presetDiscoveryFactory() == nullptr &&
+				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
 			(id == plugin::Tail::extensionId() && m_tail == nullptr) ||
 			(id == plugin::Render::extensionId() && m_render == nullptr) ||
@@ -450,8 +476,8 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr);
 		if (missing)
 			return nullptr;
-		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Latency,
-			plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Timers,
+		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets,
+			plugin::Latency, plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Timers,
 			plugin::FileDescriptors>(this, id);
 	}
 
@@ -933,6 +959,349 @@ namespace gnubase::pluginhost::clap
 		return m_state != nullptr && m_state->load(m_plugin, &stream);
 	}
 
+	// ---- Presets ----
+
+	namespace
+	{
+		struct PresetLocation
+		{
+			uint32_t kind = CLAP_PRESET_DISCOVERY_LOCATION_FILE;
+			uint32_t flags = 0;
+			std::string location;
+		};
+
+		struct PresetDiscovery
+		{
+			std::vector<PresetLocation> locations;
+			std::vector<std::string> extensions;
+		};
+
+		std::string lowerAscii(std::string text)
+		{
+			std::transform(text.begin(), text.end(), text.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return text;
+		}
+
+		bool sameText(std::string_view left, std::string_view right)
+		{
+			return lowerAscii(std::string(left)) == lowerAscii(std::string(right));
+		}
+
+		bool presetIndexerFiletype(
+			const clap_preset_discovery_indexer_t* indexer, const clap_preset_discovery_filetype_t* filetype)
+		{
+			if (indexer == nullptr || indexer->indexer_data == nullptr || filetype == nullptr)
+				return false;
+			auto& self = *static_cast<PresetDiscovery*>(indexer->indexer_data);
+			self.extensions.emplace_back(filetype->file_extension != nullptr ? filetype->file_extension : "");
+			return true;
+		}
+
+		bool presetIndexerLocation(
+			const clap_preset_discovery_indexer_t* indexer, const clap_preset_discovery_location_t* location)
+		{
+			if (indexer == nullptr || indexer->indexer_data == nullptr || location == nullptr)
+				return false;
+			if (location->kind != CLAP_PRESET_DISCOVERY_LOCATION_FILE &&
+				location->kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN)
+				return false;
+			PresetLocation entry;
+			entry.kind = location->kind;
+			entry.flags = location->flags;
+			if (location->kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE)
+			{
+				if (location->location == nullptr)
+					return false;
+				entry.location = location->location;
+			}
+			static_cast<PresetDiscovery*>(indexer->indexer_data)->locations.push_back(std::move(entry));
+			return true;
+		}
+
+		bool presetIndexerSoundpack(
+			const clap_preset_discovery_indexer_t* /*indexer*/, const clap_preset_discovery_soundpack_t* soundpack)
+		{
+			return soundpack != nullptr;
+		}
+
+		const void* presetIndexerExtension(const clap_preset_discovery_indexer_t* /*indexer*/, const char* /*id*/)
+		{
+			return nullptr;
+		}
+
+		struct PresetCollector
+		{
+			clap_preset_discovery_metadata_receiver_t receiver{};
+			std::string pluginId;
+			uint32_t locationFlags = 0;
+			std::string location;
+			std::vector<plugin::PresetInfo> presets;
+
+			plugin::PresetInfo current;
+			bool active = false;
+			bool hasPluginId = false;
+			bool matches = false;
+			bool flagsGiven = false;
+			uint32_t clapFlags = 0;
+			std::string category;
+		};
+
+		PresetCollector& presetCollector(const clap_preset_discovery_metadata_receiver_t* receiver)
+		{
+			return *static_cast<PresetCollector*>(receiver->receiver_data);
+		}
+
+		uint32_t presetFlags(uint32_t clapFlags)
+		{
+			uint32_t flags = 0;
+			if ((clapFlags & CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT) != 0)
+				flags |= plugin::PresetInfo::Factory;
+			if ((clapFlags & CLAP_PRESET_DISCOVERY_IS_USER_CONTENT) != 0)
+				flags |= plugin::PresetInfo::User;
+			if ((clapFlags & CLAP_PRESET_DISCOVERY_IS_FAVORITE) != 0)
+				flags |= plugin::PresetInfo::Favorite;
+			return flags;
+		}
+
+		void finishPreset(PresetCollector& self)
+		{
+			if (!self.active)
+				return;
+			self.active = false;
+			if (self.hasPluginId && !self.matches)
+				return;
+			self.current.location = self.location;
+			self.current.flags = presetFlags(self.flagsGiven ? self.clapFlags : self.locationFlags);
+			self.current.category = std::move(self.category);
+			self.presets.push_back(std::move(self.current));
+			self.current = plugin::PresetInfo{};
+		}
+
+		void presetCollectorError(
+			const clap_preset_discovery_metadata_receiver_t* /*receiver*/, int32_t /*osError*/, const char* /*message*/)
+		{
+		}
+
+		bool presetCollectorBegin(
+			const clap_preset_discovery_metadata_receiver_t* receiver, const char* name, const char* loadKey)
+		{
+			PresetCollector& self = presetCollector(receiver);
+			finishPreset(self);
+			self.current = plugin::PresetInfo{};
+			self.current.name = name != nullptr ? name : "";
+			self.current.key = loadKey != nullptr ? loadKey : "";
+			self.active = true;
+			self.hasPluginId = false;
+			self.matches = false;
+			self.flagsGiven = false;
+			self.clapFlags = 0;
+			self.category.clear();
+			return true;
+		}
+
+		void presetCollectorPluginId(
+			const clap_preset_discovery_metadata_receiver_t* receiver, const clap_universal_plugin_id_t* pluginId)
+		{
+			PresetCollector& self = presetCollector(receiver);
+			if (!self.active || pluginId == nullptr)
+				return;
+			self.hasPluginId = true;
+			if (pluginId->abi != nullptr && pluginId->id != nullptr && sameText(pluginId->abi, "clap") &&
+				self.pluginId == pluginId->id)
+				self.matches = true;
+		}
+
+		void presetCollectorSoundpack(
+			const clap_preset_discovery_metadata_receiver_t* /*receiver*/, const char* /*soundpackId*/)
+		{
+		}
+
+		void presetCollectorFlags(const clap_preset_discovery_metadata_receiver_t* receiver, uint32_t flags)
+		{
+			PresetCollector& self = presetCollector(receiver);
+			if (!self.active)
+				return;
+			self.flagsGiven = true;
+			self.clapFlags = flags;
+		}
+
+		void presetCollectorCreator(
+			const clap_preset_discovery_metadata_receiver_t* /*receiver*/, const char* /*creator*/)
+		{
+		}
+
+		void presetCollectorDescription(
+			const clap_preset_discovery_metadata_receiver_t* /*receiver*/, const char* /*description*/)
+		{
+		}
+
+		void presetCollectorTimestamps(const clap_preset_discovery_metadata_receiver_t* /*receiver*/,
+			clap_timestamp /*creation*/, clap_timestamp /*modification*/)
+		{
+		}
+
+		void presetCollectorFeature(const clap_preset_discovery_metadata_receiver_t* receiver, const char* feature)
+		{
+			PresetCollector& self = presetCollector(receiver);
+			if (self.active && self.category.empty() && feature != nullptr)
+				self.category = feature;
+		}
+
+		void presetCollectorExtraInfo(
+			const clap_preset_discovery_metadata_receiver_t* /*receiver*/, const char* /*key*/, const char* /*value*/)
+		{
+		}
+
+		clap_preset_discovery_metadata_receiver_t makePresetCollector(PresetCollector& self)
+		{
+			clap_preset_discovery_metadata_receiver_t receiver{};
+			receiver.receiver_data = &self;
+			receiver.on_error = presetCollectorError;
+			receiver.begin_preset = presetCollectorBegin;
+			receiver.add_plugin_id = presetCollectorPluginId;
+			receiver.set_soundpack_id = presetCollectorSoundpack;
+			receiver.set_flags = presetCollectorFlags;
+			receiver.add_creator = presetCollectorCreator;
+			receiver.set_description = presetCollectorDescription;
+			receiver.set_timestamps = presetCollectorTimestamps;
+			receiver.add_feature = presetCollectorFeature;
+			receiver.add_extra_info = presetCollectorExtraInfo;
+			return receiver;
+		}
+
+		bool presetFileMatches(const std::filesystem::path& file, const std::vector<std::string>& extensions)
+		{
+			if (extensions.empty())
+				return true;
+			std::string extension = lowerAscii(file.extension().u8string());
+			if (!extension.empty() && extension.front() == '.')
+				extension.erase(0, 1);
+			return std::any_of(extensions.begin(), extensions.end(),
+				[&extension](const std::string& each) { return each.empty() || lowerAscii(each) == extension; });
+		}
+	}
+
+	std::vector<plugin::PresetInfo> ClapPlugin::presets()
+	{
+		std::vector<plugin::PresetInfo> result;
+		if (!m_initialized)
+			return result;
+		const clap_preset_discovery_factory_t* factory = m_module->presetDiscoveryFactory();
+		if (factory == nullptr || factory->count == nullptr || factory->get_descriptor == nullptr ||
+			factory->create == nullptr)
+			return result;
+		const uint32_t providers = std::min<uint32_t>(factory->count(factory), 64);
+		for (uint32_t p = 0; p < providers; ++p)
+		{
+			const clap_preset_discovery_provider_descriptor_t* descriptor = factory->get_descriptor(factory, p);
+			if (descriptor == nullptr || descriptor->id == nullptr ||
+				!clap_version_is_compatible(descriptor->clap_version))
+				continue;
+			PresetDiscovery discovery;
+			clap_preset_discovery_indexer_t indexer{};
+			indexer.clap_version = CLAP_VERSION;
+			indexer.name = "GNUbase";
+			indexer.vendor = "GNUbase";
+			indexer.url = "https://github.com/GNUbase/GNUbase";
+			indexer.version = GNUBASE_VERSION;
+			indexer.indexer_data = &discovery;
+			indexer.declare_filetype = presetIndexerFiletype;
+			indexer.declare_location = presetIndexerLocation;
+			indexer.declare_soundpack = presetIndexerSoundpack;
+			indexer.get_extension = presetIndexerExtension;
+			const clap_preset_discovery_provider_t* provider = factory->create(factory, &indexer, descriptor->id);
+			if (provider == nullptr)
+				continue;
+			const auto destroy = [&provider]
+			{
+				if (provider->destroy != nullptr)
+					provider->destroy(provider);
+			};
+			if (provider->init == nullptr || !provider->init(provider))
+			{
+				destroy();
+				continue;
+			}
+			if (provider->get_metadata != nullptr)
+			{
+				for (const PresetLocation& presetLocation : discovery.locations)
+				{
+					PresetCollector collector;
+					collector.pluginId = m_descriptor.formatId;
+					collector.locationFlags = presetLocation.flags;
+					collector.location = presetLocation.location;
+					collector.receiver = makePresetCollector(collector);
+					if (presetLocation.kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN)
+					{
+						provider->get_metadata(
+							provider, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, &collector.receiver);
+						finishPreset(collector);
+						result.insert(result.end(), collector.presets.begin(), collector.presets.end());
+						continue;
+					}
+					const std::filesystem::path root = std::filesystem::u8path(presetLocation.location);
+					std::error_code error;
+					if (std::filesystem::is_regular_file(root, error) && !error)
+					{
+						collector.location = presetLocation.location;
+						provider->get_metadata(provider, CLAP_PRESET_DISCOVERY_LOCATION_FILE,
+							presetLocation.location.c_str(), &collector.receiver);
+						finishPreset(collector);
+						result.insert(result.end(), collector.presets.begin(), collector.presets.end());
+						continue;
+					}
+					if (!std::filesystem::is_directory(root, error) || error)
+						continue;
+					std::vector<std::filesystem::path> files;
+					std::filesystem::recursive_directory_iterator it(
+						root, std::filesystem::directory_options::skip_permission_denied, error);
+					const std::filesystem::recursive_directory_iterator end;
+					for (; !error && it != end; it.increment(error))
+					{
+						std::error_code fileError;
+						if (!it->is_regular_file(fileError) || fileError ||
+							!presetFileMatches(it->path(), discovery.extensions))
+							continue;
+						files.push_back(it->path());
+					}
+					std::sort(files.begin(), files.end());
+					for (const std::filesystem::path& file : files)
+					{
+						collector.location = file.u8string();
+						provider->get_metadata(provider, CLAP_PRESET_DISCOVERY_LOCATION_FILE,
+							collector.location.c_str(), &collector.receiver);
+						finishPreset(collector);
+						result.insert(result.end(), collector.presets.begin(), collector.presets.end());
+						collector.presets.clear();
+					}
+				}
+			}
+			destroy();
+		}
+		return result;
+	}
+
+	bool ClapPlugin::loadPreset(const plugin::PresetInfo& preset)
+	{
+		if (!m_initialized || m_presetLoad == nullptr || m_presetLoad->from_location == nullptr)
+			return false;
+		const uint32_t kind =
+			preset.location.empty() ? CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN : CLAP_PRESET_DISCOVERY_LOCATION_FILE;
+		const char* location = preset.location.empty() ? nullptr : preset.location.c_str();
+		const char* key = preset.key.empty() ? nullptr : preset.key.c_str();
+		if (!m_presetLoad->from_location(m_plugin, kind, location, key))
+			return false;
+		if (m_hostParams != nullptr)
+			m_hostParams->rescanParams(plugin::HostParams::Values);
+		return true;
+	}
+
+	void ClapPlugin::presetLoaded() noexcept
+	{
+		rescanParams(CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT);
+	}
+
 	uint32_t ClapPlugin::latency() const
 	{
 		return m_latency != nullptr && m_active ? m_latency->get(m_plugin) : 0;
@@ -961,7 +1330,8 @@ namespace gnubase::pluginhost::clap
 		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
 			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
-			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}};
+			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
+			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)

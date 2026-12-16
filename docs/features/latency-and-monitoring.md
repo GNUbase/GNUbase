@@ -58,22 +58,33 @@ How recorded input lines up with what played, and how input is heard while it is
   crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for the
   whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into the
   undelayed input over at most a block instead of jumping forward. The take-over happens on the audio thread, moving or
-  copying into storage allocated at compile, so nothing allocates, locks or blocks. A render in place, a freeze or an
-  export from a point starts from empty lines instead, so its compensated paths begin silently and don't depend on what
-  played before. A plugin that reports a new latency asks for a restart as before: the engine builds the graph again off
-  the audio thread and reads the new latency, which sizes the delay lines anew; tails are handled as they were.
-  Adjusting a recording for the plugin latency on its path ("Adjust for Record Latency") is not done yet (#71).
-  `tests/delaycompensation_tests.cpp` plays the same sine on two monitored tracks, one through a limiter whose
-  look-ahead delays it, direct, through a group channel and through an effect channel's send, and checks at 1 and 8
-  threads that the main mix is the uncompensated mix delayed by the look-ahead: sample-aligned, and bit-identical across
-  thread counts. It also puts the latency reporter test plugin in a slot on one of two parallel paths, checks that the
-  slot's own reported latency reaches the compile, and changes it once to check that the rebuilt graph sizes its delay
-  lines anew. It also plays a limiter-compensated path while an unrelated track gets a send, so the graph is rebuilt
-  during playback, and checks at 1 and 8 threads that the mix is the same as without the rebuild: no gap after the
-  swap. `tests/graph_tests.cpp` covers the delay lines across blocks, a delay shorter than a block, a node with one
-  input, which gets none, a graph that replaces another and keeps the delay line of a path whose compensation stayed the
-  same, shifts it or crossfades one whose compensation changed, and fades one whose compensation drops to zero out into
-  the input. It also compiles a graph from one that hasn't played a block yet, so the newest must take over the line
-  from the graph that did play, and gives a channel's first send a destination, so the second send keeps its line.
-  `tests/renderinplace_tests.cpp` exports after playback and checks that the render's compensated paths start from
-  silence, not from what played last.
+  copying into storage allocated at compile, so nothing allocates, locks or blocks. A plugin that reports a new latency
+  asks for a restart as before: the engine builds the graph again off the audio thread and reads the new latency, which
+  sizes the delay lines anew; tails are handled as they were. Adjusting a recording for the plugin latency on its path
+  ("Adjust for Record Latency") is not done yet (#71).
+- **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
+  render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its
+  file, so the file's first frame is the range's start (or the project's start for a freeze or preview) and it lines up
+  with the project timeline. The latency skipped is the graph's path latency to the target node (plugin slots, the
+  strip's look-ahead, side-chain and plugin latency and the longest path into it); for a point it is the path latency up
+  to that point: `source` before the pre section and slots, `inserts` after the slots before the strip's look-ahead,
+  `strip` and `panner` after it. The render processes that many more frames and drops their output, writing just the
+  range and tail frames, so parallel paths, plugin output and tails line up as they do in playback. A freeze file
+  therefore plays at the same project positions as the unfrozen track, and freezing or rendering in place null-tests
+  against the live render. A render from a point still starts from empty delay lines rather than taking over what played
+  last, so its output doesn't depend on playback before it. `tests/delaycompensation_tests.cpp` plays the same sine on
+  two monitored tracks, one through a limiter whose look-ahead delays it, direct, through a group channel and through an
+  effect channel's send, and checks at 1 and 8 threads that the main mix is the uncompensated mix delayed by the
+  look-ahead: sample-aligned, and bit-identical across thread counts. It also puts the latency reporter test plugin in a
+  slot on one of two parallel paths, checks that the slot's own reported latency reaches the compile, and changes it
+  once to check that the rebuilt graph sizes its delay lines anew. It plays a limiter-compensated path while an
+  unrelated track gets a send, so the graph is rebuilt during playback, and checks at 1 and 8 threads that the mix is
+  the same as without the rebuild: no gap after the swap. The same file checks with the latency reporter that mixdown
+  exports (main mix and individual channels), project previews, render point taps, render in place and freeze files are
+  sample-aligned with the reference and with the unfrozen render. `tests/graph_tests.cpp` covers the delay lines across
+  blocks, a delay shorter than a block, a node with one input, which gets none, a graph that replaces another and keeps
+  the delay line of a path whose compensation stayed the same, shifts it or crossfades one whose compensation changed,
+  and fades one whose compensation drops to zero out into the input. It also compiles a graph from one that hasn't
+  played a block yet, so the newest must take over the line from the graph that did play, and gives a channel's first
+  send a destination, so the second send keeps its line. `tests/renderinplace_tests.cpp` exports after playback and
+  checks that the render skips its path's latency and starts with fresh effects, not with what played last.

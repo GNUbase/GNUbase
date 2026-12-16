@@ -112,7 +112,11 @@ namespace gnubase::engine::plugins
 		bool activeFor(double sampleRate, uint32_t maxFrames) const;
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
-		bool loadState(const std::vector<uint8_t>& state);
+		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
+		// [main] Saves the plugin's state with the context, e.g. for a preset file.
+		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
+		// [main] Loads one of the plugin's presets; the plugin reports changed parameters through its host.
+		bool loadPreset(const plugin::PresetInfo& preset);
 
 		// [command thread] The values for the plugin's parameters, by parameter id: from the next block on, those
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a

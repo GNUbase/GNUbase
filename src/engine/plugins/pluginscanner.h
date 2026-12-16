@@ -3,6 +3,7 @@
 
 #include "plugin/remote/protocol.h"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <optional>
@@ -27,9 +28,12 @@ namespace gnubase::engine::plugins
 		// 'executable' is gnubase-pluginhost.
 		explicit PluginScanner(std::filesystem::path executable);
 
-		// [not real-time] Scans one file, waiting 'timeout' for the host. A host that ended is "crashed"; one that
-		// doesn't answer in time is "hung".
-		Result scan(const std::string& path, std::chrono::milliseconds timeout) const;
+		// [not real-time] Scans one file, waiting 'timeout' for the plugins to load. The host first gets the time any
+		// host has to start, so a slow start on a busy machine doesn't count against the plugins. A host that ended is
+		// "crashed"; one that doesn't answer in time is "hung". With stop, the scan ends early as "cancelled" when
+		// *stop is true.
+		Result scan(
+			const std::string& path, std::chrono::milliseconds timeout, const std::atomic<bool>* stop = nullptr) const;
 
 	private:
 		std::filesystem::path m_executable;

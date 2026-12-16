@@ -3,8 +3,8 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to
-RML, Lua and C++; the script console, the tempo, signature and bar dialogs and the project file and pool dialogs are
-migrated. The rest of the UI follows in later slices of #52.
+RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs and the
+track and bus dialogs are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -71,6 +71,15 @@ migrated. The rest of the UI follows in later slices of #52.
   their text from the table (`quickControls.*`). Parameter names and values come from the engine and stay as supplied:
   the name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
   `tests/instrumentrack_ui_tests.cpp` audit the new surfaces in pseudo mode.
+- **Track and bus dialogs.** Add Track on all its pages, Add Input/Output Bus (also Add Child Bus), Add Rack
+  Instrument, Track Preset (Save, Load and Add), Import Options for tracks, Split Multi-Channel to Mono, Merge Mono to
+  Multi-Channel, Freeze Channel Options and Unfreeze Channel Options take their titles, labels, buttons, tooltips,
+  options and Lua messages from the table (`addTrack.*`, `bus.*`, `rack.*`, `preset.*`, `import.*`, `split.*`,
+  `merge.*`, `convert.*`, `freeze.*`, `unfreeze.*`, `format.*`, `trackType.*` and `common.*`). Options whose text Lua
+  builds from engine data, such as the add-track routing lists, the preset lists and the import destination lists,
+  keep track, bus and preset names as user data and mark their lists `data-i18n-user`; the Track Preset missing-media
+  message and the Import Options project settings put user data, such as file names and preset names, in
+  `data-i18n-user` spans. Engine errors shown in these dialogs stay as the engine words them.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -84,5 +93,7 @@ migrated. The rest of the UI follows in later slices of #52.
   tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
   `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file and pool dialog in
   pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and drop-down options with
-  the same checks (`tests/testutils/pseudoaudit.h`). Existing font tests remain in `tests/fonts_tests.cpp`, and console
-  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  the same checks (`tests/testutils/pseudoaudit.h`). Its track and bus tests do the same for the track and bus dialogs,
+  covering every add-track page, all three bus titles, every track preset mode, Import Options with a track that can't
+  be imported yet, both conversion dialogs and the freeze and unfreeze options. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
