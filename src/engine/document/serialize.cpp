@@ -5,6 +5,7 @@
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/hitpoints.h"
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
@@ -230,6 +231,14 @@ namespace gnubase::engine
 			Json array = Json::array();
 			for (const auto& entry : objects)
 				array.push_back(toJson(entry.second));
+			return array;
+		}
+
+		Json clipsJson(const Project& project)
+		{
+			Json array = Json::array();
+			for (const auto& [id, clip] : project.clips)
+				array.push_back(toJson(project, clip));
 			return array;
 		}
 
@@ -990,14 +999,14 @@ namespace gnubase::engine
 		return {{"id", region.id}, {"name", region.name}, {"start", region.start}, {"end", region.end}};
 	}
 
-	Json toJson(const Clip& clip)
+	Json toJson(const Project& project, const Clip& clip)
 	{
 		Json regions = Json::array();
 		for (const ClipRegion& region : clip.regions)
 			regions.push_back(toJson(region));
 		// Whether each hitpoint counts is for clients; loading works it out again.
 		Json hitpoints = Json::array();
-		const std::vector<bool> active = activeHitpoints(clip);
+		const std::vector<bool> active = activeHitpoints(project, clip);
 		for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 		{
 			const Hitpoint& hitpoint = clip.hitpoints[i];
@@ -1011,7 +1020,8 @@ namespace gnubase::engine
 			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
-					{"minimumLength", filter.minimumLength}}},
+					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
+					{"beatsTolerance", filter.beatsTolerance}}},
 			{"warp", toJson(clip.warp)}};
 	}
 
@@ -1727,7 +1737,7 @@ namespace gnubase::engine
 			{"panLaw", panLawName(project.panLaw)}, {"maxVolume", project.maxVolume},
 			{"colors", toJson(project.colors)}, {"busses", busses}, {"tracks", tracks},
 			{"channels", toJsonArray(project.channels)}, {"slots", toJsonArray(project.slots)},
-			{"media", toJsonArray(project.media)}, {"clips", toJsonArray(project.clips)},
+			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
 			{"audioParts", toJsonArray(project.audioParts)}, {"midiParts", toJsonArray(project.midiParts)},
 			{"markers", toJsonArray(project.markers)}, {"automation", toJsonArray(project.automation)},
@@ -3306,10 +3316,15 @@ namespace gnubase::engine
 								[](const Hitpoint& a, const Hitpoint& b) { return a.position == b.position; }),
 				hitpoints.end());
 			const Json filter = item.value("hitpointFilter", Json::object());
+			std::optional<midi::NoteValue> beats;
+			if (!filter.contains("beats") || !filter.at("beats").is_string() ||
+				!parseHitpointBeats(filter.at("beats").get<std::string>(), beats))
+				beats.reset();
 			const HitpointFilter hitpointFilter{
 				std::clamp(filter.value("threshold", g_minHitpointThreshold), g_minHitpointThreshold, 0.0),
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
-				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0}))};
+				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
+				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), std::move(regions), std::move(hitpoints), hitpointFilter,

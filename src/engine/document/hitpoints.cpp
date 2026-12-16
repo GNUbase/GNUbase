@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -33,11 +34,138 @@
 
 namespace gnubase::engine
 {
-	std::vector<bool> activeHitpoints(const Clip& clip)
+	const std::vector<std::string>& hitpointBeatsNames()
+	{
+		static const std::vector<std::string> names = {
+			"off", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T"};
+		return names;
+	}
+
+	std::string hitpointBeatsText(const std::optional<midi::NoteValue>& beats)
+	{
+		return beats ? midi::toString(*beats) : std::string("off");
+	}
+
+	bool parseHitpointBeats(const std::string& text, std::optional<midi::NoteValue>& beats)
+	{
+		beats.reset();
+		if (text == "off")
+			return true;
+		const std::vector<std::string>& names = hitpointBeatsNames();
+		if (std::find(names.begin() + 1, names.end(), text) == names.end())
+			return false;
+		beats = midi::noteValueFromString(text);
+		return beats.has_value();
+	}
+
+	namespace
+	{
+		double warpedFrameAtMarkers(const Clip& clip, time::Samples length, double frame)
+		{
+			if (clip.warp.markers.empty())
+				return frame;
+			std::vector<dsp::WarpPoint> map{{0.0, 0.0}};
+			for (const WarpMarker& marker : clip.warp.markers)
+				if (static_cast<double>(marker.position) < static_cast<double>(length) &&
+					static_cast<double>(marker.target) < static_cast<double>(length))
+					map.push_back({static_cast<double>(marker.position), static_cast<double>(marker.target)});
+			map.push_back({static_cast<double>(length), static_cast<double>(length)});
+			return dsp::warpTarget(map, frame);
+		}
+
+		const AudioEvent* clipAnchorEvent(const Project& project, const Clip& clip)
+		{
+			const AudioEvent* playing = nullptr;
+			const AudioEvent* inactive = nullptr;
+			time::Ticks playingAt = 0;
+			time::Ticks inactiveAt = 0;
+			forEveryEventAndPart(
+				project,
+				[&](const AudioEvent& event, bool plays)
+				{
+					if (event.clip != clip.id)
+						return;
+					const time::Ticks at = time::toTicks(event.position, project.tempo, project.sampleRate);
+					const AudioEvent*& chosen = plays ? playing : inactive;
+					time::Ticks& chosenAt = plays ? playingAt : inactiveAt;
+					if (chosen == nullptr || at < chosenAt)
+					{
+						chosen = &event;
+						chosenAt = at;
+					}
+				},
+				[](const AudioPart&, bool) {}, [](const MidiPart&, bool) {});
+			return playing != nullptr ? playing : inactive;
+		}
+
+		// The distance in ticks from tick to the nearest grid line of step ticks that starts again at every bar.
+		double distanceToGrid(const time::SignatureMap& signatures, double tick, double step)
+		{
+			if (!(step > 0.0))
+				return std::numeric_limits<double>::infinity();
+			const auto floored = static_cast<time::Ticks>(std::floor(tick));
+			const int64_t bar = signatures.toBarsBeats(floored).bar;
+			double best = std::numeric_limits<double>::infinity();
+			for (int64_t b = bar - 1; b <= bar + 1; ++b)
+			{
+				const auto start = static_cast<double>(signatures.barStart(b));
+				const double length = static_cast<double>(signatures.barStart(b + 1)) - start;
+				if (!(length > 0.0))
+					continue;
+				const double index = std::floor((tick - start) / step);
+				for (const double k : {index, index + 1.0})
+				{
+					if (k < 0.0)
+						continue;
+					const double offset = k * step;
+					if (offset >= length)
+						continue;
+					best = std::min(best, std::abs(tick - (start + offset)));
+				}
+			}
+			return best;
+		}
+	}
+
+	std::vector<bool> activeHitpoints(const Project& project, const Clip& clip)
 	{
 		const HitpointFilter& filter = clip.hitpointFilter;
 		std::vector<bool> active(clip.hitpoints.size(), false);
 		std::optional<time::Samples> last; // the one before that counts
+		std::optional<time::SignatureMap> clipSignatures;
+		const time::SignatureMap* signatures = &project.signatures;
+		if (filter.beats && clip.warp.musical)
+		{
+			clipSignatures.emplace(time::TimeSignature{std::clamp(clip.warp.beatsPerBar, 1, 64), 4});
+			signatures = &*clipSignatures;
+		}
+		const double step = filter.beats ? static_cast<double>(filter.beats->ticks()) : 0.0;
+		const double tolerance = filter.beatsTolerance / 100.0 * step;
+		const AudioEvent* anchor = filter.beats && !clip.warp.musical ? clipAnchorEvent(project, clip) : nullptr;
+		const auto onBeats = [&](time::Samples frame)
+		{
+			if (!filter.beats)
+				return true;
+			double tick = 0.0;
+			if (clip.warp.musical)
+			{
+				tick = definitionBeatAt(project, clip, static_cast<double>(frame)) *
+					static_cast<double>(time::g_ticksPerQuarter);
+			}
+			else if (anchor != nullptr)
+			{
+				const double samples = static_cast<double>(eventSpan(project, *anchor).start) +
+					eventSamples(project, *anchor, static_cast<double>(frame - anchor->offset));
+				tick = project.tempo.toTicksExact(samples / project.sampleRate);
+			}
+			else
+			{
+				const MediaFile& media = project.media.at(clip.media);
+				const double warped = warpedFrameAtMarkers(clip, media.length, static_cast<double>(frame));
+				tick = project.tempo.toTicksExact(warped / media.sampleRate);
+			}
+			return distanceToGrid(*signatures, tick, step) <= tolerance + (1e-9 * step);
+		};
 		for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 		{
 			const Hitpoint& hitpoint = clip.hitpoints[i];
@@ -45,7 +173,7 @@ namespace gnubase::engine
 				continue;
 			if (!hitpoint.locked &&
 				(hitpoint.peak < filter.threshold || hitpoint.intensity < filter.intensity ||
-					(last && hitpoint.position - *last < filter.minimumLength)))
+					(last && hitpoint.position - *last < filter.minimumLength) || !onBeats(hitpoint.position)))
 				continue;
 			active[i] = true;
 			last = hitpoint.position;
@@ -108,9 +236,9 @@ namespace gnubase::engine
 				"clip " + std::to_string(clip.id) + " has a hitpoint at " + std::to_string(position) + " already");
 		}
 
-		Json hitpointsResult(const Clip& clip, CommandContext& context)
+		Json hitpointsResult(const Project& project, const Clip& clip, CommandContext& context)
 		{
-			Json json = toJson(clip);
+			Json json = toJson(project, clip);
 			Json hitpoints = json.at("hitpoints");
 			context.emit("clip.changed", {{"clip", std::move(json)}});
 			return {{"clip", clip.id}, {"hitpoints", std::move(hitpoints)}};
@@ -192,9 +320,10 @@ namespace gnubase::engine
 		}
 
 		// The hitpoints that count from frame from to before to, by position.
-		std::vector<const Hitpoint*> counting(const Clip& clip, time::Samples from, time::Samples to)
+		std::vector<const Hitpoint*> counting(
+			const Project& project, const Clip& clip, time::Samples from, time::Samples to)
 		{
-			const std::vector<bool> active = activeHitpoints(clip);
+			const std::vector<bool> active = activeHitpoints(project, clip);
 			std::vector<const Hitpoint*> found;
 			for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 				if (active[i] && clip.hitpoints[i].position >= from && clip.hitpoints[i].position < to)
@@ -314,7 +443,7 @@ namespace gnubase::engine
 			clip.name = source.name + " Flattened";
 			clip.folder = source.folder;
 			project.clips[clip.id] = clip;
-			context.emit("clip.added", {{"clip", toJson(clip)}});
+			context.emit("clip.added", {{"clip", toJson(project, clip)}});
 			const auto moved = [&map, &settings](time::Samples frame)
 			{ return std::llround(dsp::warpTarget(map, static_cast<double>(frame)) * settings.ratio); };
 			for (auto& point : event.volumeCurve)
@@ -419,7 +548,7 @@ namespace gnubase::engine
 						event.sliceOrigin.reset();
 						event.slicedFrom = 0;
 						context.emit("media.added", {{"media", toJson(rendered)}});
-						context.emit("clip.added", {{"clip", toJson(clip)}});
+						context.emit("clip.added", {{"clip", toJson(project, clip)}});
 						context.emit("audioEvent.changed", {{"event", toJson(event)}});
 						changed.push_back(event.id);
 					}
@@ -583,7 +712,7 @@ namespace gnubase::engine
 	HitpointGroove hitpointGroove(const Project& project, const AudioEvent& event)
 	{
 		const Clip& clip = project.clips.at(event.clip);
-		const std::vector<const Hitpoint*> points = counting(clip, event.offset, event.offset + event.length);
+		const std::vector<const Hitpoint*> points = counting(project, clip, event.offset, event.offset + event.length);
 		require(!points.empty(),
 			"audio event " + std::to_string(event.id) + " has no hitpoints that count: detect them first");
 		const EventSpan span = eventSpan(project, event);
@@ -809,7 +938,7 @@ namespace gnubase::engine
 				if (twice != hitpoints.end())
 					throw CommandError("two hitpoints at " + std::to_string(twice->position));
 				clip.hitpoints = std::move(hitpoints);
-				return hitpointsResult(clip, context);
+				return hitpointsResult(project, clip, context);
 			});
 
 		model.addEdit(engine,
@@ -817,10 +946,18 @@ namespace gnubase::engine
 				"Changes which of a clip's hitpoints count (the Hitpoints section's filters, reference manual p. 638): "
 				"threshold, the peak in dBFS they need (-60 to 0, -60 lets every one through); intensity, the "
 				"intensity they need (0-1); minimumLength, the clip frames they must start after the one before that "
-				"counts. Locked hitpoints always count, disabled ones never. What isn't given stays. " +
+				"counts; beats, the beat value of the Beats filter that discards hitpoints off its grid (off, the "
+				"default, or 1/1, 1/2, 1/4, 1/8, 1/16, 1/32 and the triplets 1/4T, 1/8T, 1/16T); and beatsTolerance, "
+				"the range in percent of that beat value (1 to 50, default 25), within which a hitpoint's musical "
+				"position keeps it. The grid is the clip's musical position: in musical mode its definition grid "
+				"through its warp markers, otherwise the project's tempo and signature at where its first event plays "
+				"it at the clip's sample rate. Locked (manual) hitpoints always count, disabled ones never, and Remove "
+				"All removes them regardless. What isn't given stays. " +
 					hitpointsText,
 				objectSchema(
-					{{"clip", integer}, {"threshold", number}, {"intensity", number}, {"minimumLength", integer}},
+					{{"clip", integer}, {"threshold", number}, {"intensity", number}, {"minimumLength", integer},
+						{"beats", {{"type", "string"}, {"enum", hitpointBeatsNames()}}},
+						{"beatsTolerance", {{"type", "number"}, {"minimum", 1.0}, {"maximum", 50.0}}}},
 					{"clip"}),
 				resultSchema, false},
 			"Filter hitpoints",
@@ -832,11 +969,21 @@ namespace gnubase::engine
 				filter.threshold = parameters.value("threshold", filter.threshold);
 				filter.intensity = parameters.value("intensity", filter.intensity);
 				filter.minimumLength = parameters.value("minimumLength", filter.minimumLength);
+				filter.beatsTolerance = parameters.value("beatsTolerance", filter.beatsTolerance);
+				if (parameters.contains("beats"))
+				{
+					const std::string text = parameters.at("beats").get<std::string>();
+					std::optional<midi::NoteValue> beats;
+					require(parseHitpointBeats(text, beats), "beats must be off or one of the offered note values");
+					filter.beats = beats;
+				}
 				require(filter.threshold >= g_minHitpointThreshold && filter.threshold <= 0.0,
 					"threshold must be from -60 to 0 dBFS");
 				require(filter.intensity >= 0.0 && filter.intensity <= 1.0, "intensity must be from 0 to 1");
 				require(filter.minimumLength >= 0, "minimumLength must not be negative");
-				return hitpointsResult(clip, context);
+				require(filter.beatsTolerance >= 1.0 && filter.beatsTolerance <= 50.0,
+					"beatsTolerance must be from 1 to 50 %");
+				return hitpointsResult(project, clip, context);
 			});
 
 		model.addEdit(engine,
@@ -857,7 +1004,7 @@ namespace gnubase::engine
 				clip.hitpoints.push_back({position, g_minHitpointThreshold, 0.0, true, false});
 				settle(project, clip, position);
 				measureHitpoint(project, clip, hitpointAt(clip, position));
-				return hitpointsResult(clip, context);
+				return hitpointsResult(project, clip, context);
 			});
 
 		model.addEdit(engine,
@@ -889,7 +1036,7 @@ namespace gnubase::engine
 				settle(project, clip, position);
 				if (parameters.contains("moveTo"))
 					measureHitpoint(project, clip, hitpointAt(clip, position));
-				return hitpointsResult(clip, context);
+				return hitpointsResult(project, clip, context);
 			});
 
 		model.addEdit(engine,
@@ -903,7 +1050,7 @@ namespace gnubase::engine
 			{
 				Clip& clip = clipOf(project, context.parameters());
 				clip.hitpoints.clear();
-				return hitpointsResult(clip, context);
+				return hitpointsResult(project, clip, context);
 			});
 
 		model.addEdit(engine,
@@ -955,7 +1102,7 @@ namespace gnubase::engine
 				const AudioEvent event = found->second;
 				const Clip clip = project.clips.at(event.clip);
 				const time::Samples end = event.offset + event.length;
-				const std::vector<const Hitpoint*> points = counting(clip, event.offset, end);
+				const std::vector<const Hitpoint*> points = counting(project, clip, event.offset, end);
 				require(!points.empty(),
 					"audio event " + std::to_string(id) + " has no hitpoints that count: detect them first");
 				const std::string create = parameters.at("create").get<std::string>();
@@ -977,7 +1124,8 @@ namespace gnubase::engine
 					{
 						const AudioEvent& audio = project.audioEvents.at(each);
 						Json positions = Json::array();
-						for (const Hitpoint* point : counting(clip, audio.offset + 1, audio.offset + audio.length))
+						for (const Hitpoint* point :
+							counting(project, clip, audio.offset + 1, audio.offset + audio.length))
 							positions.push_back(sampleOf(project, audio, point->position));
 						if (positions.empty())
 							continue;
@@ -1031,7 +1179,7 @@ namespace gnubase::engine
 					require(!added.empty(),
 						"clip " + std::to_string(clip.id) +
 							" has a warp marker at each hitpoint already, or none fits");
-					context.emit("clip.changed", {{"clip", toJson(warped)}});
+					context.emit("clip.changed", {{"clip", toJson(project, warped)}});
 					return Json{{"warpMarkers", added}};
 				}
 				const EventSpan span = eventSpan(project, event);
@@ -1164,7 +1312,7 @@ namespace gnubase::engine
 						if (event.track != track)
 							continue;
 						for (const Hitpoint* point :
-							counting(project.clips.at(event.clip), event.offset, event.offset + event.length))
+							counting(project, project.clips.at(event.clip), event.offset, event.offset + event.length))
 						{
 							const time::Samples at = sampleOf(project, event, point->position);
 							if (next ? at > cursor && (!target || at < target->first)
