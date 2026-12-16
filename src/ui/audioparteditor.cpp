@@ -395,9 +395,11 @@ namespace gnubase::ui
 			// A warped event ends where its warp puts its end (playedLength, in project samples); its waveform is drawn
 			// stretched evenly over it.
 			const auto played = audio.find("playedLength");
-			const double length = played != audio.end() ? played->get<double>() / time.sampleRate
-				: rate > 0.0                            ? audio.at("length").get<double>() / rate
-														: 0.0;
+			double length = 0.0;
+			if (played != audio.end())
+				length = played->get<double>() / time.sampleRate;
+			else if (rate > 0.0)
+				length = audio.at("length").get<double>() / rate;
 			if (!(length > 0.0) || file == media.end())
 				continue;
 			// What the part lets play of it; all of it where the part hides it entirely, so that it can be selected
@@ -1107,9 +1109,11 @@ namespace gnubase::ui
 			const double start =
 				linear ? static_cast<double>(position) / time.sampleRate : time.tempo.toSeconds(position);
 			const auto played = audio.find("playedLength");
-			const double length = played != audio.end() ? played->get<double>() / time.sampleRate
-				: found->rate > 0.0                     ? audio.at("length").get<double>() / found->rate
-														: 0.0;
+			double length = 0.0;
+			if (played != audio.end())
+				length = played->get<double>() / time.sampleRate;
+			else if (found->rate > 0.0)
+				length = audio.at("length").get<double>() / found->rate;
 			const double end = start + length;
 			const Part& part = m_parts.at(found->part);
 			double from = std::max(start, part.start);
