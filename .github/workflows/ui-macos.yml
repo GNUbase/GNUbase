@@ -59,7 +59,8 @@ jobs:
           key: ccache-ui-macos-arm64-${{ github.sha }}
           restore-keys: ccache-ui-macos-arm64-
 
-      # Only the arm64 slice, and no test plugins, which aren't part of the window tests. Without precompiled headers,
+      # Only the arm64 slice, and no test plugins: the few window tests that need them (pluginrecovery_ui_tests.cpp)
+      # aren't built without them, and run on Linux and Windows in ci.yml. Without precompiled headers,
       # which ccache can't cache (as in ci.yml).
       - name: Configure
         run: >-

@@ -32,8 +32,7 @@ namespace gnubase::engine::plugins
 		{
 			const RenderSlot* slot = nullptr;
 			uint32_t channels = 2;
-			// An instrument track's instrument (#73) instead of an insert effect: a plugin id it names is made in a
-			// plugin host process even when the slot factory knows no such built-in plugin.
+			// An instrument track's instrument (#73) instead of an insert effect; a change makes a new instance.
 			bool instrument = false;
 		};
 
@@ -42,16 +41,16 @@ namespace gnubase::engine::plugins
 		using Factory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, uint32_t channels, plugin::Host&)>;
 
-		// [plugin job thread] Makes a plugin that only a host process can run, such as an instrument of a format other
-		// than built-in (#73), or returns none.
+		// [plugin job thread] Makes a plugin for a plugin host process, such as an effect or instrument of a format
+		// other than built-in (#73, #282), or returns none.
 		using RemoteFactory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, plugin::Host& host)>;
 
 		// changed is called on any thread when a plugin became ready or failed, or asked to be restarted; the engine
 		// then builds its graph again (update). retired(generation) tells whether the audio thread can no longer
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
-		// the built-in plugins, and instrument slots the remote factory. Without remote either, instrument plugins are
-		// unavailable.
+		// the built-in plugins, and plugins of other formats the remote factory. Without remote either, plugins that
+		// aren't built in are unavailable.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
 			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
 			rt::MpmcQueue<ParameterChange>* changes = nullptr);

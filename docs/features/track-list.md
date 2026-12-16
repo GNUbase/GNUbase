@@ -353,11 +353,14 @@ events refresh the choices, without adding project reads on level changes. The c
   set changing nothing while one with a track command keeps its undo step and revision; `trackLayoutFromJson` with
   heights that aren't finite. `tests/engine_tests.cpp`: a NaN outside every minimum and maximum, and every number that
   isn't finite refused, bounded or not.
-- `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and
-  each type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's
-  Read shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks
-  switching back, an exclusive solo turning the other's off, and a Mute the engine took kept until its read (#1852);
-  Record Enable and Monitor disabled on frozen tracks and MIDI tracks that play into a frozen instrument track, and
+- `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
+  type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
+  shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching
+  back, an exclusive solo turning the other's off, and a Mute the engine took kept until its read (#1852); Track Read
+  Automation, Switch Time Base on a linear track, Activate Tempo Track, and the transpose and chord tracks' switches
+  shown at the click and kept against a read from before them; a refused click keeping a later click of the same switch
+  still out; another project dropping pending clicks; an exclusive solo's Ctrl-click on Solo leaving the selection as it
+  was; Record Enable and Monitor disabled on frozen tracks and MIDI tracks that play into a frozen instrument track, and
   clicks on them doing nothing; selection with clicks, modifiers, Shift-click deselecting, the arrow keys and the key
   commands; Up, Down and Alt+F2 pressed with the focus in the event display and in the list, selecting the first part on
   the new track or keeping the parts selected on an empty one, Shift+Up in the list, `ui.upDownSelectsTracksOnly`,

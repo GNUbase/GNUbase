@@ -782,6 +782,8 @@ namespace gnubase::app
 			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
 		  m_pluginReloadFailedEvent(m_binding.on(
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
+		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
+			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
@@ -1854,6 +1856,38 @@ namespace gnubase::app
 		addScripts();
 		addKeyCommandsDialog();
 		addWorkspaces();
+		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
+		// event for the binding to hear: show what audio.get says failed, if anything.
+		m_binding.send("audio.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.at("failed").is_object())
+					showAudioFallback(result.value.at("failed"), result.value.at("device"));
+			});
+	}
+
+	void AppUi::showAudioFallback(const engine::Json& failure, const engine::Json& device)
+	{
+		if (!failure.is_object())
+			return;
+		// Studio Setup's message line already says which device couldn't be used and what plays instead.
+		if (auto* setup = dynamic_cast<Rml::ElementDocument*>(m_studioSetup.get());
+			setup != nullptr && setup->GetParentNode() != nullptr)
+			return;
+		const std::string backend = failure.value("backend", std::string());
+		const std::string id = failure.value("device", std::string());
+		const std::string reason = failure.value("reason", std::string());
+		std::string instead = "the dummy device";
+		if (device.is_object() && device.value("backend", std::string()) != "dummy")
+		{
+			std::string name = device.value("name", std::string());
+			if (name.empty())
+				name = device.value("id", std::string());
+			instead = device.value("backend", std::string()) + " - " + name;
+		}
+		const std::string message = "Cannot use " + backend + (id.empty() ? "" : " - " + id) + ": " + reason + "; " +
+			instead + " plays instead";
+		m_files.showNotice(m_main.id(), "Audio Device", message);
 	}
 
 	void AppUi::showKeyCommandsError(ui::WindowId window, const std::string& title, const std::string& error)

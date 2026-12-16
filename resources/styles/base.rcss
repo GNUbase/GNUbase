@@ -2600,13 +2600,13 @@ th
 	padding: 3dp 10dp;
 	white-space: nowrap;
 	font-weight: bold;
-	border-bottom: 1px solid;
+	border-bottom-width: 1px;
 }
 
 tfoot td
 {
 	font-weight: bold;
-	border-top: 1px solid;
+	border-top-width: 1px;
 }
 
 /* Splitters between the elements of a flex row or column; the grip shows which way they move, and so does the pointer:

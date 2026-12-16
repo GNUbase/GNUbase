@@ -39,11 +39,12 @@ types are always the ruler's format's (pp. 105, 109); snapping is the same with 
 (Cmd on macOS) held sets both (`project.setTimeFormat`, p. 69).
 
 The frame grids have the project's frame rate (project setup, `project.set {frameRate}`, #78), with its pull-down;
-`userFrames` has the user's, 30 fps until that is a setting of its own (`time::g_userFramesPerSecond`), in the event
-display and in `snap.position` alike. The seconds and frame grids count from the project's start time
-(`project.set {startTime}`), as the ruler's seconds and timecode marks do (`SnapGrid::startTime`, #537): with a start
-time that isn't a whole frame, the frame lines stay on the ruler's frames, and the first line is the first one after
-the project start. The sample grids count from the project start, as the samples ruler does.
+`userFrames` has the user's, the user setting `transport.userFramesPerSecond` (30 fps by default, 1 to 1000, reference
+manual pp. 69-70, 1616), in the event display, the editors, info lines, markers window, transport's time displays and
+`snap.position` alike. The seconds and frame grids count from the project's start time (`project.set {startTime}`), as
+the ruler's seconds and timecode marks do (`SnapGrid::startTime`, #537): with a start time that isn't a whole frame, the
+frame lines stay on the ruler's frames, and the first line is the first one after the project start. The sample grids
+count from the project start, as the samples ruler does.
 
 ## Nudge grid
 
@@ -187,7 +188,7 @@ the step in use from the settings, the snap settings and the primary time format
 
 The tools snap too: selection ranges, drawn parts and the split tool ([tools.md](tools.md)).
 
-Not yet: the editors' own grids, and a user frame rate setting (fps (User) is 30 until then).
+Not yet: the editors' own grids.
 
 ## Checks
 
@@ -208,28 +209,28 @@ Not yet: the editors' own grids, and a user frame rate setting (fps (User) is 30
   format's grid types (`gridTypes`) exactly those `hasGrid` accepts; a newer build's grids entries kept, written back
   when saved and replaced by another grid type chosen here, not by `snap.set` with what `snap.get` returned, and a
   `grid` read when the format's entry is unusable; damaged entries left out; the frame grids at the project's frame
-  rate, with pull-down, and user frames at 30 fps; a new project time format switching the snap format, also on undo and
-  redo, and a format set after it staying; snap points set and refused; shuffling forwards, backwards, to the end and to
-  the front, its errors and a locked neighbour, audio events on a musical track across a tempo change, the middle
-  decision at the length where an event goes, and a row of an audio part and audio events whose end moves across a tempo
-  change, overlapping a locked event; splitting and resizing at zero crossings of a real file, not when sizing moves the
-  contents or the file is missing; a split near an event's start still splits it, and one just outside an event leaves
-  it alone; `snap.zeroCrossings` inside an event, outside it and on tracks without audio, and following the event in
-  front, not a muted one, nor one outside its part or in a muted part; with `editing.treatMutedAudioLikeDeleted` off, a
-  muted event in front keeps the event behind it from moving a position, which goes to the next track's event, and
-  bounds where that event plays; a position moving only to where that event plays, not past its part's end, under an
-  event in front of it, nor between two such events; of the two overlapping pieces of a split event the one playback
-  plays in front, in the overlap and just before it; a position kept strictly inside a part whose start a file at
-  another sample rate rounds a crossing onto.
+  rate, with pull-down, and user frames at the user frame rate setting; a new project time format switching the snap
+  format, also on undo and redo, and a format set after it staying; snap points set and refused; shuffling forwards,
+  backwards, to the end and to the front, its errors and a locked neighbour, audio events on a musical track across a
+  tempo change, the middle decision at the length where an event goes, and a row of an audio part and audio events whose
+  end moves across a tempo change, overlapping a locked event; splitting and resizing at zero crossings of a real file,
+  not when sizing moves the contents or the file is missing; a split near an event's start still splits it, and one just
+  outside an event leaves it alone; `snap.zeroCrossings` inside an event, outside it and on tracks without audio, and
+  following the event in front, not a muted one, nor one outside its part or in a muted part; with
+  `editing.treatMutedAudioLikeDeleted` off, a muted event in front keeps the event behind it from moving a position,
+  which goes to the next track's event, and bounds where that event plays; a position moving only to where that event
+  plays, not past its part's end, under an event in front of it, nor between two such events; of the two overlapping
+  pieces of a split event the one playback plays in front, in the overlap and just before it; a position kept strictly
+  inside a part whose start a file at another sample rate rounds a crossing onto.
 - `tests/eventediting_tests.cpp` (fake window system, real engine): with snap on, a drag, a resize and an Alt click land
   on bars, shuffle swaps two parts, events, a position marker and the cursor attract, a position marker and a cycle
   marker's end on a linear marker track that isn't active attract a drag where `snap.position` puts it, a snap point set
   at the cursor snaps to a bar, grid relative moves a beat, nudges move a beat and a bar, and with snap off a drag
   doesn't snap; with the ruler in seconds a drag snaps to 100 ms, back in bars and beats to a bar, and the ruler follows
-  the format of `snap.set`; a new ruler format kept at every step while a `snap.changed` or a `project.get` answer from
-  before it comes in, and after several switches in a row; grid lines for bars, beats across a tempo change, 100 ms
-  and none for single samples zoomed out, behind the events, and a snap point line that goes when a resize puts the
-  snap point outside the event.
+  the format of `snap.set`; fps (User) at the user frame rate setting; a new ruler format kept at every step while a
+  `snap.changed` or a `project.get` answer from before it comes in, and after several switches in a row; grid lines for
+  bars, beats across a tempo change, 100 ms and none for single samples zoomed out, behind the events, and a snap point
+  line that goes when a resize puts the snap point outside the event.
 - `tests/uiapp_tests.cpp`: the toolbar's snap and zero crossing buttons and J, the snap type menu checked and shown on
   its button, the grid type menu with the grid types of each ruler format, and back in a format the grid type chosen
   there shown and checked; the menu's items the engine's `gridTypes` for every format, and a grid type picked while

@@ -486,6 +486,17 @@
 		<menuseparator/>
 		<menuitem command="project.autoFades">Auto Fades Settings...</menuitem>
 		<menuitem command="window.projectSetup">Project Setup...</menuitem>
+		<menuseparator/>
+		<!-- The project previews (reference manual pp. 132-133, docs/features/project-files.md) -->
+		<menuitem id="project-preview-submenu">Project Preview
+			<menu>
+				<menuitem command="project.preview.create">Create</menuitem>
+				<menuitem command="project.preview.setStart">Set Preview Start to Cursor</menuitem>
+				<menuitem command="project.preview.remove">Remove</menuitem>
+				<menuseparator/>
+				<menuitem type="toggle" command="project.preview.createWhenClosing">Create when Closing Projects</menuitem>
+			</menu>
+		</menuitem>
 	</menu>
 	<!-- Audio parts (reference manual p. 250, docs/features/audio-parts.md) and their editor (pp. 692-702,
 	     docs/features/audio-part-editor.md), fades and crossfades (reference manual
@@ -576,6 +587,8 @@
 				<menuitem command="midi.convertToNoteExpression">Convert to Note Expression</menuitem>
 			</menu>
 		</menuitem>
+		<!-- docs/features/automation.md -->
+		<menuitem command="midi.ccAutomationSetup">CC Automation Setup...</menuitem>
 		<menuseparator/>
 		<menuitem command="midi.mergeInLoop">Merge MIDI in Loop...</menuitem>
 		<menuitem command="midi.dissolvePart">Dissolve Part...</menuitem>

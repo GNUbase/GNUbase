@@ -134,6 +134,13 @@ control's last step answered, its strip shows the engine's value; a refused one 
   engine's right away, also while a step is on its way; a step the engine refuses reads the project again, so the
   control shows the engine's value. The dB text follows the fader as it moves.
   New strips go through `Docking::arrangeSections`, so they get the user's order and hidden sections.
+- **Mute and Solo** (pp. 438, 466). The strips' Mute and Solo buttons go from what they show and show the click at once
+  (`.checked`, solo's `.defeated`), as the track list's switches do (#1880): the strips keep the button as clicked until
+  a project read or channel change handed on after the command's answer is in, so a read from before it doesn't take the
+  click back, and a second quick click switches back. That read or change shows what the engine made of it, such as the
+  other channels' solo after an exclusive solo; a refused command, which no read follows, shows the engine's state again
+  at once. Another project (`project.reset`) drops the clicks. The Deactivate All buttons and the other linked channels
+  of a Q-Link change follow the engine's events.
 - **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
   the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
@@ -234,9 +241,10 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Its Link Selected Channels and Add VCA Track to Selected Tracks are in [link-groups.md](link-groups.md).
   Any mouse button release in the window ends the drag, also one outside the mixer.
 - **Track colors** (p. 1621). A strip's name shows its track's color, which is user data: code sets it as the name's
-  `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has
-  more contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
-  ([themes.md](themes.md)). Busses and tracks without a color show the theme's.
+  `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has more
+  contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
+  ([themes.md](themes.md)). A track color other than `#rrggbb`, which a project file's GNUbase entry can have, counts as
+  no color on the strip. Busses and tracks without a color show the theme's.
 - **Notes and pictures** (p. 497). The notepad shows the channel's notes; what is typed is sent with `channel.set` when
   the field loses the focus: also on Escape (p. 498), before its strip is made again or the mixer goes (its window
   closing), and before File > Save, Save As and Save New Version, which leave the text fields of every window
@@ -404,3 +412,8 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
+
+- `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
+  upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
+  the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from
+  before the clicks, switch back on a second click, and show the engine's state again after a refused command.

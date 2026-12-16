@@ -211,7 +211,7 @@ TEST_CASE("the seconds and frame grids count from the start time, as the ruler's
 	// The project's grid has its start time; so does snap.position.
 	engine::Project project;
 	project.setup.startTime = 0.02;
-	CHECK(engine::snapGrid(project, engine::GridFormat::Timecode).startTime == 0.02);
+	CHECK(engine::snapGrid(project, engine::GridFormat::Timecode, 30).startTime == 0.02);
 	Fixture f;
 	f.call("project.set", {{"startTime", 0.02}});
 	CHECK(f.call("snap.position",
@@ -612,12 +612,19 @@ TEST_CASE("snap.position's frame grids have the project's frame rate", "[unit]")
 	f.call("project.set", {{"frameRate", "29.97"}});
 	CHECK(at(3300, frame) == 3203); // 1.001 / 30 seconds
 	CHECK(at(3300, {{"on", true}, {"format", "timecode"}, {"grid", "halfFrame"}}) == 3203);
-	// User frames: the user's rate, 30 fps as the event display has it until it is a setting.
+	// User frames: the user setting transport.userFramesPerSecond, 30 fps by default.
 	f.call("project.set", {{"frameRate", "24"}});
-	CHECK(at(2500, {{"on", true}, {"format", "userFrames"}, {"grid", "frame"}}) == 3200);
+	const Json userFrames = {{"on", true}, {"format", "userFrames"}, {"grid", "frame"}};
+	CHECK(at(2500, userFrames) == 3200);
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}});
+	CHECK(at(2500, userFrames) == 2400); // a frame is 800 samples
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	CHECK(at(2500, userFrames) == 2000); // a frame is 2000 samples
+	f.call("settings.reset", {{"key", "transport.userFramesPerSecond"}});
+	CHECK(at(2500, userFrames) == 3200);
 	// framesPerSecond chooses a rate for both.
 	CHECK(at(2900, frame, {{"framesPerSecond", 60}}) == 3200);
-	CHECK(at(2500, {{"on", true}, {"format", "userFrames"}, {"grid", "frame"}}, {{"framesPerSecond", 24}}) == 2000);
+	CHECK(at(2500, userFrames, {{"framesPerSecond", 24}}) == 2000);
 	// The other grids don't depend on it.
 	CHECK(at(2900, {{"on", true}, {"format", "seconds"}, {"grid", "10ms"}}) == 2880);
 }

@@ -753,6 +753,8 @@ namespace gnubase::engine
 				const auto number = item.at("controller").get<int>();
 				if (number < 0 || number > 127)
 					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				if (settings.controllers.count(static_cast<uint8_t>(number)) != 0)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is listed more than once");
 				CcAutomationController controller;
 				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
 				{
@@ -1744,6 +1746,8 @@ namespace gnubase::engine
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
+		if (project.previewStart)
+			json["previewStart"] = *project.previewStart;
 		if (!project.presetKeeps.empty())
 			json["presetKeeps"] = project.presetKeeps;
 		// What the inactive track versions hold (#165).
@@ -3627,6 +3631,9 @@ namespace gnubase::engine
 		project.snap = snapSettingsFrom(json.value("snap", Json::object()), SnapSettings(), true); // before #87: none
 		project.nudge =
 			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
+		// Files from before project previews' start have none, and start from a middle section.
+		if (const auto start = json.find("previewStart"); start != json.end() && start->is_number_integer())
+			project.previewStart = std::clamp(start->get<time::Samples>(), time::Samples{0}, time::g_maxPosition);
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
 		const auto zoom = [](const Json& view, const char* key)   // before #542: none
 		{ return std::clamp(view.value(key, g_mixerZoomDefault), 1, g_mixerZoomSteps); };

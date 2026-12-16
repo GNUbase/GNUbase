@@ -17,6 +17,8 @@
 // plugin's name for this library, so all of them link into one program.
 namespace gnubase::testplugins
 {
+	const Descriptor& analyzerPluginDescriptor();
+	std::unique_ptr<TestPlugin> analyzerCreatePlugin(Host& host);
 	const Descriptor& gainPluginDescriptor();
 	std::unique_ptr<TestPlugin> gainCreatePlugin(Host& host);
 	const Descriptor& synthPluginDescriptor();
@@ -148,6 +150,7 @@ namespace gnubase::testformat
 		}
 
 		const std::array g_entries{
+			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
 			Entry{"synth", testplugins::synthPluginDescriptor, testplugins::synthCreatePlugin},
 			Entry{"latency", testplugins::latencyPluginDescriptor, testplugins::latencyCreatePlugin},
@@ -171,7 +174,12 @@ namespace gnubase::testformat
 			descriptor.name = own.name;
 			descriptor.vendor = "GNUbase";
 			descriptor.version = "1";
-			descriptor.features = {own.instrument ? "instrument" : "audio-effect"};
+			if (own.instrument)
+				descriptor.features = {"instrument"};
+			else if (own.analyzer)
+				descriptor.features = {"analyzer"};
+			else
+				descriptor.features = {"audio-effect"};
 			return descriptor;
 		}
 
@@ -291,6 +299,7 @@ namespace gnubase::testformat
 								 public Render,
 								 public Voices,
 								 public ContextMenu,
+								 public RemoteControls,
 								 public TrackInfoListener,
 								 private testplugins::Host
 		{
@@ -373,7 +382,8 @@ namespace gnubase::testformat
 				if (id == Presets::extensionId() && m_core->presets().empty())
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, Voices, ContextMenu, TrackInfoListener>(this, id);
+					State, Presets, Latency, Tail, Render, Voices, ContextMenu, RemoteControls, TrackInfoListener>(
+					this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -492,6 +502,21 @@ namespace gnubase::testformat
 				else
 					return false;
 				return true;
+			}
+
+			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
+			// controller.
+			std::vector<RemoteControlsPage> remoteControlsPages() override
+			{
+				RemoteControlsPage page;
+				page.section = "Main";
+				page.name = "Macros";
+				page.pageId = 7;
+				page.forPreset = false;
+				const std::vector<testplugins::ParamInfo>& parameters = m_core->params();
+				for (size_t i = 0; i < page.params.size(); ++i)
+					page.params[i] = i < parameters.size() ? parameters[i].id : g_noParam;
+				return {std::move(page)};
 			}
 
 			// TrackInfoListener: the engine tells the plugin that its channel changed; it reads the new info through
