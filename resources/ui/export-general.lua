@@ -18,8 +18,11 @@ function mixdown.refreshPaths(document)
 	local paths = gnubase.settings.get{key = recentKey}.value
 	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-recent-paths"))
 	select:RemoveAll()
-	select:Add("Recent Paths", "")
-	for _, path in ipairs(paths) do select:Add(escape(path), path) end
+	select:Add(escape(gnubase.ui.translate{id="mixdown.recentPaths"}), "")
+	for _, path in ipairs(paths) do
+		local index = select:Add(escape(path), path)
+		select.options[index + 1].element:SetAttribute("data-i18n-user", "")
+	end
 	select.selection = 1
 	local clear = document:GetElementById("mixdown-clear-paths")
 	if #paths == 0 then clear:SetAttribute("disabled", "") else clear:RemoveAttribute("disabled") end
@@ -73,7 +76,8 @@ function mixdown.filterChannels(document)
 		local box = document:GetElementById("mixdown-channel-" .. id)
 		if box then
 			local row = box.parent_node
-			local name = tostring(row:GetAttribute("data-name") or ("Missing channel " .. id)):lower()
+			local name = tostring(row:GetAttribute("data-name") or
+				gnubase.ui.translate{id="mixdown.missingChannel", arguments={id=tostring(id)}}):lower()
 			row:SetClass("search-hidden", not name:find(query, 1, true))
 		end
 	end

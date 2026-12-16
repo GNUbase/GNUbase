@@ -1643,9 +1643,10 @@ namespace gnubase::ui
 				if (job.at("kind") == "event.closeGaps")
 				{
 					if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-						title->SetInnerRML("Close Gaps (Time Stretch)");
+						title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.closeGapsTitle")));
 					if (Rml::Element* message = dialog->GetElementById("render-progress-message"))
-						message->SetInnerRML("Please wait until the gaps are closed before editing the project.");
+						message->SetInnerRML(
+							Rml::StringUtilities::EncodeRml(m_strings.text("render.closeGapsMessage")));
 				}
 			}
 			dialog->AddEventListener(Rml::EventId::Unload, this);
@@ -1684,19 +1685,20 @@ namespace gnubase::ui
 			file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
 		if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
 		{
-			std::string text = "Estimating remaining time...";
+			std::string text = m_strings.text("render.estimating");
 			if (progress >= 1.0)
 			{
-				text = "Finalizing export...";
+				text = m_strings.text("render.finalizing");
 			}
 			else if (progress > 0.0)
 			{
 				const double elapsed =
 					std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
 				const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
-				text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
+				text = m_strings.text(
+					"render.estimatedRemaining", {{"seconds", std::to_string(static_cast<uint64_t>(seconds))}});
 			}
-			time->SetInnerRML(text);
+			time->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
 		}
 	}
 

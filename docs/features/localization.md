@@ -2,9 +2,9 @@
 
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
-lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to
-RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs and the
-track and bus dialogs are migrated. The rest of the UI follows in later slices of #52.
+lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
+Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
+bus dialogs and the export and render dialogs are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -82,6 +82,15 @@ track and bus dialogs are migrated. The rest of the UI follows in later slices o
   audit skips only them and still checks the fixed entries beside them, such as 'No Bus' and 'New Track'. The Track
   Preset missing-media message and the Import Options project settings put user data, such as file names and preset
   names, in `data-i18n-user` spans. Engine errors shown in these dialogs stay as the engine words them.
+- **Export and render dialogs.** Export Audio Mixdown and its format options, presets, recent paths and export queue,
+  Render Settings under both of its titles, Render Tracks and Render Selection, and Rendering Audio take their titles,
+  labels, buttons, tooltips, options and Lua messages from the table (`mixdown.*`, `render.*`, `bitDepth.*` and
+  `common.*`). `mixdown.queueDetails` carries the queue entry details, with its values translated, the folder in a
+  `data-i18n-user` span and the entry name in another; user entries in the preset and recent-path lists are marked
+  `data-i18n-user` option by option, so fixed entries such as 'Custom Settings' and 'Recent Paths' stay audited.
+  `ui::TrackList` takes the table for the selection title, and `ui::ProjectFiles` uses it for the progress dialog's
+  estimated time and Close Gaps text. The engine's job detail and error words stay as the engine words them, and engine
+  detail in the progress dialog is marked `data-i18n-user`.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -91,13 +100,12 @@ track and bus dialogs are migrated. The rest of the UI follows in later slices o
   against the English table. Keep lookup ids literal; in Lua, put the literal `id` first. The same file checks safe RML
   text insertion, nested localized elements, unknown ids and Lua argument validation, and runs the console in pseudo
   mode through UI automation at 1024 by 600, before and after Reload and with an empty script list. The audit rejects
-  untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked user data; negative
-  tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
-  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file, pool and CC Automation
-  Setup dialog in pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and
-  drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The CC Automation Setup dialog takes its
-  title, labels, buttons and drop-down options from `ccAutomation.*`. Its track and bus tests do the same for the track
-  and bus dialogs, covering every add-track page, all three bus titles, every track preset mode, Import Options with a
-  track that can't be imported yet, both conversion dialogs and the freeze and unfreeze options. Existing font tests
-  remain in
-  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
+  option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
+  checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
+  project file, pool, CC Automation Setup, export, render and track dialog in pseudo mode as a user would, at 1024 by
+  640, and audits its document title, text, tooltips and drop-down options with the same checks
+  (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved preset, a recent path, queue
+  details and progress at several stages; the render tests cover Render Tracks and Render Selection. Existing font tests
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  `tests/lua/ui/scripts.lua`.
