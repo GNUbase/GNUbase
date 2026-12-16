@@ -398,8 +398,11 @@ namespace gnubase::engine
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
 		// choice as the user's if asked (start, fallBackToDummy, remember). dummy: what the dummy device opens with if
-		// it falls back to it, by default without capture memory at the sample rate and block size asked for.
-		void replaceDevice(CommandContext& context, Json parameters, const Json& dummy = nullptr);
+		// it falls back to it, by default without capture memory at the sample rate and block size asked for. With
+		// retry, a device that can't be opened or started is tried once more before falling back. announceFallback:
+		// emits audio.fallback when a fallback plays instead.
+		void replaceDevice(CommandContext& context, Json parameters, const Json& dummy = nullptr, bool retry = false,
+			bool announceFallback = false);
 		// keepMeasurement: a reset, which keeps the loudness measurement if the sample rate stays.
 		void setDevice(const Json& parameters, bool keepMeasurement = false);
 		void openDummy(const Json& parameters);

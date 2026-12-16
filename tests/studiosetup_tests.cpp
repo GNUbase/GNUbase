@@ -561,6 +561,18 @@ TEST_CASE("the studio setup dialog says why the device chosen last can't be used
 	CHECK(element(app, "#studio-setup-message").value("text", "").empty());
 }
 
+TEST_CASE("a fallback to the dummy device is shown as a notice outside studio setup", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard(), fakeInterface());
+	app.call("audio.setDevice", {{"backend", "fake"}, {"device", "fake-9"}, {"fallBackToDummy", true}});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-error-dialog").empty(); }));
+	CHECK(element(app, "#project-error-title").value("text", "") == "Audio Device");
+	CHECK(element(app, "#project-error-message").value("text", "") ==
+		"Cannot use fake - fake-9: no device fake-9; the dummy device plays instead");
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#project-error-dialog").empty(); }));
+}
+
 TEST_CASE(
 	"the studio setup dialog's Apply makes the fallback that plays for a device that failed the user's choice", "[ui]")
 {

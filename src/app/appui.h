@@ -475,6 +475,9 @@ namespace gnubase::app
 		void openArticulationMaps(ui::Window& window, uint64_t track);
 		// Shows why an articulation map's import or export failed in the setup's message, if the setup is open.
 		void showArticulationMapError(const engine::Result& result);
+		// Tells which audio device couldn't be used and which device plays instead (audio.fallback, or audio.get's
+		// failed when the app starts on a fallback), in a notice dialog.
+		void showAudioFallback(const engine::Json& failure, const engine::Json& device);
 		// Shows why a key commands file or the assignments list couldn't be exported or imported: in the key commands
 		// dialog's message if it is open, in an error dialog of that title over the window otherwise. An empty error
 		// takes the message away, as a command that worked does.
@@ -581,6 +584,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginFailedEvent;       // plugin.failed
 		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
 		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
+		ui::Subscription m_audioFallbackEvent;      // audio.fallback
 		ui::ProjectFiles m_files;                   // the File menu's project commands
 		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
 		// The mixer and editor windows' reduced menus (#444).
