@@ -2871,6 +2871,49 @@ namespace gnubase::engine
 			}
 		}
 
+		void cleanDirectRouting(Project& project, std::vector<std::string>* warnings)
+		{
+			// Direct routes to channels that aren't there or can't take them, and those that would close a loop, lose
+			// their destination and go off; a slot that repeats an earlier slot's destination is dropped, keeping the
+			// first; unless summing, the first slot plays again.
+			for (auto& [id, channel] : project.channels)
+			{
+				if (channel.format == ChannelFormat::None)
+					continue;
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+				{
+					ObjectId& destination = channel.directRouting.destinations[slot - 1];
+					if (destination != 0 && !isOutputDestination(project, destination))
+						destination = 0;
+					if (destination == 0 || routingLoops(project, id, destination))
+					{
+						destination = 0;
+						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+					}
+				}
+				std::map<ObjectId, size_t> seen;
+				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				{
+					const ObjectId destination =
+						slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+					if (destination == 0)
+						continue;
+					if (const auto earlier = seen.find(destination); earlier != seen.end())
+					{
+						channel.directRouting.destinations[slot - 1] = 0;
+						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						if (warnings != nullptr)
+							warnings->push_back("direct routing slot " + std::to_string(slot + 1) + " of channel " +
+								std::to_string(id) + " was dropped: slot " + std::to_string(earlier->second) +
+								" already uses destination " + std::to_string(destination));
+						continue;
+					}
+					seen[destination] = slot + 1;
+				}
+				normalizeDirectRouting(channel.directRouting);
+			}
+		}
+
 		// A MIDI part's note as toJson(Note) writes it.
 		Note noteFromJson(const Json& n, ObjectId part)
 		{
@@ -3275,44 +3318,7 @@ namespace gnubase::engine
 				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
-		// Direct routes to channels that aren't there or can't take them, and those that would close a loop, lose their
-		// destination and go off; a slot that repeats an earlier slot's destination is dropped, keeping the first;
-		// unless summing, the first slot plays again.
-		for (auto& [id, channel] : project.channels)
-		{
-			if (channel.format == ChannelFormat::None)
-				continue;
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-			{
-				ObjectId& destination = channel.directRouting.destinations[slot - 1];
-				if (destination != 0 && !isOutputDestination(project, destination))
-					destination = 0;
-				if (destination == 0 || routingLoops(project, id, destination))
-				{
-					destination = 0;
-					channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
-				}
-			}
-			std::map<ObjectId, size_t> seen;
-			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-			{
-				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
-				if (destination == 0)
-					continue;
-				if (const auto earlier = seen.find(destination); earlier != seen.end())
-				{
-					channel.directRouting.destinations[slot - 1] = 0;
-					channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
-					if (warnings != nullptr)
-						warnings->push_back("direct routing slot " + std::to_string(slot + 1) + " of channel " +
-							std::to_string(id) + " was dropped: slot " + std::to_string(earlier->second) +
-							" already uses destination " + std::to_string(destination));
-					continue;
-				}
-				seen[destination] = slot + 1;
-			}
-			normalizeDirectRouting(channel.directRouting);
-		}
+		cleanDirectRouting(project, warnings);
 		// So does an audio track's input, which a hand-edited entry may point anywhere (reference manual pp. 472-473),
 		// once the sends are as they stay: an input whose audio would come back would close a loop in the graph.
 		for (auto& [id, channel] : project.channels)

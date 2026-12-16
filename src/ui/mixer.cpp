@@ -555,28 +555,32 @@ namespace gnubase::ui
 		return options;
 	}
 
-	// A direct routing slot's destination choices: the channel's output choices without the destinations another
-	// slot of the channel already uses (#108).
-	widgets::Options directRoutingChoices(
-		const Json& project, const std::string& type, uint64_t channel, const Json& channelJson, size_t slot)
+	namespace
 	{
-		widgets::Options options = outputChoices(project, type, channel);
-		const auto direct = channelJson.find("directRouting");
-		const Json routes =
-			direct != channelJson.end() && direct->is_object() ? direct->value("routes", Json::array()) : Json::array();
-		for (size_t other = 0; other < routes.size(); ++other)
+		// A direct routing slot's destination choices: the channel's output choices without the destinations another
+		// slot of the channel already uses (#108).
+		widgets::Options directRoutingChoices(
+			const Json& project, const std::string& type, uint64_t channel, const Json& channelJson, size_t slot)
 		{
-			if (other == slot)
-				continue;
-			const uint64_t used = routes[other].value("destination", uint64_t{0});
-			if (used == 0)
-				continue;
-			const std::string value = std::to_string(used);
-			options.erase(std::remove_if(options.begin(), options.end(),
-							  [&value](const auto& option) { return option.first == value; }),
-				options.end());
+			widgets::Options options = outputChoices(project, type, channel);
+			const auto direct = channelJson.find("directRouting");
+			const Json routes = direct != channelJson.end() && direct->is_object()
+				? direct->value("routes", Json::array())
+				: Json::array();
+			for (size_t other = 0; other < routes.size(); ++other)
+			{
+				if (other == slot)
+					continue;
+				const uint64_t used = routes[other].value("destination", uint64_t{0});
+				if (used == 0)
+					continue;
+				const std::string value = std::to_string(used);
+				options.erase(std::remove_if(options.begin(), options.end(),
+								  [&value](const auto& option) { return option.first == value; }),
+					options.end());
+			}
+			return options;
 		}
-		return options;
 	}
 
 	// Where an audio track records from: an input bus, or an output bus, a group or an effect channel whose audio
