@@ -2883,10 +2883,11 @@ TEST_CASE("a button-muted MIDI track's notes count for the project's end, a quic
 		{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "noteProbe"}, {"name", "Synth"}});
 	const ObjectId synth = instrument.at("track").at("id").get<ObjectId>();
 	const ObjectId synthChannel = instrument.at("channel").at("id").get<ObjectId>();
-	const ObjectId ownPart = run(project.client, "midiPart.add", {{"track", synth}, {"position", 0}, {"length", 1000}})
-								 .at("part")
-								 .at("id")
-								 .get<ObjectId>();
+	const ObjectId ownPart =
+		run(project.client, "midiPart.add", {{"track", synth}, {"position", 20000}, {"length", 10000}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
 	run(project.client, "note.add",
 		{{"part", ownPart}, {"notes", {{{"position", 0}, {"length", ticks(500)}, {"pitch", 60}, {"velocity", 0.8}}}}});
 	const Json midi = run(project.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
@@ -2894,21 +2895,23 @@ TEST_CASE("a button-muted MIDI track's notes count for the project's end, a quic
 	run(project.client, "channel.set",
 		{{"channel", midi.at("channel").at("id")}, {"output", synthChannel}, {"mute", true}});
 	const ObjectId midiPart =
-		run(project.client, "midiPart.add", {{"track", midiTrack}, {"position", 20000}, {"length", 10000}})
+		run(project.client, "midiPart.add", {{"track", midiTrack}, {"position", 0}, {"length", 30000}})
 			.at("part")
 			.at("id")
 			.get<ObjectId>();
 	run(project.client, "note.add",
 		{{"part", midiPart},
-			{"notes", {{{"position", 0}, {"length", ticks(5000)}, {"pitch", 67}, {"velocity", 0.8}}}}});
-	// The project ends at the muted track's note, and a quick export spans from the first note to there.
+			{"notes",
+				{{{"position", 0}, {"length", ticks(500)}, {"pitch", 67}, {"velocity", 0.8}},
+					{{"position", ticks(22000)}, {"length", ticks(3000)}, {"pitch", 69}, {"velocity", 0.8}}}}});
+	// The project spans the muted track's notes, and a quick export spans from the first note to the project's end.
 	CHECK(run(project.client, "transport.locate", {{"target", "projectEnd"}}).at("position") == 25000);
 	const fs::path path = project.folder.path() / "quick.wav";
 	const Json quick = run(project.client, "mixdown.quickExport", {{"path", path.u8string()}});
 	const Json quickJob = waitForJob(project.client, quick.at("job").at("id").get<uint64_t>());
 	REQUIRE(quickJob.at("state") == "done");
 	CHECK(quickJob.at("result").at("frames") == 25000);
-	// Render in place and freeze span the instrument track's own note and the muted routed one's.
+	// Render in place and freeze span the muted routed track's notes around the instrument track's own.
 	const Json rendered = run(project.client, "track.renderInPlace", {{"tracks", {synth}}});
 	CHECK(AudioFileReader::open(mediaPath(project, rendered.at("media").at(0)))->info().frames == 25000);
 	run(project.client, "history.undo");
