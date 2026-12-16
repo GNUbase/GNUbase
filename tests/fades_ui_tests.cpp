@@ -1086,7 +1086,7 @@ TEST_CASE(
 	const auto splice = [&app](const char* side)
 	{ return attributes(app, std::string("#crossfade-") + side + "-display").at("splice").get<std::string>(); };
 	const auto lineAt = [&app](const char* side, double x)
-	{ return curveValue(curveOf(app, std::string("#crossfade-") + side + "-display curve.line"), x); };
+	{ return curveValue(curveOf(app, std::string("#crossfade-") + side + "-display curve.line"), x).value_or(-1.0); };
 
 	CHECK(overlap("in") == Catch::Approx(50.0));
 	CHECK(overlap("out") == Catch::Approx(50.0));
@@ -1110,12 +1110,8 @@ TEST_CASE(
 	CHECK(std::stod(offset()) == Catch::Approx(0.0));
 	CHECK(splice("in") == "0.25");
 	CHECK(splice("out") == "0.25");
-	const std::optional<double> inGain = lineAt("in", 0.25);
-	const std::optional<double> outGain = lineAt("out", 0.25);
-	REQUIRE(inGain.has_value());
-	REQUIRE(outGain.has_value());
-	CHECK(inGain.value() == Catch::Approx(0.5).margin(0.001));
-	CHECK(outGain.value() == Catch::Approx(0.5).margin(0.001));
+	CHECK(lineAt("in", 0.25) == Catch::Approx(0.5).margin(0.001));
+	CHECK(lineAt("out", 0.25) == Catch::Approx(0.5).margin(0.001));
 	const ui::Curve* mark = curveOf(app, "#crossfade-in-display curve.splice");
 	REQUIRE(mark != nullptr);
 	REQUIRE(mark->points().size() == 2);
@@ -1129,9 +1125,7 @@ TEST_CASE(
 	CHECK(std::stod(offset()) == Catch::Approx(50.0));
 	CHECK(splice("in") == "0.25");
 	CHECK(splice("out") == "0.75");
-	const std::optional<double> movedOut = lineAt("out", 0.75);
-	REQUIRE(movedOut.has_value());
-	CHECK(movedOut.value() == Catch::Approx(0.5).margin(0.001));
+	CHECK(lineAt("out", 0.75) == Catch::Approx(0.5).margin(0.001));
 
 	// A point added where the stretched curve is halfway gets that position on the curve.
 	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
