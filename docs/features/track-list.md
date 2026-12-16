@@ -224,9 +224,11 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   visibility hides (#1131). Releasing the mouse sends the heights the drag changed with `trackLayout.set`, and nothing
   for a press that changed none or a drag that ends at the heights the engine has (also at the limit of 20 or 400 dp). A
   drag under way keeps the heights it gave its tracks through `trackLayout.changed`, but takes the other tracks'
-  heights, and its release compares with the engine's heights, also those that came during the drag. A press on the list
-  while a drag is still under way (its release never reached the list's document) ends it, and `project.reset` ends it
-  without sending anything. Heights are the project's, saved with it, but not in its undo history.
+  heights, also from a failed set's `trackLayout.get` that arrives during the drag, and its release compares with the
+  engine's heights, also those that came during the drag. A drag whose release never reached the list's document ends
+  when the list learns that the button is up (RmlUi clears `:active`): on the next move, also over the event display, it
+  sends the heights it changed, and a press on the list still ends one whose button up wasn't heard. `project.reset`
+  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history.
 - **Folding** (p. 225): a folder's toggle, or Right and Left on the selected folder, folds and unfolds it; the tracks
   inside a folded folder leave the list and the event display (`EventDisplay::setHiddenTracks`) and still play.
   Project > Track Folding: Toggle Selected Track, Fold Tracks, Unfold Tracks and Flip Fold States
@@ -383,14 +385,17 @@ events refresh the choices, without adding project reads on level changes. The c
   to the default and Reset, from another client and with defaults for what the setting leaves out, the setting's unknown
   keys kept, the controls on more lines in a narrow controls area at any track list width, and the name giving way deep
   in folders and in a narrow track list; heights, folded folders and the selection not taken into a new project's tracks
-  with the same ids, and heights and folded folders back after saving and loading the project; sending only the changes;
-  Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after another
-  client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose release
-  never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
-  showing the project's heights and folded folders again; a folded folder that undo brings back being folded in the
-  list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation tracks
-  enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
-  (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and
-  2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar when the selected
-  track's color is removed, and the 4 dp strip in the other themes and the default theme's look again after switching
-  back.
+  with the same ids, and heights and folded folders back after saving and loading the project; sending only the changes,
+  checked in `engine.commandLog` (a press that moved only sideways, Unfold Tracks with nothing folded and Fold Tracks
+  with both folded send no `trackLayout.set`); Ctrl setting every track's height, also inside folded folders and one the
+  track visibility hides; a drag that ends where it started, also after another client gave the track another height
+  meanwhile, and one that stays at the limit sending nothing, checked in `engine.commandLog`; a drag whose release never
+  came ending with the next press, and one whose release was lost ending when the list learns the button is up, also
+  with the next press in the event display; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
+  showing the project's heights and folded folders again, and its layout read arriving during the next drag keeping the
+  drag's heights; a folded folder that undo brings back being folded in the list, also when the list took the engine's
+  layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only plugin
+  parameters, and a click while it writes punching out and keeping write on (#122); and the default theme's rows in
+  their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over
+  the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and the 4 dp
+  strip in the other themes and the default theme's look again after switching back.
