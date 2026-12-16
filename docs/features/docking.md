@@ -409,3 +409,9 @@ owner's zones alone. `tests/mixerwindow_tests.cpp` checks the real floating mixe
 presets, new strips, live reload, redocking and the F3 window's independent layout. These mouse tests run at 1024x600
 and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation. Section
 documents discover definitions once before applying the shared layout; the apply loop does not repeat discovery.
+
+`tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
+frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
+`tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
+`window.pool` and the results of `pool.removeUnused`, `media.locate`, `media.removeMissing` and `media.conform` bring a
+floating panel's window to the front, through `Shell::onRaise`.

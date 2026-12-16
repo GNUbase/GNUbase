@@ -861,6 +861,28 @@ TEST_CASE("each mixer window and the lower zone's mixer hide channels of their o
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(2) == nullptr; }));
 }
 
+TEST_CASE(
+	"window.lowerZoneMixer brings the lower zone mixer's window to the front when it is in one of its own", "[ui]")
+{
+	std::vector<ui::WindowId> raised;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json commands = app.keys().commands();
+	const auto command = std::find_if(commands.begin(), commands.end(),
+		[](const Json& entry) { return entry.at("command") == "window.lowerZoneMixer"; });
+	REQUIRE(command != commands.end());
+	CHECK(command->at("description").get<std::string>().find("brings that window to the front") != std::string::npos);
+
+	ui::Docking& docking = app.appUi().docking();
+	docking.setFloating("mixer", true);
+	const ui::Window* window = docking.windowOf("mixer");
+	REQUIRE(window != nullptr);
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	app.keys().run("window.lowerZoneMixer", Json::object(), app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{window->id()});
+	CHECK(docking.windowOf("mixer") == window);
+}
+
 TEST_CASE("a mixer window's Zones tab locks channels to the sides of its fader section", "[ui]")
 {
 	test::UiApp app({1200, 700});

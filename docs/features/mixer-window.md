@@ -432,3 +432,5 @@ Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.la
   before the clicks, switch back on a second click, and show the engine's state again after a refused command.
 - `tests/mixerwindow_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects the channel on a click on Solo
   only while the preference is on, and off leaves the selection, also a multi-selection, as it is.
+- `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
+  panel is in a window of its own, and its description says so.
