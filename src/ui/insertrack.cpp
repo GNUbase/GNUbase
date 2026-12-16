@@ -104,14 +104,6 @@ namespace gnubase::ui
 				path.push_back(control.substr(from));
 			return path;
 		}
-
-		bool inside(const Rml::Element* ancestor, const Rml::Element* element)
-		{
-			for (const Rml::Element* up = element; up != nullptr; up = up->GetParentNode())
-				if (up == ancestor)
-					return true;
-			return false;
-		}
 	}
 
 	InsertRack::InsertRack(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
@@ -930,12 +922,12 @@ namespace gnubase::ui
 			break;
 		}
 		case Rml::EventId::Click:
-			if (m_effectMenu && inside(m_effectMenu.get(), target))
+			if (m_effectMenu && inside(target, m_effectMenu.get()))
 			{
 				effectMenuClick(event);
 				break;
 			}
-			if (m_insertMenu && inside(m_insertMenu.get(), target))
+			if (m_insertMenu && inside(target, m_insertMenu.get()))
 			{
 				Rml::Element* item = target->GetTagName() == "menuitem" ? target : target->Closest("menuitem");
 				if (item == nullptr)
@@ -977,7 +969,7 @@ namespace gnubase::ui
 				break;
 			}
 		case Rml::EventId::Change:
-			if (m_effectMenu && inside(m_effectMenu.get(), target))
+			if (m_effectMenu && inside(target, m_effectMenu.get()))
 			{
 				if (target->IsClassSet("insert-search"))
 				{
