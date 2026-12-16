@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/document/nudge.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
@@ -88,7 +89,11 @@ namespace gnubase::ui
 			int64_t length = 0;
 			double rate = 0.0; // the clip's samples per second
 			bool locked = false;
-			std::string color; // own color, or the track color when there is no override
+			std::string color;            // own color, or the track color when there is no override
+			time::Position position;      // in its track's time base
+			double mediaLength = 0.0;     // the clip's media frames
+			engine::ClipWarp warp;        // its clip's
+			double definitionTempo = 0.0; // its clip's warp tempo, or the project's at the event
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -130,6 +135,10 @@ namespace gnubase::ui
 		void updateMoved();
 		// The pressed event's move, from where it is now, for the mouse over seconds.
 		double movedBy(const Event& pressed, double seconds) const;
+		// The clip frame at secondsIntoEvent after the event's start, and the seconds after its start a clip frame
+		// plays at, through its clip's warp.
+		double clipFrameAt(const Event& event, double secondsIntoEvent) const;
+		double timelineInto(const Event& event, double frame) const;
 		// Works a dragged move out again on the display as it is now.
 		void moveAgain(bool layout);
 		void release(Rml::Event& event);
@@ -227,8 +236,8 @@ namespace gnubase::ui
 		std::vector<Subscription> m_gridSubscriptions;
 
 		Gesture m_gesture = Gesture::None;
-		// The press as a time in the pressed event's clip, seconds: its offset there and the press's into the event,
-		// which a resize or a split of the event during the drag keeps.
+		// The press's clip frame, which a resize or a split of the event during the drag keeps; the clip's warp maps it
+		// to where it plays now.
 		double m_pressedInClip = 0.0;
 		Rml::Vector2f m_pressedMouse; // px
 		float m_zoomLeft = 0.0F;      // the ruler's left edge and width at a press in it, in px
