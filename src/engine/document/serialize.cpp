@@ -3007,7 +3007,7 @@ namespace gnubase::engine
 
 	}
 
-	Project projectFromJson(const Json& json)
+	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
 	{
 		Project project;
 		project.name = json.at("name").get<std::string>();
@@ -3276,7 +3276,8 @@ namespace gnubase::engine
 					send.destination = destination;
 			}
 		// Direct routes to channels that aren't there or can't take them, and those that would close a loop, lose their
-		// destination and go off; unless summing, the first slot plays again.
+		// destination and go off; a slot that repeats an earlier slot's destination is dropped, keeping the first;
+		// unless summing, the first slot plays again.
 		for (auto& [id, channel] : project.channels)
 		{
 			if (channel.format == ChannelFormat::None)
@@ -3291,6 +3292,24 @@ namespace gnubase::engine
 					destination = 0;
 					channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 				}
+			}
+			std::map<ObjectId, size_t> seen;
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+				if (destination == 0)
+					continue;
+				if (const auto earlier = seen.find(destination); earlier != seen.end())
+				{
+					channel.directRouting.destinations[slot - 1] = 0;
+					channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+					if (warnings != nullptr)
+						warnings->push_back("direct routing slot " + std::to_string(slot + 1) + " of channel " +
+							std::to_string(id) + " was dropped: slot " + std::to_string(earlier->second) +
+							" already uses destination " + std::to_string(destination));
+					continue;
+				}
+				seen[destination] = slot + 1;
 			}
 			normalizeDirectRouting(channel.directRouting);
 		}

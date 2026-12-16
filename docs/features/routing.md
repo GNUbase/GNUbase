@@ -19,19 +19,21 @@ fader in [mixer.md](mixer.md).
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
-- **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders'
-  group channels) has eight direct routing slots after the fader and panner, `Channel::directRouting` in
+- **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
+  channels) has eight direct routing slots after the fader and panner, `Channel::directRouting` in
   `src/engine/document/document.h`, in `project.get` as `directRouting`: `summing` and `routes`, eight
   `{destination, active}`. Slot 1 mirrors the channel's `output`; slots 2 to 8 take an output bus, a group or effect
   channel or child, 0 for none. Slot 1 is active by default. Without summing, activating a slot switches to it; with
-  summing, all active slots play together. Clearing the active destination deactivates it, and unless summing the
-  first slot plays again. `channel.set` `directRouting` changes only what it gives: `summing` and `routes` items with
-  `slot` (1 to 8), `destination` (slot 1 sets the channel's `output`) and `active`; an active slot needs a
-  destination, and MIDI and VCA channels have none. Slot 1's destination defines the channel's width while it is
+  summing, all active slots play together. Clearing the active destination deactivates it, and unless summing the first
+  slot plays again. A slot refuses a destination another slot of the same channel already uses (slot 1's output
+  included), with an error naming the slots; `channel.set` `directRouting` changes only what it gives: `summing` and
+  `routes` items with `slot` (1 to 8), `destination` (slot 1 sets the channel's `output`) and `active`; an active slot
+  needs a destination, and MIDI and VCA channels have none. Slot 1's destination defines the channel's width while it is
   inactive too. Every configured direct destination counts in feedback prevention, on or off, and a destination that
-  goes is cleared from the routes of the channels that played or sent to it; duplicating a track copies the routes
-  to the copies of their destinations. Standard DAWproject XML carries the main output; GNUbase's entry keeps the
-  routes exactly.
+  goes is cleared from the routes of the channels that played or sent to it; duplicating a track copies the routes to
+  the copies of their destinations. Standard DAWproject XML carries the main output; GNUbase's entry keeps the routes
+  exactly. A project read from a file keeps the first slot that uses a destination and drops the later ones with a
+  warning.
 - **Group/effect child destinations** (p. 43). `bus.add` accepts a group/effect channel id as `parent` and an optional
   `parentChannels` mapping, as for input/output children. Outputs and sends route to the child's id. The graph maps the
   child into the parent's first processing node, preserving its inserts and fader. Solo follows the parent through this
@@ -183,12 +185,12 @@ pre- or post-fader (p. 556) or opens Add Effect Track to Send for the selected t
 list also offers that action. MIDI and VCA tracks have no audio Sends section.
 
 The mixer strips have a Direct Routing section (`.mixer-direct-routing`, docking set `channel`, hidden by default and
-shown with Set up Window Layout), with eight rows: a slot button that activates the slot and a destination list with
-the channel's output choices, without the channels whose audio comes back (`ui::routesTo`), slot 1 mirroring the
-channel's `output`. The section's context menu has Summing Mode, which lets several slots play together. Each control
-sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes;
-slot 1's destination is also the Routing section's output. The Channel Settings window doesn't show this section yet
-([channel-settings.md](channel-settings.md)).
+shown with Set up Window Layout), with eight rows: a slot button that activates the slot and a destination list with the
+channel's output choices, without the channels whose audio comes back (`ui::routesTo`) and without the destinations
+another slot of the same channel already uses, slot 1 mirroring the channel's `output`. The section's context menu has
+Summing Mode, which lets several slots play together. Each control sends `channel.set` `directRouting` and follows the
+engine's values after undo steps and other clients' changes; slot 1's destination is also the Routing section's output.
+The Channel Settings window doesn't show this section yet ([channel-settings.md](channel-settings.md)).
 
 ## Audio Connections
 
@@ -327,11 +329,13 @@ to milestone M19.
   track's in `graph.get` and processed before it; rendered through the dummy device, a track that monitors a group
   channel plays what the group plays, after the first block in which both strips glide their input in, and nothing
   while it doesn't monitor.
-- `tests/routing_tests.cpp` also covers direct routing: the default slots, `channel.set` changing slots, switching
-  and summing them, slot 1 mirroring the output, clearing the active destination and undo; refusing an empty active
-  slot, invalid destinations, MIDI channels and loops, including inactive routes; graph edges only for active slots;
-  rendered through the dummy device, audio after the fader to one or several destinations; folder duplication
-  remapping routes, destination removal clearing them, project save/load and hand-edited loop cleanup.
+- `tests/routing_tests.cpp` also covers direct routing: the default slots, `channel.set` changing slots, switching and
+  summing them, slot 1 mirroring the output, clearing the active destination and undo; refusing an empty active slot,
+  invalid destinations, MIDI channels, loops including inactive routes, and a destination another slot of the same
+  channel already uses, also in the same command; graph edges only for active slots; rendered through the dummy device,
+  audio after the fader to one or several destinations; folder duplication remapping routes, destination removal
+  clearing them, project save/load, hand-edited loop cleanup and a hand-edited file whose repeated destination keeps the
+  first slot, drops the later ones with a warning and saves cleanly.
 - `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from
   `project.xml` alone.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,
@@ -343,8 +347,8 @@ to milestone M19.
 - `tests/inspector_tests.cpp`: the output list leaves out the channels whose audio comes back; the input list offers
   the busses and group and effect channels, and neither those the track plays into nor those that play into it.
 - `tests/mixerwindow_tests.cpp`: the Direct Routing section's slot 1 destination mirrors the output and is active,
-  picking a destination and activating it switches slots, Summing Mode in the section's context menu lets several
-  play, activating another slot switches back, slot 1's destination changes the output, and another client's change
-  shows.
+  picking a destination and activating it switches slots, Summing Mode in the section's context menu lets several play,
+  activating another slot switches back, the destination lists leave out destinations other slots use and offer them
+  again when cleared, slot 1's destination changes the output, and another client's change shows.
 - `tests/addtrack_tests.cpp`: Group and Effect Track to Selected Tracks through the dialog, Group Track to Selected
   Tracks with a Count of 2 and Keep Dialog Open, and Effect Track to Selected Tracks with a Count of 2.
