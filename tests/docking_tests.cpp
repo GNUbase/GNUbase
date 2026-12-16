@@ -914,7 +914,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 		CHECK(docking.showing("test"));
 	}
 
-	// A panel window document without #panel-content leaves the window empty until its panel docks.
+	// A panel window document without #panel-content leaves the window empty. A later reload with #panel-content fills
+	// it again, and docking the panel from the emptied window makes it again in its zone.
 	const std::filesystem::path panelFile = resources.path() / "ui" / "panel-window.rml";
 	const std::filesystem::file_time_type before = std::filesystem::last_write_time(panelFile);
 	{
@@ -976,13 +977,28 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 			return tabs(app, "lower") == std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test"};
 		}));
 
-	// The panel window's Dock button puts its panel back into its zone.
+	// Without #panel-content again, the window is empty and the panel has to be made again in its zone when the
+	// window's Dock button puts it back.
+	{
+		std::ofstream out(panelFile, std::ios::binary);
+		out << R"(<rml><head><title>Panel</title></head><body class="docking">
+			<div id="toolbar" class="toolbar"><button id="dock">Dock</button></div></body></rml>)";
+	}
+	std::filesystem::last_write_time(panelFile, before + std::chrono::seconds(9));
+	CHECK(ui::reloadChangedDocuments(app.appUi().rmlui().files(), app.shell()) >= 2);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(*floating.alive == 0);
+	CHECK(*floating.late == 0);
+	CHECK(!docking.showing("floating"));
+	CHECK(app.shell().find(window) != nullptr);
+	CHECK(*docked.alive == 1);
 	app.ui().click(window, at("#dock"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("floating") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
 		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test", "floating"});
 	CHECK(*floating.alive == 1);
+	CHECK(*floating.late == 0);
 	CHECK(*docked.alive == 1);
 
 	// The event display destroyed after the reload, with its old document closed and its listeners off it, ends
