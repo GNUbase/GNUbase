@@ -60,6 +60,8 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
+#ape-toolbox                      menu.toolbox with a menuitem[ape-tool] per tool, as icons with their titles
+                                  (Scrub as text), [checked] for the current one; in the document, outside the editor
 ```
 
 The display shows the shown parts' whole range at first and zooms and scrolls as the Zoom tool, the wheel and a drag in
@@ -119,6 +121,11 @@ than it, leaves that selection as it is.
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
+- **Toolbox** (p. 65). A right click in the part display opens `#ape-toolbox`, the toolbar's tools at the mouse, by the
+  user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click
+  without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
+  yet, as the audio part editor has no context menu: the display's `contextmenu` or `modifiercontextmenu` is empty. A
+  right click doesn't change the selection.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
   theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
@@ -196,10 +203,10 @@ editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Auditi
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools;
 Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing menu;
 nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and the
-independent track loop; the toolbar's context menu; the zoom tool's rectangle and zoom history, zoom key commands and
-zoom presets; the toolbox on a right click; shared copies of audio parts (audio parts have none yet). The waveforms
-follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping show and
-move as if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
+independent track loop; the toolbar's context menu and the part display's context menu; the zoom tool's rectangle and
+zoom history, zoom key commands and zoom presets; shared copies of audio parts (audio parts have none yet). The
+waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping
+show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
 
 ## Checks
 
@@ -278,3 +285,6 @@ move as if unstretched: their length and the press's time in the clip don't foll
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
   it in place, the stretch keeping its length inside the parts as they shorten and the whole range following them as
   they grow, and tools working in the stretch shown.
+
+- `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
+  choosing a tool without changing the selection.

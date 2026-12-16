@@ -334,6 +334,11 @@ namespace gnubase::ui
 					m_treatMutedKnown = true;
 					setTreatMutedAudioLikeDeleted(muted->get<bool>());
 				}
+				if (const auto delay = values.find("editing.dragDelay"); delay != values.end())
+				{
+					m_dragDelay = delay->get<double>() / 1000.0;
+					m_dragDelayKnown = true;
+				}
 				bool display = false;
 				for (const char* key : g_displayKeys)
 					if (const auto value = values.find(key); value != values.end())
@@ -434,6 +439,12 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_treatMutedKnown) // newer changes win
 					setTreatMutedAudioLikeDeleted(result.value.at("value").get<bool>());
+			});
+		m_binding.send("settings.get", {{"key", "editing.dragDelay"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_dragDelayKnown) // newer changes win
+					m_dragDelay = result.value.at("value").get<double>() / 1000.0;
 			});
 		requestMarkers();
 		showAutoScroll();
@@ -740,9 +751,9 @@ namespace gnubase::ui
 			const Json& own = event.at("color");
 			return own.is_string() ? spanColor(own.get<std::string>()) : colors[event.at("track").get<uint64_t>()];
 		};
-		// With onTrackLane false, the track's lane gets no span for it: audio events show there where they are in
+		// With wholeSpan false, the track's lane gets no span for it: audio events show there where they are in
 		// front.
-		const auto addEvent = [&](const Json& event, double start, double end, bool onTrackLane = true)
+		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const TimeSpan span{start, end - start, colorOf(event)};
@@ -757,19 +768,19 @@ namespace gnubase::ui
 				m_locked.insert(event.at("id").get<uint64_t>());
 			if (event.value("shared", uint64_t{0}) != 0)
 				m_shared.insert(event.at("id").get<uint64_t>());
-			if (onTrackLane)
+			if (wholeSpan)
 			{
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
 			}
 			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !onTrackLane, !onTrackLane, {}});
+				std::nullopt, !wholeSpan, !wholeSpan, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
 				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !onTrackLane, {}});
+					std::nullopt, false, !wholeSpan, {}});
 			}
 			m_end = std::max(m_end, end);
 		};

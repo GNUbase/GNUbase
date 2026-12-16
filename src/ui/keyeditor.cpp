@@ -16,6 +16,7 @@
 #include "ui/docking.h"
 #include "ui/mixer.h"
 #include "ui/timeformat.h"
+#include "ui/toolbox.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -557,7 +558,18 @@ namespace gnubase::ui
 		for (const auto& [mode, label] : g_lineModes)
 			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
-		const std::string toolbox = toolsRml(false);
+		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
+		for (size_t i = 0; i < g_tools.size(); ++i)
+		{
+			if (inPlace && g_tools[i].first == KeyTool::Zoom)
+				continue;
+			if (drum && !drumTool(g_tools[i].first))
+				continue;
+			const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
+			toolboxItems.push_back({g_tools[i].second, drumstick ? "Drumstick" : g_toolTitles[i],
+				drumstick ? std::string() : std::string(g_toolIcons[i]), drumstick ? "Drumstick" : std::string()});
+		}
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
@@ -565,7 +577,7 @@ namespace gnubase::ui
 				engine::g_pointExpressionNames[i] + R"(">)" + expressionLabel(i) + "</menuitem>";
 		holder->SetInnerRML(R"(<menu id="key-length-menu)" + m_menuSuffix + R"(">)" + items +
 			R"(</menu><menu id="key-line-menu)" + m_menuSuffix + R"(">)" + modes +
-			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox">)" + toolbox + "</menu>" +
+			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox"/>)" +
 			(drum ? R"(<menu id="drum-map-menu)" + m_menuSuffix + R"("/><menu id="drum-pitch-menu)" + m_menuSuffix +
 						R"("><menuitem type="toggle" visible-sounds="withEvents">Show Drum Sounds with Events</menuitem>)"
 						R"(<menuitem type="toggle" visible-sounds="inUse">Show Drum Sounds in Use by Instrument</menuitem>)"
@@ -604,9 +616,18 @@ namespace gnubase::ui
 		while (holder->HasChildNodes())
 		{
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
-			menu->AddEventListener(Rml::EventId::Click, this);
+			if (!menu->IsClassSet("toolbox"))
+				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
 		}
+		if (Rml::Element* menu = m_menus.size() > 2 ? m_menus[2].get() : nullptr)
+			if (Rml::Element* grid = root.QuerySelector(".key-editor-grid"))
+				m_toolbox = std::make_unique<Toolbox>(m_binding, *menu, *grid, "key-tool", toolboxItems,
+					[this](const std::string& name)
+					{
+						if (const std::optional<KeyTool> chosen = keyToolFromName(name))
+							setTool(*chosen);
+					});
 		sectionsAdded(root);
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* pane = menu.get(); pane != nullptr && pane->IsClassSet("setup-pane"))
@@ -627,12 +648,6 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const Json& values = event.data.at("values");
-				if (const auto toolbox = values.find("ui.toolboxOnRightClick"); toolbox != values.end())
-				{
-					m_toolboxOnRightClick = toolbox->get<bool>();
-					m_toolboxKnown = true;
-					showToolbox();
-				}
 				if (const auto colors = values.find("ui.eventColors"); colors != values.end())
 					showSchemeColors(*colors);
 				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
@@ -661,14 +676,6 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && m_schemeColors.empty()) // newer changes win
 					showSchemeColors(result.value.at("value"));
-			});
-		m_binding.send("settings.get", {{"key", "ui.toolboxOnRightClick"}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok() || m_toolboxKnown) // newer changes win
-					return;
-				m_toolboxOnRightClick = result.value.at("value").get<bool>();
-				showToolbox();
 			});
 		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -720,7 +727,6 @@ namespace gnubase::ui
 					if (m_drum)
 						show(m_project, m_view, m_read);
 				}));
-		showToolbox();
 	}
 
 	// The MIDI output ports for the drum sound list's Output chooser (p. 1238), as the inspector's lists them.
@@ -744,19 +750,6 @@ namespace gnubase::ui
 		const Json project = m_project;
 		const Json view = m_view;
 		show(project, view, m_read);
-	}
-
-	void KeyEditor::showToolbox()
-	{
-		Rml::Element* root = m_root.get();
-		Rml::Element* grid = root != nullptr ? root->QuerySelector(".key-editor-grid") : nullptr;
-		if (grid == nullptr)
-			return;
-		// Where the context menu would be, an empty attribute: no menu, nor one of the elements around the grid
-		// (docs/features/widgets.md).
-		const std::string toolbox = "key-editor-toolbox" + m_menuSuffix;
-		grid->SetAttribute("contextmenu", m_toolboxOnRightClick ? toolbox : "");
-		grid->SetAttribute("modifiercontextmenu", m_toolboxOnRightClick ? "" : toolbox);
 	}
 
 	KeyEditor::~KeyEditor()
@@ -824,15 +817,15 @@ namespace gnubase::ui
 			else if (button->HasAttribute("menu"))
 				button->RemoveAttribute("menu");
 		}
-		// The toolbox's items, by the attribute that gives them the state class .checked.
+		if (m_toolbox)
+			m_toolbox->check(keyToolName(tool));
+		// The object selection tool's sizing modes, by the attribute that gives them the state class .checked.
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (const Rml::Element* element = menu.get())
 				for (int i = 0; i < element->GetNumChildren(); ++i)
-					if (Rml::Element* item = element->GetChild(i);
-						item->HasAttribute("key-tool") || item->HasAttribute("sizing"))
+					if (Rml::Element* item = element->GetChild(i); item->HasAttribute("sizing"))
 					{
-						if (attribute(*item, "key-tool") == keyToolName(tool) ||
-							attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
+						if (attribute(*item, "sizing") == (m_stretch ? "timeStretch" : "normal"))
 							item->SetAttribute("checked", "");
 						else
 							item->RemoveAttribute("checked");

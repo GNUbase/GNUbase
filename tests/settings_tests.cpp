@@ -845,8 +845,8 @@ TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 	CHECK(store.get(settings::g_uiTheme) == "gnubase");
 	CHECK(store.get(settings::g_audioBackend).empty());
 	CHECK(store.get(settings::g_audioDevice).empty());
-	CHECK(store.get(settings::g_audioSampleRate) == 48000.0);
-	CHECK(store.get(settings::g_audioBlockSize) == 256);
+	CHECK(store.get(settings::g_audioSampleRate) == 0.0);
+	CHECK(store.get(settings::g_audioBlockSize) == 0);
 	for (const settings::Definition& definition : settings::userFormat().definitions)
 	{
 		CAPTURE(definition.key);
@@ -1084,7 +1084,7 @@ TEST_CASE("settings.get, settings.set and settings.reset change the user setting
 		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"ui.scale": 1.0}})"));
 		const gnubase::engine::Result all = client.call("settings.reset");
 		CHECK(all.value.at("values") == settings::Store(settings::userFormat()).values());
-		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"audio.blockSize": 256}})"));
+		CHECK(nextEvent(client).data == Json::parse(R"({"values": {"audio.blockSize": 0}})"));
 		CHECK_FALSE(client.poll().has_value()); // nothing else changed
 		CHECK(readJson(file).at("values") == Json::object());
 	}

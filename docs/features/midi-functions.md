@@ -114,12 +114,13 @@ Functions that edit MIDI parts as a whole (#133, #838).
   as before. The track's MIDI modifiers stay on the track, and the copied notes get new ids, so play probability and
   velocity variance, drawn from part and note ids, draw anew. A controller event that ramps gets the values between it
   and the event before it written too, as playback interpolates them, unless the track's MIDI inserts play its
-  controllers. Merge MIDI in Loop and Bounce MIDI write poly pressure, which presses the key of its note as playback
-  does (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)), on the merged or bounced note it presses, in that
-  note's part, leave it out with a note that is left out, and move pressure without such a note by the transposition
-  (#2158). On a track whose MIDI inserts play its notes, merge plays the controllers in the range into the inserts with
-  the notes, as the sequencer sends them, poly pressure on the key playback presses, and writes what the inserts play of
-  them (#2186); SysEx and directions stay as stored.
+  controllers. A poly pressure ramp's values are written only while a note of its pitch plays, so none fall in a gap
+  between such notes (#2550). Merge MIDI in Loop and Bounce MIDI write poly pressure, which presses the key of its note
+  as playback does (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)), on the merged or bounced note it
+  presses, in that note's part, leave it out with a note that is left out, and move pressure without such a note by the
+  transposition (#2158). On a track whose MIDI inserts play its notes, merge plays the controllers in the range into the
+  inserts with the notes, as the sequencer sends them, poly pressure on the key playback presses, and writes what the
+  inserts play of them (#2186); SysEx and directions stay as stored.
 - **Extract MIDI Automation** (`midi.extractAutomation`, p. 1129) moves the continuous controllers of parts into controller automation lanes of their tracks (`automationLane.*`, [automation.md](automation.md)), one per controller and channel: a step point where each event plays, its value scaled to 0-1. An existing lane loses its points in the part's range first, except those an earlier part of the same call added, so overlapping parts keep each other's, and reads from then on, so that what was moved plays. The points play at the part's place only, so a shared copy leaves its copies, which keep their controllers; all its events get new ids, so the play probability, velocity variance and random MIDI modifier values of its notes, drawn from part and note ids, draw anew. Pitch bend, pressure, switches such as the sustain pedal, muted events, events past a part's end and muted parts stay, as on p. 1129: a muted event plays nothing.
 - **The MIDI menu** (`resources/ui/project.rml`, `src/app/appmidifunctions.cpp`, reference manual pp. 1118-1131) runs
   them in the app. As in the reference, they work on what the Edit menu's quantize commands take
@@ -204,15 +205,16 @@ that leaves out pitch 60 under a compression, a note that plays nowhere with its
 keeps it on the part under a drum map, the one new part moving past a part that stays, and undo and redo of a bounce
 into parts with different root keys; dissolve to lanes and to tracks of a part in another root key and an Independent
 part under a transpose event, playing as before; with random pitch and velocity and with velocity variance, which draw
-anew, it checks what stays on the part. `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every
-item of MIDI > Functions without a dialog, once each, run on a part through the menu and the engine's command with the
-expected settings on a copy of it on another track, comparing notes, controllers and automation, so that a wrong command
-or mode fails; the item list is checked against the submenu, and no two items may give the same result. It also runs
-Legato with and without an overlap and between selected notes, Fixed Lengths with a tuplet grid, Fixed Velocity, Reverse
-and Mirror on the project window's selected parts and on an editor's selected notes, Strum up and down on a chord
-(undoing between them), and the dialogs: Transpose Setup by semitones, with scale correction, keeping notes in range and
-with a value the engine refuses, Velocity (Add/Subtract by 1 from 64, values out of range, Compress/Expand, Variance,
-Fixed To and Limit), Delete Notes (by length, and by velocity, keeping a note exactly at Minimum Velocity), Restrict
-Polyphony, Dissolve Part by channel, by pitch and to lanes, Merge MIDI in Loop onto a new track, refused with no track
-playing and onto the selected one with Erase Destination and Include Inserts, Bounce MIDI, and that a second dialog
-brings the open one to the front.
+anew, it checks what stays on the part. Merge leaves poly pressure ramp values in the gap between notes of its pitch out
+(#2550). `tests/midifunctions_ui_tests.cpp` drives the menu with `ui::Automation`: every item of MIDI > Functions
+without a dialog, once each, run on a part through the menu and the engine's command with the expected settings on a
+copy of it on another track, comparing notes, controllers and automation, so that a wrong command or mode fails; the
+item list is checked against the submenu, and no two items may give the same result. It also runs Legato with and
+without an overlap and between selected notes, Fixed Lengths with a tuplet grid, Fixed Velocity, Reverse and Mirror on
+the project window's selected parts and on an editor's selected notes, Strum up and down on a chord (undoing between
+them), and the dialogs: Transpose Setup by semitones, with scale correction, keeping notes in range and with a value the
+engine refuses, Velocity (Add/Subtract by 1 from 64, values out of range, Compress/Expand, Variance, Fixed To and
+Limit), Delete Notes (by length, and by velocity, keeping a note exactly at Minimum Velocity), Restrict Polyphony,
+Dissolve Part by channel, by pitch and to lanes, Merge MIDI in Loop onto a new track, refused with no track playing and
+onto the selected one with Erase Destination and Include Inserts, Bounce MIDI, and that a second dialog brings the open
+one to the front.

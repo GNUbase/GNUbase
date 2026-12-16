@@ -102,6 +102,7 @@ namespace gnubase::testplugins
 		const char* name = "";
 		const char* description = "";
 		bool instrument = false; // an instrument has a note input and no audio input
+		bool analyzer = false;   // an analyzer has the analyzer feature alone, without audio-effect
 	};
 
 	constexpr uint32_t g_channels = 2; // every test plugin has stereo ports

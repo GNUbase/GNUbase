@@ -5,6 +5,7 @@
 #include "platform/log.h"
 #include "ui/colormenu.h"
 #include "ui/timeformat.h"
+#include "ui/toolbox.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -45,6 +46,8 @@ namespace gnubase::ui
 			"Object Selection", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
 		constexpr std::array<const char*, 8> g_toolLabels = {
 			"Select", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
+		constexpr std::array<const char*, 8> g_toolIcons = {
+			"tool-pointer", "tool-erase", "tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-audition", ""};
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_nudges = {
 			{{"startLeft", "Nudge Start Left"}, {"startRight", "Nudge Start Right"}, {"left", "Move Left"},
 				{"right", "Move Right"}, {"endLeft", "Nudge End Left"}, {"endRight", "Nudge End Right"}}};
@@ -163,6 +166,18 @@ namespace gnubase::ui
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
 		if (Rml::Element* waves = root.QuerySelector(".ape-waveforms"))
 			m_waveforms = std::make_unique<EventWaveforms>(m_binding, *waves);
+		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
+		for (size_t i = 0; i < g_tools.size(); ++i)
+			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
+				g_toolIcons[i][0] == '\0' ? std::string(g_toolLabels[i]) : std::string()});
+		if (Rml::Element* display = root.QuerySelector(".ape-display"))
+			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "ape-toolbox", "ape-tool", toolboxItems,
+				[this](const std::string& name)
+				{
+					if (const std::optional<AudioPartTool> chosen = audioPartToolFromName(name))
+						setTool(*chosen);
+				});
 		for (const Rml::EventId event : g_events)
 			root.AddEventListener(event, this);
 		root.AddEventListener(Rml::EventId::Change, this);
@@ -278,6 +293,8 @@ namespace gnubase::ui
 			}
 		}
 		root->SetAttribute("tool", audioPartToolName(tool));
+		if (m_toolbox)
+			m_toolbox->check(audioPartToolName(tool));
 	}
 
 	void AudioPartEditor::show(const Json& project, const Json& view, uint64_t read)

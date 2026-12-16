@@ -13,10 +13,6 @@
 #include <memory>
 #include <string>
 
-#ifndef GNUBASE_PLUGINHOST
-#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
-#endif
-
 using namespace gnubase;
 using namespace std::chrono_literals;
 

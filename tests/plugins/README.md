@@ -4,6 +4,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 
 | Plugin | Id | What it does | Parameters |
 |---|---|---|---|
+| analyzer | `org.gnubase.test.analyzer` | Analyzer: passes its stereo input through unchanged; its CLAP features are only `analyzer`. | none |
 | gain | `org.gnubase.test.gain` | Multiplies its stereo input by a gain, from the event's sample offset on, without smoothing. | Gain (-60 to +12 dB) |
 | synth | `org.gnubase.test.synth` | Instrument: 16 sine voices with a 2 ms attack and a linear release of up to 2 s, its tail. Sends a note end event when a voice has faded out or was taken for a new note because all 16 were busy (CLAP only). Plays CLAP notes, MIDI note on/off and VST3 note events. | Volume (dB), Release (ms) |
 | latency | `org.gnubase.test.latency` | Reports a latency and delays its input by exactly that many samples. Changing the latency while active asks the host for a restart; the new latency applies on the next activate. | Latency (0 to 48000 samples, default 64) |

@@ -5,6 +5,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/trackvisibility.h"
 #include "engine/engine.h"
 #include "engine/midi/quantize.h"
 #include "platform/log.h"
@@ -548,6 +549,30 @@ namespace gnubase::engine
 		return std::clamp(found, from + 1, to - 1);
 	}
 
+	namespace
+	{
+		// The tracks the project window hides: hidden with trackVisibility.set, and those inside folded folders.
+		std::set<ObjectId> hiddenInProjectWindow(const Project& project)
+		{
+			std::set<ObjectId> hidden;
+			for (const ObjectId id : hiddenTracks(project))
+				hidden.insert(id);
+			std::vector<ObjectId> pending = project.trackLayout.folded;
+			while (!pending.empty())
+			{
+				const ObjectId id = pending.back();
+				pending.pop_back();
+				const auto track = project.trackById.find(id);
+				if (track == project.trackById.end())
+					continue;
+				for (const ObjectId child : track->second.children)
+					if (hidden.insert(child).second)
+						pending.push_back(child);
+			}
+			return hidden;
+		}
+	}
+
 	void registerSnapCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json boolean = {{"type", "boolean"}};
@@ -595,14 +620,23 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"snap.set", 1,
 				"Changes the project's snap settings; what isn't given stays. " + settingsText +
-					" Settings are not undo steps; they are saved with the project. Emits snap.changed.",
+					" Settings are not undo steps; they are saved with the project. Emits snap.changed. The "
+					"settings the project has already change nothing: no event, and the project doesn't count as "
+					"modified.",
 				{{"type", "object"}, {"properties", settingsProperties}, {"additionalProperties", false}},
 				settingsSchema, false},
 			"Change snap settings",
 			[](Project& project, CommandContext& context)
 			{
+				const SnapSettings before = project.snap;
 				project.snap = snapSettingsFrom(context.parameters(), project.snap);
 				Json result = toJson(project.snap);
+				// The settings the project has change nothing, which would count the project as modified (#1258).
+				if (project.snap == before)
+				{
+					context.markUnchanged();
+					return result;
+				}
 				context.emit("snap.changed", result);
 				return result;
 			});
@@ -615,9 +649,10 @@ namespace gnubase::engine
 				"range is how near (project samples, default a tenth of a second) events, markers and the cursor "
 				"attract; zoomStep is adaptToZoom's note value in ticks (default: bars); framesPerSecond the frame "
 				"grids' rate (default: the project's frameRate, see project.set, and for userFrames the user setting "
-				"transport.userFramesPerSecond, as in the project window). The seconds and frame grids count from the "
-				"project's startTime, as the ruler does. Returns position in project samples, and ticks, which are "
-				"exact when "
+				"transport.userFramesPerSecond, as in the project window). Events and parts on tracks the project "
+				"window hides (trackVisibility.set, and those inside folded folders) don't attract, as in a drag; "
+				"markers from every marker track attract. The seconds and frame grids count from the project's "
+				"startTime, as the ruler does. Returns position in project samples, and ticks, which are exact when "
 				"musical, that is when a bar, beat, quantize or zoom grid line put it there.",
 				{{"type", "object"},
 					{"properties",
@@ -654,9 +689,11 @@ namespace gnubase::engine
 				target.cursor = context.call("transport.get").at("position").get<time::Samples>();
 				const auto ids = parameters.value("events", std::vector<ObjectId>());
 				const std::set<ObjectId> edited(ids.begin(), ids.end());
+				const std::set<ObjectId> hidden = hiddenInProjectWindow(project);
 				for (const auto& [id, event] : project.audioEvents)
 				{
-					if (edited.count(id) != 0 || edited.count(event.part) != 0) // an edited part's events move with it
+					if (hidden.count(event.track) != 0 || edited.count(id) != 0 ||
+						edited.count(event.part) != 0) // an edited part's events move with it
 						continue;
 					// Of an event in an audio part, only what the part shows attracts.
 					time::Samples from = std::numeric_limits<time::Samples>::min();
@@ -691,9 +728,11 @@ namespace gnubase::engine
 						time::toSamples({position.base, position.value + length}, project.tempo, project.sampleRate));
 				};
 				for (const auto& [id, part] : project.midiParts)
-					partEdges(id, part.position, part.length);
+					if (hidden.count(part.track) == 0)
+						partEdges(id, part.position, part.length);
 				for (const auto& [id, part] : project.audioParts)
-					partEdges(id, part.position, part.length);
+					if (hidden.count(part.track) == 0)
+						partEdges(id, part.position, part.length);
 				for (const auto& [id, marker] : project.markers)
 				{
 					target.magnets.push_back(time::toSamples(marker.position, project.tempo, project.sampleRate));
