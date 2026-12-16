@@ -401,8 +401,8 @@ namespace gnubase::ui
 				{"channelConfiguration", {"Channel Configuration", "2"}},
 				{"editInPlace", {"Edit In-Place", R"(<svg class="icon" src="../icons/tool-draw.svg"/>)"}}};
 			const auto& [title, content] = looks.at(control);
-			// A click on one leaves the track selection as it is (#1852): selecting the track on a click on its Solo is
-			// a preference (reference manual p. 1600, not yet), and its other buttons never select it.
+			// A click on one leaves the track selection as it is (#1852); showState takes keepselection off Solo while
+			// ui.selectOnSolo is on (reference manual p. 1600).
 			return R"(<button class="toggle )" + control + R"(" control=")" + control +
 				R"(" keepselection="" title=")" + title + R"(">)" + content + "</button>";
 		}
@@ -444,13 +444,13 @@ namespace gnubase::ui
 		}
 	}
 
-	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_userFrames(binding,
-													  [this](int)
-													  {
-														  if (alive())
-															  showState();
-													  }),
+	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
+																		  [this](int)
+																		  {
+																			  if (alive())
+																				  showState();
+																		  }),
 		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument())
 	{
@@ -903,6 +903,11 @@ namespace gnubase::ui
 				if (const auto only = values.find("ui.upDownSelectsTracksOnly");
 					only != values.end() && only->is_boolean())
 					m_upDownTracksOnly = only->get<bool>();
+				if (const auto solo = values.find("ui.selectOnSolo"); solo != values.end() && solo->is_boolean())
+				{
+					m_selectOnSolo = solo->get<bool>();
+					showState();
+				}
 				if (const auto name = values.find("ui.showVersionName"); name != values.end() && name->is_boolean())
 				{
 					m_showVersionName = name->get<bool>();
@@ -921,6 +926,15 @@ namespace gnubase::ui
 					if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
 						*value = result.value.at("value").get<bool>();
 				});
+		m_binding.send("settings.get", {{"key", "ui.selectOnSolo"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
+				{
+					m_selectOnSolo = result.value.at("value").get<bool>();
+					showState();
+				}
+			});
 		// The arranger track's controls follow arranger.changed: arranger.setMode isn't an undo step, so no project
 		// read follows it. Turning arranger mode off or switching to an empty chain announces no transport.changed,
 		// so Current Item and Current Repeat read the transport again, as the arranger editor does.
@@ -1685,7 +1699,17 @@ namespace gnubase::ui
 				}
 				setClass(*button, "checked", on);
 				if (name == "solo")
+				{
+					const bool keepSelection = !m_selectOnSolo;
+					if (keepSelection != button->HasAttribute("keepselection"))
+					{
+						if (keepSelection)
+							button->SetAttribute("keepselection", "");
+						else
+							button->RemoveAttribute("keepselection");
+					}
 					setClass(*button, "defeated", defeated);
+				}
 				if (name == "write")
 				{
 					// Writing while a pass runs on one of the track's lanes, inverted while all of them are plugin
@@ -3131,7 +3155,7 @@ namespace gnubase::ui
 			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
-				title->SetInnerRML("Render Selection");
+				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.selectionTitle")));
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
 					std::make_pair("render-source-events-row", !selection)})

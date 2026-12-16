@@ -12,6 +12,7 @@
 #include "ui/infoline.h"
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
+#include "ui/instrumentrack.h"
 #include "ui/keycommands.h"
 #include "ui/mainmenu.h"
 #include "ui/markers.h"
@@ -600,6 +601,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                  // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;             // so too
+		std::weak_ptr<ui::InstrumentRack> m_instrumentRack;   // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool

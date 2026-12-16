@@ -1970,10 +1970,13 @@ namespace gnubase::ui
 						setPointer(*m_area, "");
 					break;
 				}
-				// The mouse pointer for what a press there does, with the modifier keys held.
+				// The mouse pointer for what a press there does, with the modifier keys held. A mouseover carries no
+				// key state (RmlUi sends it without modifiers when a menu over the lanes closes), so the held keys are
+				// updated on mouse moves and key events only.
 				m_mouse = std::make_pair(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
 					(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio());
-				heldKeys(event);
+				if (event.GetId() == Rml::EventId::Mousemove)
+					heldKeys(event);
 				showPointer();
 			}
 			break;

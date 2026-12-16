@@ -1351,6 +1351,34 @@ namespace gnubase::engine
 		return m_slots->saveState(slot, context);
 	}
 
+	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->openEditor(slot, floating, scale);
+	}
+
+	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->closeEditor(slot);
+	}
+
 	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
 	{
 		return m_slots ? m_slots->slotGeneration(slot) : 0;

@@ -603,8 +603,8 @@ namespace gnubase::app
 			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
-				return std::make_shared<ui::InstrumentRack>(
-					m_binding, m_meters, m_projectReads, element,
+				auto rack = std::make_shared<ui::InstrumentRack>(
+					m_binding, m_meters, m_projectReads, m_strings, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
@@ -644,6 +644,8 @@ namespace gnubase::app
 								presets(window != nullptr ? *window : m_main, channel);
 							});
 					});
+				m_instrumentRack = rack;
+				return rack;
 			}});
 		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
 		for (const bool floating : {false, true})
@@ -881,6 +883,8 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
+					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -2653,7 +2657,7 @@ namespace gnubase::app
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document->GetElementById("track-list"))
-			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, *tracks);
+			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_strings, *tracks);
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
@@ -3024,7 +3028,8 @@ namespace gnubase::app
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
-			"Shows the mixer in the project window's lower zone, or hides the zone while it shows the mixer.",
+			"Shows the mixer in the project window's lower zone, or hides the zone while it shows the mixer; while the "
+			"panel is in a window of its own, it brings that window to the front with the focus.",
 			[this](ui::Window&, Rml::Element*)
 			{
 				if (m_docking.showing("mixer") && m_docking.windowOf("mixer") == nullptr)

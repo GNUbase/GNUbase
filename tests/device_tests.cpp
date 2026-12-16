@@ -50,6 +50,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -1925,6 +1926,89 @@ TEST_CASE(
 	const double rate = device.sampleRates.front();
 	CHECK_THROWS_AS(backend->open(config("default", rate * 2)), DeviceError);
 	CHECK_THROWS_AS(backend->open(config("default", rate, 16384)), DeviceError);
+}
+
+namespace
+{
+	// A client that notes the clients that come ("+name") and go ("-name") on the server, as a patchbay sees them.
+	class ClientWatcher
+	{
+	public:
+		explicit ClientWatcher(const std::string& library)
+		{
+			void* const handle = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL); // stays loaded, as the backend's
+			REQUIRE(handle != nullptr);
+			const auto function = [handle](const char* name)
+			{
+				void* const found = dlsym(handle, name);
+				REQUIRE(found != nullptr);
+				return found;
+			};
+			m_close = reinterpret_cast<decltype(&jack_client_close)>(function("jack_client_close"));
+			m_client = reinterpret_cast<decltype(&jack_client_open)>(function("jack_client_open"))(
+				"gnubase-test-watcher", JackNoStartServer, nullptr);
+			REQUIRE(m_client != nullptr);
+			REQUIRE(reinterpret_cast<decltype(&jack_set_client_registration_callback)>(
+						function("jack_set_client_registration_callback"))(m_client, &ClientWatcher::note, this) == 0);
+			REQUIRE(reinterpret_cast<decltype(&jack_activate)>(function("jack_activate"))(m_client) == 0);
+		}
+
+		~ClientWatcher() { m_close(m_client); }
+
+		ClientWatcher(const ClientWatcher&) = delete;
+		ClientWatcher& operator=(const ClientWatcher&) = delete;
+
+		std::vector<std::string> seen() const
+		{
+			const std::scoped_lock lock(m_mutex);
+			return m_seen;
+		}
+
+	private:
+		static void note(const char* name, int registered, void* data)
+		{
+			auto& self = *static_cast<ClientWatcher*>(data);
+			const std::scoped_lock lock(self.m_mutex);
+			self.m_seen.push_back((registered != 0 ? "+" : "-") + std::string(name));
+		}
+
+		jack_client_t* m_client = nullptr;
+		decltype(&jack_client_close) m_close = nullptr;
+		mutable std::mutex m_mutex;
+		std::vector<std::string> m_seen;
+	};
+}
+
+// jackd2's jack_client_close can wait forever when another client comes or goes while it closes, and the studio setup
+// dialog lists the devices whenever it opens or applies: no listing opens and closes a client of its own, which froze
+// the dialog and the command thread that way (Lister in jack.cpp).
+TEST_CASE("the JACK backend lists jackd's devices through one client that stays open", "[integration][jack]")
+{
+	const std::unique_ptr<Backend> backend = jackOrSkip("libjack.so.0", "GNUBASE_REQUIRE_JACK");
+	if (!backend)
+		SKIP("no JACK server runs here");
+	ClientWatcher watcher("libjack.so.0");
+	for (int i = 0; i < 10; ++i)
+		CHECK(backend->devices().size() == 1);
+	CHECK(makeJackBackend("libjack.so.0")->devices().size() == 1); // another backend's, as after an engine restart
+	// The server tells the watcher about clients in the order they come and go: once it saw this one go, it saw them
+	// all. Only a client that came and went in that time can be a listing's, not another program's that came or went.
+	{
+		const TestClient marker("libjack.so.0", "gnubase-test-marker", false);
+	}
+	REQUIRE(waitUntil(
+		[&watcher]
+		{
+			const std::vector<std::string> seen = watcher.seen();
+			return std::find(seen.begin(), seen.end(), "-gnubase-test-marker") != seen.end();
+		}));
+	const std::vector<std::string> seen = watcher.seen();
+	std::vector<std::string> cameAndWent;
+	for (const std::string& event : seen)
+		if (event.front() == '-' && std::find(seen.begin(), seen.end(), "+" + event.substr(1)) != seen.end() &&
+			event != "-gnubase-test-marker")
+			cameAndWent.push_back(event.substr(1));
+	CHECK(cameAndWent.empty());
 }
 
 TEST_CASE("the JACK backend reports a missing libjack as a device error", "[unit]")
