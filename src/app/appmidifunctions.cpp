@@ -486,6 +486,11 @@ namespace gnubase::app
 			"Opens the MIDI Controller Setup dialog, which hides MIDI controllers from the controller lane menus and "
 			"the Note Expression section's Input (the user setting ui.hiddenControllers).",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "midi-controller-setup.rml"); }});
+		// MIDI > CC Automation Setup (reference manual pp. 1183-1185, #2542).
+		m_keys.add({"midi.ccAutomationSetup",
+			"Opens the CC Automation Setup dialog, which sets where MIDI controller data goes while a track records "
+			"and writes automation and how a controller's part and automation track data combine on playback.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "cc-automation-setup.rml"); }});
 
 		// Merge MIDI in Loop (pp. 1119-1120): onto the first selected MIDI or instrument track, or a new one.
 		m_keys.add({"midi.mergeInLoop",

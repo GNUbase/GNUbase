@@ -6080,7 +6080,8 @@ namespace gnubase::engine
 			{"project.new", 1,
 				"Replaces the project with an empty one that has the last used bus configuration (see "
 				"audio.lastBusConfiguration), or the busses of the user's bus presets named Default (see "
-				"bus.savePreset), which win over it, and the color set editing.defaultColors, or with template, a copy "
+				"bus.savePreset), which win over it, the color set editing.defaultColors and the CC Automation Setup "
+				"settings editing.defaultCcAutomation, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
 				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
@@ -6113,6 +6114,16 @@ namespace gnubase::engine
 				if (const Json colors = context.call("settings.get", {{"key", "editing.defaultColors"}}).at("value");
 					!colors.empty())
 					project.colors = colorsFromJson(colors);
+				// A default that doesn't work, e.g. edited by hand, leaves the factory settings.
+				try
+				{
+					project.ccAutomation = ccAutomationSettingsFrom(
+						context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value"));
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The CC automation default isn't applied: {}", error.what());
+				}
 				for (const BusDirection direction : {BusDirection::Input, BusDirection::Output})
 				{
 					const Json presets = userPresets(direction, context);
@@ -7618,7 +7629,8 @@ namespace gnubase::engine
 				{"recordDestination", ccDestination}, {"mergeMode", enumSchema(ccControllerMergeModeNames())}},
 			{"controller"});
 		const Json ccProperties = {{"recordDestinationOnConflict", ccDestination},
-			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())}, {"controllers", arraySchema(ccControllerItem)}};
+			{"globalMergeMode", enumSchema(ccGlobalMergeModeNames())},
+			{"controllers", {{"type", "array"}, {"items", ccControllerItem}, {"uniqueBy", "controller"}}}};
 		const Json ccResult = objectSchema( //
 			{{"recordDestinationOnConflict", {{"type", "string"}}}, {"globalMergeMode", {{"type", "string"}}},
 				{"controllers",
@@ -7648,13 +7660,45 @@ namespace gnubase::engine
 		CommandInfo ccSetInfo{"ccAutomation.set", 1,
 			"Changes the CC Automation Setup settings (see ccAutomation.get): what is given changes, the rest stays. A "
 			"controllers array replaces the individual controller settings; each item with its controller number, "
-			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings). The settings are saved "
-			"with the project, not part of undo; a change emits ccAutomation.changed with the settings.",
+			"recordDestination (default midiPart) and mergeMode (default useGlobalSettings), each controller listed "
+			"only once. The settings are saved with the project, not part of undo; a change emits ccAutomation.changed "
+			"with the settings.",
 			objectSchema(ccProperties), ccResult, false};
 		engine.registerCommand(std::move(ccSetInfo),
 			[this](CommandContext& context)
 			{
 				CcAutomationSettings next = ccAutomationSettingsFrom(context.parameters(), m_project.ccAutomation);
+				Json result = toJson(next);
+				if (result != toJson(m_project.ccAutomation))
+				{
+					m_project.ccAutomation = std::move(next);
+					publish();
+					context.emit("ccAutomation.changed", result);
+				}
+				return result;
+			});
+		addControl(engine,
+			{"ccAutomation.saveDefault", 1,
+				"Saves the project's current CC Automation Setup settings as the defaults that new empty projects "
+				"get (the user setting editing.defaultCcAutomation). Not part of undo; the project stays as it is. "
+				"Returns the saved settings.",
+				objectSchema({}), ccResult, false},
+			[this](CommandContext& context)
+			{
+				const Json saved = toJson(m_project.ccAutomation);
+				context.call("settings.set", {{"key", "editing.defaultCcAutomation"}, {"value", saved}});
+				return saved;
+			});
+		addControl(engine,
+			{"ccAutomation.loadDefault", 1,
+				"Gives the project the default CC Automation Setup settings (the user setting "
+				"editing.defaultCcAutomation, or the factory settings while none was saved). Not part of undo; a "
+				"change emits ccAutomation.changed with the settings. Returns the project's settings.",
+				objectSchema({}), ccResult, false},
+			[this](CommandContext& context)
+			{
+				const Json value = context.call("settings.get", {{"key", "editing.defaultCcAutomation"}}).at("value");
+				CcAutomationSettings next = ccAutomationSettingsFrom(value);
 				Json result = toJson(next);
 				if (result != toJson(m_project.ccAutomation))
 				{

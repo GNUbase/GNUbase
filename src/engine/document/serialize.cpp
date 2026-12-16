@@ -753,6 +753,8 @@ namespace gnubase::engine
 				const auto number = item.at("controller").get<int>();
 				if (number < 0 || number > 127)
 					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				if (settings.controllers.count(static_cast<uint8_t>(number)) != 0)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is listed more than once");
 				CcAutomationController controller;
 				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
 				{
