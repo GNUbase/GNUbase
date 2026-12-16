@@ -123,9 +123,9 @@ namespace gnubase::ui
 		void begin(Rml::Event& event);
 		// Ends the gesture without its effect. Returns whether the value display showed values of it.
 		bool cancel();
-		// Hears the mouseup, the mouseout and, in the capture phase, the mousedown in the root's document while a
+		// Hears the mouseup, the mouseout and, in the capture phase, the mousedown in the window's context while a
 		// gesture goes on, or stops hearing them.
-		void listen(bool document);
+		void listen(bool on);
 		// Makes the body a drag element while a gesture goes on, or stops doing so.
 		void dragBody(bool on);
 		void drag(Rml::Event& event);
@@ -314,8 +314,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_pointerEvent; // the .list-event whose pointer attribute is set
 		float m_mouseX = 0.0F;                         // the last mouse move's x, in the window's pixels
 		bool m_dragged = false; // a drag event came since the press: the mouse leaving the window keeps the gesture
-		// The document that a gesture hears the mouseup in, wherever in it the mouse goes up.
-		Rml::ObserverPtr<Rml::Element> m_document;
+		// The context's root element that a gesture hears the mouseup, mouseout and press in, wherever in the window
+		// they go up or down.
+		Rml::ObserverPtr<Rml::Element> m_listened;
 		// The same document, which hears the keys going down and up anywhere in the window while the mouse rests.
 		Rml::ObserverPtr<Rml::Element> m_keyDocument;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus;

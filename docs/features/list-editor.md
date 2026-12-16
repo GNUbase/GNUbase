@@ -202,19 +202,19 @@ doesn't have (#1580).
   when notes and controller events go together. A lone command still goes on its own, so that an edit that changes
   nothing counts as no change; several, for events of several parts or notes and controller events together, go in one
   `history.transaction` of that name, so a gesture keeps its name however many commands it sends.
-- **Gestures** (#722, #835). A move, a draw or a value display drag ends where the left button goes up, also outside
-  the list editor: the editor hears the mouseup in its whole document while the gesture goes on. Past the window's
-  edge RmlUi has no element to send the mouseup to, but while a gesture goes on the editor's body is an RmlUi drag
-  element (`drag: drag`, the class `in-gesture`), and a drag's end comes wherever the button goes up: a gesture dragged
-  out of the window ends there, with its effect. Only then, since RmlUi doesn't scroll on a touch move during a drag:
-  a finger pan from where a press starts no gesture, such as the type column, scrolls the list, also when that press
-  ends a gesture whose end never came or follows a mouseup within the same frame (#1012).
-  A draw released outside the event display draws where it was pressed. A gesture whose drag never started, as when
-  the window loses the focus before the mouse moved, gets no dragend: it ends without its effect as the mouse leaves
-  the window (the document's mouseout), so a value display drag doesn't follow the mouse back (#1756). One whose end
-  never comes at all ends without its effect at the next left press anywhere in that document, which the editor hears
-  in the capture phase, before anything else; the value display shows the events' values again at once. Other
-  buttons don't end a gesture.
+- **Gestures** (#722, #835). A move, a draw or a value display drag ends where the left button goes up, also outside the
+  list editor: the editor hears the mouseup in every document of the window while the gesture goes on (on the context's
+  root element, #864), so it ends also over a floating panel. Past the window's edge RmlUi has no element to send the
+  mouseup to, but while a gesture goes on the editor's body is an RmlUi drag element (`drag: drag`, the class
+  `in-gesture`), and a drag's end comes wherever the button goes up: a gesture dragged out of the window ends there,
+  with its effect. Only then, since RmlUi doesn't scroll on a touch move during a drag: a finger pan from where a press
+  starts no gesture, such as the type column, scrolls the list, also when that press ends a gesture whose end never came
+  or follows a mouseup within the same frame (#1012). A draw released outside the event display draws where it was
+  pressed. A gesture whose drag never started, as when the window loses the focus before the mouse moved, gets no
+  dragend: it ends without its effect as the mouse leaves the window (the document's mouseout), so a value display drag
+  doesn't follow the mouse back (#1756). One whose end never comes at all ends without its effect at the next left press
+  anywhere in the window, also in another document of the window, which the editor hears in the capture phase, before
+  anything else; the value display shows the events' values again at once. Other buttons don't end a gesture.
 - **Nudge** (pp. 1246, 62, 258, 267, #719). The Nudge Settings menu changes the project's nudge grid (`nudge.set`): the
   links Link to Grid (the snap grid's) and Link to Primary Time Format, at most one of them on, the nudge grid's own
   time format when both are off, and the step of the format the nudge grid follows, which under Link to Grid is the
@@ -285,55 +285,55 @@ share the editor window.
   menu and their subtype and value typed; text and SMF events listed with their text, meta type and bytes, without
   channel and value bar, their text, bytes and meta type typed, and a lyrics event drawn and hidden by the filters bar;
   typing values for two selected notes keeps their distance, with Ctrl sets the same value, a pitch typed as a name, a
-  start that sorts the list again and a pitch bend; the filters hiding a type,
-  Ctrl showing one type and all again, and the Focus menu's subtype and channel; the Focus menu's User Presets listing a
-  preset saved with `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it
-  finds showing as the project changes, a removed preset clearing the filter so that all events show and the Focus
-  button reads No Focus, No Focus showing all again, the Focus button naming the preset and its item
-  checked, and its Setup opening the rule editor for the editor's parts; the draw tool drawing a controller
-  event and a note, the erase tool, moving a note in the event display and a drag in the value display; a move, a draw
-  and a value display drag released outside the list editor and past the window's edge, each with its effect, also a
-  move with a Focus filter on, and ones whose mouseup never comes, ended by the next press without it, and a value
-  display drag whose release was lost ended as the mouse leaves the window; a touch pan over the type column scrolling
-  the list; a draw dragged in the event display being a multiple of the length quantize's length; a typed end, length,
-  channel and release velocity, a value with spaces around it, a pitch name in lower case and a velocity of 0 that stays
-  1; the Insert Velocity and Length Quantize controls and the note the draw tool then draws; a typed value for notes of
-  two parts in one undo step; a value display drag across two rows in one undo step that builds no time context while it
-  goes on; a Shift-click's selection staying while the view of the click before it comes in, and a press whose selection
-  the engine refuses showing the view's selection again; a move of two selected events that would take one before its
-  part's start moving nothing, and one that moves both; the erase tool erasing in the event display; Focus on Event
-  Channels with a SysEx event selected; the selection rectangle in the event display selecting the events it encloses, a
-  second one replacing the selection, Shift adding to it and Ctrl (Cmd) toggling within it, one released past the
-  window's edge selecting there too, and a click without one deselecting in the empty rest of the display and selecting
-  on a row's empty lane; the mute tool's pointer, a click muting and unmuting a note and muting a direction and a
-  controller event in one undo step each, its rectangle toggling the notes and the direction it encloses in one undo
-  step without selecting, leaving the muted controller event outside it, a click on a row's empty lane unmuting its note
-  and one in the empty rest of the display changing nothing; the trim tool's pointer, a click cutting off a note's end
-  and with Alt (Opt) its start, a drag across rows cutting each note where its line passes the row and with Ctrl (Cmd) a
-  vertical one, the notes in one undo step, and clicks on a controller event and off the events changing nothing; Delete
-  deleting a selected note and controller event in one undo step, and Backspace a SysEx message, but not while a value
-  is typed; the MIDI SysEx Editor showing a message's bytes and the selected byte in its four fields, a value typed into
-  each, a space into the ASCII field, one it refuses, the F7's eight bits, Insert, Delete, the F0 and the F7 kept,
-  Export and Import of a .syx file, an Import of a file without a message keeping the bytes, OK setting the message in
-  one undo step and Cancel changing nothing, the list's Attributes cell of a SysEx event taking no typing, and a new
-  project closing the editor opened in the lower zone; Alt and a drag copying a selected note and controller event in
-  one undo step; a drag at a note's end resizing both selected notes in one undo step; typed values, a value display
-  drag, a move, a copy and Delete keeping their undo names over notes, controller events and both, of one part and of
-  two, and a resize over notes; a program change's bank typed where it has none, for two selected ones keeping their
-  distance, held at 16383, and typed empty taking both away in one undo step; a click without a drag at the end of a
-  note off the grid, and an Alt-click and a click on the SysEx message off it, changing nothing; the auditioning
-  column's arrow at the event at or before the cursor, a click there locating to an event, a double click starting and
-  stopping playback, and the arrow following the playback position; the ruler over the event display showing its
-  stretch, the zoom tool zooming in around a click and with Alt out, no further than the parts' range, Ctrl and the
-  wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a drag in the ruler's lower
-  half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
-  it in place, the stretch keeping its length inside the parts' range as a part shortens and the whole range following a
-  part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge Settings menu setting the links,
-  the own time format and the step of the format the nudge grid follows through `nudge.set`, showing an engine change
-  again, the points beside it showing the six buttons, and the buttons moving and resizing the selected note and moving
-  the selected controller event by a step of the nudge grid; the toolbar's Snap On/Off and Snap Type menu setting
-  `snap.set`, the button showing the type and the menu checking it, and an engine change showing again; and the
-  toolbar's Quantize section applying `quantize.apply` to the selected note, its Quantize Presets menu choosing a preset
-  and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start keeping the note's end; and while snap is on,
-  a move drag and a resize drag in the event display landing on a bar of the snap grid and, with Snap Type Events, on
-  another event's start.
+  start that sorts the list again and a pitch bend; the filters hiding a type, Ctrl showing one type and all again, and
+  the Focus menu's subtype and channel; the Focus menu's User Presets listing a preset saved with
+  `midiRules.savePreset`, applying it so that only the events its filters find show, a new event it finds showing as the
+  project changes, a removed preset clearing the filter so that all events show and the Focus button reads No Focus, No
+  Focus showing all again, the Focus button naming the preset and its item checked, and its Setup opening the rule
+  editor for the editor's parts; the draw tool drawing a controller event and a note, the erase tool, moving a note in
+  the event display and a drag in the value display; a move, a draw and a value display drag released outside the list
+  editor and past the window's edge, each with its effect, a value drag released over another document of the window,
+  also a move with a Focus filter on, and ones whose mouseup never comes, ended by the next press without it, also a
+  press over another document of the window, and a value display drag whose release was lost ended as the mouse leaves
+  the window; a touch pan over the type column scrolling the list; a draw dragged in the event display being a multiple
+  of the length quantize's length; a typed end, length, channel and release velocity, a value with spaces around it, a
+  pitch name in lower case and a velocity of 0 that stays 1; the Insert Velocity and Length Quantize controls and the
+  note the draw tool then draws; a typed value for notes of two parts in one undo step; a value display drag across two
+  rows in one undo step that builds no time context while it goes on; a Shift-click's selection staying while the view
+  of the click before it comes in, and a press whose selection the engine refuses showing the view's selection again; a
+  move of two selected events that would take one before its part's start moving nothing, and one that moves both; the
+  erase tool erasing in the event display; Focus on Event Channels with a SysEx event selected; the selection rectangle
+  in the event display selecting the events it encloses, a second one replacing the selection, Shift adding to it and
+  Ctrl (Cmd) toggling within it, one released past the window's edge selecting there too, and a click without one
+  deselecting in the empty rest of the display and selecting on a row's empty lane; the mute tool's pointer, a click
+  muting and unmuting a note and muting a direction and a controller event in one undo step each, its rectangle toggling
+  the notes and the direction it encloses in one undo step without selecting, leaving the muted controller event outside
+  it, a click on a row's empty lane unmuting its note and one in the empty rest of the display changing nothing; the
+  trim tool's pointer, a click cutting off a note's end and with Alt (Opt) its start, a drag across rows cutting each
+  note where its line passes the row and with Ctrl (Cmd) a vertical one, the notes in one undo step, and clicks on a
+  controller event and off the events changing nothing; Delete deleting a selected note and controller event in one undo
+  step, and Backspace a SysEx message, but not while a value is typed; the MIDI SysEx Editor showing a message's bytes
+  and the selected byte in its four fields, a value typed into each, a space into the ASCII field, one it refuses, the
+  F7's eight bits, Insert, Delete, the F0 and the F7 kept, Export and Import of a .syx file, an Import of a file without
+  a message keeping the bytes, OK setting the message in one undo step and Cancel changing nothing, the list's
+  Attributes cell of a SysEx event taking no typing, and a new project closing the editor opened in the lower zone; Alt
+  and a drag copying a selected note and controller event in one undo step; a drag at a note's end resizing both
+  selected notes in one undo step; typed values, a value display drag, a move, a copy and Delete keeping their undo
+  names over notes, controller events and both, of one part and of two, and a resize over notes; a program change's bank
+  typed where it has none, for two selected ones keeping their distance, held at 16383, and typed empty taking both away
+  in one undo step; a click without a drag at the end of a note off the grid, and an Alt-click and a click on the SysEx
+  message off it, changing nothing; the auditioning column's arrow at the event at or before the cursor, a click there
+  locating to an event, a double click starting and stopping playback, and the arrow following the playback position;
+  the ruler over the event display showing its stretch, the zoom tool zooming in around a click and with Alt out, no
+  further than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as
+  the parts' end, a drag in the ruler's lower half zooming in and out around where it started and one in its upper half
+  not, zooming in at the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a
+  part shortens and the whole range following a part that grows, and the draw tool drawing in the stretch shown; the
+  toolbar's Nudge Settings menu setting the links, the own time format and the step of the format the nudge grid follows
+  through `nudge.set`, showing an engine change again, the points beside it showing the six buttons, and the buttons
+  moving and resizing the selected note and moving the selected controller event by a step of the nudge grid; the
+  toolbar's Snap On/Off and Snap Type menu setting `snap.set`, the button showing the type and the menu checking it, and
+  an engine change showing again; and the toolbar's Quantize section applying `quantize.apply` to the selected note, its
+  Quantize Presets menu choosing a preset and Soft Quantize On/Off setting `soft`; Nudge Start at the part's start
+  keeping the note's end; and while snap is on, a move drag and a resize drag in the event display landing on a bar of
+  the snap grid and, with Snap Type Events, on another event's start.
