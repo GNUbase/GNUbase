@@ -1131,7 +1131,7 @@ TEST_CASE("play probability and velocity variance draw anew on each cycle pass",
 	f.call("transport.set", {{"left", 0}, {"right", lap}, {"cycle", true}});
 	f.call("transport.locate", {{"position", 0}});
 	f.call("midi.capture", {{"start", true}});
-	const auto chordSets = [&f, lap]
+	const auto chordSets = [&f]
 	{
 		const int64_t base = f.call("audio.get").at("position").get<int64_t>();
 		f.call("transport.play");
