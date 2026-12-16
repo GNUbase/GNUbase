@@ -33,6 +33,7 @@
 using namespace gnubase::engine;
 using gnubase::test::ticks;
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
 namespace
 {
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -43,6 +44,7 @@ namespace
 		return result.value;
 	}
 }
+#endif
 
 TEST_CASE("an instrument channel reports its instrument's latency", "[unit]")
 {
