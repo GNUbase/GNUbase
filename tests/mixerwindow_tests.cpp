@@ -3,6 +3,7 @@
 // ui::Automation as MCP's UI tools drive them. tests/mixerviews_tests.cpp checks what the engine keeps.
 #include "platform/log.h"
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -860,6 +861,28 @@ TEST_CASE("each mixer window and the lower zone's mixer hide channels of their o
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(2) == nullptr; }));
 }
 
+TEST_CASE(
+	"window.lowerZoneMixer brings the lower zone mixer's window to the front when it is in one of its own", "[ui]")
+{
+	std::vector<ui::WindowId> raised;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json commands = app.keys().commands();
+	const auto command = std::find_if(commands.begin(), commands.end(),
+		[](const Json& entry) { return entry.at("command") == "window.lowerZoneMixer"; });
+	REQUIRE(command != commands.end());
+	CHECK(command->at("description").get<std::string>().find("brings that window to the front") != std::string::npos);
+
+	ui::Docking& docking = app.appUi().docking();
+	docking.setFloating("mixer", true);
+	const ui::Window* window = docking.windowOf("mixer");
+	REQUIRE(window != nullptr);
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	app.keys().run("window.lowerZoneMixer", Json::object(), app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{window->id()});
+	CHECK(docking.windowOf("mixer") == window);
+}
+
 TEST_CASE("a mixer window's Zones tab locks channels to the sides of its fader section", "[ui]")
 {
 	test::UiApp app({1200, 700});
@@ -1567,6 +1590,116 @@ TEST_CASE("the mixer's Quick Controls section assigns parameters to slots and ch
 	REQUIRE(app.waitUntil([&] { return quickControls().at(0).at("target").is_null(); }));
 	CHECK(app.waitUntil([&] { return select(section + " " + slot(0))->GetValue().empty(); }));
 	CHECK(select(section + " " + slot(2))->GetValue().empty());
+}
+
+TEST_CASE("the mixer's Quick Controls header menu shows the slots combined or separate", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const std::string section = strip(keys.channel) + " [section=quickControls]";
+	const std::string other = strip(bass.channel) + " [section=quickControls]";
+	const std::string header = section + " .mixer-quick-controls-header";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=quickControls]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, header).size() == 1; }));
+	CHECK(element(app, window, header).at("text") == "Quick Controls");
+	const Json volume = {{"type", "volume"}};
+	app.call("quickControl.assign", {{"track", keys.track}, {"slot", 0}, {"target", volume}});
+	const std::string destination = section + " select[control=quickControl-0]";
+	const std::string value = section + " valuefield[control=quickControl-0-value]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, value).size() == 1; }));
+	const std::string items = "#mixer-quickcontrols-menu ";
+	const auto openMenu = [&]
+	{
+		app.ui().click(window, {header, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-quickcontrols-menu"), "open"); }));
+		app.ui().move(window, {items + "menuitem[submenu=quickControlsView]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&] { return elements(app, window, items + "menuitem[quick-controls-view=combined]").size() == 1; }));
+	};
+	const auto checked = [&](const std::string& selector) { return has(element(app, window, selector), "checked"); };
+	const auto y = [&](const std::string& selector) { return element(app, window, selector).at("box").at("y"); };
+
+	// Separate Destination & Value is the default: the section is not .combined, and its destination and value are
+	// stacked.
+	CHECK(!has(element(app, window, section), "combined"));
+	CHECK(y(value).get<double>() > y(destination).get<double>());
+	openMenu();
+	CHECK(element(app, window, items + "menuitem[submenu=quickControlsView]")
+			  .at("text")
+			  .get<std::string>()
+			  .rfind("Show Quick Controls as", 0) == 0);
+	CHECK(element(app, window, items + "menuitem[quick-controls-view=combined]").at("text") ==
+		"Combined Destination & Value");
+	CHECK(element(app, window, items + "menuitem[quick-controls-view=separate]").at("text") ==
+		"Separate Destination & Value");
+	CHECK(checked(items + "menuitem[quick-controls-view=separate]"));
+	CHECK(!checked(items + "menuitem[quick-controls-view=combined]"));
+
+	// Choosing Combined shows destination and value together, on one row, in every strip's section, as view state
+	// without an undo step.
+	const int64_t history = app.call("history.get").at("position").get<int64_t>();
+	click(app, window, items + "menuitem[quick-controls-view=combined]");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, section), "combined"); }));
+	CHECK(has(element(app, window, other), "combined"));
+	CHECK(checked(items + "menuitem[quick-controls-view=combined]"));
+	CHECK(!checked(items + "menuitem[quick-controls-view=separate]"));
+	CHECK(std::abs(y(value).get<double>() - y(destination).get<double>()) < 1.0);
+	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
+
+	// Separate Destination & Value stacks them again.
+	openMenu();
+	click(app, window, items + "menuitem[quick-controls-view=separate]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "combined"); }));
+	CHECK(!has(element(app, window, other), "combined"));
+	CHECK(checked(items + "menuitem[quick-controls-view=separate]"));
+	CHECK(!checked(items + "menuitem[quick-controls-view=combined]"));
+	CHECK(y(value).get<double>() > y(destination).get<double>());
+	CHECK(app.call("history.get").at("position").get<int64_t>() == history);
+}
+
+TEST_CASE("the mixer's Quick Controls header and menu are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.appUi().showProject();
+	const Added keys = addTrack(app, "audio", "Keys");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string section = strip(keys.channel) + " [section=quickControls]";
+	const std::string header = section + " .mixer-quick-controls-header";
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=quickControls]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit(header);
+	app.ui().click(window, {header, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-quickcontrols-menu"), "open"); }));
+	app.ui().move(window, {"#mixer-quickcontrols-menu menuitem[submenu=quickControlsView]", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json combined =
+				elements(app, window, "#mixer-quickcontrols-menu menuitem[quick-controls-view=combined]");
+			return combined.size() == 1 && combined[0].at("visible") == true;
+		}));
+	audit("#mixer-quickcontrols-menu");
 }
 
 TEST_CASE(

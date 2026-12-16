@@ -123,6 +123,8 @@ namespace gnubase::test
 			std::unique_ptr<TextInput> textInput = std::make_unique<TextInput>();
 		};
 
+		// Gives the focus to the frontmost window that isn't minimized, or none.
+		void focusFrontmost();
 		// Moves the window and queues Moved, and ScaleChanged and Resized if they changed.
 		void move(ui::WindowId window, const ui::Rect& bounds);
 

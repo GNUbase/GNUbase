@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 using namespace gnubase;
 using engine::Json;
@@ -193,6 +194,21 @@ namespace
 			std::chrono::milliseconds(300));
 		return changes;
 	}
+}
+
+TEST_CASE("window.history brings the history panel's window to the front when it is in one of its own", "[ui]")
+{
+	std::vector<ui::WindowId> raised;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	docking.setFloating("history", true);
+	const ui::Window* window = docking.windowOf("history");
+	REQUIRE(window != nullptr);
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	app.keys().run("window.history", Json::object(), app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{window->id()});
+	CHECK(docking.windowOf("history") == window);
 }
 
 TEST_CASE("the edit history panel lists the undo steps and undoes and redoes up to the one clicked", "[ui]")

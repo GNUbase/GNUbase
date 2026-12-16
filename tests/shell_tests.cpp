@@ -309,6 +309,37 @@ TEST_CASE("closing the main window quits; closing another only closes it", "[uni
 	CHECK(ui.shell.run() == 0); // returns at once
 }
 
+TEST_CASE("closing the focused window gives the focus to the frontmost window that isn't minimized", "[unit]")
+{
+	Ui ui({primary()});
+	const ui::WindowId main = ui.shell.open(at({100, 100, 800, 600})).id();
+	const ui::WindowId other = ui.shell.open(at({200, 200, 400, 300})).id();
+	const ui::WindowId front = ui.shell.open(at({300, 300, 400, 300})).id();
+	CHECK(ui.windows.focused() == front);
+
+	// Closing a window behind the one with the focus leaves the focus there.
+	ui.windows.push({ui::WindowEventKind::CloseRequested, other});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.windows.focused() == front);
+
+	// A minimized window in front of another doesn't get it.
+	const ui::WindowId back = ui.shell.open(at({400, 400, 400, 300})).id();
+	CHECK(ui.windows.focused() == back);
+	ui.windows.minimize(front);
+	CHECK(ui.windows.focused() == back); // minimizing another window leaves the focus
+	ui.windows.push({ui::WindowEventKind::CloseRequested, back});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.windows.focused() == main);
+
+	// No focus when every window left is minimized.
+	ui.windows.minimize(main);
+	const ui::WindowId another = ui.shell.open(at({500, 500, 400, 300})).id();
+	CHECK(ui.windows.focused() == another);
+	ui.windows.push({ui::WindowEventKind::CloseRequested, another});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.windows.focused() == 0);
+}
+
 TEST_CASE("a quit request closes every window", "[unit]")
 {
 	Ui ui({primary()});

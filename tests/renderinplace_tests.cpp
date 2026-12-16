@@ -1172,6 +1172,32 @@ TEST_CASE("a cancelled backup leaves no Freeze folder behind (#871)", "[integrat
 	CHECK(!fs::exists(folder));
 }
 
+TEST_CASE("a failed backup leaves no Freeze folder behind (#871)", "[integration]")
+{
+	Session project;
+	const Session::Track synth = project.addSynth();
+	run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+	// The backup fails after it copied the freeze file: its project file can't be written because a directory takes
+	// the name of the temporary file it starts. What it wrote goes, including the Freeze folder.
+	const fs::path folder = project.folder.path() / "backup";
+	const auto hook = std::make_shared<std::atomic<bool>>(false);
+	project.engine.setJobProgressHook(
+		[hook, folder](uint64_t, const std::string& kind)
+		{
+			if (kind != "project.backup" || hook->exchange(true))
+				return;
+			std::error_code error;
+			fs::create_directories(folder / "copy.dawproject.saving", error);
+		});
+	const Json started = run(
+		project.client, "project.backup", {{"folder", folder.u8string()}, {"name", "copy"}, {"removeUnused", true}});
+	const Json failed = waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	project.engine.setJobProgressHook({});
+	CHECK(*hook);
+	CHECK(failed.at("state") == "failed");
+	CHECK(!fs::exists(folder));
+}
+
 TEST_CASE("a frozen track neither monitors nor records", "[integration]")
 {
 	Session project;
