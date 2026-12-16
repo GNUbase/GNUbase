@@ -108,7 +108,7 @@ namespace gnubase::engine
 			double best = std::numeric_limits<double>::infinity();
 			for (int64_t b = bar - 1; b <= bar + 1; ++b)
 			{
-				const double start = static_cast<double>(signatures.barStart(b));
+				const auto start = static_cast<double>(signatures.barStart(b));
 				const double length = static_cast<double>(signatures.barStart(b + 1)) - start;
 				if (!(length > 0.0))
 					continue;
@@ -148,8 +148,10 @@ namespace gnubase::engine
 				return true;
 			double tick = 0.0;
 			if (clip.warp.musical)
+			{
 				tick = definitionBeatAt(project, clip, static_cast<double>(frame)) *
 					static_cast<double>(time::g_ticksPerQuarter);
+			}
 			else if (anchor != nullptr)
 			{
 				const double samples = static_cast<double>(eventSpan(project, *anchor).start) +

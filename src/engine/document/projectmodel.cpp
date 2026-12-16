@@ -4384,8 +4384,9 @@ namespace gnubase::engine
 
 		// Announces undone or redone objects with the same events as the commands that change them; a track and
 		// its channel come as separate track and channel events.
-		template <typename T> Json objectJson(const Project&, const T& value)
+		template <typename T> Json objectJson(const Project& project, const T& value)
 		{
+			(void)project;
 			return toJson(value);
 		}
 		inline Json objectJson(const Project& project, const Clip& clip)
