@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/eventdisplay.h"
 
+#include "engine/midi/patterns.h"
 #include "platform/log.h"
 #include "ui/cursors.h"
 #include "ui/livereload.h"
@@ -124,7 +125,9 @@ namespace gnubase::ui
 		m_waveforms = std::make_unique<EventWaveforms>(binding, add(*m_area, "div", "waveforms"));
 		m_snapPoints = &addCanvas<EventLanes>(*m_area, "event-lanes", "snap-points");
 		m_contents = &addCanvas<PartContents>(*m_area, "part-contents", "part-contents");
+		m_mutedContents = &addCanvas<PartContents>(*m_area, "part-contents", "muted-events");
 		m_names = &addCanvas<EventNames>(*m_area, "event-names", "event-names");
+		m_mutedNames = &addCanvas<EventNames>(*m_area, "event-names", "muted-events");
 		m_fadeLines = &addCanvas<FadeLines>(*m_area, "fade-lines", "fades");
 		m_partMarks = &add(*m_area, "div", "part-marks");
 		m_cuts = &add(*m_area, "div", "cutting-positions");
@@ -756,6 +759,8 @@ namespace gnubase::ui
 		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
 		{
 			const auto track = event.at("track").get<uint64_t>();
+			const uint64_t id = event.at("id").get<uint64_t>();
+			const bool mute = event.value("mute", false);
 			const TimeSpan span{start, end - start, colorOf(event)};
 			// The folders around the track show it as a data block.
 			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
@@ -765,22 +770,20 @@ namespace gnubase::ui
 			if (lanes.count(track) == 0)
 				return;
 			if (event.value("lock", false))
-				m_locked.insert(event.at("id").get<uint64_t>());
+				m_locked.insert(id);
 			if (event.value("shared", uint64_t{0}) != 0)
-				m_shared.insert(event.at("id").get<uint64_t>());
+				m_shared.insert(id);
 			if (wholeSpan)
 			{
 				m_tracks[lanes[track]].events.push_back(span);
-				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event)});
+				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
-			m_events.push_back({event.at("id").get<uint64_t>(), lanes[track], start, end, event.value("mute", false),
-				std::nullopt, !wholeSpan, !wholeSpan, {}});
+			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
-				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event)});
-				m_events.push_back({event.at("id").get<uint64_t>(), *taken, start, end, event.value("mute", false),
-					std::nullopt, false, !wholeSpan, {}});
+				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
+				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -828,6 +831,7 @@ namespace gnubase::ui
 			EventWaveforms::Event wave; // with media 0 for none
 			bool mute = false;
 			std::string name;
+			uint64_t id = 0;
 		};
 		std::map<size_t, std::vector<Piece>> pieces; // by lane
 		for (const Json* stackedEvent : stacked)
@@ -868,7 +872,8 @@ namespace gnubase::ui
 				m_independent.insert(event.at("id").get<uint64_t>());
 			if (lanes.count(track) != 0)
 			{
-				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event)};
+				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event),
+					event.at("id").get<uint64_t>()};
 				if (file != media.end() && rate > 0.0)
 					piece.wave = {event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first, waveRate,
 						file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()};
@@ -928,7 +933,8 @@ namespace gnubase::ui
 			for (const Piece& piece : shown)
 			{
 				m_tracks[lane].events.push_back(piece.span);
-				m_trackNames[lane].names.push_back({piece.span.start, piece.span.length, piece.name});
+				m_trackNames[lane].names.push_back(
+					{piece.span.start, piece.span.length, piece.name, piece.id, piece.mute});
 				if (piece.mute)
 					m_mutedPieces.emplace_back(lane, piece.span);
 				if (piece.wave.media == 0)
@@ -942,6 +948,12 @@ namespace gnubase::ui
 		for (const auto& [id, part] : audioParts)
 			if (part.independent)
 				m_independent.insert(id);
+		std::map<uint64_t, engine::Pattern> patterns;
+		for (const Json& item : project.value("patterns", Json::array()))
+		{
+			engine::Pattern pattern = engine::midi::patternFromJson(item, engine::Pattern{});
+			patterns[pattern.id] = std::move(pattern);
+		}
 		for (const Json& part : project.at("midiParts"))
 		{
 			const auto track = part.at("track").get<uint64_t>();
@@ -953,10 +965,26 @@ namespace gnubase::ui
 				m_independent.insert(part.at("id").get<uint64_t>());
 			// What it holds, in seconds (#1313): notes and the other events at their ticks from the part's start.
 			PartContents::Part contents{start, end - start, {}, {}, drumTracks.count(track) != 0, {}};
+			contents.id = part.at("id").get<uint64_t>();
+			contents.muted = part.value("mute", false);
 			if (const auto map = drumTracks.find(track); map != drumTracks.end())
 				contents.drumRows = drumRows[map->second];
 			const auto from = m_time.tempo.toTicks(start);
-			if (const auto notes = part.find("notes"); notes != part.end())
+			const auto pattern = patterns.find(part.value("pattern", uint64_t{0}));
+			if (pattern != patterns.end())
+			{
+				// A pattern event plays the pattern's steps over and over (#181, #1830).
+				const auto length = m_time.tempo.toTicks(end) - from;
+				const auto offset = part.value("patternOffset", int64_t{0});
+				for (const auto& [id, note] : engine::midi::patternNotes(pattern->second, offset, length))
+				{
+					const auto at = from + note.position;
+					const double noteStart = m_time.tempo.toSeconds(at);
+					contents.notes.push_back({noteStart, m_time.tempo.toSeconds(at + note.length) - noteStart,
+						static_cast<int>(note.pitch)});
+				}
+			}
+			else if (const auto notes = part.find("notes"); notes != part.end())
 				for (const Json& note : *notes)
 				{
 					const auto at = from + note.at("position").get<int64_t>();
@@ -1283,7 +1311,8 @@ namespace gnubase::ui
 		for (Rml::Element* canvas : {static_cast<Rml::Element*>(m_ruler), static_cast<Rml::Element*>(m_lanes),
 				 static_cast<Rml::Element*>(m_mutedLanes), static_cast<Rml::Element*>(m_selectedLanes),
 				 static_cast<Rml::Element*>(m_fadeLines), static_cast<Rml::Element*>(m_contents),
-				 static_cast<Rml::Element*>(m_names), static_cast<Rml::Element*>(m_gridLines),
+				 static_cast<Rml::Element*>(m_mutedContents), static_cast<Rml::Element*>(m_names),
+				 static_cast<Rml::Element*>(m_mutedNames), static_cast<Rml::Element*>(m_gridLines),
 				 static_cast<Rml::Element*>(m_snapPoints)})
 		{
 			canvas->SetAttribute("start", m_view.start);
@@ -1296,7 +1325,8 @@ namespace gnubase::ui
 		}
 		for (Rml::Element* canvas : {static_cast<Rml::Element*>(m_lanes), static_cast<Rml::Element*>(m_mutedLanes),
 				 static_cast<Rml::Element*>(m_selectedLanes), static_cast<Rml::Element*>(m_fadeLines),
-				 static_cast<Rml::Element*>(m_contents), static_cast<Rml::Element*>(m_names),
+				 static_cast<Rml::Element*>(m_contents), static_cast<Rml::Element*>(m_mutedContents),
+				 static_cast<Rml::Element*>(m_names), static_cast<Rml::Element*>(m_mutedNames),
 				 static_cast<Rml::Element*>(m_snapPoints)})
 			canvas->SetAttribute("scroll-top", m_view.top);
 		m_waveforms->show({m_view.start, m_view.scale, m_view.top, m_laneTops, width(), height(), dpRatio(),
@@ -1350,13 +1380,17 @@ namespace gnubase::ui
 			m_partMarksRml = rml;
 			m_partMarks->SetInnerRML(rml);
 		}
-		// Each event's marks end at its right end.
+		// Each event's marks end at its right end, inside the inset events as their top is (#1332).
 		const double scale = m_view.scale > 0.0 ? m_view.scale : g_minScale;
+		const Rml::Property* insetProperty = m_lanes->GetProperty("event-inset");
+		const double inset = insetProperty == nullptr
+			? 0.0
+			: static_cast<double>(m_lanes->ResolveLength(insetProperty->GetNumericValue())) / dpRatio();
 		for (size_t i = 0; i < marked.size(); ++i)
 			if (Rml::Element* marks = m_partMarks->GetChild(static_cast<int>(i)))
 			{
 				marks->SetProperty(Rml::PropertyId::Right, dp(width() - ((marked[i]->end - m_view.start) / scale)));
-				marks->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[marked[i]->lane] - m_view.top));
+				marks->SetProperty(Rml::PropertyId::Top, dp((m_laneTops[marked[i]->lane] - m_view.top) + inset));
 			}
 	}
 
@@ -1637,12 +1671,18 @@ namespace gnubase::ui
 		// Event Opacity: the events' bodies, also selected and muted ones and folders' data blocks.
 		for (EventLanes* lanes : {m_lanes, m_mutedLanes, m_selectedLanes, m_folderLanes})
 			lanes->SetAttribute("body-opacity", m_display.eventOpacity / 100.0);
-		if (m_display.hideTruncated)
-			m_names->SetAttribute("hide-truncated", true);
-		else
-			m_names->RemoveAttribute("hide-truncated");
-		m_contents->SetAttribute("brightness", m_display.noteBrightness / 100.0);
-		m_contents->SetAttribute("controller-brightness", m_display.controllerBrightness / 100.0);
+		for (EventNames* names : {m_names, m_mutedNames})
+		{
+			if (m_display.hideTruncated)
+				names->SetAttribute("hide-truncated", true);
+			else
+				names->RemoveAttribute("hide-truncated");
+		}
+		for (PartContents* contents : {m_contents, m_mutedContents})
+		{
+			contents->SetAttribute("brightness", m_display.noteBrightness / 100.0);
+			contents->SetAttribute("controller-brightness", m_display.controllerBrightness / 100.0);
+		}
 		m_contentsHeights.clear();
 		if (m_namesAppended != m_display.appendClipName)
 			showProject(); // the names it read
@@ -1656,40 +1696,133 @@ namespace gnubase::ui
 		heights.reserve(lanes.size());
 		for (const EventLanes::Lane& lane : lanes)
 			heights.push_back(lane.height);
-		// A drag sets the lanes again on every move: the names and contents stay as they are while the lanes do.
-		if (!heights.empty() && heights == m_contentsHeights)
+		const bool moving = m_drag == Drag::Events && m_dragMoved;
+		const std::optional<TimeSpan> repeated =
+			m_drag == Drag::Repeat && m_repeatCount > 0 ? selectionBlock() : std::nullopt;
+		const bool preview = moving || repeated.has_value();
+		// A drag sets the lanes again on every move: the names and contents stay as they are while the lanes do,
+		// unless the drag moves the selected events, whose names and notes follow the overlay.
+		if (!preview && !heights.empty() && heights == m_contentsHeights)
 			return;
-		m_contentsHeights = heights;
+		m_contentsHeights = preview ? std::vector<float>{} : heights;
 		std::vector<EventNames::Lane> names(lanes.size());
+		std::vector<EventNames::Lane> mutedNames(lanes.size());
 		std::vector<PartContents::Lane> contents(lanes.size());
-		const bool data = m_display.partDataMode != "off";
+		std::vector<PartContents::Lane> mutedContents(lanes.size());
 		for (size_t i = 0; i < lanes.size(); ++i)
 		{
-			names[i].height = lanes[i].height;
-			contents[i].height = lanes[i].height;
-			if (i < m_laneAutomation.size() && m_laneAutomation[i] != 0)
-				continue;
-			// Smallest Track Height to Show Name and to Show Data, in dp as the lanes are high now.
-			if (m_display.names && lanes[i].height >= static_cast<float>(m_display.nameHeight) &&
-				i < m_trackNames.size())
-				names[i].names = m_trackNames[i].names;
-			if (lanes[i].height < static_cast<float>(m_display.dataHeight) || i >= m_trackContents.size())
-				continue;
-			// Parts on tracks with a drum map show drum symbols whatever Part Data Mode says, while Use Drum Editor
-			// when Drum Map is assigned is on (reference manual pp. 1603, 1607).
-			for (const PartContents::Part& held : m_trackContents[i].parts)
-			{
-				const bool drums = held.drums && m_display.drums;
-				if (!drums && !data)
-					continue;
-				PartContents::Part& part = contents[i].parts.emplace_back(held);
-				part.drums = drums;
-				if (!m_display.controllers)
-					part.controllers.clear();
-			}
+			names[i].height = mutedNames[i].height = lanes[i].height;
+			contents[i].height = mutedContents[i].height = lanes[i].height;
 		}
+		const bool data = m_display.partDataMode != "off";
+		const double shift = moving ? m_dragDx * m_view.scale : 0.0;
+		const std::optional<int64_t> ticks = moving ? m_dragTicks : std::nullopt;
+		const int laneShift = moving ? m_dragLanes : 0;
+		const auto movedTime = [this, &ticks, shift](double time)
+		{ return ticks ? m_time.tempo.toSeconds(m_time.tempo.toTicks(time) + *ticks) : time + shift; };
+		const auto selected = [this](uint64_t id)
+		{ return id != 0 && std::binary_search(m_selection.begin(), m_selection.end(), id); };
+		std::map<uint64_t, bool> audio;
+		for (const Shown& shown : m_events)
+			audio.emplace(shown.id, shown.audio);
+		const auto namesAt = [this, &lanes](size_t lane)
+		{
+			return m_display.names && lane < lanes.size() &&
+				lanes[lane].height >= static_cast<float>(m_display.nameHeight);
+		};
+		const auto partsAt = [this, &lanes](size_t lane)
+		{ return lane < lanes.size() && lanes[lane].height >= static_cast<float>(m_display.dataHeight); };
+		const auto addName = [&](size_t lane, const EventNames::Name& name)
+		{
+			if (!namesAt(lane))
+				return;
+			(name.muted ? mutedNames : names)[lane].names.push_back(name);
+		};
+		for (size_t lane = 0; lane < m_trackNames.size() && lane < lanes.size(); ++lane)
+			for (const EventNames::Name& name : m_trackNames[lane].names)
+			{
+				if (moving && selected(name.id))
+				{
+					const int64_t target = static_cast<int64_t>(lane) + laneShift;
+					if (target < 0 || target >= static_cast<int64_t>(lanes.size()))
+						continue;
+					EventNames::Name moved = name;
+					moved.start = movedTime(name.start);
+					const auto isAudio = audio.find(name.id);
+					if (ticks && (isAudio == audio.end() || !isAudio->second))
+						moved.length = movedTime(name.end()) - moved.start;
+					addName(static_cast<size_t>(target), moved);
+					continue;
+				}
+				addName(lane, name);
+				if (repeated && selected(name.id))
+					for (int copy = 1; copy <= m_repeatCount; ++copy)
+					{
+						EventNames::Name copyName = name;
+						copyName.start = name.start + (copy * repeated->length);
+						addName(lane, copyName);
+					}
+			}
+		const auto addPart = [&](size_t lane, PartContents::Part part)
+		{
+			if (!partsAt(lane))
+				return;
+			const bool drums = part.drums && m_display.drums;
+			if (!drums && !data)
+				return;
+			part.drums = drums;
+			if (!m_display.controllers)
+				part.controllers.clear();
+			(part.muted ? mutedContents : contents)[lane].parts.push_back(std::move(part));
+		};
+		for (size_t lane = 0; lane < m_trackContents.size() && lane < lanes.size(); ++lane)
+			for (const PartContents::Part& held : m_trackContents[lane].parts)
+			{
+				if (moving && selected(held.id))
+				{
+					const int64_t target = static_cast<int64_t>(lane) + laneShift;
+					if (target < 0 || target >= static_cast<int64_t>(lanes.size()))
+						continue;
+					PartContents::Part part = held;
+					part.start = movedTime(held.start);
+					part.length = movedTime(held.end()) - part.start;
+					for (PartContents::Note& note : part.notes)
+					{
+						const double end = movedTime(note.start + note.length);
+						note.start = movedTime(note.start);
+						note.length = end - note.start;
+					}
+					for (PartContents::Controller& controller : part.controllers)
+						controller.position = movedTime(controller.position);
+					addPart(static_cast<size_t>(target), std::move(part));
+					continue;
+				}
+				addPart(lane, held);
+				if (repeated && selected(held.id))
+					for (int copy = 1; copy <= m_repeatCount; ++copy)
+					{
+						PartContents::Part part = held;
+						const double delta = copy * repeated->length;
+						part.start = held.start + delta;
+						for (PartContents::Note& note : part.notes)
+							note.start += delta;
+						for (PartContents::Controller& controller : part.controllers)
+							controller.position += delta;
+						addPart(lane, std::move(part));
+					}
+			}
+		for (std::vector<EventNames::Lane>* list : {&names, &mutedNames})
+			for (EventNames::Lane& lane : *list)
+				std::stable_sort(lane.names.begin(), lane.names.end(),
+					[](const EventNames::Name& a, const EventNames::Name& b) { return a.start < b.start; });
+		for (std::vector<PartContents::Lane>* list : {&contents, &mutedContents})
+			for (PartContents::Lane& lane : *list)
+				std::stable_sort(lane.parts.begin(), lane.parts.end(),
+					[](const PartContents::Part& a, const PartContents::Part& b) { return a.start < b.start; });
 		m_names->setLanes(std::move(names));
+		m_mutedNames->setLanes(std::move(mutedNames));
 		m_contents->setLanes(std::move(contents));
+		m_mutedContents->setLanes(std::move(mutedContents));
 	}
 
 	void EventDisplay::setFolderMode(const std::string& mode)

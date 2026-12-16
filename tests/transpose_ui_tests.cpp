@@ -126,6 +126,10 @@ TEST_CASE("the toolbar sets the project root key, the info line a part's root ke
 	REQUIRE(
 		window.app.waitUntil([&] { return window.app.ui().dom(std::nullopt, mark, 0).at("elements").size() == 1; }));
 	CHECK(window.element(mark).at("visible") == true);
+	// The mark sits inside the inset event's top edge (#1332): 2 dp of inset and 2 dp of margin, 2 pixels at 0.5.
+	CHECK(window.element(".part-marks-of").at("box").at("y").get<int>() -
+			window.element("event-lanes.events").at("box").at("y").get<int>() ==
+		2);
 	window.click("#info-line button[field=globalTranspose]");
 	CHECK(window.app.waitUntil([&] { return window.app.ui().dom(std::nullopt, mark, 0).at("elements").empty(); }));
 	CHECK(window.app.waitUntil([&] { return globalTransposeLabel() == "Follow"; }));

@@ -8,9 +8,12 @@
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/FontEngineInterface.h>
 #include <RmlUi/Core/Property.h>
+#include <RmlUi/Core/TextShapingContext.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -27,6 +30,7 @@
 #include <vector>
 
 using namespace gnubase;
+using Catch::Approx;
 using std::chrono::milliseconds;
 
 namespace
@@ -180,6 +184,29 @@ TEST_CASE("fade lines draw their handles in color, as large as handle-size", "[u
 	const std::vector<float> fader = extent(fixture.draw(), red());
 	CHECK(fader[2] - fader[0] == 10.0F);
 	CHECK(fader[3] - large[1] == 40.0F);
+}
+
+TEST_CASE("fade lines, volume lines and their handles keep event-inset off the lane's edges", "[unit]")
+{
+	// #1332: the lines, handles and volume controls stay inside the inset events as the events themselves do.
+	OneWindow fixture;
+	fixture.show("fade-lines { display: block; width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; handle-size: 6dp; }",
+		R"(<fade-lines id="fades" scale="10"/>)");
+	auto& fades = fixture.element<ui::FadeLines>("fades");
+	ui::VolumeLine volume{0.0, 4000.0, 1.0, 0, 1.0, {{2000, 1.0, 0.0}}, false, {}, std::nullopt};
+	fades.setLanes({{40.0F, {{0.0, 10.0, engine::Fade{}, true}}, {1000.0}, {volume}, {2000.0}}});
+	const std::vector<Rml::Vertex> before = fixture.draw();
+	const std::vector<float> handle = extent(before, red());
+	const std::vector<float> line = extent(before, blue());
+	fades.SetAttribute("style", "event-inset: 3dp");
+	const std::vector<Rml::Vertex> vertices = fixture.draw();
+	const std::vector<float> insetHandle = extent(vertices, red());
+	const std::vector<float> insetLine = extent(vertices, blue());
+	CHECK(insetHandle[1] == Approx(handle[1] + 3.0F)); // handle at the inset top
+	CHECK(insetHandle[3] == Approx(handle[3] - 3.0F)); // volume control at the inset bottom
+	CHECK(insetLine[1] == Approx(line[1] + 3.0F).margin(0.05F));
+	CHECK(insetLine[3] == Approx(line[3] - 3.0F).margin(0.05F));
 }
 
 TEST_CASE("a volume line's bend handle is a square in color half way between its points", "[unit]")
@@ -593,6 +620,28 @@ TEST_CASE("in the default theme selected events are lit over their tint, in thei
 	CHECK(ring[3] == body[3] + 1.0F);
 }
 
+TEST_CASE("the default theme outlines selected events wider and in the danger color with Highlight Borders", "[unit]")
+{
+	// #1830: the class changes the selected events' outline itself, not only the display's state.
+	OneWindow fixture;
+	std::ifstream file(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "themes" / "gnubase" / "theme.rcss");
+	REQUIRE(file);
+	const std::string theme{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	fixture.ui.shell.setTheme("gnubase");
+	Rml::ElementDocument& document = fixture.show(
+		theme + " event-lanes { position: absolute; left: 0; top: 0; width: 40dp; height: 40dp; }",
+		R"(<div class="event-display"><div class="event-area"><event-lanes id="selected" class="selected-events" scale="10"/></div></div>)");
+	fixture.element<ui::EventLanes>("selected").setLanes({{40.0F, {{0.0, 400.0}}}});
+	const std::vector<Rml::Vertex> plain = fixture.draw();
+	CHECK(count(plain, Colour{241, 244, 255, 255}) == 8); // the text-color outline
+	Rml::Element* root = document.QuerySelector(".event-display");
+	REQUIRE(root != nullptr);
+	root->SetClass("highlight-selected-borders", true);
+	const std::vector<Rml::Vertex> light = fixture.draw();
+	CHECK(count(light, Colour{241, 244, 255, 255}) == 0);
+	CHECK(count(light, Colour{255, 82, 112, 255}) == 8); // the danger color
+}
+
 TEST_CASE("a curve builds only the segments around the view", "[unit]")
 {
 	OneWindow fixture;
@@ -787,6 +836,32 @@ TEST_CASE("a waveform's brightness dims it or lightens it toward white", "[unit]
 	CHECK(count(vertices, Colour(255, 255, 255, 255)) == 4);
 	wave.SetAttribute("brightness", 0.0);
 	CHECK(fixture.draw().empty());
+}
+
+TEST_CASE("a multi-byte UTF-8 event name is cut between characters", "[unit]")
+{
+	// #1830: fitting cuts only between UTF-8 characters, not inside one.
+	OneWindow fixture;
+	ui::Fonts(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "fonts").load();
+	fixture.show("event-names { width: 400dp; height: 100dp; font-family: Inter; font-size: 12dp; color: #ffffff; }",
+		R"(<event-names id="names" scale="10"/>)");
+	auto& names = fixture.element<ui::EventNames>("names");
+	const Colour white{255, 255, 255, 255};
+	const Rml::ComputedValues& computed = names.GetComputedValues();
+	const Rml::FontFaceHandle font = names.GetFontFaceHandle();
+	Rml::FontEngineInterface& fonts = *Rml::GetFontEngineInterface();
+	const Rml::TextShapingContext shaping{
+		computed.language(), computed.direction(), computed.font_kerning(), computed.letter_spacing()};
+	const float two = static_cast<float>(fonts.GetStringWidth(font, "ÄÖ", shaping));
+	const float three = static_cast<float>(fonts.GetStringWidth(font, "ÄÖÜ", shaping));
+	REQUIRE(two > 0.0F);
+	REQUIRE(three > two);
+	// Room for two and a half characters: the third, two bytes long, must not be split or included.
+	const float room = (two + three) / 2.0F;
+	const float margin = std::round(computed.font_size() / 4.0F);
+	names.setLanes({{40.0F, {{1000.0, (room + (2.0F * margin)) * 10.0F, "ÄÖÜ"}}}});
+	const std::vector<Rml::Vertex> vertices = fixture.draw();
+	CHECK(count(vertices, white) == 2 * 4);
 }
 
 TEST_CASE("event names show at their events' top left, cut to fit or left out", "[unit]")
