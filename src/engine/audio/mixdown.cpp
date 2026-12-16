@@ -194,8 +194,11 @@ namespace gnubase::engine
 				};
 				for (RenderSlot& slot : channel.slots)
 					remapSideChain(slot.sideChain);
-				if (channel.instrumentSlot.has_value())
-					remapSideChain(channel.instrumentSlot.value().sideChain);
+				if (const std::optional<RenderSlot>& instrumentSlot = channel.instrumentSlot;
+					instrumentSlot.has_value())
+				{
+					remapSideChain(instrumentSlot->sideChain);
+				}
 			}
 			return result;
 		}
