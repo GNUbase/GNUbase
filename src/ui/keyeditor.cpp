@@ -637,6 +637,18 @@ namespace gnubase::ui
 					showSchemeColors(*colors);
 				if (const auto curve = values.find("editing.stretchCurve"); curve != values.end())
 					m_stretchCurve = curve->get<double>();
+				if (const auto rate = values.find(g_userFramesPerSecondKey);
+					rate != values.end() && rate->is_number_integer())
+				{
+					m_userFramesKnown = true;
+					const int fps = std::max(1, rate->get<int>());
+					if (fps != m_userFramesPerSecond)
+					{
+						m_userFramesPerSecond = fps;
+						if (!m_project.empty())
+							renderInfo();
+					}
+				}
 			}));
 		m_binding.send("settings.get", {{"key", "editing.stretchCurve"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -657,6 +669,20 @@ namespace gnubase::ui
 					return;
 				m_toolboxOnRightClick = result.value.at("value").get<bool>();
 				showToolbox();
+			});
+		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_userFramesKnown ||
+					!result.value.at("value").is_number_integer())
+					return;
+				const int fps = std::max(1, result.value.at("value").get<int>());
+				if (fps != m_userFramesPerSecond)
+				{
+					m_userFramesPerSecond = fps;
+					if (!m_project.empty())
+						renderInfo();
+				}
 			});
 		m_subscriptions.push_back(m_binding.on("midi.changed", [this](const engine::Event&) { askPorts(); }));
 		// The project's primary time format (project.setTimeFormat, project.changed): the info line follows it while
@@ -838,7 +864,7 @@ namespace gnubase::ui
 		m_expressionColors.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		std::map<uint64_t, const Json*> tracks;
 		for (const Json& track : m_project.at("tracks"))
 			tracks[track.at("id").get<uint64_t>()] = &track;
@@ -2056,7 +2082,7 @@ namespace gnubase::ui
 			const double value = event->value("value", 0.0);
 			const bool curves = controllerTypeCanCurve(type);
 			setClass(line->QuerySelector(".info-field[info-field=curveType]"), "unavailable", !curves);
-			const TimeContext time = projectTime(m_project);
+			const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 			const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
 			// The value as the event's kind shows it, with the list editor's conversions (ui/controllerlanes.h): a
@@ -2094,7 +2120,7 @@ namespace gnubase::ui
 		if (notes.empty())
 			return;
 		const Note& first = *notes.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		const double end = time.tempo.toSeconds(first.start + first.length);
@@ -2443,7 +2469,7 @@ namespace gnubase::ui
 			return;
 		}
 		const Note& first = *notes.front();
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
 		const double start = time.tempo.toSeconds(first.start);
 		std::optional<int64_t> delta;
@@ -3436,7 +3462,7 @@ namespace gnubase::ui
 		if (!dragged(event))
 			return; // a click warps nothing
 		const auto [ticks, pitch] = at(event);
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		edit("Time Warp",
 			Json::array({{{"command", "tempo.warp"},
 				{"parameters",
@@ -3932,7 +3958,7 @@ namespace gnubase::ui
 		const int64_t dt = delta(Gesture::Move, ticks);
 		const int rows = row - m_rowOf.at(static_cast<size_t>(m_pressedAt.second));
 		// The target track's part where the pressed note lands, on the project's timeline.
-		const TimeContext time = projectTime(m_project);
+		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
 		std::map<uint64_t, const Json*> tracks;
 		const auto trackList = m_project.find("tracks");
 		if (trackList != m_project.end())

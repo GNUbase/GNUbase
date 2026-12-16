@@ -1421,6 +1421,24 @@ TEST_CASE("the audio part editor's info line reads edits in its ruler format", "
 	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
 }
 
+TEST_CASE("the audio part editor's info line and ruler use the user frame rate setting", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=userFrames]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=userFrames]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:15"; }));
+	CHECK(f.value("length") == "00:00:00:15");
+
+	// At 24 fps the half second is twelve frames.
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:12"; }));
+	CHECK(f.value("length") == "00:00:00:12");
+}
+
 TEST_CASE("the audio part editor's ruler context menu can set the primary time format", "[ui]")
 {
 	Fixture f;

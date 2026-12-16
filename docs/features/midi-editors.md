@@ -40,8 +40,9 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Ruler time format** (pp. 1132, 69, #2345): `timeFormat` is the editor's ruler time format: `project`, which follows
   the project's primary time format (`project.setTimeFormat`), or one of `barsBeats`, `seconds`, `timecode`, `samples`
   and `userFrames`. Each editor has its own, and closing it keeps it. The editor's ruler and the times it shows and
-  takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's
-  info line ([key-editor.md](key-editor.md)), are in it.
+  takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's info
+  line ([key-editor.md](key-editor.md)), are in it. Fps (User) uses `transport.userFramesPerSecond`, which the editors
+  and info lines follow as it changes.
 
 ## In the UI
 
