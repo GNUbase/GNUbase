@@ -307,6 +307,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
 		bool m_portsKnown = false;

@@ -149,6 +149,7 @@ namespace gnubase::ui
 		double sampleRate() const;
 
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers after it went
 		engine::Json m_project = engine::Json::object();

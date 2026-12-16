@@ -45,7 +45,7 @@ namespace gnubase::test
 		// What validate checks, what only describes, and minProperties, which needsOne leaves to the command.
 		static const std::vector<std::string> known = {"type", "properties", "required", "additionalProperties",
 			"items", "enum", "pattern", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum",
-			"exclusiveMinimum", "exclusiveMaximum", "description", "minProperties"};
+			"exclusiveMinimum", "exclusiveMaximum", "uniqueBy", "description", "minProperties"};
 		if (!schema.is_object())
 			return;
 		for (const auto& [key, item] : schema.items())

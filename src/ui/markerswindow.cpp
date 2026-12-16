@@ -204,7 +204,14 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads), m_document(document.GetObserverPtr()),
 		  m_list(document.GetElementById("marker-list")), m_head(document.GetElementById("marker-head")),
 		  m_rows(document.GetElementById("marker-rows")), m_tracks(document.GetElementById("marker-track")),
-		  m_functions(document.GetElementById("marker-functions-menu"))
+		  m_functions(document.GetElementById("marker-functions-menu")),
+		  m_userFrames(binding,
+			  [this](int rate)
+			  {
+				  m_markers.time.userFramesPerSecond = rate;
+				  if (m_loaded)
+					  show();
+			  })
 	{
 		for (const Rml::EventId id : g_events)
 			document.AddEventListener(id, this);
@@ -365,7 +372,7 @@ namespace gnubase::ui
 				m_loading = false;
 				if (result.ok())
 				{
-					m_markers = readMarkers(result.value);
+					m_markers = readMarkers(result.value, m_userFrames.framesPerSecond());
 					// The primary time format (reference manual p. 317).
 					m_format = timeFormatFromName(result.value.value("timeFormat", std::string("barsBeats")))
 								   .value_or(TimeFormat::BarsBeats);
