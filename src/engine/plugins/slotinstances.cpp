@@ -63,20 +63,20 @@ namespace gnubase::engine::plugins
 			void* extension(std::string_view /*id*/) override { return nullptr; }
 		};
 
-		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. An instrument slot
-		// for which the factory knows no plugin falls back to the remote factory, which runs it in a plugin host
-		// process
-		// (#73).
-		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, bool instrument,
-			plugin::Host& host, const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
+		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. A plugin id that
+		// isn't built in and for which the factory knows no plugin falls back to the remote factory, which runs it in
+		// a plugin host process (#73, #282).
+		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
+			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
 			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes)
 		{
 			std::unique_ptr<plugin::Plugin> plugin =
 				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
 			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
 			// again would make a second instance in the host process and orphan the first, whose listener then
-			// points at a proxy that is freed once the slot goes (#73).
-			const bool fromRemote = !plugin && !factory && instrument && remote;
+			// points at a proxy that is freed once the slot goes (#73). Built-in ids stay local, so an audio slot
+			// that names a built-in MIDI effect stays unavailable instead of being sent to a host process.
+			const bool fromRemote = !plugin && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
 			if (fromRemote)
 				plugin = remote(wanted.plugin, host);
 			if (!plugin)
@@ -295,15 +295,15 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				instrument = wanted.instrument, sampleRate, maxFrames]
+				sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
 				try
 				{
 					const auto [factory, remote] = shared->factories();
-					instance->set(make(factory, remote, instrument, *instance->host, *slot, channels, sampleRate,
-						maxFrames, shared->mode.load(), shared->changes));
+					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
+						shared->mode.load(), shared->changes));
 				}
 				catch (const std::exception& error)
 				{

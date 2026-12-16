@@ -576,6 +576,8 @@
 				<menuitem command="midi.convertToNoteExpression">Convert to Note Expression</menuitem>
 			</menu>
 		</menuitem>
+		<!-- docs/features/automation.md -->
+		<menuitem command="midi.ccAutomationSetup">CC Automation Setup...</menuitem>
 		<menuseparator/>
 		<menuitem command="midi.mergeInLoop">Merge MIDI in Loop...</menuitem>
 		<menuitem command="midi.dissolvePart">Dissolve Part...</menuitem>

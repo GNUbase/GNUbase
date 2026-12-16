@@ -2218,6 +2218,12 @@ TEST_CASE("the key editor's info line shows and takes the times in the editor's 
 	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	REQUIRE(f.app.waitUntil([&] { return info("start") == "72000"; }));
 	CHECK(info("length") == "24000"); // half a second
+
+	// User frames use the user frame rate setting: 1.5 seconds is 45 frames at 30 fps, 36 at 24.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "userFrames"}});
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "00:00:01:15"; }));
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "00:00:01:12"; }));
 }
 
 TEST_CASE("Up and Down transpose the selected notes, Delete and Backspace delete them", "[ui]")

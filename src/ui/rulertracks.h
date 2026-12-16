@@ -46,6 +46,7 @@ namespace gnubase::ui
 		EventDisplay& m_display;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the display's listener after it went
 		uint64_t m_loads = 0;                                         // the display's project answers built for
+		int m_userFramesPerSecond = 30;                               // the user frame rate built for
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_rulers;
 	};
 }

@@ -406,6 +406,8 @@
 				{key = "midi.snapPartsToBars", label = "Snap MIDI Parts to Bars"},
 				{key = "midi.recordCatchRange", label = "MIDI Record Catch Range in ms"},
 				{key = "midi.retrospectiveEvents", label = "Retrospective Record Buffer Size in Events"}}},
+			{id = "transport", name = "Transport", items = {
+				{key = "transport.userFramesPerSecond", label = "User-definable Frame Rate", unit = "fps"}}},
 			{id = "user-interface", name = "User Interface", items = {
 				{key = "ui.scale", label = "Application Scaling", number = true, choices = {
 					{0.5, "50%"}, {0.75, "75%"}, {1, "100%"}, {1.25, "125%"}, {1.5, "150%"}, {1.75, "175%"},

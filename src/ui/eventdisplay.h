@@ -631,7 +631,6 @@ namespace gnubase::ui
 		void zoomVertically(double factor);
 		void setView(TimelineView view);
 		void apply();
-		void savePresets();
 
 		// The document's menus, buttons and dialogs for the display (eventdisplaymenus.cpp).
 		struct CycleMarker
@@ -696,9 +695,11 @@ namespace gnubase::ui
 		void openDialog(const char* file);
 		void showFormat();
 		void showRuler();
+		void followUserFrames(int framesPerSecond);  // transport.userFramesPerSecond
 		void takeSnap(const engine::Json& settings); // from snap.changed or project.get
 		void followSnapFormat();                     // the ruler shows the snap settings' format
 		void showPresets();
+		void requestPresets();
 		void showAutoScroll();
 		void showSnap();
 		void showNudge();
@@ -1311,7 +1312,8 @@ namespace gnubase::ui
 		TimeFormat m_format = TimeFormat::BarsBeats;
 		bool m_crossHair = true;
 		engine::Json m_presets = engine::Json::array();
-		bool m_presetsKnown = false; // changed since they were asked for
+		bool m_presetsKnown = false;    // changed since they were asked for
+		bool m_userFramesKnown = false; // transport.userFramesPerSecond changed since it was asked for
 
 		Drag m_drag = Drag::None;
 		float m_dragX = 0.0F; // where it started, in the window's pixels

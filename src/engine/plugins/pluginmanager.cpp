@@ -18,9 +18,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
@@ -42,9 +40,6 @@ namespace gnubase::engine::plugins
 		constexpr auto g_defaultScanTimeout = std::chrono::milliseconds(30000);
 		// Reactivating a plugin rescans its file with this timeout, the scan command's default.
 		constexpr auto g_reactivateTimeout = g_defaultScanTimeout;
-		// FNV-1a, for the scan cache's hash of a plugin file's contents.
-		constexpr uint64_t g_fnvOffset = 14695981039346656037ull;
-		constexpr uint64_t g_fnvPrime = 1099511628211ull;
 
 		void require(bool condition, const std::string& message)
 		{
@@ -213,99 +208,6 @@ namespace gnubase::engine::plugins
 			return descriptor;
 		}
 
-		// What the scan cache keeps of a file: when it changed and what it holds.
-		struct FileKey
-		{
-			int64_t modified = 0;
-			uint64_t size = 0;
-			std::string hash;
-		};
-
-		// What a file's modification time and size say about it, without reading its contents.
-		struct FileStamp
-		{
-			int64_t modified = 0;
-			uint64_t size = 0;
-		};
-
-		void mix(uint64_t& hash, const void* data, size_t size)
-		{
-			const auto* bytes = static_cast<const unsigned char*>(data);
-			for (size_t i = 0; i < size; ++i)
-			{
-				hash ^= bytes[i];
-				hash *= g_fnvPrime;
-			}
-		}
-
-		std::optional<uint64_t> mixFile(uint64_t hash, const std::filesystem::path& file)
-		{
-			std::ifstream stream(file, std::ios::binary);
-			if (!stream)
-				return std::nullopt;
-			std::array<char, 1 << 16> buffer{};
-			while (stream)
-			{
-				stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-				mix(hash, buffer.data(), static_cast<size_t>(stream.gcount()));
-			}
-			if (stream.bad())
-				return std::nullopt;
-			return hash;
-		}
-
-		// A file's contents, or for a bundle, its files' names and contents, as one hash. A path that can't be read has
-		// none, so a scan of it is never taken from the cache.
-		std::optional<std::string> hashPath(const std::filesystem::path& path)
-		{
-			std::error_code error;
-			const std::filesystem::file_status status = std::filesystem::status(path, error);
-			if (error)
-				return std::nullopt;
-			uint64_t hash = g_fnvOffset;
-			if (std::filesystem::is_regular_file(status))
-			{
-				const std::optional<uint64_t> mixed = mixFile(hash, path);
-				if (!mixed)
-					return std::nullopt;
-				hash = *mixed;
-			}
-			else if (std::filesystem::is_directory(status))
-			{
-				std::vector<std::filesystem::path> files;
-				std::filesystem::recursive_directory_iterator it(
-					path, std::filesystem::directory_options::skip_permission_denied, error);
-				const std::filesystem::recursive_directory_iterator end;
-				for (; !error && it != end; it.increment(error))
-				{
-					std::error_code typeError;
-					if (it->is_regular_file(typeError))
-						files.push_back(it->path());
-				}
-				if (error)
-					return std::nullopt;
-				std::sort(files.begin(), files.end());
-				for (const std::filesystem::path& file : files)
-				{
-					const std::string relative = std::filesystem::relative(file, path, error).generic_string();
-					if (error)
-						return std::nullopt;
-					mix(hash, relative.data(), relative.size());
-					const std::optional<uint64_t> mixed = mixFile(hash, file);
-					if (!mixed)
-						return std::nullopt;
-					hash = *mixed;
-				}
-			}
-			else
-			{
-				return std::nullopt;
-			}
-			std::array<char, 17> text{};
-			std::snprintf(text.data(), text.size(), "%016llx", static_cast<unsigned long long>(hash));
-			return std::string(text.data());
-		}
-
 		// A file's size and modification time, or for a bundle the total size of its files and the newest time of the
 		// bundle and its entries. Cheap enough to check without reading any file's contents.
 		std::optional<FileStamp> fileStamp(const std::filesystem::path& path)
@@ -354,14 +256,6 @@ namespace gnubase::engine::plugins
 			return FileStamp{static_cast<int64_t>(newest.time_since_epoch().count()), total};
 		}
 
-		std::optional<FileKey> fileKey(const std::string& path, const FileStamp& stamp)
-		{
-			const std::optional<std::string> hash = hashPath(std::filesystem::u8path(path));
-			if (!hash)
-				return std::nullopt;
-			return FileKey{stamp.modified, stamp.size, *hash};
-		}
-
 		// What the cache found in this file with that stamp, or nothing.
 		std::optional<plugin::remote::ScanResult> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
@@ -408,15 +302,15 @@ namespace gnubase::engine::plugins
 		}
 
 		Json withScanCache(
-			Json cache, const std::string& path, const FileKey& key, const plugin::remote::ScanResult& result)
+			Json cache, const std::string& path, const FileStamp& stamp, const plugin::remote::ScanResult& result)
 		{
 			if (!cache.is_array())
 				cache = Json::array();
 			Json plugins = Json::array();
 			for (const plugin::Descriptor& descriptor : result.plugins)
 				plugins.push_back(descriptorJson(descriptor));
-			Json entry = {{"path", path}, {"modified", key.modified}, {"size", key.size}, {"hash", key.hash},
-				{"format", result.format}, {"plugins", std::move(plugins)}};
+			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size}, {"format", result.format},
+				{"plugins", std::move(plugins)}};
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())
@@ -562,15 +456,15 @@ namespace gnubase::engine::plugins
 
 	struct PluginManager::PendingScans
 	{
-		// One file a scan job looked at: what it has or why it failed, and the key the cache uses for it.
+		// One file a scan job looked at: what it has or why it failed, and the stamp the cache uses for it.
 		struct File
 		{
 			std::string path;
 			bool found = false; // result holds what the file has
 			plugin::remote::ScanResult result;
-			std::string error;   // why it failed, when not found
-			bool hasKey = false; // key holds the file's modification time and hash
-			FileKey key;
+			std::string error;     // why it failed, when not found
+			bool hasStamp = false; // stamp holds the file's modification time and size
+			FileStamp stamp;
 			bool cached = false;
 		};
 
@@ -580,8 +474,8 @@ namespace gnubase::engine::plugins
 			std::vector<File> files;
 		};
 
-		// Hashes and scans every file. It touches neither the settings, the known plugins nor a command context: the
-		// command thread applies the outcome. With stop, it ends early while *stop is true.
+		// Scans every file. It touches neither the settings, the known plugins nor a command context: the command
+		// thread applies the outcome. With stop, it ends early while *stop is true.
 		static Outcome scan(const std::string& executable, const std::vector<std::string>& paths,
 			const std::vector<std::filesystem::path>& folders, std::chrono::milliseconds timeout, bool useCache,
 			const Json& cache, const std::atomic<bool>* stop)
@@ -596,6 +490,11 @@ namespace gnubase::engine::plugins
 				File file;
 				file.path = path;
 				const std::optional<FileStamp> stamp = fileStamp(std::filesystem::u8path(path));
+				if (stamp)
+				{
+					file.stamp = *stamp;
+					file.hasStamp = true;
+				}
 				if (useCache && stamp)
 				{
 					if (const auto hit = cachedScan(cache, path, *stamp))
@@ -607,14 +506,6 @@ namespace gnubase::engine::plugins
 				}
 				if (!file.found)
 				{
-					if (stamp)
-					{
-						if (const std::optional<FileKey> key = fileKey(path, *stamp))
-						{
-							file.key = *key;
-							file.hasKey = true;
-						}
-					}
 					const PluginScanner::Result scanned = scanner.scan(path, timeout, stop);
 					if (stop != nullptr && stop->load(std::memory_order_acquire))
 						break;
@@ -832,10 +723,10 @@ namespace gnubase::engine::plugins
 		return PluginRef{id, known->path, known->descriptor.vendor};
 	}
 
-	std::string PluginManager::fileHash(const std::string& id) const
+	std::optional<FileStamp> PluginManager::stamp(const std::string& id) const
 	{
 		const auto known = lookup(id);
-		return known ? known->hash : std::string();
+		return known ? known->stamp : std::nullopt;
 	}
 
 	bool PluginManager::isInstrument(const std::string& id) const
@@ -962,11 +853,11 @@ namespace gnubase::engine::plugins
 					{
 						if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
 							added.push_back(descriptor.id);
-						if (file.hasKey)
+						if (file.hasStamp)
 						{
 							const std::scoped_lock lock(m_mutex);
 							if (const auto known = m_known.find(descriptor.id); known != m_known.end())
-								known->second.hash = file.key.hash;
+								known->second.stamp = file.stamp;
 						}
 						ids.push_back(descriptor.id);
 					}
@@ -974,9 +865,9 @@ namespace gnubase::engine::plugins
 						{"cached", file.cached}});
 					// A file that loads again comes off the blocklist, as the scan of new and blocked plug-ins does.
 					unblocklist(context, file.path);
-					if (!file.cached && file.hasKey)
+					if (!file.cached && file.hasStamp)
 					{
-						cache = withScanCache(std::move(cache), file.path, file.key, file.result);
+						cache = withScanCache(std::move(cache), file.path, file.stamp, file.result);
 						cacheChanged = true;
 					}
 				}
@@ -985,7 +876,7 @@ namespace gnubase::engine::plugins
 					// The file's plugins never reported their ids, so the file itself is the entry, by its path.
 					blocklist(context, file.path, file.path, file.error);
 					blocked.push_back({{"id", file.path}, {"path", file.path}, {"reason", file.error}});
-					if (file.hasKey)
+					if (file.hasStamp)
 					{
 						Json cleared = withoutScanCache(cache, file.path);
 						if (cleared != cache)
@@ -1108,9 +999,9 @@ namespace gnubase::engine::plugins
 				"plugin loads don't wait for it, and plugins.scanned reports what it found when it is done, followed "
 				"by plugins.changed. A file whose plugins crash or hang while they load goes on the blocklist, by its "
 				"path, with why, and the scan goes on. What a scan finds is cached by the file's path, modification "
-				"time and size, and a scan of an unchanged file skips hashing it and its host process and reports "
-				"cached: true. A new or changed file is hashed and scanned. A file that loads again comes off the "
-				"blocklist. The plugins a scan finds become known.",
+				"time and size, and a scan of an unchanged file skips its host process and reports cached: true. A "
+				"new or changed file is scanned. A file that loads again comes off the blocklist. The plugins a scan "
+				"finds become known.",
 				Json{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"paths",

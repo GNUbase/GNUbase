@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The plugin scan (#66): it finds plugins in plugin host processes, blocklists the files whose plugins crash or hang
-// so the scan always finishes, caches what it found by the file's path, modification time and hash, and rescans the
+// so the scan always finishes, caches what it found by the file's path, size and modification time, and rescans the
 // files whose plugins were reactivated from the blocklist.
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
@@ -164,6 +164,15 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	CHECK(scanned.at("cached") == false);
 	CHECK(scanned.at("plugins") == Json::array({"test:gain"}));
 
+	// The cache stores the file's path, size, modification time, format and plugins, without a content hash.
+	const Json cache = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	REQUIRE(cache.is_array());
+	REQUIRE(cache.size() == 1);
+	CHECK(cache.at(0).at("path") == path);
+	CHECK(cache.at(0).contains("modified"));
+	CHECK(cache.at(0).contains("size"));
+	CHECK(!cache.at(0).contains("hash"));
+
 	// The unchanged file comes from the cache, so no host process is needed for it.
 	engine.pluginHosts().setExecutable(dir.path() / "no-such-pluginhost");
 	const Json cached = scanAndWait(client, {path}, 1000);
@@ -173,7 +182,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	CHECK(fromCache.at("plugins") == scanned.at("plugins"));
 	CHECK(cached.at("blocklisted") == Json::array());
 
-	// The same size and modification time are unchanged: the contents aren't hashed, so even other bytes come from
+	// The same size and modification time are unchanged: the contents aren't read, so even other bytes come from
 	// the cache without a host.
 	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
 	writeFile(file, "two");
@@ -185,7 +194,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	CHECK(fromStamp.at("plugins") == scanned.at("plugins"));
 	CHECK(sameStamp.at("blocklisted") == Json::array());
 
-	// Another size is a change: the file is hashed and scanned again, and without a host that fails.
+	// Another size is a change: the file is scanned again, and without a host that fails.
 	writeFile(file, "three");
 	const Json resized = scanAndWait(client, {path}, 1000);
 	CHECK(findFile(resized, path).is_null());
