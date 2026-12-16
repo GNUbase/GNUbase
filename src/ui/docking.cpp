@@ -428,7 +428,7 @@ namespace gnubase::ui
 			if (zone->QuerySelector(".zone-frame") == nullptr)
 				zone->AppendChild(document.CreateElement("div"))->SetClass("zone-frame", true);
 		}
-		for (Rml::Element* sized : elements(document, "[resizable]"))
+		for (const Rml::Element* sized : elements(document, "[resizable]"))
 			names.resizables.insert(attribute(*sized, "resizable"));
 		// Each strip's default place, from where it is in the document: above the zones "top", below them "bottom".
 		if (const Rml::Element* zones = document.QuerySelector(".zones"))
@@ -2322,16 +2322,22 @@ namespace gnubase::ui
 		}
 		case Rml::EventId::Change:
 			if (target->HasAttribute("toggle") && !window.empty())
+			{
 				later([this, window = std::move(window), name = attribute(*target, "toggle"),
 						  on = event.GetParameter("value", false)] { setVisible(window, name, on); });
+			}
 			else if (const Rml::Element* pane = closestWith(target, "setup");
 				pane != nullptr && target->HasAttribute("setup-section") && !window.empty())
+			{
 				later([this, window = std::move(window), set = attribute(*pane, "setup"),
 						  id = attribute(*target, "setup-section"), on = event.GetParameter("value", false)]
 					{ setSectionHidden(window, set, id, !on); });
+			}
 			else if (target->HasAttribute("tab"))
+			{
 				later([this, id = attribute(*target, "tab"), on = event.GetParameter("value", false)]
 					{ setTabHidden(id, !on); });
+			}
 			else if (target->GetTagName() == "splitter" && target->HasAttribute("for") && !window.empty())
 			{
 				if (Json* entry = size(window, attribute(*target, "for")))

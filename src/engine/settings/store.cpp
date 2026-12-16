@@ -78,7 +78,7 @@ namespace gnubase::engine::settings
 		// nothing fits, also when no entry does. left gets the entries that don't fit.
 		std::optional<Json> fitting(const Json& value, const Definition& setting, Json& left)
 		{
-			const Json accepted = setting.normalize ? setting.normalize(value) : value;
+			Json accepted = setting.normalize ? setting.normalize(value) : value;
 			if (validate(accepted, setting.schema, setting.key).empty())
 				return accepted;
 			const auto entries = setting.schema.find("additionalProperties");
