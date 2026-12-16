@@ -852,8 +852,8 @@ TEST_CASE("a multi-byte UTF-8 event name is cut between characters", "[unit]")
 	Rml::FontEngineInterface& fonts = *Rml::GetFontEngineInterface();
 	const Rml::TextShapingContext shaping{
 		computed.language(), computed.direction(), computed.font_kerning(), computed.letter_spacing()};
-	const float two = static_cast<float>(fonts.GetStringWidth(font, "ÄÖ", shaping));
-	const float three = static_cast<float>(fonts.GetStringWidth(font, "ÄÖÜ", shaping));
+	const auto two = static_cast<float>(fonts.GetStringWidth(font, "ÄÖ", shaping));
+	const auto three = static_cast<float>(fonts.GetStringWidth(font, "ÄÖÜ", shaping));
 	REQUIRE(two > 0.0F);
 	REQUIRE(three > two);
 	// Room for two and a half characters: the third, two bytes long, must not be split or included.

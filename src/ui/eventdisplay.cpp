@@ -985,6 +985,7 @@ namespace gnubase::ui
 				}
 			}
 			else if (const auto notes = part.find("notes"); notes != part.end())
+			{
 				for (const Json& note : *notes)
 				{
 					const auto at = from + note.at("position").get<int64_t>();
@@ -993,6 +994,7 @@ namespace gnubase::ui
 						{noteStart, m_time.tempo.toSeconds(at + note.at("length").get<int64_t>()) - noteStart,
 							note.at("pitch").get<int>()});
 				}
+			}
 			if (const auto controllers = part.find("controllers"); controllers != part.end())
 				for (const Json& controller : *controllers)
 					contents.controllers.push_back(
@@ -1697,9 +1699,9 @@ namespace gnubase::ui
 		for (const EventLanes::Lane& lane : lanes)
 			heights.push_back(lane.height);
 		const bool moving = m_drag == Drag::Events && m_dragMoved;
-		const std::optional<TimeSpan> repeated =
-			m_drag == Drag::Repeat && m_repeatCount > 0 ? selectionBlock() : std::nullopt;
-		const bool preview = moving || repeated.has_value();
+		const bool repeating = m_drag == Drag::Repeat && m_repeatCount > 0;
+		const TimeSpan repeated = repeating ? selectionBlock().value_or(TimeSpan{}) : TimeSpan{};
+		const bool preview = moving || repeating;
 		// A drag sets the lanes again on every move: the names and contents stay as they are while the lanes do,
 		// unless the drag moves the selected events, whose names and notes follow the overlay.
 		if (!preview && !heights.empty() && heights == m_contentsHeights)
@@ -1716,10 +1718,11 @@ namespace gnubase::ui
 		}
 		const bool data = m_display.partDataMode != "off";
 		const double shift = moving ? m_dragDx * m_view.scale : 0.0;
-		const std::optional<int64_t> ticks = moving ? m_dragTicks : std::nullopt;
+		const bool shiftedTicks = moving && m_dragTicks.has_value();
+		const int64_t ticks = shiftedTicks ? *m_dragTicks : 0;
 		const int laneShift = moving ? m_dragLanes : 0;
-		const auto movedTime = [this, &ticks, shift](double time)
-		{ return ticks ? m_time.tempo.toSeconds(m_time.tempo.toTicks(time) + *ticks) : time + shift; };
+		const auto movedTime = [this, shiftedTicks, ticks, shift](double time)
+		{ return shiftedTicks ? m_time.tempo.toSeconds(m_time.tempo.toTicks(time) + ticks) : time + shift; };
 		const auto selected = [this](uint64_t id)
 		{ return id != 0 && std::binary_search(m_selection.begin(), m_selection.end(), id); };
 		std::map<uint64_t, bool> audio;
@@ -1749,17 +1752,17 @@ namespace gnubase::ui
 					EventNames::Name moved = name;
 					moved.start = movedTime(name.start);
 					const auto isAudio = audio.find(name.id);
-					if (ticks && (isAudio == audio.end() || !isAudio->second))
+					if (shiftedTicks && (isAudio == audio.end() || !isAudio->second))
 						moved.length = movedTime(name.end()) - moved.start;
 					addName(static_cast<size_t>(target), moved);
 					continue;
 				}
 				addName(lane, name);
-				if (repeated && selected(name.id))
+				if (repeating && selected(name.id))
 					for (int copy = 1; copy <= m_repeatCount; ++copy)
 					{
 						EventNames::Name copyName = name;
-						copyName.start = name.start + (copy * repeated->length);
+						copyName.start = name.start + (copy * repeated.length);
 						addName(lane, copyName);
 					}
 			}
@@ -1798,11 +1801,11 @@ namespace gnubase::ui
 					continue;
 				}
 				addPart(lane, held);
-				if (repeated && selected(held.id))
+				if (repeating && selected(held.id))
 					for (int copy = 1; copy <= m_repeatCount; ++copy)
 					{
 						PartContents::Part part = held;
-						const double delta = copy * repeated->length;
+						const double delta = copy * repeated.length;
 						part.start = held.start + delta;
 						for (PartContents::Note& note : part.notes)
 							note.start += delta;
