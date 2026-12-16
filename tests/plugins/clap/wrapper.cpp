@@ -20,6 +20,7 @@ namespace gnubase::testplugins
 			CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 		const char* const g_instrumentFeatures[] = {
 			CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+		const char* const g_analyzerFeatures[] = {CLAP_PLUGIN_FEATURE_ANALYZER, nullptr};
 
 		const clap_plugin_descriptor_t& clapDescriptor()
 		{
@@ -36,7 +37,12 @@ namespace gnubase::testplugins
 				d.support_url = "";
 				d.version = "0.1.0";
 				d.description = plugin.description;
-				d.features = plugin.instrument ? g_instrumentFeatures : g_effectFeatures;
+				if (plugin.instrument)
+					d.features = g_instrumentFeatures;
+				else if (plugin.analyzer)
+					d.features = g_analyzerFeatures;
+				else
+					d.features = g_effectFeatures;
 				return d;
 			}();
 			return descriptor;

@@ -27,6 +27,8 @@ namespace Rml
 // The sample editor (#140, reference manual pp. 613-635): docs/features/sample-editor.md describes it.
 namespace gnubase::ui
 {
+	class Toolbox;
+
 	// The sample editor's tools (pp. 629-630, 634-635), in the toolbar's order.
 	enum class SampleTool : uint8_t
 	{
@@ -149,6 +151,7 @@ namespace gnubase::ui
 		double sampleRate() const;
 
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers after it went
 		engine::Json m_project = engine::Json::object();
@@ -221,6 +224,7 @@ namespace gnubase::ui
 		engine::Json m_draggedRegion;
 		std::function<void(const engine::Json&, float, float)> m_regionDrop;
 		std::function<std::vector<uint64_t>()> m_selectedTracks;
+		std::unique_ptr<Toolbox> m_toolbox;
 		const std::string m_closeEvent;
 	};
 }

@@ -307,6 +307,23 @@ namespace gnubase::plugin::remote
 			write(reply, describe(plugin, m_active));
 			return true;
 		}
+		case Message::RemoteControls:
+		{
+			auto* controls = gnubase::plugin::extension<RemoteControls>(plugin);
+			if (controls == nullptr)
+			{
+				error = "the plugin has no remote controls";
+				return false;
+			}
+			const std::vector<RemoteControlsPage> pages = controls->remoteControlsPages();
+			if (pages.size() > g_maxRemoteControlsPages)
+			{
+				error = "too many remote control pages";
+				return false;
+			}
+			write(reply, pages);
+			return true;
+		}
 		case Message::ParamToText:
 		{
 			const auto* params = gnubase::plugin::extension<Params>(plugin);

@@ -110,7 +110,7 @@ TEST_CASE("nudge.set links the nudge grid to the snap grid, the primary time for
 		"44100samples");
 	{
 		const std::scoped_lock lock(mutex);
-		REQUIRE(changes.size() == 12);
+		REQUIRE(changes.size() == 11); // the link that isn't in use changes nothing and announces nothing
 		CHECK(changes.back().at("format") == "samples");
 	}
 
@@ -215,5 +215,50 @@ TEST_CASE("the nudge grid is saved with the project and no undo step", "[unit]")
 	{
 		const std::scoped_lock lock(mutex);
 		CHECK(!changes.empty());
+	}
+}
+
+// #1258: a set that gives the project the nudge settings it has changes nothing: no event, no revision, no history.
+TEST_CASE("nudge.set with the settings the project has changes nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "nudge.changed")
+				++changes;
+		});
+	const Json set = {
+		{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false}, {"format", "seconds"}, {"grid", "10ms"}};
+	const Json result = f.call("nudge.set", set);
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int count = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		count = changes;
+	}
+
+	CHECK(f.call("nudge.set", set) == result);
+	CHECK(f.call("nudge.set", {{"format", "seconds"}}) == result);
+	CHECK(f.call("nudge.set", {{"grid", "10ms"}}) == result);
+	CHECK(f.call("nudge.set", Json::object()) == result);
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// A change still advances the revision and announces it.
+	f.call("nudge.set", {{"linkToGrid", true}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count + 1);
 	}
 }

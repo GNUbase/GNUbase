@@ -29,6 +29,11 @@ namespace gnubase::engine
 	// The same after undo or redo steps, with what trackVisibility.get returned before them (#1475).
 	void followTrackFolders(Project& project, CommandContext& context, const Json& before);
 
+	// After every edit, with the project before it: trackLayout.changed when what trackLayout.get returns differs
+	// from before, such as when a track with a height or fold state goes (#1258). Discards the edits' own
+	// trackLayout.changed events, so a transaction announces the layout once with what it left.
+	void followTrackLayout(Project& project, CommandContext& context, const Project& before);
+
 	// What a loaded project keeps of its trackVisibility, once its tracks are there: the checks trackVisibility.set
 	// makes, so an unknown sync, configurations without a name or with a name twice, an active name that isn't there
 	// and ids that aren't tracks don't come in, and hidden folders hide the tracks inside them (#906). The

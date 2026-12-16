@@ -75,18 +75,18 @@ the project (#491).
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
   vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the list, and refuses tracks that aren't folders. Like the track visibility they
-  are settings, not undo steps, and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`),
-  empty for files from before; tracks that are gone are left out of what `trackLayout.get` returns, though the
-  project keeps their heights and fold states for undo, until the next `trackLayout.set` with `folded` replaces the
-  folded folders (a set of heights keeps them), so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131). Every change
-  emits `trackLayout.changed`; a set that gives the layout the project has changes nothing: no event, the project's
-  revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a number
-  (a NaN from an in-process client) is refused like one out of range: the schema check's `minimum` and `maximum`
-  hold for every command. A file's heights are brought into the range, its heights of tracks that aren't in the
-  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out,
-  as are heights that aren't finite (#991, #1131).
+  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
+  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
+  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
+  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
+  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
+  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
+  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
+  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
+  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
+  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
+  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
+  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 
@@ -162,11 +162,11 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
 - **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their order:
   `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
   (every automation lane of the track reads, or with a click none does; disabled without lanes), `write` (Write
-Automation, W, not shown by default: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a write
-  pass runs on one of the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of those
-  lanes are plugin parameters; the themes show enabled in the record color, writing in the mute's and plugin parameters'
-  writing inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track, which leaves
-  it enabled, pp. 872, 885; `track.set` turns reading on for the track's existing lanes when enabling it, p. 871, in the
+  Automation, W: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a write pass runs on one of
+  the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of those lanes are plugin
+  parameters; the themes show enabled in the record color, writing in the mute's and plugin parameters' writing
+  inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track, which leaves it
+  enabled, pp. 872, 885; `track.set` turns reading on for the track's existing lanes when enabling it, p. 871, in the
   same undo step; [automation.md](automation.md)), `timeBase` (musical or linear, `.checked` when linear) and on MIDI
   tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1 to 16 that sends `channel.set`
   `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113), a chooser of
@@ -197,10 +197,12 @@ Automation, W, not shown by default: `track.set`'s `writeAutomation`, `.checked`
   drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
-  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor and read on audio tracks; mute, solo and read on
-  the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a
-  freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track
-  (p. 220, [render-in-place.md](render-in-place.md)).
+  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
+  read and write on instrument, MIDI, group and effect tracks; mute, solo, read and group editing on folder tracks (one
+  with a group channel can add write); all three on the tempo track; all four on ruler tracks; all six on marker tracks.
+  A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument
+  track (p. 220, [render-in-place.md](render-in-place.md)).
+
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -346,26 +348,32 @@ events refresh the choices, without adding project reads on level changes. The c
   chase in its events; `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from
   `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
-  tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without
-  tracks that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing
-  the layout when a removed folder with a fold state comes back or goes; a set that changes nothing leaving the
-  revision and the events alone; `trackLayoutFromJson` with heights that aren't finite. `tests/engine_tests.cpp`: a
-  NaN outside every minimum and maximum.
+  tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without tracks
+  that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing the
+  layout when a removed folder with a fold state comes back or goes, and a folded set keeping the fold states of removed
+  folders for undo; `track.remove` announcing the layout when a removed track has a height or fold state, alone and in a
+  transaction; a set that changes nothing leaving the revision and the events alone, and a transaction of only a no-op
+  set changing nothing while one with a track command keeps its undo step and revision; `trackLayoutFromJson` with
+  heights that aren't finite. `tests/engine_tests.cpp`: a NaN outside every minimum and maximum, and every number that
+  isn't finite refused, bounded or not.
 - `tests/tracklist_tests.cpp` drives the app's project window with `ui::Automation`: rows level with the lanes and each
   type's controls; every control's button and the engine's state both ways; Mute, Solo, solo defeat and a lane's Read
   shown at the click while the engine is held, kept against a read from before the clicks, two quick clicks switching
-  back, an exclusive solo turning the other's off, and a Mute the engine took kept until its read (#1852); Record Enable
-  and Monitor disabled on frozen tracks and MIDI tracks that play into a frozen instrument track, and clicks on them
-  doing nothing; selection with clicks, modifiers, Shift-click deselecting, the arrow keys and the key commands; Up,
-  Down and Alt+F2 pressed with the focus in the event display and in the list, selecting the first part on the new track
-  or keeping the parts selected on an empty one, Shift+Up in the list, `ui.upDownSelectsTracksOnly`, several tracks
-  selected stepping from the topmost or bottommost, and nothing changing at the ends; the warning before removing tracks
-  that aren't empty, for a track per kind of content (audio events, audio parts, MIDI parts, markers, automation) and
-  folders for the tracks inside, with Cancel, Escape, Remove, one undo step, "Don't show this warning again" and
-  `ui.removeTracksWarning` from another client, the warning following another client's removals, "Don't show this
-  warning again" checked with Cancel, a second command while the dialog is open doing nothing, and the dialog closing
-  when the track list goes away; renaming with Enter and Escape; moving by a drag and undoing it; heights by a drag,
-  with Ctrl for all; the wheel; folding from the toggle and the commands, in the event display too; duplicating,
+  back, an exclusive solo turning the other's off, and a Mute the engine took kept until its read (#1852); Track Read
+  Automation, Switch Time Base on a linear track, Activate Tempo Track, and the transpose and chord tracks' switches
+  shown at the click and kept against a read from before them; a refused click keeping a later click of the same switch
+  still out; another project dropping pending clicks; an exclusive solo's Ctrl-click on Solo leaving the selection as it
+  was; Record Enable and Monitor disabled on frozen tracks and MIDI tracks that play into a frozen instrument track, and
+  clicks on them doing nothing; selection with clicks, modifiers, Shift-click deselecting, the arrow keys and the key
+  commands; Up, Down and Alt+F2 pressed with the focus in the event display and in the list, selecting the first part on
+  the new track or keeping the parts selected on an empty one, Shift+Up in the list, `ui.upDownSelectsTracksOnly`,
+  several tracks selected stepping from the topmost or bottommost, and nothing changing at the ends; the warning before
+  removing tracks that aren't empty, for a track per kind of content (audio events, audio parts, MIDI parts, markers,
+  automation) and folders for the tracks inside, with Cancel, Escape, Remove, one undo step, "Don't show this warning
+  again" and `ui.removeTracksWarning` from another client, the warning following another client's removals, "Don't show
+  this warning again" checked with Cancel, a second command while the dialog is open doing nothing, and the dialog
+  closing when the track list goes away; renaming with Enter and Escape; moving by a drag and undoing it; heights by a
+  drag, with Ctrl for all; the wheel; folding from the toggle and the commands, in the event display too; duplicating,
   disabling, enabling and removing from the context menu and the commands; the settings dialog's Add, Remove, Move Up
   and Reset, saved in the user setting and shown in the rows, and MIDI Channel and Output Routing offered for MIDI
   tracks alone; Output Routing choosing ports by display name, excluding hidden ports, hot-plugging, devices and their
@@ -384,8 +392,9 @@ events refresh the choices, without adding project reads on level changes. The c
   never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
   showing the project's heights and folded folders again; a folded folder that undo brings back being folded in the
   list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation tracks
-  enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on,
-  enabling it turning reading on for the track's existing lanes (#122); and the default theme's rows in their tracks'
-  colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below
-  it for the mouse, the strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other
-  themes and the default theme's look again after switching back.
+  enabled, writing, writing only plugin parameters, a click while it writes punching out and keeping write on, enabling
+  it turning reading on for the track's existing lanes, and Write Automation left out of a folder's default controls
+  but addable to a folder with a group channel (#122); and the default theme's rows in their tracks' colors (the golden
+  image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse,
+  the strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the
+  default theme's look again after switching back.

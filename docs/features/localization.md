@@ -54,6 +54,11 @@ track and bus dialogs are migrated. The rest of the UI follows in later slices o
 - **First migrated surface.** The script console's window and document titles, its menu label, toolbar labels and
   tooltips, Lua-created Run/Edit buttons and empty-list messages use the table. Script names, code, output and runtime
   diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
+- **Insert rack.** The Inserts rack shared by the inspector, the mixer strips and the channel settings window
+  (`ui::InsertRack`, [plugin-slots.md](plugin-slots.md)) takes its labels, tooltips, menu items and selector text from
+  the `inserts.*` table entries; plugin, parameter, destination and track names stay user data, marked `data-i18n-user`
+  where the audit reads them. Its selector, slot context menu and rack are audited in pseudo mode by
+  `tests/inserts_ui_tests.cpp`.
 - **Mixer Read/Write Automation tooltips.** The R and W buttons on a track's mixer strip take their tooltips from
   `automation.read` and `automation.write`; the rest of the mixer's text stays as before.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
@@ -88,9 +93,11 @@ track and bus dialogs are migrated. The rest of the UI follows in later slices o
   mode through UI automation at 1024 by 600, before and after Reload and with an empty script list. The audit rejects
   untranslated words and unknown ids in visible text and tooltips, while skipping explicitly marked user data; negative
   tests verify that it detects failures. `tests/app_tests.cpp` checks startup mode parsing and help.
-  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file and pool dialog in
-  pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and drop-down options with
-  the same checks (`tests/testutils/pseudoaudit.h`). Its track and bus tests do the same for the track and bus dialogs,
-  covering every add-track page, all three bus titles, every track preset mode, Import Options with a track that can't
-  be imported yet, both conversion dialogs and the freeze and unfreeze options. Existing font tests remain in
+  `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar, project file, pool and CC Automation
+  Setup dialog in pseudo mode as a user would, at 1024 by 640, and audits its document title, text, tooltips and
+  drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The CC Automation Setup dialog takes its
+  title, labels, buttons and drop-down options from `ccAutomation.*`. Its track and bus tests do the same for the track
+  and bus dialogs, covering every add-track page, all three bus titles, every track preset mode, Import Options with a
+  track that can't be imported yet, both conversion dialogs and the freeze and unfreeze options. Existing font tests
+  remain in
   `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

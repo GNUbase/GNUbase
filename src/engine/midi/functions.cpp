@@ -1594,10 +1594,11 @@ namespace gnubase::engine::midi
 			const PressedNotes pressed(played, sourcePitches.trackChannel().has_value());
 			const std::map<const Controller*, const Controller*> rampFrom = rampSources(part);
 			// The values playback interpolates between a ramp's events, as MIDI file export writes them (reference
-			// manual pp. 1181-1182).
+			// manual pp. 1181-1182), with the note a poly pressure point presses (#2550): only while a note of its
+			// pitch plays.
 			const auto rampPoints = [&](const Controller& event, const Controller& written, Ticks at)
 			{
-				std::vector<Controller> points;
+				std::vector<std::pair<Controller, ObjectId>> points;
 				if (written.curve != ControllerCurve::Ramp || !canCurve(written.type))
 					return points;
 				const auto source = rampFrom.find(&event);
@@ -1605,6 +1606,7 @@ namespace gnubase::engine::midi
 					return points;
 				const Controller& from = *source->second;
 				const Ticks fromAt = partFrom + from.position;
+				const bool pressure = written.type == ControllerType::PolyPressure;
 				uint32_t last = curveMidi1Value(written.type, from.value);
 				for (Ticks rampAt = fromAt + g_controllerRampStep; rampAt < at; rampAt += g_controllerRampStep)
 				{
@@ -1618,8 +1620,18 @@ namespace gnubase::engine::midi
 					const uint32_t midi1 = curveMidi1Value(point.type, point.value);
 					if (midi1 == last)
 						continue;
+					ObjectId noteId = 0;
+					if (pressure)
+					{
+						Controller probe = event;
+						probe.position = rampAt - partFrom;
+						const Note* note = pressed.find(probe);
+						if (note == nullptr)
+							continue;
+						noteId = note->id;
+					}
 					last = midi1;
-					points.push_back(point);
+					points.emplace_back(std::move(point), noteId);
 				}
 				return points;
 			};
@@ -1656,15 +1668,15 @@ namespace gnubase::engine::midi
 					const Note* note = pressed.find(controller);
 					const ObjectId noteId = note != nullptr ? note->id : 0;
 					pressures.push_back({written, &part, noteId, at});
-					for (const Controller& point : rampPoints(controller, written, at))
-						pressures.push_back({point, &part, noteId, point.position});
+					for (const auto& [point, pointNote] : rampPoints(controller, written, at))
+						pressures.push_back({point, &part, pointNote, point.position});
 				}
 				else if (inRange(at))
 				{
 					controllers.push_back(written);
 					// The merged part keeps the ramp's end event, which now ramps from the last point.
-					for (const Controller& point : rampPoints(controller, written, at))
-						controllers.push_back(point);
+					for (const auto& point : rampPoints(controller, written, at))
+						controllers.push_back(point.first);
 					if (group >= 0)
 						groupEvents.push_back({at, true, static_cast<size_t>(group), written});
 				}

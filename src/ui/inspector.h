@@ -24,6 +24,12 @@ namespace Rml
 	class Element;
 }
 
+namespace gnubase::ui
+{
+	class InsertRack;
+	class StringTable;
+}
+
 // The project window's inspector (#89, reference manual pp. 76-79, 167-188): docs/features/inspector.md describes it.
 namespace gnubase::ui
 {
@@ -48,7 +54,8 @@ namespace gnubase::ui
 		// editChannel opens a track's channel settings, setupArticulations the articulation map setup (#175),
 		// openInputTransformer the project input transformer (project) or the track's (#966), openArranger the
 		// arranger editor (Open Arranger Editor on the Arranger Track section).
-		Inspector(EngineBinding& binding, Rml::Element& root, std::function<void(uint64_t track)> editChannel = {},
+		Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+			std::function<void(uint64_t track)> editChannel = {},
 			std::function<void(uint64_t track)> setupArticulations = {},
 			std::function<void(uint64_t track, bool project)> openInputTransformer = {},
 			std::function<void()> openArranger = {});
@@ -103,18 +110,8 @@ namespace gnubase::ui
 		// control panels, and send a control's change (channel.set midiInserts and midiSends).
 		void showMidiEffects(const std::string& section, const engine::Json& rack);
 		void changeMidiEffect(const std::string& control, const Rml::Event& event);
-		// The Inserts section (pp. 541-548, 563-564, #113): show the channel's plugin slots with their bypass and
-		// deactivate buttons and control panels (showInserts), send a slot's control's change (plugin.set and
-		// parameter.set, changeInsert), fill and open the effect selector for a slot (openEffectMenu, whose search,
-		// favorites and picks ProcessEvent handles), and the slot context menu's Select Effect and Remove.
-		void showInserts(const engine::Json& channel);
-		void changeInsert(const std::string& control, const Rml::Event& event);
-		void openEffectMenu(Rml::Element& name);
-		void fillEffectMenu();
-		void effectMenuClick(Rml::Event& event);
-		void insertMenuClick(Rml::Element& target);
-		void menuParameter(const Rml::Element& target, bool loaded);
-		void assignMenuParameter(int slot); // Add to Quick Controls (p. 1009): -1 for the next empty slot
+		// A MIDI effect parameter's context menu (p. 1009): what its Add to Quick Controls items add.
+		void setMidiParameterMenu(const Rml::Element& target);
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
@@ -157,9 +154,6 @@ namespace gnubase::ui
 		// Visible, connected output ports, retaining an unavailable selected port in the list.
 		void addOutputPorts(widgets::Options& choices, const std::string& selected) const;
 		void changeMidiOutput(const std::string& value);
-		// Reads processor.list into m_processors; plugins.changed sends it again, as hidden and collection changes
-		// turn entries' offered off and on.
-		void readProcessors();
 		// The Arranger Track section (pp. 405, 410-411): a row per step of the active chain and per arranger event,
 		// each with its arrow, the one playing .current, and the jump mode. A step's name is a disabled textdisplay
 		// that Alt and a double click open (p. 405).
@@ -243,14 +237,10 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
 		uint64_t m_read = 0;
-		const engine::Json* m_project = nullptr;                // update's
-		engine::Json m_devices = engine::Json::object();        // the user setting midi.devices
-		engine::Json m_channel;                                 // the track's, null without one
-		engine::Json m_midiEffects = engine::Json::array();     // midiEffect.list's
-		engine::Json m_processors = engine::Json::array();      // processor.list's
-		engine::Json m_effectFavorites = engine::Json::array(); // the user setting ui.effectFavorites
-		std::optional<engine::Json> m_effectFavoritesSent;      // the last one we set, until its answer
-		bool m_favoritesKnown = false;                          // settings.changed came before settings.get's answer
+		const engine::Json* m_project = nullptr;            // update's
+		engine::Json m_devices = engine::Json::object();    // the user setting midi.devices
+		engine::Json m_channel;                             // the track's, null without one
+		engine::Json m_midiEffects = engine::Json::array(); // midiEffect.list's
 		bool m_showing = false;  // while show sets the controls, whose changes aren't the user's
 		bool m_dropping = false; // while dropEdits ends edits, which then aren't taken
 		SoloHold m_soloHold;
@@ -259,7 +249,6 @@ namespace gnubase::ui
 		engine::Json m_dividerChannel;        // and the id of the channel whose divider it is
 		Subscription m_reset;                 // project.reset
 		Subscription m_devicesChanged;        // settings.changed with midi.devices or ui.hiddenControllers
-		Subscription m_pluginsChanged;        // plugins.changed: processor.list's offered flags changed
 		bool m_devicesKnown = false;          // settings.changed came before settings.get's answer
 		std::bitset<128> m_hiddenControllers; // the user setting ui.hiddenControllers
 		bool m_hiddenKnown = false;
@@ -281,14 +270,7 @@ namespace gnubase::ui
 		uint64_t m_retrospectiveOpened =
 			0; // how often it opened: midi.getRetrospective answers of earlier ones go unused
 		Rml::ObserverPtr<Rml::Element> m_expressionMenu; // Note Expression's Show Additional Functions
-		Rml::ObserverPtr<Rml::Element> m_effectMenu;     // the inserts' effect selector
-		Rml::ObserverPtr<Rml::Element> m_insertMenu;     // an insert slot's context menu
-		int m_effectMenuSlot = -1;                       // the slot the selector acts on: replaces, or fills at the end
-		int m_menuSlot = -1;                             // the slot the context menu's items act on
-		engine::Json m_menuParameter;     // the plugin parameter right-clicked in its panel, for Add to Quick Controls
-		bool m_refillEffectMenu = false;  // a favorite changed while the selector is open
-		std::set<uint64_t> m_openPanels;  // the slots whose control panels are open
-		int m_touchedStep = -1;           // the step right-clicked, for Remove Touched
+		int m_touchedStep = -1;                          // the step right-clicked, for Remove Touched
 		std::vector<int> m_selectedSteps; // the steps selected, by index, for Remove Selected; a chain edit clears them
 		int m_stepAnchor = -1;            // the step clicked last, where Shift selects from
 		// A step or an arranger event pressed in the lists, which a release over the chain list drops there.
@@ -336,6 +318,7 @@ namespace gnubase::ui
 		engine::metronome::MetronomeSettings m_metronome;
 		Subscription m_metronomeChanged;
 		ClickPatternEditor m_clickEditor{m_binding};
+		std::unique_ptr<InsertRack> m_insertRack;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

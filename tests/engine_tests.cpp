@@ -522,7 +522,7 @@ TEST_CASE("a NaN is outside every minimum and maximum", "[unit]")
 		"scale must be at least 0.5");
 	CHECK(validate(nan, Json::parse(R"({"type": "number", "minimum": 0.5})"), "scale") == "scale must be at least 0.5");
 	CHECK(validate(nan, Json::parse(R"({"type": "number", "maximum": 4})"), "scale") == "scale must be at most 4");
-	CHECK(validate(nan, Json::parse(R"({"type": "number"})"), "scale").empty()); // no bounds, nothing to break
+	CHECK(validate(nan, Json::parse(R"({"type": "number"})"), "scale") == "scale must be a finite number");
 	for (const double number : {nan, std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()})
 		for (const char* bound : {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"})
 			CHECK(!validate(number, {{"type", "number"}, {bound, 0}}).empty());
@@ -553,8 +553,8 @@ TEST_CASE("infinities report the bound on their side or require a finite number"
 		CHECK(validate(infinity, schema, "scale") == message);
 		CHECK(validate(-infinity, schema, "scale") == "scale must be a finite number");
 	}
-	CHECK(validate(infinity, {{"type", "number"}}, "scale").empty());
-	CHECK(validate(-infinity, {{"type", "number"}}, "scale").empty());
+	CHECK(validate(infinity, {{"type", "number"}}, "scale") == "scale must be a finite number");
+	CHECK(validate(-infinity, {{"type", "number"}}, "scale") == "scale must be a finite number");
 }
 
 TEST_CASE("schema references describe every enforced bound", "[unit]")
@@ -607,6 +607,18 @@ TEST_CASE("the schema's minLength, minItems, maxItems and exclusive bounds are c
 	CHECK(validate(1, seconds, "seconds") == "seconds must be less than 1");
 	CHECK(validate("big", seconds, "seconds") == "seconds must be number");
 	CHECK(validate("big", Json::parse(R"({"exclusiveMinimum": 1})")).empty()); // only numbers
+}
+
+TEST_CASE("schema uniqueBy refuses a repeated property among the items", "[unit]")
+{
+	const Json byController = Json::parse(R"({"type": "array", "uniqueBy": "controller"})");
+	const Json first = {{"controller", 1}, {"mergeMode", "average"}};
+	const Json second = {{"controller", 2}, {"mergeMode", "average"}};
+	CHECK(validate(Json::array({first, second}), byController, "controllers").empty());
+	CHECK(validate(Json::array({first, {{"controller", 1}, {"mergeMode", "modulation"}}}), byController,
+			  "controllers") == "controllers[1] lists controller 1 more than once");
+	CHECK(validate(Json::array({first, "not an object", {{"other", 3}}}), byController, "controllers").empty());
+	CHECK(validate("not an array", byController, "controllers") == "controllers must be array");
 }
 
 TEST_CASE("every keyword in a command's or setting's schema is one validate checks", "[unit]")

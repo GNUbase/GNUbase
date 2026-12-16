@@ -215,7 +215,8 @@ namespace gnubase::engine
 			{ m_audio->adoptSlotState(slot, std::move(state)); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
-		m_project->setPreviewRenderer([this](double seconds) { return m_audio->renderPreview(seconds); });
+		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
+			{ return m_audio->renderPreview(seconds, start); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
@@ -338,6 +339,7 @@ namespace gnubase::engine
 		const auto hasDefault = [&busPresets](const char* direction)
 		{ return busPresets.value(direction, Json::object()).contains("Default"); };
 		if (!m_settings->value("editing.defaultColors").empty() || hasDefault("input") || hasDefault("output") ||
+			m_settings->value("editing.defaultCcAutomation") != toJson(CcAutomationSettings{}) ||
 			metronome::hasPatternDefaults(m_settingsDirectory))
 			post("project.new");
 		m_thread = std::thread([this] { run(); });

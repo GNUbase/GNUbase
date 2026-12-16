@@ -70,6 +70,7 @@ namespace gnubase::ui
 	const std::map<std::string, std::string>& EventDisplay::defaultToolModifiers()
 	{
 		static const std::map<std::string, std::string> modifiers = {
+			{"dragDrop.constraintDirection", "ctrl"},
 			{"dragDrop.copy", "alt"},
 			{"dragDrop.sharedCopy", "alt+shift"},
 			{"erase.deleteLaterEvents", "alt"},

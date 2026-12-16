@@ -728,7 +728,9 @@ namespace gnubase::testplugins
 		private:
 			static const char* subCategories()
 			{
-				return pluginDescriptor().instrument ? "Instrument|Synth|Stereo" : "Fx|Tools|Stereo";
+				if (pluginDescriptor().instrument)
+					return "Instrument|Synth|Stereo";
+				return pluginDescriptor().analyzer ? "Analyzer|Stereo" : "Fx|Tools|Stereo";
 			}
 
 			std::atomic<uint32> m_refs{0};

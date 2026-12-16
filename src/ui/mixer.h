@@ -30,6 +30,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class Docking;
+	class InsertRack;
 	class Mixer;
 	class MixerLink;
 	class StringTable;
@@ -176,8 +177,8 @@ namespace gnubase::ui
 		friend class MixerLink;
 
 	public:
-		Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-			MixerKind kind, MixerActions actions, const StringTable* strings = nullptr);
+		Mixer(EngineBinding& binding, const StringTable& strings, MeterReader& meters, Docking& docking,
+			Rml::Element& root, std::string view, MixerKind kind, MixerActions actions);
 		~Mixer() override;
 		Mixer(const Mixer&) = delete;
 		Mixer& operator=(const Mixer&) = delete;
@@ -257,6 +258,15 @@ namespace gnubase::ui
 		void show();
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
+		// Drops pending clicks that the mixer's project has caught up with.
+		void settleClicks();
+		struct PendingClick;
+		// Shows a Mute or Solo click on its button, keeps it there while its channel.set is out, and returns the
+		// command's done: a refused command shows the engine's state again.
+		std::function<void(const engine::Result&)> showClick(
+			Rml::Element& button, uint64_t channel, const std::string& control, bool checked, bool defeated = false);
+		// The click a Mute or Solo button shows instead of the mixer's project, or null once it has caught up with it.
+		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
@@ -387,8 +397,8 @@ namespace gnubase::ui
 		void fillLatencyOverview(const engine::Json& latency);
 
 		EngineBinding& m_binding;
-		const StringTable* m_strings = nullptr; // UI text, null for English fallbacks
-		const std::string m_stepOwner;          // begins the whats of its steps (EngineBinding::stepOwner)
+		const StringTable& m_strings;
+		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Docking& m_docking;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_strips;             // the fader section's scrolled part
@@ -413,6 +423,18 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
+		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
+		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
+		// read or channel change from before a command doesn't take its click back. A click stays until the project has
+		// caught up with the last command's answer, which shows what the engine made of it.
+		struct PendingClick
+		{
+			int out = 0;           // its commands not answered yet
+			uint64_t answered = 0; // when the last one's answer was handed on (EngineBinding::handed)
+			bool checked = false;
+			bool defeated = false; // solo defeat
+		};
+		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		std::vector<MixerChannel> m_channels;
 		std::set<uint64_t> m_writing; // the automation lanes write passes run on (automation.writing)
 		std::set<uint64_t> m_hidden;
@@ -508,6 +530,7 @@ namespace gnubase::ui
 		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
+		std::unique_ptr<InsertRack> m_insertRack;
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that

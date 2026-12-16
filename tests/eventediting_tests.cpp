@@ -21,6 +21,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Input.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1404,6 +1405,56 @@ TEST_CASE("with snap to events, the markers of a marker track that isn't active 
 	REQUIRE(f.waitUntil([&f, &onEnd] { return f.audioEvents()[0].at("position") == onEnd.at("position"); }));
 }
 
+// #790: events of tracks inside a folded folder are hidden, in a drag and in snap.position alike.
+TEST_CASE("an event on a track in a folded folder attracts neither a drag nor snap.position", "[unit]")
+{
+	Fixture f;
+	const uint64_t folder = f.call("track.add", {{"type", "folder"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t hidden = f.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.call("track.move", {{"track", hidden}, {"parent", folder}, {"index", 0}});
+	// A part inside the folder from 4 to 6 seconds.
+	f.call("midiPart.add", {{"track", hidden}, {"position", 8 * g_quarter}, {"length", 4 * g_quarter}});
+	f.call("trackLayout.set", {{"folded", {folder}}});
+	f.display.setHiddenTracks({hidden});
+	f.call("snap.set", {{"on", true}, {"type", "events"}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().on && f.display.snap().type == engine::SnapType::Events &&
+				f.display.project().at("trackLayout").at("folded").size() == 1;
+		}));
+	// Candidate 3.95 seconds: the audio event from 2 to 2.5 seconds dragged there, near the hidden part's start at 4.
+	const Json onHidden = f.call("snap.position", {{"position", 189600}, {"range", 3840}, {"events", {f.event}}});
+	CHECK(onHidden.at("position") == 189600);
+	f.drag(225, 20, 420, 20);
+	REQUIRE(f.waitUntil([&f, &onHidden] { return f.audioEvents()[0].at("position") == onHidden.at("position"); }));
+	CHECK(f.audioEvents()[0].at("position") == 189600);
+}
+
+// #790: a musical marker after a tempo change attracts a drag where snap.position puts it.
+TEST_CASE("a marker after a tempo change attracts a drag where snap.position puts it", "[unit]")
+{
+	Fixture f;
+	f.call("project.set", {{"tempoTrackActive", true}});
+	f.call("tempo.add", {{"position", g_quarter}, {"bpm", 60.0}, {"ramp", false}});
+	// 6 quarters: the first at 120 BPM (0.5 s), the other five at 60 BPM (5 s): 5.5 seconds.
+	f.call("marker.add", {{"position", 6 * g_quarter}});
+	f.call("snap.set", {{"on", true}, {"type", "events"}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return f.display.snap().on && f.display.snap().type == engine::SnapType::Events &&
+				f.display.project().at("markers").size() == 1;
+		}));
+	CHECK(f.call("project.get").at("markers").at(0).at("positionSamples") == 264000);
+	// Candidate 5.45 seconds (261600 samples): within 8 dp of the marker at 5.5 seconds.
+	const Json onMarker = f.call("snap.position", {{"position", 261600}, {"range", 3840}, {"events", {f.event}}});
+	CHECK(onMarker.at("position") == 264000);
+	f.drag(225, 20, 570, 20);
+	REQUIRE(f.waitUntil([&f, &onMarker] { return f.audioEvents()[0].at("position") == onMarker.at("position"); }));
+	CHECK(f.audioEvents()[0].at("position") == 264000);
+}
+
 // Reference manual pp. 107-109: the grid types depend on the ruler's time format.
 TEST_CASE("the ruler's time format chooses the grid that moves snap to", "[unit]")
 {
@@ -1440,6 +1491,23 @@ TEST_CASE("the ruler's time format chooses the grid that moves snap to", "[unit]
 	CHECK(f.display.rulerFormat() == ui::TimeFormat::Timecode);
 }
 
+// #668: fps (User) in the event display's ruler, grid and snapping uses the user frame rate setting.
+TEST_CASE("the event display's user frames use the user frame rate setting", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"on", true}, {"format", "userFrames"}, {"grid", "frame"}});
+	REQUIRE(f.waitUntil([&f] { return f.display.rulerFormat() == ui::TimeFormat::UserFrames; }));
+	CHECK(f.display.time().userFramesPerSecond == 30);
+	// At 30 fps a frame is 1/30 s: 0.045 snaps to 1/30. At 24 fps it snaps to 1/24.
+	CHECK(f.display.snapped(0.045) == Catch::Approx(1.0 / 30.0));
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.waitUntil([&f] { return f.display.time().userFramesPerSecond == 24; }));
+	CHECK(f.display.snapped(0.045) == Catch::Approx(1.0 / 24.0));
+	f.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 60}});
+	REQUIRE(f.waitUntil([&f] { return f.display.time().userFramesPerSecond == 60; }));
+	CHECK(f.display.snapped(0.045) == Catch::Approx(0.05)); // three 1/60 frames, nearer than two
+}
+
 // #565: settings the engine sent before it had the ruler's new format, in a snap.changed or a project.get answer,
 // never switch the ruler, the snap grid or the grid type menu back, not even for a step.
 TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]")
@@ -1458,15 +1526,17 @@ TEST_CASE("the ruler keeps the format it chose until the engine has it", "[unit]
 	{
 		seen.clear();
 		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-		for (int confirmed = 0; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
+		int confirmed = 0;
+		for (; confirmed < 3 && std::chrono::steady_clock::now() < deadline;)
 		{
 			f.ui.shell.step(milliseconds(5));
 			see();
 			if (f.call("snap.get").at("format") == name)
 				++confirmed;
 		}
-		return std::all_of(seen.begin(), seen.end(),
-			[&format, &name](const auto& each) { return each.first == format && each.second == name; });
+		return confirmed == 3 &&
+			std::all_of(seen.begin(), seen.end(),
+				[&format, &name](const auto& each) { return each.first == format && each.second == name; });
 	};
 
 	// A snap.changed of another setting, sent before the ruler switches.
@@ -2844,6 +2914,41 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	CHECK(f.audioEvents().size() == 1);
 }
 
+TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it can land on", "[unit]")
+{
+	Fixture f;
+	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3; }));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+
+	// Mostly down onto the MIDI track below: a copy at the same time, selected.
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 160, 100, {"ctrl", "alt"});
+	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
+	CHECK(f.parts()[1].at("track") == below.at("id"));
+	CHECK(f.parts()[1].at("position") == 2 * g_quarter);
+	REQUIRE(f.waitUntil([&f] { return f.display.selection().size() == 1 && f.display.selection()[0] != f.part; }));
+	CHECK(steps() == before + 1);
+
+	// Mostly down but staying on its own track: nothing, not a copy on top of the original.
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 152, 65, {"ctrl", "alt"});
+	f.step();
+	CHECK(f.parts().size() == 2);
+	CHECK(steps() == before + 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	// Mostly up onto the audio track: its type doesn't fit, so nothing.
+	f.drag(150, 60, 152, 20, {"ctrl", "alt"});
+	f.step();
+	CHECK(f.parts().size() == 2);
+	CHECK(steps() == before + 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+}
+
 TEST_CASE("a press becomes a move of events only after the drag delay", "[unit]")
 {
 	Fixture f;
@@ -2945,6 +3050,115 @@ TEST_CASE("a selection on several tracks moves and copies onto other tracks of t
 	CHECK(undo() == before + 3);
 }
 
+TEST_CASE("the drag delay is the editing.dragDelay setting", "[unit]")
+{
+	Fixture f;
+	Rml::Context& context = f.window.context();
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	REQUIRE(lanes != nullptr);
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const auto move = [&context, lanes](double x, double y)
+	{
+		context.ProcessMouseMove(
+			static_cast<int>(lanes->GetAbsoluteLeft() + x), static_cast<int>(lanes->GetAbsoluteTop() + y), 0);
+	};
+	const auto previewStart = [&f]
+	{
+		const auto& events = f.lanes("selected-events")[1].events;
+		return events.empty() ? 0.0 : events.at(0).start;
+	};
+	const auto reset = [&f]
+	{
+		f.display.select({f.part});
+		f.step();
+	};
+
+	// 0 ms: the drag starts at once, without RmlUi's clock advancing.
+	f.call("settings.set", {{"key", "editing.dragDelay"}, {"value", 0}});
+	f.step();
+	reset();
+	move(150, 60);
+	context.ProcessMouseButtonDown(0, 0);
+	move(250, 60);
+	f.step();
+	CHECK(previewStart() > 1.5);
+	context.ProcessMouseButtonUp(0, 0);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 2 * g_quarter; }));
+
+	// 400 ms: the drag waits for that long on RmlUi's clock.
+	f.call("settings.set", {{"key", "editing.dragDelay"}, {"value", 400}});
+	f.step();
+	reset();
+	move(150, 60);
+	context.ProcessMouseButtonDown(0, 0);
+	move(250, 60);
+	f.step();
+	CHECK(std::abs(previewStart() - 1.0) < 1e-9);
+	clock->advance(0.3);
+	move(251, 60);
+	f.step();
+	CHECK(std::abs(previewStart() - 1.0) < 1e-9);
+	clock->advance(0.15);
+	move(250, 60);
+	f.step();
+	CHECK(previewStart() > 1.5);
+	context.ProcessMouseButtonUp(0, 0);
+	f.step();
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") != 2 * g_quarter; }));
+}
+
+TEST_CASE("a click on an event right after a scripted drag is a single click", "[unit]")
+{
+	Fixture f;
+	uint64_t opened = 0;
+	f.display.onOpenEditor([&opened](uint64_t id) { opened = id; });
+	// The drag starts on the part, so RmlUi's clock moves on for the drag delay and stays there: the click at the
+	// same point is a click of its own, not a double click that opens the part's editor.
+	f.drag(150, 60, 150, 60);
+	f.click(150, 60);
+	CHECK(opened == 0);
+	CHECK(f.parts().size() == 1);
+}
+
+TEST_CASE("the Constraint Direction tool modifier restricts drags", "[unit]")
+{
+	Fixture f;
+	const Json from = f.parts()[0].at("track");
+	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3; }));
+
+	// With the setting changed to Shift, Ctrl no longer restricts: the drag goes across and down to the track below.
+	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"dragDrop.constraintDirection", "shift"}}}});
+	f.step();
+	f.display.select({f.part});
+	f.step();
+	f.drag(150, 60, 250, 100, {"ctrl"});
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 4 * g_quarter; }));
+	CHECK(f.parts()[0].at("track") == below.at("id"));
+
+	// Shift now restricts: mostly across, the drag stays on its track even though the mouse ends a track higher.
+	f.display.select({f.part});
+	f.step();
+	f.drag(250, 100, 350, 60, {"shift"});
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 6 * g_quarter; }));
+	CHECK(f.parts()[0].at("track") == below.at("id"));
+
+	// Empty turns the restriction off: Ctrl and mostly across moves onto the other track too.
+	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"dragDrop.constraintDirection", ""}}}});
+	f.step();
+	f.display.select({f.part});
+	f.step();
+	f.drag(350, 100, 450, 60, {"ctrl"});
+	REQUIRE(f.waitUntil([&f, &from] { return f.parts()[0].at("track") == from; }));
+	CHECK(f.parts()[0].at("position") == 8 * g_quarter);
+}
+
 TEST_CASE("the arrow keys' commands select the event before or after on its track", "[unit]")
 {
 	Fixture f;
@@ -2971,6 +3185,51 @@ TEST_CASE("the arrow keys' commands select the event before or after on its trac
 	CHECK(f.display.selection() == Ids{f.part});
 	f.run("edit.selectPrevious");
 	CHECK(f.display.selection() == Ids{f.part});
+}
+
+TEST_CASE("the arrow keys scroll the event they select into view", "[unit]")
+{
+	Fixture f;
+	const Json midi = f.parts()[0].at("track");
+	const uint64_t later =
+		f.call("midiPart.add", {{"track", midi}, {"position", 12 * g_quarter}, {"length", 2 * g_quarter}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[1].events.size() == 2; }));
+
+	// Selecting the later event while it is to the left of the view scrolls to its start.
+	f.display.select({f.part});
+	f.display.scrollTo(20.0);
+	f.run("edit.selectNext");
+	CHECK(f.display.selection() == std::vector<uint64_t>{later});
+	CHECK(std::abs(f.display.view().start - 6.0) < 1e-9);
+	// Selecting an earlier event to the right of the view scrolls so that its end shows.
+	f.display.zoomTo(0.0, 2.0);
+	f.display.select({later});
+	f.run("edit.selectPrevious");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
+
+	// Its lane scrolls into view vertically too.
+	for (int i = 0; i < 20; ++i)
+		f.call("track.add", {{"type", "midi"}});
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 22; }));
+	const double laneTop = f.display.laneTops()[1];
+	f.display.scrollVertically(laneTop + 1.0);
+	REQUIRE(f.display.view().top > laneTop);
+	f.display.select({f.part});
+	f.run("edit.selectNext");
+	CHECK(f.display.selection() == std::vector<uint64_t>{later});
+	CHECK(std::abs(f.display.view().top - laneTop) < 1e-9);
+
+	// Up and Down's first event on a track scrolls into view too.
+	f.display.select({});
+	f.display.zoomTo(0.0, 2.0);
+	f.display.scrollTo(20.0);
+	f.display.selectFirstOn(midi.get<uint64_t>());
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
 }
 
 TEST_CASE("the edit commands edit the selection range, and paste pastes at its start", "[unit]")

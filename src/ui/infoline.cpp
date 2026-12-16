@@ -344,8 +344,10 @@ namespace gnubase::ui
 		const bool rangeChanged = range.has_value() != m_range.has_value() ||
 			(range && m_range &&
 				(range->start != m_range->start || range->end != m_range->end || range->tracks != m_range->tracks));
-		if ((selection == m_selection && m_display.answers() == m_loads && format == m_format && !markersChanged &&
-				!arrangerChanged && !pointsChanged && !rangeChanged && !signaturesChanged && !m_notesDirty) ||
+		const int userFrames = m_display.time().userFramesPerSecond;
+		if ((selection == m_selection && m_display.answers() == m_loads && format == m_format &&
+				userFrames == m_userFramesPerSecond && !markersChanged && !arrangerChanged && !pointsChanged &&
+				!rangeChanged && !signaturesChanged && !m_notesDirty) ||
 			!m_root->IsVisible(true)) // hidden: it asks once it shows
 			return;
 		// Whichever selection changed last shows; a marker clicked on the marker track wins.
@@ -424,6 +426,7 @@ namespace gnubase::ui
 		m_selection = selection;
 		m_loads = m_display.answers();
 		m_format = format;
+		m_userFramesPerSecond = userFrames;
 		m_notesDirty = false;
 		syncClickPatternEditor();
 		if (m_showsRange)
@@ -456,7 +459,8 @@ namespace gnubase::ui
 		if (m_showsMarkers && m_arranger)
 			m_markers = arrangerEvents(m_display.project(), m_arrangerSelection);
 		else if (m_showsMarkers)
-			for (const MarkerItem& marker : readMarkers(m_display.project()).markers)
+			for (const MarkerItem& marker :
+				readMarkers(m_display.project(), m_display.time().userFramesPerSecond).markers)
 				if (std::find(m_markerSelection.begin(), m_markerSelection.end(), marker.id) != m_markerSelection.end())
 					m_markers.push_back(marker);
 		if (m_showsMarkers)
@@ -652,7 +656,7 @@ namespace gnubase::ui
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		const Json& first = m_events.front();
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const double start = first.at("start").get<double>() / context.sampleRate;
 		const double end = first.at("end").get<double>() / context.sampleRate;
 		const bool audio = first.at("kind") == "audio";
@@ -815,7 +819,7 @@ namespace gnubase::ui
 		}
 		setClass(root, "multiple", m_markers.size() > 1);
 		const MarkerItem& first = m_markers.front();
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const std::map<std::string, std::string> texts = {{"name", first.name},
 			{"start", formatTime(m_format, first.start, context)}, {"end", formatTime(m_format, first.end, context)},
 			{"length", formatLength(m_format, first.start, first.end, context)}};
@@ -840,7 +844,7 @@ namespace gnubase::ui
 	// too, with arranger.set.
 	void InfoLine::editMarkers(const std::string& field, const std::string& text)
 	{
-		const ProjectMarkers project = readMarkers(m_display.project());
+		const ProjectMarkers project = readMarkers(m_display.project(), m_display.time().userFramesPerSecond);
 		const char* command = m_arranger ? "arranger.set" : "marker.set";
 		const char* key = m_arranger ? "event" : "marker";
 		const TimeContext& context = project.time;
@@ -938,7 +942,7 @@ namespace gnubase::ui
 		if (!m_range)
 			return;
 		const RangeSelection& range = *m_range;
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const double start = static_cast<double>(range.start) / context.sampleRate;
 		const double end = static_cast<double>(range.end) / context.sampleRate;
 		const std::map<std::string, std::string> texts = {{"start", formatTime(m_format, start, context)},
@@ -982,7 +986,7 @@ namespace gnubase::ui
 			return;
 		const RangeSelection shown = *m_range;
 		RangeSelection range = shown;
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const double rate = context.sampleRate;
 		bool changed = false;
 		if (field == "start" || field == "end")
@@ -1134,7 +1138,7 @@ namespace gnubase::ui
 		const Json& project = m_display.project();
 		if (!project.is_object())
 			return points;
-		const TimeContext context = projectTime(project);
+		const TimeContext context = projectTime(project, m_display.time().userFramesPerSecond);
 		for (const Json& lane : project.at("automation"))
 		{
 			const auto selected = m_pointSelection.find(lane.at("id").get<uint64_t>());
@@ -1182,7 +1186,7 @@ namespace gnubase::ui
 		setLabel(root, "start", "Position");
 		const Point& first = m_points.front();
 		if (Rml::Element* start = root.QuerySelector("textdisplay[field=start]"))
-			setValue(*start, formatTime(m_format, first.seconds, projectTime(m_display.project())));
+			setValue(*start, formatTime(m_format, first.seconds, m_display.time()));
 		if (Rml::Element* value = root.QuerySelector("textdisplay[field=value]"))
 			setValue(*value, widgets::format(static_cast<float>(first.value)));
 		if (Rml::Element* button = root.QuerySelector("button[field=terminator]"))
@@ -1203,7 +1207,7 @@ namespace gnubase::ui
 	// kept in each parameter's range; Terminator goes to all, which makes the gap after each (p. 881).
 	void InfoLine::editPoints(const std::string& field, const std::string& text)
 	{
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const Point& first = m_points.front();
 		std::map<uint64_t, Json> changes; // automationPoint.set's points, by lane
 		if (field == "start")
@@ -1272,7 +1276,7 @@ namespace gnubase::ui
 		setLabel(root, "name", "Name"); // the markers may have renamed it
 		setLabel(root, "start", "Start");
 		const Note& first = m_notes.front();
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const TimeFormat format = noteFormat();
 		const double start = context.tempo.toSeconds(first.start);
 		const double end = context.tempo.toSeconds(first.start + first.length);
@@ -1336,7 +1340,7 @@ namespace gnubase::ui
 			if (track.at("id") == part.at("track") && track.value("timeBase", std::string("musical")) == "linear")
 			{
 				// A linear track's part position is in seconds, as the key editor converts it.
-				const TimeContext context = projectTime(project);
+				const TimeContext context = projectTime(project, m_display.time().userFramesPerSecond);
 				return context.tempo.toTicks(position, context.sampleRate);
 			}
 		return position;
@@ -1349,7 +1353,7 @@ namespace gnubase::ui
 		if (m_notes.empty())
 			return;
 		const Note& first = m_notes.front();
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		std::optional<int64_t> delta; // what the first note's value changes by
 		std::optional<int64_t> typed; // the value typed, which an absolute take gives every note
 		if (field == "start" || field == "end")
@@ -1511,7 +1515,7 @@ namespace gnubase::ui
 
 	void InfoLine::edit(const std::string& field, const std::string& text, float number, int gesture)
 	{
-		const TimeContext context = projectTime(m_display.project());
+		const TimeContext context = m_display.time();
 		const double rate = context.sampleRate;
 		const Json& first = m_events.front();
 		std::vector<uint64_t> ids;

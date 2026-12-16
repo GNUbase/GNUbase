@@ -186,7 +186,8 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
 - **MIDI controller input** (#2502, reference manual pp. 1183-1185). The CC Automation Setup dialog (`ccAutomation.get`
   and `ccAutomation.set`) says where the controller data goes that a record-enabled MIDI or instrument track receives
   while it records and writes automation. `recordDestinationOnConflict` is `midiPart` (the default) or
-  `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller number.
+  `automationTrack`, and `controllers` overrides the destination and the merge mode for one controller number,
+  each listed only once: a repeated controller is refused.
   `globalMergeMode` and each controller's merge mode say how its part and automation track data combine on playback:
   Replace 1 - Part Range, Replace 2 - Last Value Continues, Average or Modulation, and for an individual setting also
   Use Global Settings. The settings are saved with the project and are no undo step. While the transport records and the
@@ -205,6 +206,22 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   recorded there instead, not in both; input from before recording started, which the catch range takes, stays in the
   part, because the audio thread only queues controller input while the transport records
   ([midi-recording.md](midi-recording.md)); without writing or without recording the input records as before.
+
+- **CC Automation Setup dialog** (MIDI > CC Automation Setup, `midi.ccAutomationSetup`,
+  `resources/ui/cc-automation-setup.rml`, reference manual pp. 1183-1185, #2542). Its Lua reads the settings with
+  `ccAutomation.get` and sends every change with `ccAutomation.set`, so the dialog applies at once and closes with
+  Close: the global Record Destination on Conflict and Automation Merge Mode, and a table of individual controller
+  settings, each a controller (CC 0 to CC 127), its record destination and its merge mode (Use Global Settings or one of
+  the four modes). Add Individual Setting adds the first unused controller as MIDI Part and Use Global Settings, Remove
+  Individual Setting removes the selected row, and choosing a controller that already has an individual setting is
+  refused with a message. While it is open the dialog follows `ccAutomation.changed` and `project.reset`, so changes
+  made elsewhere and a project that opens show in it, keeping the selected row while its controller is still there; it
+  unsubscribes when it closes. Save As Default runs `ccAutomation.saveDefault`, which saves the project's current
+  settings as the user setting `editing.defaultCcAutomation`; Load Default runs `ccAutomation.loadDefault`, which gives
+  the project the default settings, or the factory settings while none was saved. Both are no undo step, and new empty
+  projects (`project.new`) get the saved default while templates keep theirs. The setting refuses a `controllers` list
+  that names a controller twice, and a stored default that doesn't parse anyway, e.g. edited by hand, leaves
+  `project.new` the factory settings with a warning. The dialog's text is in the string table (`ccAutomation.*`).
 
 ## Playback
 
@@ -236,22 +253,28 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 
 ## Not yet
 
-The CC Automation Setup dialog's UI (MIDI > CC Automation Setup) and Save As Default and Load Default for its
-settings.
+Nothing of the CC automation input (#2502, #2542) is left open.
 
 ## Checks
 
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
-  of a global Use Global Settings and of a controller number out of range, and their round trip through the project
-  file; controller input that a record-enabled track receives while it records and writes automation going to the
-  automation track or the MIDI part by the record destination, an individual controller's setting choosing for its
-  controller only, and no lane when the track doesn't write; input kept across cycle laps and after a locate, a stop
-  writing the queue before it punches out, input before the punch in left out, the catch range keeping input from before
-  the start in the part, a mid-take destination change sending a controller to one place, a punch out after the device
-reopened keeping the stop's place, a call that writes nothing leaving the project unchanged, controller input queued
-  before a locate and written after it leaving the lane's points at its old position alone, and the merge modes
-  rendering part and lane data combined for each mode against golden WAV files (Replace 1, Replace 2, Average and
-  Modulation, the last with a ramp lane).
+  of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
+  a `editing.defaultCcAutomation` that lists a controller twice, the fallback to the factory settings when a stored
+  default is invalid, their round trip through the project file, saving them as defaults, loading them into a project
+  and new projects getting them, also after a restart; controller input that a record-enabled track receives while it
+  records and writes automation going to the automation track or the MIDI part by the record destination, an individual
+  controller's setting choosing for its controller only, and no lane when the track doesn't write; input kept across
+  cycle laps and after a locate, a stop writing the queue before it punches out, input before the punch in left out, the
+  catch range keeping input from before the start in the part, a mid-take destination change sending a controller to one
+  place, a punch out after the device reopened keeping the stop's place, a call that writes nothing leaving the project
+  unchanged, controller input queued before a locate and written after it leaving the lane's points at its old position
+  alone, and the merge modes rendering part and lane data combined for each mode against golden WAV files (Replace 1,
+  Replace 2, Average and Modulation, the last with a ramp lane).
+- `tests/ccautomation_ui_tests.cpp`: the CC Automation Setup dialog opened from the MIDI menu, its global settings,
+  adding, editing and removing individual controller settings, refusing a controller that already has an individual
+  setting, Save As Default, Load Default, a new project getting the saved defaults, and the dialog following changes
+  made elsewhere and a project that opens. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode, with
+  an individual setting added.
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
   taking the lanes away, the flag saved with the project, enabling it turning its existing lanes to read (and linked

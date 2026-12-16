@@ -156,14 +156,11 @@ namespace gnubase::engine
 
 		// For a command registered with ProjectModel::addEdit that found nothing to change, such as a settings command
 		// given the values the project has: the project's revision stays, so that it doesn't count as modified, no
-		// undo step is recorded and no snapshot is published. The command must have changed nothing and emitted
-		// nothing but announcements of what it didn't do, such as recording.add's recording.failed. Inside another
-		// command, the outer one decides.
-		void markUnchanged()
-		{
-			if (m_outer == nullptr)
-				m_unchanged = true;
-		}
+		// undo step is recorded and no snapshot is published, and addEdit puts the project back as it was before the
+		// command. The command must have changed nothing and emitted nothing but announcements of what it didn't do,
+		// such as recording.add's recording.failed. Inside another command, the outer one decides; a transaction marks
+		// itself unchanged when every command in it marked unchanged.
+		void markUnchanged() { m_unchanged = true; }
 		bool unchanged() const { return m_unchanged; }
 		// For a command registered with ProjectModel::addEdit whose change history doesn't record, such as the
 		// automatic hitpoint detection's result (clip.setHitpoints with step false, from a job the engine started):

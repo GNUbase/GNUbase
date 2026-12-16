@@ -28,6 +28,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ColorMenu;
+	class Toolbox;
 
 	// The audio part editor's tools (pp. 694-695), in the toolbar's order.
 	enum class AudioPartTool : uint8_t
@@ -197,6 +198,7 @@ namespace gnubase::ui
 		void editInfo(const std::string& field, const std::string& text);
 
 		EngineBinding& m_binding;
+		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		AudioPartTool m_tool = AudioPartTool::ObjectSelection;
@@ -264,6 +266,7 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_rectangleBase;         // the selection a rectangle with Shift or Ctrl adds to
 		Rml::ObserverPtr<Rml::Element> m_colorPalette; // belongs to the document, outside the editor's clipped zone
 		std::unique_ptr<ColorMenu> m_colorMenu;
+		std::unique_ptr<Toolbox> m_toolbox;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

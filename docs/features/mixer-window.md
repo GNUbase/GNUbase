@@ -36,7 +36,9 @@ and panners' engine side is in [mixer.md](mixer.md).
   one undoes it in them all. A window that joins takes the chain's history, so undo and redo in any of them act on
   the chain's last change, not on the join.
 - Views are settings, like snap: not undo steps (undo takes back a track, not what a mixer hides), saved with the
-  project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before.
+  project in GNUbase's extra entry (`mixers` in `project.get`), empty for files from before. A `mixer.set`,
+  `mixer.showTracksWithData`, `mixer.showConnected`, `mixer.undoVisibility` or `mixer.redoVisibility` that leaves the
+  view as it is changes nothing: no event, and the project's revision stays (#1258).
 - **Undo and Redo Visibility Change** (p. 457, `mixer.undoVisibility`, `mixer.redoVisibility`): each mixer keeps the
   views before its last 10 visibility changes, `mixer.set` calls that change `hidden` or `hiddenTypes` and
   `mixer.showTracksWithData` or `mixer.showConnected` calls that change `hidden` (`Project::mixerHistory`), and those it undid until the next change. A mixer that follows the track list (below)
@@ -102,6 +104,8 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
+      .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
+                                        (.insert rows, plugin-slots.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md)
       .mixer-notes[section=notes]       Notepad, hidden by default: textarea.mixer-notes-field
@@ -112,6 +116,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
         and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
+- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
+  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
+  `#mixer-insert-menu`.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
@@ -143,6 +150,13 @@ control's last step answered, its strip shows the engine's value; a refused one 
   engine's right away, also while a step is on its way; a step the engine refuses reads the project again, so the
   control shows the engine's value. The dB text follows the fader as it moves.
   New strips go through `Docking::arrangeSections`, so they get the user's order and hidden sections.
+- **Mute and Solo** (pp. 438, 466). The strips' Mute and Solo buttons go from what they show and show the click at once
+  (`.checked`, solo's `.defeated`), as the track list's switches do (#1880): the strips keep the button as clicked until
+  a project read or channel change handed on after the command's answer is in, so a read from before it doesn't take the
+  click back, and a second quick click switches back. That read or change shows what the engine made of it, such as the
+  other channels' solo after an exclusive solo; a refused command, which no read follows, shows the engine's state again
+  at once. Another project (`project.reset`) drops the clicks. The Deactivate All buttons and the other linked channels
+  of a Q-Link change follow the engine's events.
 - **Selection** (pp. 219, 496). A click on a strip selects its channel (`.selected`), Ctrl/Cmd-click toggles it,
   Shift-click selects the range from the last one clicked, and a click in the fader section outside the strips clears
   the selection. A plain press on a selected channel keeps the selection, so a drag moves them all; a plain click on
@@ -243,9 +257,10 @@ control's last step answered, its strip shows the engine's value; a refused one 
   Its Link Selected Channels and Add VCA Track to Selected Tracks are in [link-groups.md](link-groups.md).
   Any mouse button release in the window ends the drag, also one outside the mixer.
 - **Track colors** (p. 1621). A strip's name shows its track's color, which is user data: code sets it as the name's
-  `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has
-  more contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
-  ([themes.md](themes.md)). Busses and tracks without a color show the theme's.
+  `background-color` (and the `color` attribute), and marks the name `.colored`, and `.bright` where dark text has more
+  contrast over the color than light text (WCAG 2's relative luminance). Every theme gives the text over it
+  ([themes.md](themes.md)). A track color other than `#rrggbb`, which a project file's GNUbase entry can have, counts as
+  no color on the strip. Busses and tracks without a color show the theme's.
 - **Notes and pictures** (p. 497). The notepad shows the channel's notes; what is typed is sent with `channel.set` when
   the field loses the focus: also on Escape (p. 498), before its strip is made again or the mixer goes (its window
   closing), and before File > Save, Save As and Save New Version, which leave the text fields of every window
@@ -315,22 +330,23 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The right zone; the channel overview, the meter bridge and the inserts section (#113); channel visibility
-configurations, the transport buttons of the toolbar (the state buttons: solo-mute-listen.md); the track pictures
-browser and pictures in the track list; and the Functions menu's other items (pp. 461-462): Link Sections to
-Configurations, Control Room Cue Channels, Direct Routing's Summing Mode and After Fader Listen Mode. The windows'
-places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
+The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
+the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
+Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct Routing's
+Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.layout` and workspaces
+([workspaces.md](workspaces.md)).
 
 ## Checks
 
 - `tests/mixerviews_tests.cpp`: each mixer's hidden channels and types, sorted and in the filter's order, kept per
   mixer, refused for unknown ids, types and mixers, not undo steps, without channels that are gone, and saved and
-  loaded; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each mixer's
-  number of channels, turned off by a width step unless given with it, refused outside 0 to 64 and saved; each mixer's
-  Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while hidden,
-  kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last
-  ten visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the
-  lower mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
+  loaded; a set or visibility command that leaves the view as it is changes nothing, leaving the revision, the history
+  and the events alone; each mixer's zoom steps, refused outside 1 to 5, kept by Undo Visibility Change and saved; each
+  mixer's number of channels, turned off by a width step unless given with it, refused outside 0 to 64 and saved; each
+  mixer's Zones tab's locks, sorted and once each, on one side only, refused for unknown ids, always shown also while
+  hidden, kept by Undo Visibility Change, without channels that are gone, and saved and loaded; each mixer's last ten
+  visibility changes undone and redone, without the sets that change nothing, and the track list's changes to the lower
+  mixer undone one at a time; the agents showing the channels of the tracks with parts anywhere, at the cursor and
   between the locators, and those connected to a channel; notes and pictures as undo steps, copied with a track, saved
   and loaded; a picture embedded in the file and extracted next to it once the original is gone, kept by
   `media.cleanup`, and referred to relative to the file when not embedded, so it loads from a folder that moved.
@@ -376,6 +392,9 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
   while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
   `tests/channellatency_tests.cpp`).
+- `tests/inserts_ui_tests.cpp` checks the mixer's Inserts section: hidden until Set up Window Layout shows it, the
+  shared rack's effect selector, control panel, bypass, deactivate, split destinations and slot context menu, the same
+  rack in the channel settings window replacing an effect in one undo step, and its pseudo-localization audit.
 - `tests/mixerwindow_tests.cpp`: the zoom palette's buttons widening and narrowing the strips to their ends, where they
   are disabled, and making the notepad taller and lower, as `mixer.set` from the engine does; the Functions menu's
   Zoom items, Copy First Selected Channel's Settings and Paste Settings to Selected Channels (disabled without a
@@ -416,3 +435,8 @@ places are kept in `ui.layout` and workspaces ([workspaces.md](workspaces.md)).
   where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
+
+- `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
+  upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
+  the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from
+  before the clicks, switch back on a second click, and show the engine's state again after a refused command.

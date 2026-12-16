@@ -156,12 +156,18 @@ namespace gnubase::engine
 		}
 
 		// syncMixerViews with mixer.changed for each view that changed. For silent, the view changes without it:
-		// mixer.set, which called followMixer, emits the view itself right after (#906).
-		void syncMixers(Project& project, CommandContext& context, const std::string& silent = {})
+		// mixer.set, which called followMixer, emits the view itself right after (#906). Returns whether any mixer
+		// changed.
+		bool syncMixers(Project& project, CommandContext& context, const std::string& silent = {})
 		{
+			bool changed = false;
 			for (const std::string& mixer : syncMixerViews(project))
 				if (mixer != silent)
+				{
 					context.emit("mixer.changed", mixerViewJson(project, mixer));
+					changed = true;
+				}
+			return changed;
 		}
 	}
 
@@ -225,6 +231,15 @@ namespace gnubase::engine
 		if (Json now = trackVisibilityJson(project); now != before)
 			context.emit("trackVisibility.changed", std::move(now));
 		syncMixers(project, context);
+	}
+
+	// A command that changed the layout emits trackLayout.changed once with what it left.
+	void followTrackLayout(Project& project, CommandContext& context, const Project& before)
+	{
+		Json now = trackLayoutJson(project);
+		context.discardEvents("trackLayout.changed");
+		if (now != trackLayoutJson(before))
+			context.emit("trackLayout.changed", std::move(now));
 	}
 
 	void sanitizeTrackVisibility(Project& project)
@@ -292,7 +307,8 @@ namespace gnubase::engine
 					"none is active; the one new name in such a list is its rename and takes the tracks the active one "
 					"hides on their own inside its folders. configuration makes one active and, without hidden, hides "
 					"its tracks. A setting, not an undo step, saved with the project. Emits trackVisibility.changed, "
-					"and mixer.changed for the mixers that follow.",
+					"and mixer.changed for the mixers that follow. The visibility the project has already changes "
+					"nothing: no event, and the project doesn't count as modified.",
 				{{"type", "object"},
 					{"properties",
 						{{"hidden", idsSchema}, {"sync", syncSchema}, {"configurations", configurationsSchema},
@@ -304,6 +320,7 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				TrackVisibility& visibility = project.trackVisibility;
+				const Json before = toJson(visibility);
 				if (parameters.contains("configurations"))
 				{
 					std::vector<VisibilityConfiguration> configurations;
@@ -369,8 +386,14 @@ namespace gnubase::engine
 						withoutInside(project, tracksFrom(project, parameters.at("hidden")), visibility.hidden);
 				if (parameters.contains("sync"))
 					visibility.sync = parameters.at("sync").get<std::string>();
-				syncMixers(project, context);
+				const bool mixersChanged = syncMixers(project, context);
 				Json result = trackVisibilityJson(project);
+				// The visibility the project has changes nothing, which would count the project as modified (#1258).
+				if (toJson(project.trackVisibility) == before && !mixersChanged)
+				{
+					context.markUnchanged();
+					return result;
+				}
 				context.emit("trackVisibility.changed", result);
 				return result;
 			});
@@ -405,9 +428,11 @@ namespace gnubase::engine
 			{"trackLayout.set", 1,
 				"Changes the track list's track heights and folded folders; what isn't given stays. " + text +
 					" heights sets the given tracks' heights, the others keep theirs; folded replaces the folded "
-					"folders. Settings, not an undo step, saved with the project. Emits trackLayout.changed, as undo "
-					"and redo do when a track with a height or a fold state comes back or goes. Values the project has "
-					"already change nothing: no event, and the project doesn't count as modified.",
+					"folders among the tracks that are there, keeping the fold states of removed tracks for undo. "
+					"Settings, not an undo step, saved with the project. Emits trackLayout.changed when the layout "
+					"changes, also when a track with a height or fold state is removed, as undo and redo do when one "
+					"comes back or goes. Values the project has already change nothing: no event, and the project "
+					"doesn't count as modified.",
 				{{"type", "object"}, {"properties", {{"heights", heightsSchema}, {"folded", foldedSchema}}},
 					{"additionalProperties", false}},
 				resultSchema, false},
@@ -427,14 +452,22 @@ namespace gnubase::engine
 					}
 				if (parameters.contains("folded"))
 				{
-					layout.folded = tracksFrom(project, parameters.at("folded"));
-					for (const ObjectId id : layout.folded)
+					std::vector<ObjectId> folded = tracksFrom(project, parameters.at("folded"));
+					for (const ObjectId id : folded)
 						require(project.trackById.at(id).type == TrackType::Folder,
 							"track " + std::to_string(id) + " is not a folder");
+					// Folded replaces the folded folders among the tracks that are there, keeping the fold states of
+					// removed tracks for undo (#1258).
+					for (const ObjectId id : before.folded)
+						if (project.trackById.count(id) == 0)
+							folded.push_back(id);
+					std::sort(folded.begin(), folded.end());
+					folded.erase(std::unique(folded.begin(), folded.end()), folded.end());
+					layout.folded = std::move(folded);
 				}
 				Json result = trackLayoutJson(project);
 				// The layout the project has already is no change, which would count the project as modified (#1131).
-				if (layout.heights == before.heights && layout.folded == before.folded)
+				if (layout == before)
 				{
 					context.markUnchanged();
 					return result;

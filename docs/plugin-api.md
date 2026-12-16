@@ -278,6 +278,7 @@ What the proxy does with each call, and what crosses the process boundary:
 | `keySwitches`, `noteNames` | control connection | asked each time (`KeySwitches`, `NoteNames`), so they follow the instance's preset |
 | `applyAudioPortRequests`, `setAudioPortActive` | control connection | while inactive; the plugin asks for a ports rescan when it changed them, and `Describe` fetches them |
 | `voiceInfo` | none | from the cache, valid while the plugin is active |
+| `remoteControlsPages` | none | from the proxy's cache, read from the instance with `RemoteControls` at init, activation, state and preset loads and rescans |
 | `populateContextMenu`, `performContextMenuAction` | control connection | quick queries on the command thread, like value texts |
 | `flushParams` while inactive | control connection | the host refuses it until its audio thread has handled the last Stop: after a late Stop the flush waits for that within the query deadline, and a change the host still refuses goes with the next block |
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
@@ -443,7 +444,11 @@ Each step comes with its tests first.
 
 1. **This spike (#61):** the note and the header draft in `src/plugin`, with a test that adapts a built-in processor through the API.
 2. **IPC transport (#62):** the audio and control connections carry `Event`, `Transport` and the plugin block record as fixed-layout records; the round-trip benchmark uses a plugin-shaped block. The plugin host's handshake checks `g_apiVersion` (#64).
-3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`, `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`, `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu` and `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
+3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
+   `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
+   `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls` and
+   `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a
+   built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.
