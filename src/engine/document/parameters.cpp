@@ -106,7 +106,7 @@ namespace gnubase::engine
 				const ProjectModel::SlotParameterText& text = m_model.slotParameterText();
 				if (text.valueToText == nullptr)
 					return std::nullopt;
-				ProjectModel::SlotParameterText::ValueText converted =
+				const ProjectModel::SlotParameterText::ValueText converted =
 					text.valueToText(parameter.target.slot, parameter.target.parameter, value);
 				if (converted.unanswered)
 					m_unanswered.insert(parameter.target.slot);
@@ -120,7 +120,7 @@ namespace gnubase::engine
 				const ProjectModel::SlotParameterText& converter = m_model.slotParameterText();
 				if (converter.textToValue == nullptr)
 					return std::nullopt;
-				ProjectModel::SlotParameterText::TextValue converted =
+				const ProjectModel::SlotParameterText::TextValue converted =
 					converter.textToValue(parameter.target.slot, parameter.target.parameter, text);
 				if (converted.unanswered)
 					m_unanswered.insert(parameter.target.slot);

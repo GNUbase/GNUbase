@@ -202,6 +202,7 @@ namespace
 
 	// A plugin that reports parameters of its own and emits a scripted sequence of parameter events, block by block,
 	// the way an editor's knobs do. It records the parameter changes the engine sends it.
+	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 	class ScriptedPlugin final : public gnubase::plugin::Plugin,
 								 public gnubase::plugin::Params,
 								 public gnubase::plugin::AudioPorts
