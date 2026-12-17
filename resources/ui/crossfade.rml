@@ -21,14 +21,18 @@
      Equal Gain mirrors the fade in into the fade out's shape, Curve Type, display and points, so an edit of either
      curve changes both; Equal Power shows its quarter sines in both displays, without points, and disables the curve
      fields and displays; Custom and Equal Gain show the curves again that Equal Power put aside, and Custom leaves
-     each fade its own again. -->
+     each fade its own again. The Overlap fields show and edit each fade's splice point as a percentage of its stretch
+     (pp. 390-392): Symmetric Fades moves both together, and equal gain and equal power always share the fade in's;
+     the Splice Point Offset field shows their distance in percent, and each display marks its splice with a dashed
+     line, its curve and faded waveform stretched around it. OK sends the splice points (crossfade.set), and As
+     Default, Save Preset, Recall Default and the presets keep them. -->
 <rml>
 <head>
 	<title>Crossfade</title>
 	<style>
 		dialog
 		{
-			width: 540dp;
+			width: 600dp;
 		}
 
 		#crossfade-fields, #crossfade-presets, #crossfade-nudge
@@ -48,9 +52,15 @@
 			width: 180dp;
 		}
 
-		.field select, .field input.text
+		.field select, .field input.text, .field textdisplay
 		{
 			width: 180dp;
+		}
+
+		.field .label.after
+		{
+			width: 130dp;
+			margin-left: 12dp;
 		}
 
 		.field button
@@ -134,6 +144,14 @@
 			return string.format("%.1f", value)
 		end
 
+		local function percent(fraction)
+			return string.format("%.1f", fraction * 100)
+		end
+
+		local function message(document, ok, failure)
+			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
+		end
+
 		-- An audio event's clip's frames per millisecond.
 		local function framesPerMs(project, event)
 			local media = nil
@@ -166,6 +184,66 @@
 			dialog.linking = true
 			document:GetElementById(to):SetAttribute("value", valueOf(document, from))
 			dialog.linking = false
+		end
+
+		-- Shows the splice points: each fade display's splice line, the Overlap fields when fields is true, and the
+		-- Splice Point Offset. Equal gain and equal power crossfades give both fades the fade in's splice point.
+		function dialog.showSplices(document, fields)
+			if dialog.splices == nil then
+				return
+			end
+			if dialog.mode ~= "custom" then
+				dialog.splices.out = dialog.splices["in"]
+			end
+			for _, side in ipairs({"in", "out"}) do
+				local value = dialog.splices[side]
+				local display = document:GetElementById("crossfade-" .. side .. "-display")
+				if display ~= nil then
+					display:SetAttribute("splice", string.format("%.15g", value))
+				end
+				if fields then
+					local text = percent(value)
+					dialog.shownOverlap[side] = {text, value}
+					local input = document:GetElementById("crossfade-" .. side .. "-overlap")
+					if input ~= nil then
+						dialog.linking = true
+						input:SetAttribute("value", text)
+						dialog.linking = false
+					end
+				end
+			end
+			local offset = document:GetElementById("crossfade-splice-offset")
+			if offset ~= nil then
+				offset:SetAttribute("value", percent(dialog.splices.out - dialog.splices["in"]))
+			end
+		end
+
+		-- An Overlap control changed: its splice point moves. With Symmetric Fades on, or in equal gain or equal
+		-- power, the other fade's splice point moves with it.
+		function dialog.chooseOverlap(document, side)
+			if dialog.splices == nil or dialog.linking then
+				return
+			end
+			local text = valueOf(document, "crossfade-" .. side .. "-overlap")
+			local value = tonumber(text)
+			if value == nil or value <= 0 or value >= 100 then
+				message(document, false, "Overlaps must be percentages above 0 and below 100")
+				return
+			end
+			dialog.splices[side] = value / 100
+			dialog.shownOverlap[side] = {text, dialog.splices[side]}
+			local symmetric = document:GetElementById("crossfade-symmetric")
+			if dialog.mode ~= "custom" or (symmetric ~= nil and symmetric:HasAttribute("checked")) then
+				local other = side == "in" and "out" or "in"
+				dialog.splices[other] = dialog.splices[side]
+				local otherText = percent(dialog.splices[other])
+				dialog.shownOverlap[other] = {otherText, dialog.splices[other]}
+				dialog.linking = true
+				document:GetElementById("crossfade-" .. other .. "-overlap"):SetAttribute("value", otherText)
+				dialog.linking = false
+			end
+			dialog.showSplices(document, false)
+			message(document, true, "")
 		end
 
 		-- Gives the fade's display ("in" or "out") the curve shown.
@@ -276,6 +354,7 @@
 					mirrorOther(document, "in")
 				end
 			end
+			dialog.showSplices(document, true)
 		end
 
 		function dialog.chooseMode(document)
@@ -383,6 +462,14 @@
 			dialog.shownMs = {}
 			dialog.remember("crossfade-in-length", inLength, crossfade.length)
 			dialog.remember("crossfade-out-length", outLength, crossfade.outLength)
+			-- The splice points shown, and what the Overlap fields stand for while they show them.
+			local inSplice = crossfade.splicePoint or 0.5
+			local outSplice = crossfade.outSplicePoint or 0.5
+			if crossfade.mode ~= "custom" then
+				outSplice = inSplice
+			end
+			dialog.splices = {["in"] = inSplice, out = outSplice}
+			dialog.shownOverlap = {}
 			-- The curves shown: the crossfade's shapes, and its points if it has any.
 			dialog.curves = nil
 			dialog.hiddenCurves = nil
@@ -405,11 +492,18 @@
 				field("Fade Out Length (ms)", '<input type="text" id="crossfade-out-length" value="' ..
 					milliseconds(outLength) .. '" onchange="' .. linked("out-length", "in-length") ..
 					' Crossfade.showWaves(document)"/>') ..
+				field("Fade Out Overlap (%)", '<input type="text" id="crossfade-out-overlap" value="' ..
+					percent(outSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'out\')"/>') ..
 				curveFields("in", "Fade In") ..
 				field("Fade In Length (ms)", '<input type="text" id="crossfade-in-length" value="' ..
 					milliseconds(inLength) .. '" onchange="' .. linked("in-length", "out-length") ..
 					' Crossfade.showWaves(document)"/>') ..
-				field("Symmetric Fades", '<input type="checkbox" id="crossfade-symmetric"/>')
+				field("Fade In Overlap (%)", '<input type="text" id="crossfade-in-overlap" value="' ..
+					percent(inSplice) .. '" onchange="Crossfade.chooseOverlap(document, \'in\')"/>') ..
+				'<div class="field"><span class="label">Splice Point Offset (%)</span>' ..
+				'<textdisplay id="crossfade-splice-offset" value="' .. percent(outSplice - inSplice) .. '"/>' ..
+				'<span class="label after">Symmetric Fades</span>' ..
+				'<input type="checkbox" id="crossfade-symmetric"/></div>'
 			dialog.curves = curves
 			dialog.showCurve(document, "in")
 			dialog.showCurve(document, "out")
@@ -445,6 +539,23 @@
 			return math.max(1, math.floor(ms * rate + 0.5))
 		end
 
+		-- The splice points shown as fractions, nil for one that isn't a percentage above 0 and below 100: one left
+		-- as shown is the exact fraction it stands for.
+		local function overlapValues(document)
+			local function valueOfSide(side)
+				local text = valueOf(document, "crossfade-" .. side .. "-overlap")
+				if dialog.shownOverlap[side] ~= nil and text == dialog.shownOverlap[side][1] then
+					return dialog.shownOverlap[side][2]
+				end
+				local shown = tonumber(text)
+				if shown == nil or shown <= 0 or shown >= 100 then
+					return nil
+				end
+				return shown / 100
+			end
+			return valueOfSide("in"), valueOfSide("out")
+		end
+
 		function dialog.ok(document)
 			local parameters = {from = dialog.from, to = dialog.to, mode = valueOf(document, "crossfade-mode")}
 			-- Equal gain crossfades mirror the fade in, equal power ones are quarter sines (crossfade.set). A shape
@@ -469,11 +580,16 @@
 				finish(document, false, "Lengths must be numbers of milliseconds")
 				return
 			end
+			local inOverlap, outOverlap = overlapValues(document)
+			if inOverlap == nil or outOverlap == nil then
+				finish(document, false, "Overlaps must be percentages above 0 and below 100")
+				return
+			end
+			parameters.splicePoint = inOverlap
+			if parameters.mode == "custom" then
+				parameters.outSplicePoint = outOverlap
+			end
 			finish(document, pcall(gnubase.crossfade.set, parameters))
-		end
-
-		local function message(document, ok, failure)
-			document:GetElementById("crossfade-message").inner_rml = ok and "" or escape(tostring(failure))
 		end
 
 		-- The settings shown as editing.defaultCrossfade and crossfade presets have them, or nil if a length isn't a
@@ -486,8 +602,19 @@
 				message(document, false, "Lengths must be numbers of milliseconds")
 				return nil
 			end
+			local inOverlap, outOverlap = overlapValues(document)
+			if inOverlap == nil or outOverlap == nil then
+				message(document, false, "Overlaps must be percentages above 0 and below 100")
+				return nil
+			end
 			local settings = {mode = valueOf(document, "crossfade-mode"), shape = valueOf(document, "crossfade-in-shape"),
 				outShape = valueOf(document, "crossfade-out-shape"), length = math.max(inLength, outLength) / 1000}
+			if inOverlap ~= 0.5 then
+				settings.splicePoint = inOverlap
+			end
+			if settings.mode == "custom" and outOverlap ~= 0.5 then
+				settings.outSplicePoint = outOverlap
+			end
 			-- The curves drawn with points, as crossfade.set takes them.
 			for side, keys in pairs({["in"] = {"points", "interpolation"}, out = {"outPoints", "outInterpolation"}}) do
 				if dialog.curves[side].points ~= nil then
@@ -515,6 +642,12 @@
 			local length = milliseconds(math.min((settings.length or 0.01) * 1000, dialog.overlap))
 			document:GetElementById("crossfade-in-length"):SetAttribute("value", length)
 			document:GetElementById("crossfade-out-length"):SetAttribute("value", length)
+			local inSplice = settings.splicePoint or 0.5
+			local outSplice = inSplice
+			if settings.mode == "custom" then
+				outSplice = settings.outSplicePoint or 0.5
+			end
+			dialog.splices = {["in"] = inSplice, out = outSplice}
 			dialog.linking = false
 			dialog.hiddenCurves = nil -- the settings' own curves, not what Equal Power put aside
 			dialog.applyMode(document)
