@@ -27,7 +27,8 @@ namespace gnubase::engine
 			ChannelSections sections;
 			std::array<Send, g_maxSends> sends = {};
 			std::vector<Slot> slots; // the inserts, from top to bottom
-			uint64_t project = 0;    // the project it was copied in (ProjectModel::openedRevision)
+			size_t preFaderSlots = g_maxSlots;
+			uint64_t project = 0; // the project it was copied in (ProjectModel::openedRevision)
 		};
 
 		void require(bool condition, const std::string& message)
@@ -49,7 +50,8 @@ namespace gnubase::engine
 		{
 			const Project& project = model.project();
 			const Channel& channel = audioChannel(project, id);
-			ChannelClipboard clipboard{channel.sections, channel.sends, {}, model.openedRevision()};
+			ChannelClipboard clipboard{
+				channel.sections, channel.sends, {}, channel.preFaderSlots, model.openedRevision()};
 			for (const ObjectId slot : channel.slots)
 				clipboard.slots.push_back(project.slots.at(slot));
 			return clipboard;
@@ -65,6 +67,7 @@ namespace gnubase::engine
 			Channel& channel = project.channels.at(id);
 			channel.sections = clipboard.sections;
 			channel.sends = clipboard.sends;
+			channel.preFaderSlots = clipboard.preFaderSlots;
 			for (Send& send : channel.sends)
 			{
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);

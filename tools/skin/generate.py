@@ -860,12 +860,17 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Events in their colors (#1312): the lanes' events, muted and selected ones and folder data blocks, off the
         # lanes' edges in the default theme; the events tinted, their waveforms in their colors.
         (".event-display event-lanes.events, .event-display event-lanes.muted-events, "
-         ".event-display event-lanes.selected-events, .event-display event-lanes.folder-data",
+         ".event-display event-lanes.selected-events, .event-display event-lanes.folder-data, "
+         ".event-display .marker-events, .event-display fade-lines",
          {"event-inset": event_look["inset"]}),
         (".event-display event-lanes.events", event_look["lanes"]),
         (".event-display .waveforms waveform", {"own-color-tint": event_look["tint"], "event-inset": event_look["inset"]}),
         # Names of events and MIDI parts' contents (#1313), off the lanes' edges as the events are
         (".event-display event-names, .event-display part-contents", {"event-inset": event_look["inset"]}),
+        # Muted events' and parts' names and notes dimmed as their bodies are (#1830).
+        (".event-display event-names.muted-events", {"color": mix(c["textMuted"], c["surface"], .35)}),
+        (".event-display part-contents.muted-events", {"color": mix(c["textMuted"], c["surface"], .35),
+                                                       "stroke-color": mix(c["textMuted"], c["surface"], .35)}),
         (".event-display .overview", {"background-color": c["surface"]}),
         (".event-display .overview event-lanes", {"color": mix(c["surface"], c["accent"], .45),
                                                   "stroke-color": "transparent"}),
@@ -1360,6 +1365,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
         (".insert.bypassed, .insert.inactive", {"color": c["textMuted"]}),
         (".insert.empty .insert-name", {"color": c["textMuted"]}),
+        # Slots after the pre-/post-fader divider (#113, docs/features/plugin-slots.md): the divider's line and the
+        # post-fader slots, which differ in color from the pre-fader ones
+        (".insert.post-fader", {"color": c["textMuted"]}),
+        (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

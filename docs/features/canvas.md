@@ -15,7 +15,7 @@ Direct3D 12 and Vulkan, [render-backend.md](../render-backend.md)). The code is 
 | `<part-contents>` | `setLanes`: lanes with a height in dp and their MIDI parts (start, length, notes with start, length and pitch, controllers with a position and a value from 0 to 1, whether it shows drum symbols), by start | inside each part's box, `event-inset` off the lane's edges, the notes as lines in `color` from the part's highest pitch at the top to its lowest at the bottom, each a pitch's share of the box high, at most a sixth of it, a single pitch in the middle, or with drums as diamonds a line high, at least 4 dp but at most the box's height and the part's width, centred on their starts inside the part's box on whole pixels; the controllers as bars `stroke-width` wide in `stroke-color` up from the bottom, their value of a quarter of the box high, at least a pixel. Nothing shows past its part |
 | `<waveform>` | `setPeaks`: a time span and peak columns per channel as `media.peaks` returns them; `setVolume`: the event's volume and curve, which scale each pixel's peaks | the channels one above the other in `color`, or in an own color with `own-color-tint` over it, `event-inset` off its lane's edges inside its padding; a pixel shows the lowest and highest sample of the columns it covers, silence a line one pixel high |
 | `<curve>` | `setPoints`: points with a value from 0 to 1 and the shape of the segment that starts at them, by position | a line in `stroke-color`, `stroke-width` wide, level with the first point before it and with the last after it; steps, ramps and bent curves as the engine plays them (`engine::automationBend`) |
-| `<fade-lines>` | `setLanes`: per lane its height in dp, the fades of its audio events (start, length, shape, in or out), their volume lines (start, end, volume, curve points in clip frames) and the positions of fade handles and event volume controls | each fade's curve as the engine plays it (`engine::fadeGain`) from the bottom of its lane to the top, and each volume line as the engine plays it (`engine::curveGain`) up to +6 dB at the top, in `stroke-color`, `stroke-width` wide; the handles as squares `handle-size` wide (6 dp by default) at the top of the lane, the volume controls as such squares at its bottom, and squares at the selected events' curve points, in `color`, the selected points in `stroke-color`, and a square half as wide half way between two points for a curve's bend handle ([fades.md](fades.md), [volume-curves.md](volume-curves.md)) |
+| `<fade-lines>` | `setLanes`: per lane its height in dp, the fades of its audio events (start, length, shape, in or out), their volume lines (start, end, volume, curve points in clip frames) and the positions of fade handles and event volume controls | each fade's curve as the engine plays it (`engine::fadeGain`) inside `event-inset` off the lane's edges, and each volume line as the engine plays it (`engine::curveGain`) up to +6 dB at the top, in `stroke-color`, `stroke-width` wide; the handles as squares `handle-size` wide (6 dp by default) at the top of the inset lane, the volume controls as such squares at its bottom, and squares at the selected events' curve points, in `color`, the selected points in `stroke-color`, and a square half as wide half way between two points for a curve's bend handle ([fades.md](fades.md), [volume-curves.md](volume-curves.md)) |
 | `<ruler>` | `setScale`: how to divide the timeline and label it (`RulerScale`: the marks between two positions, labelled ones at least a given distance apart) | ticks in `stroke-color` along the bottom, labelled ticks to the top, labels in `color` and the element's font, at least their width and an em apart. The default counts in decimal steps of 1, 2 and 5; `ui/timeformat.h` has bars and beats, seconds, timecode and samples ([event-display.md](event-display.md)) |
 
 - **Time axis.** Positions are in whatever units the code that fills an element uses: ticks, samples or seconds. The
@@ -47,8 +47,10 @@ Direct3D 12 and Vulkan, [render-backend.md](../render-backend.md)). The code is 
     drop it. The themes set the same inset on events and waveforms, so the waveform stays inside the event's outline
     without padding of its own.
   - The element reads these properties once per build, not per event.
-  - Fade and volume lines and fade handles still span the whole lane, where the event display's handles take the
-    mouse; the transpose mark sits on a part's upper outline, and marker events aren't inset (open in #1332).
+  - **Lines, markers and part marks keep the inset too** (#1332): `<fade-lines>` keeps `event-inset` off the lane's
+    edges for its fade and volume lines, fade handles and volume controls, as the events do. The themes give
+    `fade-lines` and `.marker-events` the same inset, so marker events stay inside their lanes' events too. Part marks
+    sit inside the event's inset upper corner.
 - **Brightness and opacity** (#1313): the attribute `brightness` (0 to 1, default 0.5) of `<waveform>` and
   `<part-contents>` draws the waveform or the notes as the style sheet's color at 0.5, dimmer toward transparent
   below and lighter toward white above (`ui::brightened`), as `controller-brightness` of `<part-contents>` draws its
@@ -116,13 +118,16 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
   view are built, scrolling within the build only moves it, and zooming, resizing and new data build again; a waveform
   pixel shows the peaks of the columns it covers; own colors at `own-fill-opacity` and with `own-color-tint`, which
   outlines colored events also without a `stroke-color` and keeps them out of view past the build's edges, and
-  `event-inset` on events and waveforms, also in lanes too low for it; a curve builds only the segments around the view;
-  the ruler's decimal scale and its marks; an `end` fitting its stretch into the element's width, also once it narrows.
+  `event-inset` on events, waveforms and fade lines with their handles and volume controls, also in lanes too low for
+  it; a curve builds only the segments around the view; the ruler's decimal scale and its marks; an `end` fitting its
+  stretch into the element's width, also once it narrows; the default theme's Highlight Borders outline of selected
+  events (#1332, #1830).
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
 - `tests/theme_tests.cpp`: only the default theme sets `own-fill-opacity`, `own-color-tint` and `event-inset` to
-  something other than their defaults, so the other themes draw events as before, and no theme pads waveforms.
+  something other than their defaults, so the other themes draw events as before, and no theme pads waveforms; every
+  theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
 - `tests/uiapp_tests.cpp` compares the project window with golden images: `event-display.png` with an uncolored part,
   `event-colors.png` with a colored audio event and its waveform, colored parts plain, selected and muted, and a part
   in the theme's look.

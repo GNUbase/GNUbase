@@ -45,8 +45,9 @@ its track's.
   tints own colors; the waveforms in an audio part are in the part's color, its own or else its track's, never in
   their events' colors. The default theme shows events tinted: a translucent body in the color, the outline and the
   waveform in a lighter shade of it, and selected events lit over it (#1312); the other themes fill events opaque.
-  The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms keep the
-  events' inset off their lanes' edges themselves (#1332, [canvas.md](canvas.md)).
+  The tint outlines colored events also where the theme gives uncolored ones no outline, and waveforms, fade lines,
+  marker events and part marks keep the events' inset off their lanes' edges too (#1332, [canvas.md](canvas.md)). Muted
+  events' names and notes are dimmed by the themes as their bodies are (#1830).
 - **Select Color for Selected Tracks or Events** (pp. 112–115): the toolbar's `#select-color` opens `#color-menu`, which
   `ui::ColorMenu` (`src/ui/colormenu.h`) fills from the color set each time it opens: a swatch and the name per color
   with the user setting `ui.selectColorsByName` (Select Colors by Name, p. 118), otherwise swatches only, ten to a row,

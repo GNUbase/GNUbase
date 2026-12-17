@@ -86,6 +86,10 @@ namespace gnubase::ui
 		AudioPartEditor* audioPartEditor() { return m_audio.get(); }
 		// The pattern editor, of an EditorPart::Editor while it shows a pattern event.
 		PatternEditor* patternEditor() { return m_pattern.get(); }
+		// Activates the next or previous part of those shown, going round at the ends (reference manual p. 702).
+		void activatePart(bool next);
+		// Whether the element is in the editor's part of its window: the editor window's or the lower zone's.
+		bool owns(const Rml::Element* element) const;
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -117,6 +121,8 @@ namespace gnubase::ui
 		void voice(const std::string& key, const std::string& value);
 		std::string globalTracksRml() const;
 		void fillMenus();
+		// Shows the active part menu's parts whose names contain search in any case, and their tracks' headings.
+		void filterPartMenu(const std::string& search);
 		void set(engine::Json parameters);
 		void toggleTrack(uint64_t track, bool exclusive);
 		// The parts of a track, or of the tracks in a folder: how many there are and how many the editor shows.
@@ -140,6 +146,7 @@ namespace gnubase::ui
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();
+		uint64_t m_pendingActivePart = 0; // the part activatePart asked for, until the view shows it
 		bool m_loading = false;
 		bool m_stale = false;
 		std::set<uint64_t> m_collapsed; // the Visibility tab's collapsed folders

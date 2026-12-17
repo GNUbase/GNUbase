@@ -23,6 +23,21 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+## Pre- and post-fader slots (#113)
+
+An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
+of its slots, from the top, that pass the audio before the fader (reference manual pp. 477, 544); the slots below it
+pass it after the fader. `channel.set` `preFaderSlots` changes it in one undo step and emits `channel.changed`. A slot's
+`index` decides its side, so a slot inserted or moved across the divider changes side with its position; `plugin.get`,
+`plugin.list` and the other `plugin.*` results report each slot's `preFader`. Post-fader slots run after the channel's
+strip sections, fader, panner and mute, in the channel's output format (stereo for a mono channel's panner onto a stereo
+destination), before its output and direct routes, post-fader sends and side-chain sources, its listen bus, its VCA
+meter and the tracks that record from it; pre-fader sends and side-chain sources still tap the channel before the fader.
+The processing graph puts a channel's source node and pre-fader slot nodes before its channel node, and its post-fader
+slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
+leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
+`preFaderSlots` with the inserts.
+
 ## Instrument slots (#73)
 
 An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
@@ -172,6 +187,13 @@ tracks, except the slot's own channel and the ones whose audio comes back to it 
 which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is hidden
 while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
 
+The rack divides a channel's slots at `preFaderSlots` (reference manual pp. 477, 544): `.insert-divider` elements at
+each gap between the rows (0 to 16) show the line at the divider's place, the rows above it have `.pre-fader` and those
+below `.post-fader`. Dragging the divider sends `channel.set` `preFaderSlots` for the nearest gap, and a loaded
+pre-fader slot's context menu has Set as Last Pre-Fader Slot (`.insert-menu-last-pre`), which sets the divider below it;
+both are one undo step. The effect selector still inserts at the end of the packed slot list, below the divider unless
+the divider is after every slot.
+
 ## Checks
 
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
@@ -198,6 +220,20 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   its slot context menu. It also scans test plugins and checks that the effect selector lists the scanned
   third-party effect and not the scanned instrument, searches it, marks it as a favorite, inserts it, leaves it out
   while hidden or outside the active effect collection, and lists it again.
+- `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
+  `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
+  by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
+  are refused, it is saved and loaded with the project, and files without it have every slot before the fader.
+-  `tests/pluginslots_tests.cpp` (`a post-fader slot processes the channel after its fader, and the graph puts it after
+  the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
+  the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
+  and the post-fader slot after it.
+-  `tests/inserts_ui_tests.cpp` (`the insert rack divides pre-fader and post-fader slots, and its divider moves from a
+  slot's menu and by drag`): the rack starts with the divider after slot 16, a pre-fader slot's context menu sets it as
+  the last pre-fader slot (disabled on post-fader slots), the divider moves by drag in one undo step, and the rows
+  change between `.pre-fader` and `.post-fader`.
+- `tests/channelsettings_tests.cpp`, `tests/mixersnapshots_tests.cpp` and `tests/mixerfunctions_tests.cpp` check that
+  copying and pasting channel settings, mixer snapshots and mixer channel files keep `preFaderSlots`.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
@@ -275,6 +311,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   are not wired yet.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
   third-party effect has no parameter controls in its panel yet.
+- Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
+  before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
   preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
@@ -293,3 +331,7 @@ saving the project again doesn't lose it (#72). An external state that another a
 project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
 save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
 project container.
+
+The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
+DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
+fader.
