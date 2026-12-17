@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -33,6 +34,11 @@ namespace
 	void click(test::UiApp& app, const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	}
+
+	void rightClick(test::UiApp& app, const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	}
 
 	void open(test::UiApp& app)
@@ -1724,6 +1730,108 @@ TEST_CASE("rack global quick controls show/hide all, focus and follow the track 
 				checked(row(second) + " .instrument-global-focus");
 		}));
 	CHECK(app.call("history.get").at("position").get<int>() == position);
+}
+
+TEST_CASE("an instrument panel parameter's context menu adds it to the track's quick controls", "[ui]")
+{
+	// Reference manual p. 1009: Add "x" to Quick Controls into the next empty slot, or to the slot chosen, from the
+	// instrument's control panel.
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({900, 640});
+	const Json synth = app.call("track.add", {{"type", type}, {"name", "Lead"}, {"instrument", "testSynth"}});
+	const uint64_t track = synth.at("track").at("id").get<uint64_t>();
+	app.call("quickControl.clear", {{"track", track}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	const std::string menu = "#instrument-parameter-menu ";
+	const std::string first = menu + ".insert-menu-add-qc";
+	const auto slots = [&] { return app.call("quickControl.list", {{"track", track}}).at("quickControls"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "valuefield[parameter=0]", window).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return slots().at(0).at("target").is_null(); }));
+	const Json level = {{"type", "instrument"}, {"parameter", 0}};
+	const Json attack = {{"type", "instrument"}, {"parameter", 1}};
+
+	// Into the next empty slot: the first.
+	const Json position = app.call("history.get").at("position");
+	rightClick(app, "valuefield[parameter=0]", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-parameter-menu.open", window).empty(); }));
+	CHECK(elements(app, "#instrument-settings-menu.open", window).empty());
+	const Json label = elements(app, menu + ".insert-menu-add-qc .qc-label", window);
+	REQUIRE(label.size() == 1);
+	CHECK(label[0].at("text") == "Add \"Level\" to Quick Controls");
+	click(app, first, window);
+	REQUIRE(app.waitUntil([&] { return slots().at(0).at("target") == level; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position.get<int>() + 1);
+
+	// Into the slot chosen in the submenu.
+	rightClick(app, "valuefield[parameter=1]", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-parameter-menu.open", window).empty(); }));
+	CHECK(elements(app, menu + ".insert-menu-add-qc .qc-label", window)[0].at("text") ==
+		"Add \"Attack\" to Quick Controls");
+	app.ui().move(window, {menu + ".insert-menu-qc-slot", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string sixth = menu + "menuitem[qc-insert-slot=\"5\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, sixth, window);
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	click(app, sixth, window);
+	REQUIRE(app.waitUntil([&] { return slots().at(5).at("target") == attack; }));
+
+	// Right-clicking the panel elsewhere opens its Functions menu, not the parameter one.
+	rightClick(app, "#instrument-title", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-settings-menu.open", window).empty(); }));
+	CHECK(elements(app, "#instrument-parameter-menu.open", window).empty());
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).empty(); }));
+
+	// With all 8 slots taken, Add to Quick Controls assigns nothing.
+	for (int each : {1, 2, 3, 4, 6, 7})
+		app.call("quickControl.assign", {{"track", track}, {"slot", each}, {"target", level}});
+	const Json before = slots();
+	rightClick(app, "valuefield[parameter=0]", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-parameter-menu.open", window).empty(); }));
+	click(app, first, window);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(slots() == before);
+}
+
+TEST_CASE("an instrument panel's quick control menu is translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const ui::WindowId window = edit(app, synth);
+	REQUIRE(app.waitUntil([&] { return elements(app, "valuefield[parameter=0]", window).size() == 1; }));
+	app.ui().click(window, {"valuefield[parameter=0]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-parameter-menu.open", window).empty(); }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit("#instrument-parameter-menu");
+	const std::string name = "#instrument-parameter-menu .insert-menu-add-qc .qc-label span[data-i18n-user]";
+	const Json user = elements(app, name, window);
+	REQUIRE(user.size() == 1);
+	CHECK(user[0].at("text") == "\"Level\"");
+	app.ui().move(window, {"#instrument-parameter-menu .insert-menu-qc-slot", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string slot = "#instrument-parameter-menu menuitem[qc-insert-slot=\"0\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, slot, window);
+			return found.size() == 1 && found[0].at("visible").get<bool>();
+		}));
+	audit(slot);
+	std::string quick = ui::pseudoLocalize("Quick Control {number}");
+	quick.replace(quick.find("{number}"), std::string("{number}").size(), "1");
+	CHECK(elements(app, slot, window)[0].at("text") == quick);
 }
 
 TEST_CASE("the rack's global quick controls are translated in pseudo mode", "[ui]")

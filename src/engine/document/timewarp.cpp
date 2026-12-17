@@ -432,14 +432,14 @@ namespace gnubase::engine
 				defineFromTempo(project, project.audioEvents.at(placement.event));
 				clips.insert(placement.clip);
 				if (placement.clip != placement.original)
-					context.emit("clip.added", {{"clip", toJson(project.clips.at(placement.clip))}});
+					context.emit("clip.added", {{"clip", toJson(project, project.clips.at(placement.clip))}});
 			}
 			for (const ObjectId id : moved)
 				context.emit("audioEvent.changed", {{"event", audioEventJson(project, project.audioEvents.at(id))}});
 			Json result = Json::array();
 			for (const ObjectId id : clips)
 			{
-				context.emit("clip.changed", {{"clip", toJson(project.clips.at(id))}});
+				context.emit("clip.changed", {{"clip", toJson(project, project.clips.at(id))}});
 				result.push_back(id);
 			}
 			return {{"clips", result}};
@@ -499,7 +499,7 @@ namespace gnubase::engine
 					[](const WarpMarker& a, const WarpMarker& b) { return a.position < b.position; });
 			}
 			for (const ObjectId id : changed)
-				context.emit("clip.changed", {{"clip", toJson(project.clips.at(id))}});
+				context.emit("clip.changed", {{"clip", toJson(project, project.clips.at(id))}});
 			return {{"markers", pasted}};
 		}
 	}

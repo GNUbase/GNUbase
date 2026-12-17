@@ -39,18 +39,18 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="latency.title">
 	<dialog id="channel-latency-dialog">
-		<div class="dialog-titlebar">Channel Latency Overview</div>
+		<div class="dialog-titlebar" data-i18n="latency.title"/>
 		<table class="latency-table">
 			<thead>
-				<tr><th>Name</th><th>Type</th><th>Latency (ms)</th><th>Latency (Samples)</th></tr>
+				<tr><th data-i18n="common.name"/><th data-i18n="latency.type"/><th data-i18n="latency.ms"/><th data-i18n="latency.samples"/></tr>
 			</thead>
 			<tbody class="latency-rows"/>
 			<tfoot class="latency-total"/>
 		</table>
 		<div class="buttons">
-			<button class="primary" result="ok">Close</button>
+			<button class="primary" result="ok" data-i18n="common.close"/>
 		</div>
 	</dialog>
 </body>

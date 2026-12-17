@@ -107,6 +107,7 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
                                         (.insert rows, plugin-slots.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
+      .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view),
         .mixer-quick-control
@@ -325,9 +326,9 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, Direct Routing's
-Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.layout` and workspaces
-([workspaces.md](workspaces.md)).
+Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels, the Functions
+menu's Direct Routing Summing Mode item and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
+workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks
 
@@ -432,3 +433,9 @@ Summing Mode and After Fader Listen Mode. The windows' places are kept in `ui.la
   before the clicks, switch back on a second click, and show the engine's state again after a refused command.
 - `tests/mixerwindow_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects the channel on a click on Solo
   only while the preference is on, and off leaves the selection, also a multi-selection, as it is.
+- `tests/mixerwindow_tests.cpp`: the Direct Routing section shows with Set up Window Layout, slot 1 mirrors and is the
+  channel's output, picking and activating a destination switches slots, Summing Mode in its context menu lets several
+  play, the destination lists leave out destinations other slots of the channel use and offer them again when cleared,
+  slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
+- `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
+  panel is in a window of its own, and its description says so.

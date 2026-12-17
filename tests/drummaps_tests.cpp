@@ -383,7 +383,7 @@ TEST_CASE("a track saved with gmNames before name lists loads with GM Default, a
 	"[integration]")
 {
 	const auto [entry, loaded] = GENERATE(std::make_pair(Json{{"gmNames", true}}, std::string("gm")),
-		std::make_pair(Json{{"nameList", "device"}}, std::string("none")));
+		std::make_pair(Json{{"nameList", "other"}}, std::string("none")));
 	INFO(entry.dump());
 	Fixture f;
 	f.call("track.set", {{"track", f.track}, {"nameList", "gm"}});
@@ -705,7 +705,7 @@ TEST_CASE("Pitch Visibility's Show Drum Sounds with Events and a track's GM name
 	f.call("track.set", {{"track", f.track}, {"nameList", "none"}});
 	f.call("history.undo");
 	CHECK(f.trackJson().at("nameList") == "gm");
-	CHECK_FALSE(f.client.call("track.set", {{"track", f.track}, {"nameList", "device"}}).ok());
+	CHECK_FALSE(f.client.call("track.set", {{"track", f.track}, {"nameList", "other"}}).ok());
 	const auto audio = f.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
 	CHECK_THAT(f.fails("track.set", {{"track", audio}, {"nameList", "gm"}}), ContainsSubstring("name list"));
 }
@@ -909,4 +909,59 @@ TEST_CASE("the editor view names the active track's drum sounds", "[unit]")
 		CHECK(names.at(36) == "Bass Drum 1"); // the default kit's pads go by their General MIDI sounds
 		CHECK(names.at(37) == "");            // plays nothing
 	}
+}
+
+TEST_CASE("a MIDI device's patches name a track's drum sounds", "[unit]")
+{
+	// p. 1239: the device the track plays, its patches by program from the bank its MIDI channel uses.
+	Fixture f;
+	const Json midi = f.call("track.add", {{"type", "midi"}}).at("track");
+	const auto midiTrack = midi.at("id").get<uint64_t>();
+	const auto channel = midi.at("channel").get<uint64_t>();
+	const auto part = f.call("midiPart.add", {{"track", midiTrack}, {"position", 0}, {"length", g_bar}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	f.call("editor.open", {{"editor", "window"}, {"parts", {part}}});
+	f.call("track.set", {{"track", midiTrack}, {"nameList", "device"}});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("soundNames").is_null());
+
+	const Json banks = Json::array({Json{{"name", "Kit"},
+										{"patches",
+											Json::array({Json{{"name", "Deep Kick"}, {"program", 36}},
+												Json{{"name", "Tight Snare"}, {"program", 38}}})}},
+		Json{{"name", "Alt"},
+			{"patches",
+				Json::array(
+					{Json{{"name", "Other Kick"}, {"program", 36}}, Json{{"name", "Rim"}, {"program", 37}}})}}});
+	f.call("midiDevice.install", {{"name", "Drum Module"}});
+	f.call("midiDevice.set", {{"name", "Drum Module"}, {"banks", banks}});
+	f.call("channel.set", {{"channel", channel}, {"device", "Drum Module"}});
+	Json names = f.call("editor.get", {{"editor", "window"}}).at("soundNames");
+	REQUIRE(names.size() == 128);
+	CHECK(names.at(0) == "");
+	CHECK(names.at(36) == "Deep Kick");
+	CHECK(names.at(37) == "Rim");
+	CHECK(names.at(38) == "Tight Snare");
+	// The bank Bank Assignment gives the track's MIDI channel, else all banks.
+	f.call("midiDevice.set", {{"name", "Drum Module"}, {"banks", banks}, {"bankAssignment", {{"10", 1}}}});
+	f.call("channel.set", {{"channel", channel}, {"midiChannel", 9}});
+	names = f.call("editor.get", {{"editor", "window"}}).at("soundNames");
+	CHECK(names.at(36) == "Other Kick");
+	CHECK(names.at(37) == "Rim");
+	CHECK(names.at(38) == "");
+	// A device that isn't installed names none, and the choice is saved with the project.
+	f.call("midiDevice.remove", {{"name", "Drum Module"}});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("soundNames").is_null());
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "device-names.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	const Json saved = f.call("project.get");
+	Json savedTrack;
+	for (const Json& track : saved.at("tracks"))
+		if (track.at("type") == "midi")
+			savedTrack = track;
+	CHECK(savedTrack.at("nameList") == "device");
 }

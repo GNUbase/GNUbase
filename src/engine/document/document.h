@@ -46,6 +46,9 @@ namespace gnubase::engine
 	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
 	inline constexpr int g_maxAudioChannels = 16;
 
+	// A channel has at most this many plugin slots (reference manual p. 544).
+	inline constexpr size_t g_maxSlots = 16;
+
 	enum class BusDirection : uint8_t
 	{
 		Input,
@@ -226,6 +229,29 @@ namespace gnubase::engine
 	// An audio channel has this many sends (reference manual p. 542).
 	inline constexpr size_t g_maxSends = 8;
 
+	// An audio channel has this many direct routing slots (reference manual p. 492).
+	inline constexpr size_t g_maxDirectRoutes = 8;
+
+	// An audio channel's direct routing (reference manual pp. 492-494): up to eight destinations after the fader and
+	// panner. The first slot mirrors Channel::output; the other slots are in destinations. actives has a bit for each
+	// active slot, and unless summing only one slot is active.
+	struct DirectRouting
+	{
+		std::array<ObjectId, g_maxDirectRoutes - 1> destinations = {};
+		uint8_t actives = 1;
+		bool summing = false;
+	};
+
+	inline bool operator==(const DirectRouting& a, const DirectRouting& b)
+	{
+		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing;
+	}
+
+	inline bool operator!=(const DirectRouting& a, const DirectRouting& b)
+	{
+		return !(a == b);
+	}
+
 	// A pad of a drum track's drum machine (#182): its name, or empty for its sample's or a General MIDI sound's, the
 	// pool clip it plays, or 0, and the note whose General MIDI sound names it without either: a copy's goes by the
 	// sound of the pad it was copied from (drum.copyPad, #1567), -1 by its own note's. And its color, "#rrggbb" or
@@ -386,9 +412,13 @@ namespace gnubase::engine
 		bool solo = false;
 		bool soloDefeat = false;
 		bool listen = false;
-		// Audio channels: the plugin slots, from top to bottom; the audio passes through them before the fader.
+		// Audio channels: the plugin slots, from top to bottom. The first preFaderSlots pass the audio before the
+		// fader; the others pass it after the fader (reference manual pp. 477, 544).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::vector<ObjectId> slots = {};
+		// Audio channels: how many of the slots, from the top, are before the fader; the rest are after it
+		// (reference manual pp. 477, 544). 0 to g_maxSlots; every slot is before the fader by default.
+		size_t preFaderSlots = g_maxSlots;
 		// The notepad (reference manual p. 168): the user's notes on the channel, in the inspector and the mixer.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::string notes = {};
@@ -399,12 +429,12 @@ namespace gnubase::engine
 		// Audio channels: the sends, in the order of their numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
+		// Audio channels: direct routing, after the fader and panner.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		DirectRouting directRouting = {};
 		// The loaded instrument stays in the document while its live source is inactive.
 		bool instrumentActive = true;
 	};
-
-	// A channel has at most this many plugin slots (reference manual p. 544).
-	inline constexpr size_t g_maxSlots = 16;
 
 	// A plugin slot has at most this many side-chain sources (#74).
 	inline constexpr size_t g_maxSideChainSources = 8;
@@ -612,13 +642,16 @@ namespace gnubase::engine
 	inline constexpr double g_minHitpointThreshold = -60.0; // dBFS
 
 	// The Hitpoints section's filters (p. 638): the hitpoints that count are those that aren't disabled and are
-	// locked, or have a peak of threshold dBFS or more and an intensity of intensity (0 to 1) or more, and start
-	// minimumLength clip frames or more after the one before that counts.
+	// locked, or have a peak of threshold dBFS or more and an intensity of intensity (0 to 1) or more, start
+	// minimumLength clip frames or more after the one before that counts, and are within beatsTolerance percent of a
+	// chosen beat value of their musical position (#753); without beats (off) that last filter is off.
 	struct HitpointFilter
 	{
 		double threshold = g_minHitpointThreshold; // g_minHitpointThreshold to 0
 		double intensity = 0.0;
 		time::Samples minimumLength = 0;
+		std::optional<midi::NoteValue> beats; // none: off
+		double beatsTolerance = 25.0;         // percent of the beat value, 1 to 50
 	};
 
 	// A beat of a clip's definition grid that isn't where the clip's tempo puts it (#144, Auto Adjust and Manual
@@ -681,8 +714,11 @@ namespace gnubase::engine
 		ClipWarp warp;
 	};
 
-	// Which of a clip's hitpoints count, as its filters leave them (hitpoints.cpp): one for each of them.
-	std::vector<bool> activeHitpoints(const Clip& clip);
+	struct Project;
+
+	// Which of a clip's hitpoints count, as its filters leave them (hitpoints.cpp): one for each of them. The beats
+	// filter needs the project's tempo and signature, or the clip's warp grid.
+	std::vector<bool> activeHitpoints(const Project& project, const Clip& clip);
 
 	// A folder of the pool that clips are organized in (#93, reference manual p. 757). It only organizes the pool:
 	// the files stay where they are.
@@ -1182,8 +1218,9 @@ namespace gnubase::engine
 		ObjectId drumMap = 0;         // MIDI and instrument tracks: the drum map their notes play through, or 0 (#129)
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
-		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names, or
-		// "pads" for the names of the pads of the drum machine they play (#1838).
+		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
+		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
+		// MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
@@ -1918,13 +1955,15 @@ namespace gnubase::engine
 		bool panBypass = false;
 		ChannelSections sections = {};
 		std::array<Send, g_maxSends> sends = {};
-		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+		std::vector<Slot> slots;           // the inserts, from top to bottom, with the ids they had
+		size_t preFaderSlots = g_maxSlots; // how many of the inserts are before the fader
 
 		bool operator==(const SnapshotChannel& other) const
 		{
 			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
 				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
-				sections == other.sections && sends == other.sends && slots == other.slots;
+				sections == other.sections && sends == other.sends && slots == other.slots &&
+				preFaderSlots == other.preFaderSlots;
 		}
 	};
 
@@ -2321,6 +2360,24 @@ namespace gnubase::engine
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
+	// Whether an object can be an output or direct routing destination: an output bus, a group or effect channel
+	// (including a folder's), or one of their child busses.
+	bool isOutputDestination(const Project& project, ObjectId output);
+
+	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
+	// first active slot plays.
+	void normalizeDirectRouting(DirectRouting& routing);
+
+	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
+	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
+	struct DirectRoutingRepeat
+	{
+		size_t slot = 0;
+		size_t first = 0;
+		ObjectId destination = 0;
+	};
+	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
+
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
 	// would come back to the track is routingLoops's.
@@ -2373,14 +2430,14 @@ namespace gnubase::engine
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
-				   a.instrumentActive) ==
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
+				   a.sends, a.directRouting, a.instrumentActive) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
-				b.instrumentActive);
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
+				b.sends, b.directRouting, b.instrumentActive);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -2439,8 +2496,8 @@ namespace gnubase::engine
 
 	inline bool operator==(const HitpointFilter& a, const HitpointFilter& b)
 	{
-		return std::tie(a.threshold, a.intensity, a.minimumLength) ==
-			std::tie(b.threshold, b.intensity, b.minimumLength);
+		return std::tie(a.threshold, a.intensity, a.minimumLength, a.beats, a.beatsTolerance) ==
+			std::tie(b.threshold, b.intensity, b.minimumLength, b.beats, b.beatsTolerance);
 	}
 
 	inline bool operator==(const BeatEdit& a, const BeatEdit& b)

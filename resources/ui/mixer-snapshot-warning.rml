@@ -29,14 +29,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="snapshot.warningTitle">
 	<dialog id="mixer-snapshot-warning-dialog">
-		<div class="dialog-titlebar">Mixer Snapshot Recall</div>
-		<div class="row">Recalling the snapshot might delete plug-in automation: a recalled channel contains automation
-			data, and automation data is not saved in mixer snapshots. Recall the snapshot?</div>
+		<div class="dialog-titlebar" data-i18n="snapshot.warningTitle"/>
+		<div class="row" data-i18n="snapshot.warning"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="recall">Recall</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="recall" data-i18n="snapshot.recall"/>
 		</div>
 	</dialog>
 </body>

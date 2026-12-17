@@ -81,6 +81,11 @@ namespace gnubase::engine
 		// The kinds (ChaseLane::kind) its channel sends again when it is heard again after a move (channelChaseKinds),
 		// before the chase: their latest event is chased whichever track it is on, as at a jump.
 		std::vector<uint32_t> channelKinds;
+		// A routed MIDI track's mute lane (RenderChannel::automation), when the track is chased by its instrument:
+		// where the lane mutes at the position playback lands, the instrument leaves the track out of its chase, as
+		// one its mute button mutes, and its strip keeps its own chase for unmuting. Empty when the track's own
+		// sequencer chases it into its strip.
+		std::vector<RenderAutomationPoint> muteLane;
 	};
 
 	// Command thread: the chase index of a track's controller events (sorted by position, each with the index of its
@@ -257,7 +262,9 @@ namespace gnubase::engine
 	// controller events alone, up to and including those at the cursor. A chase takes a binary search per kind of
 	// event. A registered or assignable controller is chased by its number, as the four control changes it plays as
 	// (#2331): the last value of each registered and assignable parameter the sequence has, one compact slot each
-	// (ChaseParameter), so a sequencer's chase stays small however many there are.
+	// (ChaseParameter), so a sequencer's chase stays small however many there are. A track whose mute lane mutes at
+	// the landing position is left out of the instrument's chase, as one its mute button mutes; its strip keeps its
+	// own chase for unmuting.
 	//
 	// A soloed-out or disabled MIDI track's parts aren't in the sequence, nor a disabled instrument track's, so a jump
 	// or playback while it isn't heard doesn't chase or play them. When it is heard again (ChaseTrack::heardAgain),
