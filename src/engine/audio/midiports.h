@@ -173,6 +173,20 @@ namespace gnubase::engine
 		// key triggers a pad (Assign from MIDI Input, MIDI Learn: chordPads.listen).
 		void listenForPads(bool on) { m_padListen.store(on, std::memory_order_relaxed); }
 
+		// What a control change on the quick controls' remote control input did on the audio thread, for the command
+		// thread to apply (quickControl.remoteInput, #195).
+		struct RemoteControlEvent
+		{
+			uint8_t channel = 0;    // 0 to 15
+			uint8_t controller = 0; // 0 to 127
+			uint8_t value = 0;      // 0 to 127
+		};
+		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
+		// remote control, or "" for none. Lists and opens the port, also when it is hidden.
+		void setRemoteControlInput(const std::string& key);
+		// Command thread: the next control change that came in on the remote input. False if there is none.
+		bool takeRemoteControl(RemoteControlEvent& event) { return m_remoteControls.tryPop(event); }
+
 		// Any thread: how many messages the open inputs received so far. The audio engine's cue thread runs
 		// midi.activity when it changed.
 		uint64_t activity() const { return m_activityCount.load(std::memory_order_relaxed); }
@@ -334,6 +348,9 @@ namespace gnubase::engine
 		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
 		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
 		std::atomic<size_t> m_monitorDropped{0};
+		std::string m_remoteControlKey;            // command thread: setRemoteControlInput's key
+		std::atomic<uint64_t> m_remoteControlPort{0}; // audio thread: its chordPadPortHash, 0 for none
+		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // control changes on it, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.
 		rt::SpscQueue<Outgoing> m_outgoing{4096};

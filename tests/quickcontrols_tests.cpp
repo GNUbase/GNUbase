@@ -1018,7 +1018,8 @@ TEST_CASE("quickControl.remote saves a remote control setup globally, learns con
 	const Json restored = run(client, "quickControl.remote");
 	CHECK(restored.at("input") == "dummy/in/Keys");
 	CHECK(restored.at("pickup") == true);
-	CHECK(restored.at("controls")[0] == Json{{"channel", 0}, {"controller", 7}});
+	CHECK(restored.at("controls")[0].is_null());
+	CHECK(restored.at("controls")[1] == Json{{"channel", 2}, {"controller", 20}});
 	CHECK(restored.at("controls")[7] == Json{{"channel", 15}, {"controller", 64}});
 	CHECK(restored.at("learn").is_null());
 	CHECK(restored.at("track").is_null());
@@ -1034,6 +1035,7 @@ TEST_CASE("remote control changes the focused track's quick control, with pick-u
 	midi.push_back(std::move(dummy));
 	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
 	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 	run(client, "midi.ports");
 	const auto keys = backend.openOutput("Keys");
 	const auto send = [&](uint8_t channel, uint8_t controller, uint8_t value)
@@ -1046,7 +1048,8 @@ TEST_CASE("remote control changes the focused track's quick control, with pick-u
 	};
 	const auto panOf = [&](ObjectId track)
 	{
-		for (const Json& each : run(client, "quickControl.list", {{"track", track}}).at("quickControls"))
+		const Json listed = run(client, "quickControl.list", {{"track", track}}).at("quickControls");
+		for (const Json& each : listed)
 			if (each.value("name", std::string()) == "Pan")
 				return each.at("value").get<double>();
 		return 100.0;
