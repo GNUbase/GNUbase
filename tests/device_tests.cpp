@@ -1769,6 +1769,10 @@ namespace
 			REQUIRE(callback.waitFor(4));
 			const ForcedSetting forced("clock.force-rate", rate != 44100.0 ? 44100 : 48000);
 			CHECK(waitUntil([&resets] { return resets > 0; }));
+			// The reset may come for the buffer size before the server runs at the new rate; the engine is called
+			// at the right rate until then, so the baseline is taken once the server has the new rate.
+			CHECK(waitUntil([&backend, rate] { return backend.devices().front().sampleRates.front() != rate; }));
+			std::this_thread::sleep_for(std::chrono::milliseconds(50)); // a cycle at the old rate may be under way
 			const size_t blocks = callback.blocks();
 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
 			CHECK(callback.blocks() <= blocks + 1); // one may have been under way
