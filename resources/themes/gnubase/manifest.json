@@ -630,6 +630,28 @@
         "bottom": 3
       }
     },
+    "track-row-selected-hover": {
+      "file": "track-row-selected-hover.svg",
+      "width": 24,
+      "height": 20,
+      "slice": {
+        "left": 11,
+        "top": 6,
+        "right": 6,
+        "bottom": 6
+      }
+    },
+    "track-row-folder-hover": {
+      "file": "track-row-folder-hover.svg",
+      "width": 24,
+      "height": 20,
+      "slice": {
+        "left": 7,
+        "top": 3,
+        "right": 3,
+        "bottom": 3
+      }
+    },
     "dropdown-arrow": {
       "file": "dropdown-arrow.svg",
       "width": 12,
