@@ -186,17 +186,40 @@ namespace gnubase::engine::graph
 				graph.audio.push_back({firstChannel + channel.inputMix.index, entry[i]});
 				break;
 			}
-			switch (channel.output.kind)
+			if (channel.type == TrackType::Midi)
 			{
-			case RenderTarget::Kind::None:
-				break;
-			case RenderTarget::Kind::Bus:
-				graph.audio.push_back({node, channel.output.index});
-				break;
-			case RenderTarget::Kind::Channel:
-				(channel.type == TrackType::Midi ? graph.events : graph.audio)
-					.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
-				break;
+				switch (channel.output.kind)
+				{
+				case RenderTarget::Kind::None:
+					break;
+				case RenderTarget::Kind::Bus:
+					graph.audio.push_back({node, channel.output.index});
+					break;
+				case RenderTarget::Kind::Channel:
+					graph.events.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
+					break;
+				}
+			}
+			else
+			{
+				const std::vector<RenderTarget> active =
+					channel.outputs.empty() && channel.output.kind != RenderTarget::Kind::None
+					? std::vector<RenderTarget>{channel.output}
+					: channel.outputs;
+				for (const RenderTarget& target : active)
+				{
+					switch (target.kind)
+					{
+					case RenderTarget::Kind::None:
+						break;
+					case RenderTarget::Kind::Bus:
+						graph.audio.push_back({node, target.index});
+						break;
+					case RenderTarget::Kind::Channel:
+						graph.audio.push_back({node, entry[static_cast<size_t>(target.index)]});
+						break;
+					}
+				}
 			}
 		}
 

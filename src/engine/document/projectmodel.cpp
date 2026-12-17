@@ -1840,6 +1840,16 @@ namespace gnubase::engine
 						item.destination = 0;
 						send = true;
 					}
+				bool direct = false;
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+					if (ObjectId& item = channel.directRouting.destinations[slot - 1]; item != 0 && isGone(item))
+					{
+						item = 0;
+						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						direct = true;
+					}
+				if (direct)
+					normalizeDirectRouting(channel.directRouting);
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.output != 0 && isGone(slot.output))
 					{
@@ -1849,8 +1859,11 @@ namespace gnubase::engine
 				if (input)
 					channel.input = 0;
 				if (output)
+				{
 					channel.output = 0;
-				if (input || output || send)
+					direct = true;
+				}
+				if (input || output || send || direct)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2248,6 +2261,9 @@ namespace gnubase::engine
 				Channel& channel = project.channels.at(duplicate);
 				if (const auto output = targets.find(channel.output); output != targets.end())
 					channel.output = output->second;
+				for (ObjectId& destination : channel.directRouting.destinations)
+					if (const auto target = targets.find(destination); target != targets.end())
+						destination = target->second;
 				for (Send& send : channel.sends)
 					if (const auto destination = targets.find(send.destination); destination != targets.end())
 						send.destination = destination->second;
@@ -2457,6 +2473,79 @@ namespace gnubase::engine
 				if (item.contains("level"))
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
+			}
+		}
+
+		// channel.set's directRouting: summing and the routes, each if given its slot (1 to 8), destination and active.
+		// Slot 1's destination mirrors the channel's output.
+		void setDirectRouting(const Project& project, Channel& changed, const Json& routing)
+		{
+			require(changed.format != ChannelFormat::None, "a MIDI or VCA channel has no direct routing");
+			require(routing.is_object(), "directRouting must be an object");
+			const Json empty = Json::array();
+			const Json& routes = routing.contains("routes") ? routing.at("routes") : empty;
+			require(routes.is_array(), "directRouting routes must be an array");
+			if (routing.contains("summing"))
+				changed.directRouting.summing = routing.at("summing").get<bool>();
+			const auto destination = [&changed](size_t slot) -> ObjectId
+			{ return slot == 0 ? changed.output : changed.directRouting.destinations[slot - 1]; };
+			const auto checkActive = [&changed, &destination](size_t slot)
+			{
+				if (((changed.directRouting.actives >> slot) & 1) != 0 && destination(slot) == 0)
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+			};
+			for (const Json& item : routes)
+			{
+				require(item.is_object(), "a direct routing route must be an object");
+				const auto number = item.at("slot").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
+				if (!item.contains("destination"))
+					continue;
+				const auto slot = static_cast<size_t>(number - 1);
+				const ObjectId target = item.at("destination").get<ObjectId>();
+				if (slot == 0)
+				{
+					changed.output = target;
+					checkOutput(project, changed, target, &changed);
+					if (target != 0)
+						changed.midiPort.clear();
+				}
+				else
+				{
+					require(target == 0 || isOutputDestination(project, target),
+						"a direct routing destination must be an output bus, a group or an effect channel");
+					changed.directRouting.destinations[slot - 1] = target;
+				}
+				if (target == 0)
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				checkActive(slot);
+			}
+			for (const Json& item : routes)
+			{
+				if (!item.contains("active"))
+					continue;
+				const auto number = item.at("slot").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
+				const auto slot = static_cast<size_t>(number - 1);
+				if (item.at("active").get<bool>())
+				{
+					require(destination(slot) != 0, "a direct routing slot needs a destination to be active");
+					if (!changed.directRouting.summing)
+						changed.directRouting.actives = 0;
+					changed.directRouting.actives |= static_cast<uint8_t>(1u << slot);
+				}
+				else
+				{
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				}
+				checkActive(slot);
+			}
+			normalizeDirectRouting(changed.directRouting);
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				const ObjectId target = destination(slot);
+				require(target == 0 || !routingLoops(project, changed.id, target, &changed),
+					"direct routing channel " + idText(changed.id) + " to " + idText(target) + " would make a loop");
 			}
 		}
 
@@ -2883,6 +2972,13 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("sends"))
 				setSends(project, changed, parameters.at("sends"));
+			if (parameters.contains("directRouting"))
+			{
+				setDirectRouting(project, changed, parameters.at("directRouting"));
+				require(changed.input == 0 || !routingLoops(project, changed.input, changed.id, &changed),
+					"recording channel " + idText(changed.input) + " into " + idText(changed.id) +
+						" would make a loop");
+			}
 			// A MIDI slot's automation goes with its effect when the slot gets another one (or none).
 			removeMidiEffectLanes(project, context, channel, changed);
 			const Channel before = channel;
@@ -6713,11 +6809,19 @@ namespace gnubase::engine
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
-				"strip's sections; default after the fader). A send starts off and without a destination. Neither "
-				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
-				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
-				"destination and the inputs of the tracks that recorded from it. A send's level "
-				"and on glide over one audio block. While playback runs, a change of volume, pan, panLeft, panRight, "
+				"strip's sections; default after the fader). A send starts off and without a destination. "
+				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
+				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
+				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
+				"the channel's output, which its destination sets; the others take an output bus, a group or an "
+				"effect channel or child, 0 for none), active (default false except slot 1; activating a slot "
+				"switches to it unless summing; a slot without a destination can't be active)}]. Unless summing, "
+				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
+				"an output, a direct route, a send nor an input may lead back to the channel through other "
+				"outputs, direct routes, sends and inputs, on or off, so routing never makes a loop; removing a "
+				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
+				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
+				"panLeft, panRight, "
 				"mute, a send's level (sendLevel, number 1-8) or a section parameter that pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
@@ -6768,7 +6872,16 @@ namespace gnubase::engine
 							arraySchema(
 								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 												 {"level", numberSchema}, {"preFader", booleanSchema}},
-									{"send"}))}},
+									{"send"}))},
+						{"directRouting",
+							{{"type", "object"},
+								{"properties",
+									{{"summing", booleanSchema},
+										{"routes",
+											arraySchema(
+												objectSchema({{"slot", integerSchema}, {"destination", idSchema},
+																 {"active", booleanSchema}},
+													{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
 			[this, &manager, &hosts](Project& project, CommandContext& context)
