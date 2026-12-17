@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/statusline.h"
 
+#include "ui/stringtable.h"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -21,9 +23,10 @@ namespace gnubase::ui
 		}
 	}
 
-	StatusLine::StatusLine(EngineBinding& binding, Rml::Element& root)
-		: m_binding(binding), m_recordFormat(field(root, "record-format")), m_lostDevice(field(root, "lost-device")),
-		  m_silentDevice(field(root, "silent-device")), m_recordTime(field(root, "record-time")),
+	StatusLine::StatusLine(EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_binding(binding), m_strings(strings), m_recordFormat(field(root, "record-format")),
+		  m_lostDevice(field(root, "lost-device")), m_silentDevice(field(root, "silent-device")),
+		  m_recordTime(field(root, "record-time")),
 		  m_changed(binding.on("audio.changed", [this](const engine::Event& event) { show(event.data); }))
 	{
 		binding.send("audio.get", engine::Json::object(),
@@ -63,10 +66,15 @@ namespace gnubase::ui
 		{
 			const auto seconds = static_cast<int64_t>(time.at("seconds").get<double>());
 			const auto twoDigits = [](int64_t value) { return (value < 10 ? "0" : "") + std::to_string(value); };
-			text = seconds >= 3600 ? std::to_string(seconds / 3600) + " h " + twoDigits((seconds / 60) % 60) + " min"
-								   : std::to_string(seconds / 60) + " min " + twoDigits(seconds % 60) + " s";
+			if (seconds >= 3600)
+				text = m_strings.text("maxRecordTime.hoursMinutes",
+					{{"hours", std::to_string(seconds / 3600)}, {"minutes", twoDigits((seconds / 60) % 60)}});
+			else
+				text = m_strings.text("maxRecordTime.minutesSeconds",
+					{{"minutes", std::to_string(seconds / 60)}, {"seconds", twoDigits(seconds % 60)}});
 		}
-		const std::string shown = Rml::StringUtilities::EncodeRml("Max. Record Time: " + text);
+		const std::string shown =
+			Rml::StringUtilities::EncodeRml(m_strings.text("maxRecordTime.value", {{"time", text}}));
 		if (m_recordTime->GetInnerRML() == shown)
 			return;
 		m_recordTime->SetInnerRML(shown);

@@ -14,6 +14,7 @@
 #include "ui/rmlui.h"
 #include "ui/shell.h"
 #include "ui/signaturetrack.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "uiapp.h"
 
@@ -152,7 +153,8 @@ namespace
 		Rml::ElementDocument& document = load();
 		ui::ProjectReads reads{binding};
 		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
-		ui::SignatureLane lane{display, binding};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::SignatureLane lane{display, binding, strings};
 		ui::Automation automation{ui.shell};
 	};
 
