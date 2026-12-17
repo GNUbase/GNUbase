@@ -1448,9 +1448,14 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
-				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+			{
+				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
+				// (#638), so its plugin is made for that many channels.
+				const ChannelFormat base = slot.preFader ? channel.format : output;
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
@@ -1538,7 +1543,7 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence, bool forInstrument = false)
 		{
 			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
@@ -1547,6 +1552,13 @@ namespace gnubase::engine
 				if (channel.type == TrackType::Midi)
 					track.channelKinds = channelChaseKinds(channel);
 			}
+			if (forInstrument && channel.type == TrackType::Midi)
+				for (const RenderAutomationLane& lane : channel.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+					{
+						track.muteLane = lane.points;
+						break;
+					}
 			return track;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> sequencers;
@@ -1604,17 +1616,17 @@ namespace gnubase::engine
 					sequence->sends.slots[s].port.clear();
 			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
-			// each kind wins, whichever track it is on; not those of a track that its mute button mutes (a mute lane's
-			// track it chases, not knowing where the lane mutes). A routed track chases its own into its strip alone
-			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
-			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
-			// strip learns the pedals that the instrument's chase presses then.
+			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, nor of one
+			// whose mute lane mutes where playback lands (ChaseTrack::muteLane). A routed track chases its own into
+			// its strip alone (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted where
+			// playback lands, keeps the values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is
+			// heard again, so that its strip learns the pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
@@ -2356,8 +2368,12 @@ namespace gnubase::engine
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
 		bool monitoredDirectly(const RenderChannel& channel)
 		{
+			const bool mainOnly = channel.outputs.empty()
+				? channel.output.kind == RenderTarget::Kind::Bus
+				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
+					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}

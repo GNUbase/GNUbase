@@ -286,6 +286,42 @@ TEST_CASE("the audio passes the slots from top to bottom", "[integration]")
 	CHECK_THAT(peakDb(client), WithinAbs(-32.0, 0.5)); // limited to -20 dB, then 12 dB less
 }
 
+TEST_CASE("a post-fader slot processes the channel after its fader, and the graph puts it after the channel node",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId channel = monitorSine(client, 1000.0, -6.0);
+	const Json gain = insert(client, channel, "builtin:gainPan");
+	const Json limiter = insert(client, channel, "builtin:limiter");
+	waitForPlugin(client, gain, "active");
+	waitForPlugin(client, limiter, "active");
+	setParameter(client, channel, gain, g_gain, -12.0);
+	setParameter(client, channel, limiter, g_limiterCeiling, -20.0);
+	run(client, "channel.set", {{"channel", channel}, {"volume", -6.0}});
+	// Both slots before the fader: gain to -18 dB, limited to -20 dB, then the fader to -26 dB.
+	CHECK_THAT(peakDb(client), WithinAbs(-26.0, 0.5));
+	// With the limiter after the fader: gain to -18 dB, the fader to -24 dB, below the ceiling.
+	run(client, "channel.set", {{"channel", channel}, {"preFaderSlots", 1}});
+	CHECK_THAT(peakDb(client), WithinAbs(-24.0, 0.5));
+
+	const Json nodes = run(client, "graph.get").at("nodes");
+	const auto nodeAt = [&nodes](const char* kind, const Json& object)
+	{
+		const auto found = std::find_if(nodes.begin(), nodes.end(),
+			[kind, &object](const Json& node) { return node.at("kind") == kind && node.at("object") == object; });
+		REQUIRE(found != nodes.end());
+		return static_cast<size_t>(std::distance(nodes.begin(), found));
+	};
+	const size_t sourceNode = nodeAt("channelSource", channel);
+	const size_t gainNode = nodeAt("pluginSlot", gain);
+	const size_t channelNode = nodeAt("channel", channel);
+	const size_t limiterNode = nodeAt("pluginSlot", limiter);
+	CHECK(nodes.at(gainNode).at("audioInputs") == Json::array({static_cast<int64_t>(sourceNode)}));
+	CHECK(nodes.at(channelNode).at("audioInputs") == Json::array({static_cast<int64_t>(gainNode)}));
+	CHECK(nodes.at(limiterNode).at("audioInputs") == Json::array({static_cast<int64_t>(channelNode)}));
+}
+
 TEST_CASE("a plugin moves with its slot to another channel, and a mono channel's plugin is mono", "[integration]")
 {
 	Engine engine;
