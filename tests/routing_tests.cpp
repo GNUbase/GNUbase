@@ -1474,6 +1474,38 @@ TEST_CASE("direct routing connects a channel after its fader to its active desti
 	}
 }
 
+TEST_CASE("a direct route carries the channel's post-fader slots", "[integration]")
+{
+	const auto render = [](bool route)
+	{
+		Sends mixer;
+		const Json slot = run(mixer.client, "plugin.insert", {{"channel", mixer.track}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id");
+		gnubase::test::waitForPlugin(mixer.client, slot);
+		run(mixer.client, "parameter.set",
+			{{"channel", mixer.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+				{"value", -12.0}});
+		mixer.set({{"preFaderSlots", 0}});
+		if (route)
+			mixer.set(
+				{{"directRouting", {{"routes", {{{"slot", 2}, {"destination", mixer.effect}, {"active", true}}}}}}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		return mixer.output(1000);
+	};
+	const std::vector<float> main = render(false);
+	checkGain(main, gain(-12.0)); // the post-fader slot changes the signal
+	const std::vector<float> routed = render(true);
+	REQUIRE(routed.size() == main.size());
+	size_t wrong = 0;
+	size_t first = 0;
+	for (size_t i = 0; i < main.size(); ++i)
+		if (std::abs(routed[i] - main[i]) > 1e-6 && wrong++ == 0)
+			first = i;
+	INFO(wrong << " wrong frames, the first at " << first << ": " << routed[first] << " instead of " << main[first]);
+	CHECK(!wrong);
+}
+
 TEST_CASE("direct routing adds graph edges only for its active destinations", "[unit]")
 {
 	Engine engine;

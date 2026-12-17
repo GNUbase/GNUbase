@@ -947,8 +947,9 @@ namespace gnubase::engine
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
 			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
 			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"notes", channel.notes}, {"modifiers", toJson(channel.modifiers)},
-			{"midiInserts", toJson(channel.midiInserts, false)}, {"midiSends", toJson(channel.midiSends, true)},
+			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
+			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
 			{"noteExpression", toJson(channel.noteExpression)}};
 		json.update(toJson(channel.sections));
@@ -1698,7 +1699,8 @@ namespace gnubase::engine
 					Json channel = {{"id", saved.id}, {"volume", saved.volume}, {"pan", saved.pan},
 						{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
 						{"panLeft", saved.panLeft}, {"panRight", saved.panRight}, {"panBypass", saved.panBypass},
-						{"sends", std::move(sends)}, {"slots", std::move(slots)}};
+						{"sends", std::move(sends)}, {"slots", std::move(slots)},
+						{"preFaderSlots", saved.preFaderSlots}};
 					channel.update(toJson(saved.sections));
 					channels.push_back(std::move(channel));
 				}
@@ -2028,6 +2030,9 @@ namespace gnubase::engine
 					saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 					saved.panBypass = entry.value("panBypass", false);
 					saved.sections = sectionsFromJson(entry);
+					if (entry.contains("preFaderSlots"))
+						saved.preFaderSlots = static_cast<size_t>(
+							checkedInteger(entry, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
 					const Json sends = entry.value("sends", Json::array());
 					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
 						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
@@ -3209,8 +3214,12 @@ namespace gnubase::engine
 				(channel.format != ChannelFormat::None || type == TrackType::Vca) && item.value("listen", false);
 			if (type != TrackType::Vca)
 				channel.slots = item.value("slots", std::vector<ObjectId>()); // files from before #282 have none
-			channel.notes = item.value("notes", std::string());               // files from before #89 have none
-			channel.sections = sectionsFromJson(item);                        // files from before #107 have them off
+			// Files from before the pre-/post-fader divider have every slot before the fader.
+			if (item.contains("preFaderSlots"))
+				channel.preFaderSlots =
+					static_cast<size_t>(checkedInteger(item, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
+			channel.notes = item.value("notes", std::string()); // files from before #89 have none
+			channel.sections = sectionsFromJson(item);          // files from before #107 have them off
 			// Files from before #134 have no modifiers, nor do tracks other than MIDI and instrument tracks.
 			if (midi && item.contains("modifiers"))
 				channel.modifiers = modifiersFromJson(item.at("modifiers"));

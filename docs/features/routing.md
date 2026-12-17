@@ -1,9 +1,9 @@
 # Routing and sends
 
-Where a channel's audio goes besides its output (#108, reference manual pp. 35–53, 149–152, 492–494, 541–557): sends
-to group and effect channels, before or after the fader, direct routing after the fader and panner, and routing that
-never closes a loop. Outputs and groups are in [busses.md](busses.md) and [folder-tracks.md](folder-tracks.md), the
-fader in [mixer.md](mixer.md).
+Where a channel's audio goes besides its output (#108, reference manual pp. 35–53, 149–152, 492–494, 541–557): sends to
+group and effect channels, before or after the fader, direct routing after the fader, panner and post-fader slots, and
+routing that never closes a loop. Outputs and groups are in [busses.md](busses.md) and
+[folder-tracks.md](folder-tracks.md), the fader in [mixer.md](mixer.md).
 
 ## In the engine
 
@@ -20,7 +20,7 @@ fader in [mixer.md](mixer.md).
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
-  channels) has eight direct routing slots after the fader and panner, `Channel::directRouting` in
+  channels) has eight direct routing slots after the fader, panner and post-fader slots, `Channel::directRouting` in
   `src/engine/document/document.h`, in `project.get` as `directRouting`: `summing` and `routes`, eight
   `{destination, active}`. Slot 1 mirrors the channel's `output`; slots 2 to 8 take an output bus, a group or effect
   channel or child, 0 for none. Slot 1 is active by default. Without summing, activating a slot switches to it; with
@@ -108,11 +108,12 @@ fader in [mixer.md](mixer.md).
 - **Wider sends.** A send in a wider format than its destination is converted while the destination sums its inputs,
   like an output ([channel-formats.md](channel-formats.md)): a stereo channel's send into a mono effect channel merges
   L and R at -3.01 dB each.
-- **Direct routing.** The channel's node sends its audio after the fader and panner, in the panner's format, to each
-  active direct destination, one connection per slot, converted as an output ([channel-formats.md](channel-formats.md));
-  an inactive slot adds no edge. The processing order puts destinations after the channel, and every configured
-  destination, active or not, counts in loop prevention as outputs and sends do. Direct monitoring on the device is
-  used only while the main output is the single active destination.
+- **Direct routing.** The channel's audio for direct destinations leaves from the node after its post-fader slots
+  (the channel node when it has none), after the fader and panner, in the panner's format, to each active direct
+  destination, one connection per slot, converted as an output ([channel-formats.md](channel-formats.md)); an inactive
+  slot adds no edge. The processing order puts destinations after the channel, and every configured destination, active
+  or not, counts in loop prevention as outputs and sends do. Direct monitoring on the device is used only while the
+  main output is the single active destination.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
   gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
@@ -333,9 +334,10 @@ to milestone M19.
   summing them, slot 1 mirroring the output, clearing the active destination and undo; refusing an empty active slot,
   invalid destinations, MIDI channels, loops including inactive routes, and a destination another slot of the same
   channel already uses, also in the same command; graph edges only for active slots; rendered through the dummy device,
-  audio after the fader to one or several destinations; folder duplication remapping routes, destination removal
-  clearing them, project save/load, hand-edited loop cleanup and a hand-edited file whose repeated destination keeps the
-  first slot, drops the later ones with a warning and saves cleanly.
+  audio after the fader to one or several destinations and a direct route carrying the channel's post-fader slots'
+  signal; folder duplication remapping routes, destination removal clearing them, project save/load, hand-edited loop
+  cleanup and a hand-edited file whose repeated destination keeps the first slot, drops the later ones with a warning
+  and saves cleanly.
 - `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from
   `project.xml` alone.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,

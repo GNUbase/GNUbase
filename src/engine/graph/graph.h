@@ -109,9 +109,11 @@ namespace gnubase::engine::graph
 	// a channel or an output bus takes that one's node, after its fader, as another input; MIDI channels send events
 	// to their instrument channel instead. Output child busses add their channels to their parent's, input child
 	// busses take theirs from their parent's. A channel with plugin slots also has a source node, which takes what
-	// plays into the channel, and a node per slot after it, from top to bottom (#282); these come after the channels.
-	// A slot whose stereo output is split (#638) has its node in at least stereo and feeds the first nodes of the two
-	// mono channels it is routed to, by channel-mapped connections, instead of the nodes after it in its own channel.
+	// plays into the channel, a node per pre-fader slot after it, then the channel's node, then a node per post-fader
+	// slot from top to bottom (#282, #113); these come after the channels. A post-fader slot runs in the channel's
+	// output format. A slot whose stereo output is split (#638) has its node in at least stereo and feeds the first
+	// nodes of the two mono channels it is routed to, by channel-mapped connections, instead of the nodes after it in
+	// its own channel; a post-fader slot that splits its output at the end leaves its channel's output silent.
 	// Then a node per send with a destination, by channel and send number: a post-fader send receives its channel's
 	// output in that format; a pre-fader send, in the channel's format, only follows its channel, whose strip hands it
 	// the audio before the fader (ChannelStrip). Each sends to its destination's first node. Then a node per MIDI
