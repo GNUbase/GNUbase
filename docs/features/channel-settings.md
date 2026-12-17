@@ -7,11 +7,11 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
 
 ## In the engine
 
-- **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
-  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state). Not
-  the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own, outside the project and
-  its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI and VCA channels have
-  no settings to copy.
+-  **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
+  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state, and
+  `preFaderSlots`). Not the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own,
+  outside the project and its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI
+  and VCA channels have no settings to copy.
 - **`channel.pasteSettings`** `{channels}` gives each channel what was copied, in one undo step (Paste Channel
   Settings): the copy as it was when it was copied, whatever the source does since. A channel's inserts are replaced by
   copies of the copied ones, and the automation of the plugins it had goes with them, as with `plugin.remove`. A send
@@ -70,9 +70,9 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
   the other windows that follow show it too. With Follow off, the window and the track list's selection go their own
   ways; turning Follow on shows the selected track's channel again.
 - **Inserts** (pp. 503, 541-548). The audio channels' Inserts section is the shared `ui::InsertRack` rack the inspector
-  and the mixer strips use, shown by default: the effect selector, control panels, bypass, deactivate, split row and
-  slot context menu send the same commands, and the window's own menus are `#mixer-effect-menu` and
-  `#mixer-insert-menu`.
+  and the mixer strips use, shown by default: the effect selector, control panels, bypass, deactivate, split row, slot
+  context menu and pre-/post-fader divider send the same commands, and the window's own menus are `#mixer-effect-menu`
+  and `#mixer-insert-menu`.
 - **Add Effect Track to Send** (p. 554). The destination list of every send, in the mixers and in the window, ends with
   Add Effect Track to Send: it opens the add track dialog on the effect page in that window, with the track and the
   send (the document's `tracks`, `send` and `below` attributes), and the dialog's Add Track passes them to

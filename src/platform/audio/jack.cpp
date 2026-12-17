@@ -552,7 +552,7 @@ namespace gnubase::audio
 				}
 				AudioCallback* callback = m_callback.load(std::memory_order_acquire);
 				// At another sample rate the device plays silence rather than at the wrong speed, until it is reset.
-				if (callback == nullptr || m_rateChanged.load(std::memory_order_relaxed))
+				if (callback == nullptr || rateIsWrong())
 					return;
 
 				const rt::ScopedRealtimeContext realtime;
@@ -575,6 +575,16 @@ namespace gnubase::audio
 					m_position.store(position + block, std::memory_order_release);
 					done += block;
 				}
+			}
+
+			// Whether the server runs at another rate than the device opened at, whichever reset reason the watcher
+			// reports first. Atomic loads and a read of the server's rate only, so the process thread may call it.
+			bool rateIsWrong() noexcept
+			{
+				if (m_rateChanged.load(std::memory_order_relaxed) || m_client->rateChanged())
+					return true;
+				const uint32_t rate = m_jack.getSampleRate(m_client->get());
+				return rate != 0 && static_cast<double>(rate) != m_format.sampleRate;
 			}
 
 			// The xrun callback may come on the process thread (JACK 1 has no other), so it only notes the overloads,
@@ -612,9 +622,7 @@ namespace gnubase::audio
 					return "the server went away";
 				// Polled too, as PipeWire calls the callbacks only once the graph runs at a new rate or size. It says 0
 				// while the client is inactive. The process callback plays silence from now on.
-				const uint32_t rate = m_jack.getSampleRate(m_client->get());
-				if (m_rateChanged || m_client->rateChanged() ||
-					(rate != 0 && static_cast<double>(rate) != m_format.sampleRate))
+				if (rateIsWrong())
 				{
 					m_rateChanged = true;
 					return "the sample rate changed";
@@ -741,6 +749,7 @@ namespace gnubase::audio
 			explicit JackBackend(std::string library) : m_library(std::move(library)) {}
 
 			std::string name() const override { return "jack"; }
+			std::string defaultDevice() override { return "default"; }
 
 			std::vector<DeviceInfo> devices() override
 			{

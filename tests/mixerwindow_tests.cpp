@@ -4805,3 +4805,73 @@ TEST_CASE(
 	click(app, window, soloA);
 	CHECK(selected() == std::vector<uint64_t>{b.channel});
 }
+
+TEST_CASE("the Direct Routing section picks destinations, switches and sums them", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	REQUIRE(app.waitUntil(
+		[&] { return !has(element(app, window, strip(guitar.channel) + " [section=directRouting]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const auto control = [&](const std::string& param) { return strip(guitar.channel) + " [param=\"" + param + "\"]"; };
+	const auto select = [&](const std::string& param)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, control(param))); };
+	const auto route = [&](int slot)
+	{ return channelJson(app, guitar.channel).at("directRouting").at("routes").at(slot - 1); };
+
+	// The first slot mirrors the main output and is active; the second is empty and off.
+	REQUIRE(app.waitUntil([&] { return select("directRouting.routes.1.destination") != nullptr; }));
+	CHECK(select("directRouting.routes.1.destination")->GetValue() == std::to_string(output));
+	CHECK(has(element(app, window, control("directRouting.routes.1.active")), "checked"));
+	CHECK(!has(element(app, window, control("directRouting.routes.2.active")), "checked"));
+
+	// Picking another destination and activating it switches the channel to it.
+	pickRoute(app, window, guitar.channel, "directRouting.routes.2.destination", reverb.channel, {});
+	REQUIRE(app.waitUntil([&] { return route(2).at("destination") == reverb.channel; }));
+	click(app, window, control("directRouting.routes.2.active"));
+	REQUIRE(app.waitUntil([&] { return route(2).at("active") == true; }));
+	CHECK(route(1).at("active") == false);
+	CHECK(channelJson(app, guitar.channel).at("output") == output);
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.1.active")), "checked"); }));
+
+	// Activating the first slot switches back.
+	click(app, window, control("directRouting.routes.1.active"));
+	REQUIRE(app.waitUntil([&] { return route(1).at("active") == true && route(2).at("active") == false; }));
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
+
+	// Summing Mode in the section's context menu lets both play.
+	app.ui().click(
+		window, {strip(guitar.channel) + " [section=directRouting]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-direct-routing-menu [direct-routing=summing]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return findElement(app, window, "#mixer-direct-routing-menu")->IsClassSet("open"); }));
+	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("directRouting").at("summing") == true; }));
+	click(app, window, control("directRouting.routes.2.active"));
+	REQUIRE(app.waitUntil([&] { return route(1).at("active") == true && route(2).at("active") == true; }));
+	REQUIRE(
+		app.waitUntil([&] { return has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
+
+	// The first slot's destination is the channel's output, and another client's change shows.
+	pickRoute(app, window, guitar.channel, "directRouting.routes.1.destination", reverb.channel, {});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("output") == reverb.channel; }));
+	CHECK(route(1).at("destination") == reverb.channel);
+	app.call("channel.set",
+		{{"channel", guitar.channel}, {"output", output},
+			{"directRouting", {{"summing", false}, {"routes", {{{"slot", 2}, {"destination", 0}}}}}}});
+	REQUIRE(app.waitUntil(
+		[&] { return select("directRouting.routes.1.destination")->GetValue() == std::to_string(output); }));
+	REQUIRE(app.waitUntil([&] { return select("directRouting.routes.2.destination")->GetValue() == "0"; }));
+	REQUIRE(
+		app.waitUntil([&] { return !has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
+	CHECK(select("directRouting.routes.1.active") == nullptr);
+}

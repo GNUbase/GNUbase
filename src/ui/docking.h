@@ -375,8 +375,8 @@ namespace gnubase::ui
 		Shell& m_shell;
 		std::filesystem::path m_panelWindow;
 		bool m_hiddenWindows = false;
-		Rml::String
-			m_reloadEvent; // g_documentReloadEvent, made once: the destructor removes listeners without allocating
+		// g_documentReloadEvent, made once: the destructor removes listeners without allocating
+		Rml::String m_reloadEvent;
 		Rml::String m_closeEvent;            // g_dialogCloseEvent, made once, as m_reloadEvent
 		Rml::String m_sectionsEvent;         // g_sectionsAddedEvent, made once, as m_reloadEvent
 		Rml::String m_menuOpenEvent;         // g_menuOpenEvent, made once, as m_reloadEvent

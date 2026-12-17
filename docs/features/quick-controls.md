@@ -111,6 +111,11 @@ Assignments are saved with the project.
   two items are disabled. A MIDI insert's or send's control panel has the same two items on a parameter's right click,
   with its MIDI effect target (`number` the MIDI slot, the sends after the 4 inserts); Select Effect and Remove Insert
   are disabled there, as they act on the inserts.
+- **Instrument panel parameters** (p. 1009). A right click on a parameter in the built-in instrument panel opens the
+  panel's `#instrument-parameter-menu` with Add "x" to Quick Controls, which assigns it to the first empty slot (nothing
+  while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
+  name; both send `quickControl.assign` with the instrument target as `parameter.list` names it. Right-clicking
+  elsewhere in the panel opens its Functions menu instead. Hosted plugin instruments' native panels are later (#73).
 - **Get Default QCs from Plug-in** (p. 1010), on the section header's context menu, sends `quickControl.loadDefaults`;
   it is disabled unless the track plays an instrument, its own or as a MIDI track the one of the channel it plays into.
 - **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
@@ -149,12 +154,12 @@ Assignments are saved with the project.
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
 out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
-than the built-in ones (#283) and of the instruments from their panels' right click (p. 1009); the default quick
-controls of plugins other than the built-in instruments, which are the plugin's own (#283); MIDI Channel follows track
-selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick controls view choice and
-the rack's global quick control modes and focus across sessions, which the manual doesn't specify; and remote control:
-connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which needs the MIDI
-remote setup.
+than the built-in ones (#283) and of hosted plugin instruments from their panels' right click (p. 1009, #73); the
+default quick controls of plugins other than the built-in instruments, which are the plugin's own (#283); MIDI Channel
+follows track selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick controls
+view choice and the rack's global quick control modes and focus across sessions, which the manual doesn't specify; and
+remote control: connecting a MIDI controller to the slots (pp. 1088–1090, saved globally, with pick-up mode), which
+needs the MIDI remote setup.
 
 ## Checks
 
@@ -217,5 +222,8 @@ remote setup.
   undo step with no project read, follow an external `parameter.set` and a `channel.set` to another instrument; Show
   All/Hide All global quick controls, the per-instrument and Previous/Next focus, Show global quick controls for One
   Slot Only and the focus following an instrument track, a rack return and a MIDI track routed to one, all without undo
-  steps; unloaded returns have disabled controls; and the new toolbar, entry and settings menu text, the parameter name
-  span marked as user data and the empty-slot fallback are translated in pseudo mode.
+  steps; unloaded returns have disabled controls; the new toolbar, entry and settings menu text, the parameter name span
+  marked as user data and the empty-slot fallback are translated in pseudo mode; and an instrument panel's parameter
+  context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track and a
+  rack return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are
+  taken, and its menu text is translated in pseudo mode.
