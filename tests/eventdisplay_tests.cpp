@@ -13,6 +13,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/fonts.h"
+#include "ui/rmlui.h"
 #include "ui/shell.h"
 
 #include <RmlUi/Core/Context.h>
@@ -1401,4 +1402,250 @@ TEST_CASE("the event display's actions are commands by name, for key commands", 
 	CHECK(fixture.display.autoScroll());
 	fixture.step();
 	CHECK(fixture.element("event-lanes.events").GetAttribute<double>("scale", 0.0) == Approx(0.01));
+}
+
+TEST_CASE("dragged events show their names and part contents where the drag moves them", "[unit]")
+{
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const uint64_t audioId = project.at("audioEvents").at(0).at("id").get<uint64_t>();
+	const uint64_t partId = project.at("midiParts").at(0).at("id").get<uint64_t>();
+	fixture.call("event.set", {{"events", {audioId}}, {"name", "Lead"}});
+	fixture.call("event.set", {{"events", {partId}}, {"name", "Keys"}});
+	fixture.call("note.add",
+		{{"part", partId}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(names != nullptr);
+	REQUIRE(contents != nullptr);
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 2 && names->lanes()[0].names.size() == 1 &&
+				names->lanes()[0].names[0].text == "Lead" && names->lanes()[1].names.size() == 1 &&
+				names->lanes()[1].names[0].text == "Keys" && contents->lanes().size() == 2 &&
+				contents->lanes()[1].parts.size() == 1 && contents->lanes()[1].parts[0].notes.size() == 1;
+		}));
+	fixture.display.select({audioId, partId});
+	fixture.step();
+	Rml::Context& context = fixture.window.context();
+	Rml::Element* lanes = &fixture.element("event-lanes.events");
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const auto move = [&](double x, double y)
+	{
+		context.ProcessMouseMove(static_cast<int>(std::lround(lanes->GetAbsoluteLeft() + x)),
+			static_cast<int>(std::lround(lanes->GetAbsoluteTop() + y)), 0);
+	};
+	clock->advance(1.0);
+	move(210, 20); // the audio event, 2 to 2.5 seconds
+	context.ProcessMouseButtonDown(0, 0);
+	clock->advance(1.0);
+	move(310, 20); // a second later
+	fixture.step();
+	// During the drag the names and contents follow the overlay; they do not stay where they were.
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 2 && names->lanes()[0].names.size() == 1 &&
+				std::abs(names->lanes()[0].names[0].start - 3.0) < 1e-6 && names->lanes()[0].names[0].text == "Lead" &&
+				names->lanes()[1].names.size() == 1 && std::abs(names->lanes()[1].names[0].start - 2.0) < 1e-6 &&
+				names->lanes()[1].names[0].text == "Keys" && contents->lanes().size() == 2 &&
+				contents->lanes()[1].parts.size() == 1 && std::abs(contents->lanes()[1].parts[0].start - 2.0) < 1e-6 &&
+				!contents->lanes()[1].parts[0].notes.empty() &&
+				std::abs(contents->lanes()[1].parts[0].notes[0].start - 2.0) < 1e-6;
+		}));
+	context.ProcessMouseButtonUp(0, 0);
+	fixture.step();
+}
+
+TEST_CASE("muted events keep their names and notes in the theme's muted layer", "[unit]")
+{
+	Fixture fixture;
+	fixture.addEvents();
+	const Json project = fixture.call("project.get");
+	const uint64_t audioId = project.at("audioEvents").at(0).at("id").get<uint64_t>();
+	const uint64_t partId = project.at("midiParts").at(0).at("id").get<uint64_t>();
+	fixture.call("event.set", {{"events", {audioId}}, {"name", "Lead"}});
+	fixture.call("event.set", {{"events", {partId}}, {"name", "Keys"}});
+	fixture.call("note.add",
+		{{"part", partId}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	auto* mutedNames = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names.muted-events"));
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	auto* mutedContents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents.muted-events"));
+	REQUIRE(names != nullptr);
+	REQUIRE(mutedNames != nullptr);
+	REQUIRE(contents != nullptr);
+	REQUIRE(mutedContents != nullptr);
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 2 && names->lanes()[0].names.size() == 1 && contents->lanes().size() == 2 &&
+				contents->lanes()[1].parts.size() == 1;
+		}));
+	fixture.call("event.set", {{"events", {audioId, partId}}, {"mute", true}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return mutedNames->lanes().size() == 2 && mutedNames->lanes()[0].names.size() == 1 &&
+				mutedNames->lanes()[1].names.size() == 1 && mutedNames->lanes()[0].names[0].text == "Lead" &&
+				mutedNames->lanes()[1].names[0].text == "Keys" && mutedContents->lanes().size() == 2 &&
+				mutedContents->lanes()[1].parts.size() == 1 && mutedContents->lanes()[1].parts[0].notes.size() == 1;
+		}));
+	CHECK(names->lanes()[0].names.empty());
+	CHECK(names->lanes()[1].names.empty());
+	CHECK(contents->lanes()[1].parts.empty());
+	// Unmuted events show in the normal layer again.
+	fixture.call("event.set", {{"events", {audioId}}, {"mute", false}});
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 2 && names->lanes()[0].names.size() == 1 &&
+				mutedNames->lanes()[0].names.empty();
+		}));
+}
+
+TEST_CASE("pattern events show the notes of the pattern they play", "[unit]")
+{
+	Fixture fixture;
+	const Json track = fixture.call("track.add", {{"type", "midi"}}).at("track");
+	const Json pattern =
+		fixture.call("pattern.add", {{"track", track.at("id")}, {"mode", "poly"}, {"length", 4}}).at("pattern");
+	fixture.call("pattern.set",
+		{{"pattern", pattern.at("id")}, {"lanes", {{{"pitch", 60}, {"steps", {{{"index", 0}}, {{"index", 2}}}}}}}});
+	fixture.call("midiPart.add",
+		{{"track", track.at("id")}, {"position", 0}, {"length", g_quarter}, {"pattern", pattern.at("id")}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return contents->lanes().size() == 1 && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[0].parts[0].notes.size() == 2;
+		}));
+	const ui::PartContents::Part& part = contents->lanes()[0].parts[0];
+	CHECK(part.notes[0].start == Approx(0.0));
+	CHECK(part.notes[0].pitch == 60);
+	CHECK(part.notes[1].start == Approx(0.25));
+	CHECK(part.notes[1].pitch == 60);
+}
+
+TEST_CASE("names and part contents show on a track's lanes while they are shown", "[unit]")
+{
+	Fixture fixture;
+	const Json track = fixture.call("track.add", {{"type", "midi"}}).at("track");
+	const Json part =
+		fixture
+			.call("midiPart.add", {{"track", track.at("id")}, {"position", 0}, {"length", 4 * g_quarter}, {"lane", 1}})
+			.at("part");
+	fixture.call("note.add",
+		{{"part", part.at("id")},
+			{"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	fixture.call("event.set", {{"events", {part.at("id")}}, {"name", "Keys"}});
+	fixture.display.showLanes(track.at("id").get<uint64_t>(), true);
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(names != nullptr);
+	REQUIRE(contents != nullptr);
+	// The track's own lane, then the take lanes: the part on lane 1 shows on the track lane and its lane.
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 3 && contents->lanes().size() == 3 && names->lanes()[0].names.size() == 1 &&
+				names->lanes()[1].names.empty() && names->lanes()[2].names.size() == 1 &&
+				names->lanes()[0].names[0].text == "Keys" && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[1].parts.empty() && contents->lanes()[2].parts.size() == 1 &&
+				contents->lanes()[2].parts[0].notes.size() == 1;
+		}));
+	fixture.display.showLanes(track.at("id").get<uint64_t>(), false);
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return names->lanes().size() == 1 && contents->lanes().size() == 1 && names->lanes()[0].names.size() == 1 &&
+				contents->lanes()[0].parts.size() == 1;
+		}));
+}
+
+TEST_CASE("an audio event partly behind another shows its name at the start of each piece of it", "[unit]")
+{
+	Fixture fixture;
+	const Json track = fixture.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json media =
+		fixture.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = fixture.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	const Json behind =
+		fixture
+			.call("audioEvent.add",
+				{{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", 96000}, {"length", 48000}})
+			.at("event");
+	const Json front =
+		fixture
+			.call("audioEvent.add",
+				{{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", 108000}, {"length", 12000}})
+			.at("event");
+	fixture.call("event.set", {{"events", {behind.at("id")}}, {"name", "Behind"}});
+	fixture.call("event.set", {{"events", {front.at("id")}}, {"name", "Front"}});
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	REQUIRE(names != nullptr);
+	REQUIRE(fixture.waitUntil([&] { return names->lanes().size() == 1 && names->lanes()[0].names.size() == 3; }));
+	const std::vector<ui::EventNames::Name>& shown = names->lanes()[0].names; // sorted by start
+	CHECK(shown[0].start == Approx(2.0));
+	CHECK(shown[0].length == Approx(0.25));
+	CHECK(shown[0].text == "Behind");
+	CHECK(shown[1].start == Approx(2.25));
+	CHECK(shown[1].length == Approx(0.25));
+	CHECK(shown[1].text == "Front");
+	CHECK(shown[2].start == Approx(2.5));
+	CHECK(shown[2].length == Approx(0.5));
+	CHECK(shown[2].text == "Behind");
+}
+
+TEST_CASE("a display keeps an event display preference changed before its settings.get answers", "[unit]")
+{
+	Fixture fixture;
+	fixture.addEvents();
+	REQUIRE(fixture.waitUntil(
+		[&] { return fixture.binding.waiting("settings.get") == 0 && fixture.binding.waiting("project.get") == 0; }));
+	bool sent = false;
+	fixture.engine.setCommandRanHook(
+		[&](const std::string& command)
+		{
+			if (command == "settings.get" && !sent)
+			{
+				sent = true;
+				// A newer change reaches the UI before the older answers do.
+				fixture.engine.broadcast("settings.changed",
+					{{"values", {{"ui.showEventNames", false}, {"ui.partDataMode", "off"}, {"ui.eventOpacity", 40}}}});
+			}
+		});
+	Rml::Element* root = fixture.document.AppendChild(fixture.document.CreateElement("div"));
+	root->SetClass("event-display", true);
+	root->SetAttribute("style", "position: absolute; left: 0; top: 0; right: 0; bottom: 0;");
+	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, *root};
+	auto* lanes = dynamic_cast<ui::EventLanes*>(root->QuerySelector("event-lanes.events"));
+	auto* names = dynamic_cast<ui::EventNames*>(root->QuerySelector(".event-area event-names"));
+	auto* contents = dynamic_cast<ui::PartContents*>(root->QuerySelector(".event-area part-contents"));
+	REQUIRE(lanes != nullptr);
+	REQUIRE(names != nullptr);
+	REQUIRE(contents != nullptr);
+	REQUIRE(fixture.waitUntil(
+		[&]
+		{
+			return lanes->lanes().size() == 2 && !lanes->lanes()[1].events.empty() &&
+				lanes->GetAttribute<double>("body-opacity", 1.0) == Approx(0.4);
+		}));
+	for (int i = 0; i < 5; ++i)
+		fixture.step();
+	CHECK(lanes->GetAttribute<double>("body-opacity", 1.0) == Approx(0.4));
+	REQUIRE(names->lanes().size() == 2);
+	CHECK(names->lanes()[0].names.empty());
+	CHECK(names->lanes()[1].names.empty());
+	REQUIRE(contents->lanes().size() == 2);
+	CHECK(contents->lanes()[1].parts.empty());
+	fixture.engine.setCommandRanHook({});
 }

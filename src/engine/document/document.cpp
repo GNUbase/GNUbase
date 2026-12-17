@@ -499,6 +499,40 @@ namespace gnubase::engine
 		return isSendDestination(project, source);
 	}
 
+	bool isOutputDestination(const Project& project, ObjectId output)
+	{
+		if (output == 0)
+			return false;
+		const auto bus = std::find_if(
+			project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
+		if (bus != project.busses.end())
+			return bus->direction == BusDirection::Output;
+		return isSendDestination(project, output);
+	}
+
+	void normalizeDirectRouting(DirectRouting& routing)
+	{
+		if (routing.actives == 0)
+			routing.actives = 1;
+		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
+			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
+	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
+	{
+		std::map<ObjectId, size_t> seen;
+		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+		{
+			const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+			if (destination == 0)
+				continue;
+			if (const auto earlier = seen.find(destination); earlier != seen.end())
+				return DirectRoutingRepeat{slot + 1, earlier->second, destination};
+			seen[destination] = slot + 1;
+		}
+		return std::nullopt;
+	}
+
 	bool midiEventLoops(
 		const Project& project, ObjectId channel, ObjectId to, const std::set<std::pair<ObjectId, ObjectId>>& ignored)
 	{
@@ -579,6 +613,8 @@ namespace gnubase::engine
 			if (found == nullptr)
 				continue;
 			pending.push_back(found->output);
+			for (const ObjectId destination : found->directRouting.destinations)
+				pending.push_back(destination);
 			for (const Send& send : found->sends)
 				pending.push_back(send.destination);
 			// A slot's split output plays into its two destinations, as a send's does (#638).

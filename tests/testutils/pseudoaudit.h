@@ -22,7 +22,7 @@ namespace gnubase::test
 
 	// Whether a node of ui::Automation::dom and what it holds are translated: its text, its tooltip, a drop-down list's
 	// options, which must have text, its text nodes together and its visible children. User-authored text is explicitly
-	// marked with data-i18n-user, which skips the subtree.
+	// marked with data-i18n-user, which skips the subtree; on a drop-down list's option it skips only that option.
 	inline bool translatedTree(const engine::Json& node)
 	{
 		const engine::Json attributes = node.value("attributes", engine::Json::object());
@@ -34,6 +34,8 @@ namespace gnubase::test
 		if (!std::all_of(options.begin(), options.end(),
 				[](const engine::Json& option)
 				{
+					if (option.value("userData", false))
+						return true;
 					const std::string text = option.value("text", std::string());
 					return !text.empty() && translated(text);
 				}))

@@ -2723,7 +2723,7 @@ namespace gnubase::engine
 			const double sampleRate = native.at("sampleRate").get<double>();
 			const double repairedRate = std::clamp(sampleRate, g_lowestSampleRate, g_highestSampleRate);
 			native["sampleRate"] = repairedRate;
-			Project project = projectFromJson(extension.at("project"));
+			Project project = projectFromJson(extension.at("project"), warnings);
 			if (repairedRate != sampleRate && std::isfinite(sampleRate) && sampleRate > 0.0)
 			{
 				project.sampleRate = sampleRate;

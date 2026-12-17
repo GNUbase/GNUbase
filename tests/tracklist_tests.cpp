@@ -1335,6 +1335,12 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	const test::TempDir dir;
 	tracks.app.call("project.save", {{"path", (dir.path() / "layout.dawproject").u8string()}});
 	const auto revision = tracks.app.call("project.revision").at("revision").get<uint64_t>();
+	const auto sets = [&tracks]
+	{
+		const Json log = tracks.app.call("engine.commandLog").at("commands");
+		return static_cast<size_t>(std::count_if(
+			log.begin(), log.end(), [](const Json& each) { return each.at("command") == "trackLayout.set"; }));
+	};
 
 	// A press on the audio track's lower edge without a drag, and Unfold Tracks with nothing folded, send nothing.
 	const auto edge = [&tracks, audio]
@@ -1346,6 +1352,7 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	tracks.app.ui().press(std::nullopt, {"", 0, at}, ui::MouseButton::Left);
 	tracks.app.ui().release(std::nullopt, {"", 0, at}, ui::MouseButton::Left);
 	tracks.app.keys().run("track.unfoldAll", Json::object(), tracks.app.main(), nullptr);
+	CHECK(sets() == 0);
 
 	// Toggle Folding with both folders selected folds them with one set, which comes after whatever they sent.
 	tracks.click(row(folder) + " .track-name");
@@ -1355,6 +1362,7 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	REQUIRE(
 		tracks.app.waitUntil([&] { return tracks.app.call("trackLayout.get").at("folded") == Json{folder, second}; }));
 	CHECK(tracks.app.call("project.revision").at("revision").get<uint64_t>() == revision + 1);
+	CHECK(sets() == 1);
 	{
 		const std::scoped_lock lock(mutex);
 		CHECK(changes == 1);
@@ -1385,11 +1393,13 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	move({from.x + 30, from.y});
 	release({from.x + 30, from.y});
 	tracks.app.keys().run("track.foldAll", Json::object(), tracks.app.main(), nullptr);
+	CHECK(sets() == 1);
 	tracks.display.setTrackHeight(other, 100.0);
 	tracks.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, ui::Point{from.x, from.y + 20}});
 	const auto heights = [&tracks]() { return tracks.app.call("trackLayout.get").at("heights"); };
 	const auto height = [](uint64_t track, double dp) { return Json{{"track", track}, {"height", dp}}; };
 	REQUIRE(tracks.app.waitUntil([&] { return heights() == Json::array({height(audio, ui::g_trackHeight + 20.0)}); }));
+	CHECK(sets() == 2);
 	CHECK(tracks.app.call("project.revision").at("revision").get<uint64_t>() == revision + 2);
 	{
 		const std::scoped_lock lock(mutex);
@@ -1409,9 +1419,18 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	release({lower.x, lower.y + 20});
 	REQUIRE(tracks.app.waitUntil(
 		[&] { return heights() == Json{height(audio, ui::g_trackHeight + 40.0), height(other, 150.0)}; }));
+	CHECK(sets() == 5);
 
 	// With Ctrl it sends every track's height (reference manual p. 217: all tracks), also those of the tracks inside
-	// the folded folders (#1131).
+	// the folded folders and those the track visibility hides (#1131).
+	tracks.app.call("trackVisibility.set", {{"hidden", {other}}});
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t> lanes = tracks.display.laneTracks();
+			return std::find(lanes.begin(), lanes.end(), other) == lanes.end() &&
+				hasClass(elements(tracks.app, row(other)).at(0), "filtered");
+		}));
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	lower = edge();
 	tracks.app.ui().drag(std::nullopt, {"", 0, lower}, {"", 0, ui::Point{lower.x, lower.y + 10}}, {"ctrl"});
@@ -1424,6 +1443,8 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 					height(audio, all), height(other, all)};
 		}));
 	CHECK(tracks.display.ownHeight(inside) == Approx(all));
+	CHECK(tracks.display.ownHeight(other) == Approx(all));
+	CHECK(sets() == 6);
 
 	// A drag that loading a project interrupts sends nothing to the loaded project, whose tracks have the same ids.
 	tracks.app.shell().step(std::chrono::milliseconds(0));
@@ -1434,9 +1455,11 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	REQUIRE(tracks.app.waitUntil(
 		[&] { return !tracks.list.folded(folder) && tracks.display.ownHeight(audio) == Approx(ui::g_trackHeight); }));
 	release({lower.x, lower.y + 20});
+	const size_t beforeFoldAll = sets();
 	tracks.app.keys().run("track.foldAll", Json::object(), tracks.app.main(), nullptr);
 	REQUIRE(
 		tracks.app.waitUntil([&] { return tracks.app.call("trackLayout.get").at("folded") == Json{folder, second}; }));
+	CHECK(sets() == beforeFoldAll + 1); // only Fold Tracks, not the interrupted drag
 	CHECK(heights() == Json::array());
 }
 
@@ -1480,6 +1503,12 @@ namespace
 		double shown(uint64_t track) const { return tracks.display.ownHeight(track); }
 		Json heights() { return tracks.app.call("trackLayout.get").at("heights"); }
 		uint64_t revision() { return tracks.app.call("project.revision").at("revision").get<uint64_t>(); }
+		size_t layoutSets()
+		{
+			const Json log = tracks.app.call("engine.commandLog").at("commands");
+			return static_cast<size_t>(std::count_if(
+				log.begin(), log.end(), [](const Json& each) { return each.at("command") == "trackLayout.set"; }));
+		}
 
 		Tracks tracks;
 		uint64_t audio;
@@ -1494,6 +1523,7 @@ TEST_CASE("a height drag compares its end with the heights the engine has, also 
 {
 	HeightDrag drag;
 	const uint64_t revision = drag.revision();
+	const size_t sets = drag.layoutSets();
 	const ui::Point at = drag.edge(drag.audio);
 
 	// Back where it started: nothing to send.
@@ -1505,6 +1535,7 @@ TEST_CASE("a height drag compares its end with the heights the engine has, also 
 	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight));
 	CHECK(drag.revision() == revision);
 	CHECK(drag.heights() == Json::array());
+	CHECK(drag.layoutSets() == sets);
 
 	// Another client sets the track's height during the drag, which the drag keeps; another track's it takes at once,
 	// which shows that the change has come. Ending at the height it started with is a change then.
@@ -1533,6 +1564,7 @@ TEST_CASE("a height drag that stays at the smallest or the largest height sends 
 			{layoutHeight(drag.audio, engine::g_minTrackHeight), layoutHeight(drag.other, engine::g_maxTrackHeight)}}});
 	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.other) == Approx(engine::g_maxTrackHeight); }));
 	const uint64_t revision = drag.revision();
+	const size_t sets = drag.layoutSets();
 
 	// The smallest: down shows that the press is on the edge, and up again goes past the limit to where it started.
 	const ui::Point small = drag.edge(drag.audio);
@@ -1553,6 +1585,7 @@ TEST_CASE("a height drag that stays at the smallest or the largest height sends 
 	CHECK(drag.shown(drag.other) == Approx(engine::g_maxTrackHeight));
 	drag.release({large.x, large.y + 15});
 	CHECK(drag.revision() == revision);
+	CHECK(drag.layoutSets() == sets);
 	CHECK(drag.heights() ==
 		Json{layoutHeight(drag.audio, engine::g_minTrackHeight), layoutHeight(drag.other, engine::g_maxTrackHeight)});
 }
@@ -1581,6 +1614,91 @@ TEST_CASE("a height drag whose release never came ends with the next press", "[u
 	drag.tracks.click(row(drag.other) + " .track-name");
 	drag.tracks.app.call("trackLayout.set", {{"heights", {layoutHeight(drag.audio, 150.0)}}});
 	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(150.0); }));
+}
+
+// #1258: a release that the list doesn't hear, as when it goes up in another window, leaves RmlUi with :active
+// cleared; the next move ends the drag, sending the heights it changed, instead of resizing until the next press.
+TEST_CASE("a height drag whose release was lost ends when the list learns that the button is up", "[ui]")
+{
+	HeightDrag drag;
+	Rml::Context& context = drag.tracks.app.main().context();
+	const ui::Point at = drag.edge(drag.audio);
+
+	drag.press(at);
+	drag.move({at.x, at.y + 20});
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 20.0));
+	context.ProcessMouseLeave();
+	context.ProcessMouseButtonUp(0, 0);
+	drag.tracks.app.main().releaseButton(0); // let go of the automation's button too
+	drag.move({at.x, at.y + 30});
+	REQUIRE(drag.tracks.app.waitUntil(
+		[&] { return drag.heights() == Json::array({layoutHeight(drag.audio, ui::g_trackHeight + 20.0)}); }));
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 20.0));
+
+	// The next press can be in the event display: moving there ends the drag first, so the press doesn't resize the
+	// track.
+	drag.tracks.app.shell().step(std::chrono::milliseconds(0));
+	const ui::Point again = drag.edge(drag.audio);
+	drag.press(again);
+	drag.move({again.x, again.y + 20});
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 40.0));
+	context.ProcessMouseLeave();
+	context.ProcessMouseButtonUp(0, 0);
+	drag.tracks.app.main().releaseButton(0);
+	const Json display = drag.tracks.box("#event-display");
+	const ui::Point elsewhere{display.at("x").get<int>() + 20, display.at("y").get<int>() + 20};
+	drag.tracks.app.ui().press(std::nullopt, {"", 0, elsewhere}, ui::MouseButton::Left);
+	drag.tracks.app.ui().release(std::nullopt, {"", 0, elsewhere}, ui::MouseButton::Left);
+	REQUIRE(drag.tracks.app.waitUntil(
+		[&] { return drag.heights() == Json::array({layoutHeight(drag.audio, ui::g_trackHeight + 40.0)}); }));
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 40.0));
+}
+
+// #1258: a failed set's trackLayout.get that arrives while the next height drag is under way keeps the drag's
+// heights and replaces the engine heights the release compares with.
+TEST_CASE("a failed set's layout read during the next height drag keeps the drag's heights", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	HeightDrag drag;
+	const test::ReleaseHolds releaseHolds{holds};
+	drag.tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(drag.tracks.app.engine(), "holder");
+	ui::EngineBinding& binding = drag.tracks.app.appUi().binding();
+
+	// The engine has a height for the audio track alone.
+	drag.tracks.app.call("trackLayout.set", {{"heights", {layoutHeight(drag.audio, 60.0)}}});
+	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(60.0); }));
+
+	// A Ctrl drag that includes a folder another client removes before the release sends a set that fails.
+	const uint64_t folder = drag.tracks.add({{"type", "folder"}});
+	drag.tracks.rows(4);
+	const ui::Point at = drag.edge(drag.audio);
+	drag.press(at, {"ctrl"});
+	drag.move({at.x, at.y + 20}, {"ctrl"});
+	CHECK(drag.shown(drag.audio) == Approx(80.0));
+	drag.tracks.app.call("track.remove", {{"track", folder}});
+	drag.release({at.x, at.y + 20});
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	REQUIRE(drag.tracks.app.waitUntil([&] { return binding.waiting("trackLayout.get") != 0; }));
+
+	// While that read waits, the other track is dragged from 80 down to its default height.
+	const ui::Point second = drag.edge(drag.other);
+	drag.press(second);
+	drag.move({second.x, second.y + 20});
+	CHECK(drag.shown(drag.other) == Approx(100.0));
+	holds.release(1);
+	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(60.0); }));
+	CHECK(drag.shown(drag.other) == Approx(100.0)); // the drag keeps its own height
+	drag.move({second.x, second.y - 40});
+	CHECK(drag.shown(drag.other) == Approx(ui::g_trackHeight));
+	const size_t sets = drag.layoutSets();
+	drag.release({second.x, second.y - 40});
+	drag.tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drag.layoutSets() == sets); // the release compares with the engine's heights, not the old drag's
+	CHECK(drag.heights() == Json::array({layoutHeight(drag.audio, 60.0)}));
 }
 
 // #1131: a set that fails, here because another client removed a track that the list doesn't know of yet, changes
@@ -2184,6 +2302,14 @@ TEST_CASE("the track name width and each track type's controls area width come f
 	CHECK(value("#controls-area-width") == "120");
 	tracks.click("#controls-types > [value=audio]");
 	CHECK(value("#controls-area-width") == "48");
+	// Ctrl-click sets the type's default from the engine's setting defaults.
+	tracks.click("#controls-types > [value=tempo]");
+	CHECK(value("#controls-area-width") == "144");
+	type("#controls-area-width", "100");
+	CHECK(value("#controls-area-width") == "100");
+	tracks.click("#controls-area-width", {"ctrl"});
+	CHECK(value("#controls-area-width") == "144");
+	tracks.click("#controls-types > [value=audio]");
 	// Out of range, it is held at the field's limits; Ctrl-click sets the default.
 	type("#track-name-width", "5000");
 	CHECK(value("#track-name-width") == "400");
@@ -2254,6 +2380,48 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.app.call(
 		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 90}, {"controls", {{"tempo", 0}}}}}});
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.box(row(tempo) + " .track-controls").at("width") == 0; }));
+}
+
+TEST_CASE("an empty controls area takes no room in a narrow track list", "[ui]")
+{
+	Tracks tracks;
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", {{"marker", Json::array()}}}});
+	const uint64_t marker = tracks.add({{"type", "marker"}, {"name", "Markers"}});
+	tracks.rows(1);
+	tracks.app.call("settings.set",
+		{{"key", "ui.layout"}, {"value", {{"windows", {{"project", {{"sizes", {{"trackList", 120}}}}}}}}}});
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.box("#track-list").at("width") == 120; }));
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 0);
+	const Json name = tracks.box(row(marker) + " .track-name");
+	CHECK(name.at("width").get<int>() > 0);
+	CHECK(name.at("x").get<int>() + name.at("width").get<int>() <=
+		tracks.box(row(marker)).at("x").get<int>() + tracks.box(row(marker)).at("width").get<int>());
+}
+
+TEST_CASE("a size set before a window is attached isn't stored as a zone's", "[ui]")
+{
+	test::UiApp app({1000, 500});
+	app.setDpRatio(1.0F);
+	ui::Docking& docking = app.appUi().docking();
+	docking.setSize("project", "trackList", 333);
+	const auto project = [&docking]
+	{
+		const Json layout = docking.layout();
+		return layout.value("windows", Json::object()).value("project", Json::object());
+	};
+	CHECK(!project().value("zones", Json::object()).contains("trackList"));
+	CHECK(!project().value("sizes", Json::object()).contains("trackList"));
+	app.appUi().showProject();
+	const uint64_t audio = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return elements(app, row(audio)).size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(app, "#track-list").at(0).at("box").at("width") == 280);
+	// Attached, the window knows the name, and a size set now applies.
+	docking.setSize("project", "trackList", 333);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list").at(0).at("box").at("width") == 333; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(docking.layout().at("windows").at("project").at("sizes").at("trackList") == 333.0);
 }
 
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")
@@ -3256,4 +3424,34 @@ TEST_CASE("Write Automation shows when only plugin parameters are written", "[ui
 	CHECK(has(write, "writing"));
 	app.call("transport.stop");
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing"); }));
+}
+
+// Reference manual p. 1600: Select Channel/Track on Solo.
+TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo only while the preference is on", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t a = tracks.add({{"type", "audio"}, {"name", "A"}});
+	const uint64_t b = tracks.add({{"type", "audio"}, {"name", "B"}});
+	tracks.rows(2);
+	tracks.click(row(a) + " .track-name");
+	REQUIRE(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// Off by default: a click on Solo leaves the selection as it is, also an exclusive Ctrl-click.
+	tracks.click(row(b) + " button.solo");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(b).at("solo") == true; }));
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+	tracks.click(row(a) + " button.solo", {"ctrl"});
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{a});
+
+	// On from another client: a click on Solo selects the track.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(b) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+
+	// Off again: the selection stays where it is.
+	tracks.app.call("settings.set", {{"key", "ui.selectOnSolo"}, {"value", false}});
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	tracks.click(row(a) + " button.solo");
+	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
 }

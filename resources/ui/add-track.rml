@@ -135,14 +135,13 @@
 			return labels[name] or name
 		end
 
-		local function option(value, text, selected)
-			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") .. ">" ..
-				escape(text) .. "</option>"
+		local function option(value, text, selected, userData)
+			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") ..
+				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. "</option>"
 		end
 
-		local function dropdown(id, options, userData)
-			return '<select id="' .. id .. '"' .. (userData and ' data-i18n-user=""' or "") .. ">" ..
-				table.concat(options) .. "</select>"
+		local function dropdown(id, options)
+			return '<select id="' .. id .. '">' .. table.concat(options) .. "</select>"
 		end
 
 		local function field(label, control)
@@ -165,39 +164,36 @@
 		-- channels. The engine's defaults are selected: the main output, or for MIDI none.
 		local function childOptions(options, project, parent, name)
 			for _, bus in ipairs(project.busses) do
-				if bus.parent == parent then options[#options + 1] = option(bus.id, name .. " / " .. bus.name) end
+				if bus.parent == parent then
+					options[#options + 1] = option(bus.id, name .. " / " .. bus.name, false, true)
+				end
 			end
 		end
 
 		local function outputs(project, type)
 			if type == "midi" then
 				local options = {option(0, gnubase.ui.translate{id="addTrack.notConnected"}, true)}
-				local named = false
 				for _, track in ipairs(project.tracks) do
 					if track.type == "instrument" or track.type == "rackInstrument" then
-						options[#options + 1] = option(track.channel, track.name)
-						named = true
+						options[#options + 1] = option(track.channel, track.name, false, true)
 					end
 				end
-				return options, named
+				return options
 			end
 			local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
-			local named = false
 			for _, bus in ipairs(project.busses) do
 				if bus.direction == "output" and bus.parent == 0 then
-					options[#options + 1] = option(bus.id, bus.name, bus.mainMix)
+					options[#options + 1] = option(bus.id, bus.name, bus.mainMix, true)
 					childOptions(options, project, bus.id, bus.name)
-					named = true
 				end
 			end
 			for _, track in ipairs(project.tracks) do
 				if (track.type == "group" or track.type == "effect" or track.type == "folder") and track.channel ~= 0 then
-					options[#options + 1] = option(track.channel, track.name)
+					options[#options + 1] = option(track.channel, track.name, false, true)
 					childOptions(options, project, track.channel, track.name)
-					named = true
 				end
 			end
-			return options, named
+			return options
 		end
 
 		-- The controls of the settings, by name.
@@ -205,17 +201,14 @@
 			input = function(project)
 				local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
 				local first = true
-				local named = false
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == "input" and bus.parent == 0 then
-						options[#options + 1] = option(bus.id, bus.name, first) -- the engine's default
+						options[#options + 1] = option(bus.id, bus.name, first, true) -- the engine's default
 						childOptions(options, project, bus.id, bus.name)
 						first = false
-						named = true
 					end
 				end
-				return field(gnubase.ui.translate{id="addTrack.audioInputs"},
-					dropdown("track-input", options, named))
+				return field(gnubase.ui.translate{id="addTrack.audioInputs"}, dropdown("track-input", options))
 			end,
 			-- The track's MIDI input, as channel.set's midiInput: then the visible input ports, by the names they show as
 			-- (reference manual p. 348), as the inspector lists them.
@@ -223,23 +216,20 @@
 				local options = {option("all", gnubase.ui.translate{id="addTrack.allMidiInputs"}, true),
 					option("chordPads", gnubase.ui.translate{id="addTrack.chordPads"}),
 					option("none", gnubase.ui.translate{id="addTrack.notConnected"})}
-				local named = false
 				for _, port in ipairs(gnubase.midi.ports().ports) do
 					if port.input and port.visible ~= false then
-						options[#options + 1] = option(port.backend .. "/in/" .. port.id, port.showAs or port.id)
-						named = true
+						options[#options + 1] = option(port.backend .. "/in/" .. port.id, port.showAs or port.id, false,
+							true)
 					end
 				end
-				return field(gnubase.ui.translate{id="addTrack.inputRouting"},
-					dropdown("track-midi-input", options, named))
+				return field(gnubase.ui.translate{id="addTrack.inputRouting"}, dropdown("track-midi-input", options))
 			end,
 			instrument = function()
 				local options = {option("", gnubase.ui.translate{id="addTrack.noInstrument"}, true)}
 				for _, processor in ipairs(dialog.instruments) do
-					options[#options + 1] = option(processor.id, processor.name)
+					options[#options + 1] = option(processor.id, processor.name, false, true)
 				end
-				return field(gnubase.ui.translate{id="addTrack.instrument"},
-					dropdown("track-instrument", options, #dialog.instruments > 0))
+				return field(gnubase.ui.translate{id="addTrack.instrument"}, dropdown("track-instrument", options))
 			end,
 			groupChannel = function()
 				return field(gnubase.ui.translate{id="addTrack.groupChannel"},
@@ -253,9 +243,8 @@
 				return field(gnubase.ui.translate{id="addTrack.configuration"}, dropdown("track-format", options))
 			end,
 			output = function(project, type)
-				local options, named = outputs(project, type)
 				return field(gnubase.ui.translate{id="addTrack.outputRouting"},
-					dropdown("track-output", options, named))
+					dropdown("track-output", outputs(project, type)))
 			end,
 			-- Whether the parts drawn on the track are MIDI parts or pattern events (track.set's eventType).
 			eventType = function()

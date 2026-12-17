@@ -15,13 +15,44 @@
 		local mixdown = ExportMixdown
 
 		-- The choices of each setting: the engine's name (see mixdown.export) and the text shown.
-		local fileTypes = {{"wav", "Wave File"}, {"aiff", "AIFF File"}, {"flac", "FLAC File"}}
+		local fileTypes = {
+			{"wav", gnubase.ui.translate{id="mixdown.formatWave"}},
+			{"aiff", gnubase.ui.translate{id="mixdown.formatAiff"}},
+			{"flac", gnubase.ui.translate{id="mixdown.formatFlac"}},
+		}
 		local sampleRates = {22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000}
-		local bitDepths = {{"int16", "16 Bit"}, {"int24", "24 Bit"}, {"int32", "32 Bit"}, {"float32", "32 Bit Float"},
-			{"float64", "64 Bit Float"}}
-		local channelModes = {{"interleaved", "Interleaved"}, {"split", "Split Channels"}, {"mono", "Mono Downmix"},
-			{"leftRight", "L/R Channels from Surround"}}
+		local bitDepths = {
+			{"int16", gnubase.ui.translate{id="bitDepth.int16"}},
+			{"int24", gnubase.ui.translate{id="bitDepth.int24"}},
+			{"int32", gnubase.ui.translate{id="bitDepth.int32"}},
+			{"float32", gnubase.ui.translate{id="bitDepth.float32"}},
+			{"float64", gnubase.ui.translate{id="bitDepth.float64"}},
+		}
+		local channelModes = {
+			{"interleaved", gnubase.ui.translate{id="mixdown.channelInterleaved"}},
+			{"split", gnubase.ui.translate{id="mixdown.channelSplit"}},
+			{"mono", gnubase.ui.translate{id="mixdown.channelMono"}},
+			{"leftRight", gnubase.ui.translate{id="mixdown.channelLeftRight"}},
+		}
 		local channelTypes = {audio = true, instrument = true, group = true, effect = true}
+
+		local function choiceLabel(choices, value)
+			for _, choice in ipairs(choices) do
+				if choice[1] == value then return choice[2] end
+			end
+			return value
+		end
+
+		local function pointLabel(point)
+			local labels = {
+				output = gnubase.ui.translate{id="mixdown.pointOutput"},
+				panner = gnubase.ui.translate{id="mixdown.pointPanner"},
+				strip = gnubase.ui.translate{id="mixdown.pointStrip"},
+				inserts = gnubase.ui.translate{id="mixdown.pointInserts"},
+				source = gnubase.ui.translate{id="mixdown.pointSource"},
+			}
+			return labels[point] or point
+		end
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -55,6 +86,8 @@
 
 		mixdown.escape, mixdown.numberText = escape, numberText
 		mixdown.valueOf, mixdown.checked, mixdown.sampleRates = valueOf, checked, sampleRates
+		mixdown.fileTypes, mixdown.bitDepths, mixdown.channelModes = fileTypes, bitDepths, channelModes
+		mixdown.choiceLabel, mixdown.pointLabel = choiceLabel, pointLabel
 
 		-- Lists the channels and fills in the name, the folder and the format.
 		function mixdown.load(document)
@@ -66,7 +99,7 @@
 				mixdown.channels[#mixdown.channels + 1] = id
 				rows[#rows + 1] = '<div class="field channel" data-name="' .. escape(name) .. '">' ..
 					'<input type="checkbox" id="mixdown-channel-' .. id .. '"' ..
-					(main and " checked" or "") .. "/><span>" .. escape(name) .. "</span></div>"
+					(main and " checked" or "") .. '/><span data-i18n-user="">' .. escape(name) .. "</span></div>"
 			end
 			for _, bus in ipairs(project.busses) do
 				if bus.direction == "output" then
@@ -80,31 +113,45 @@
 			end
 			document:GetElementById("mixdown-channels").inner_rml = table.concat(rows)
 
-			local name = location.file and location.file:match("([^/\\]+)%.[^.]*$") or "Mixdown"
+			local defaultName = gnubase.ui.translate{id="mixdown.defaultName"}
+			local name = location.file and location.file:match("([^/\\]+)%.[^.]*$") or defaultName
 			local folder = location.folder or os.getenv("USERPROFILE") or os.getenv("HOME") or "."
 			local rates = {}
 			for _, rate in ipairs(sampleRates) do
-				rates[#rates + 1] = {numberText(rate), numberText(rate) .. " Hz"}
+				local value = numberText(rate)
+				rates[#rates + 1] =
+					{value, gnubase.ui.translate{id="mixdown.hz", arguments={value=value}}}
 			end
+			document:GetElementById("mixdown-channel-search"):SetAttribute("placeholder",
+				gnubase.ui.translate{id="mixdown.searchChannels"})
 			document:GetElementById("mixdown-settings").inner_rml =
-				field("Name", '<input type="text" class="text" id="mixdown-name" value="' .. escape(name) .. '"/>') ..
-				field("Path", '<div class="path-control"><input type="text" class="text" id="mixdown-folder" value="' ..
-					escape(folder .. package.config:sub(1, 1) .. "Mixdown") .. '"/>' ..
+				field(gnubase.ui.translate{id="common.name"},
+					'<input type="text" class="text" id="mixdown-name" value="' .. escape(name) .. '"/>') ..
+				field(gnubase.ui.translate{id="mixdown.path"},
+					'<div class="path-control"><input type="text" class="text" id="mixdown-folder" value="' ..
+					escape(folder .. package.config:sub(1, 1) .. defaultName) .. '"/>' ..
 					'<button id="mixdown-browse-folder" onclick="ExportMixdown.browseFolder()">...</button></div>') ..
-				field("Recent Paths", '<div class="path-control"><select id="mixdown-recent-paths" ' ..
+				field(gnubase.ui.translate{id="mixdown.recentPaths"},
+					'<div class="path-control"><select id="mixdown-recent-paths" ' ..
 					'onchange="ExportMixdown.selectRecentPath(document)"></select>' ..
-					'<button id="mixdown-clear-paths" onclick="ExportMixdown.clearPaths(document)">Clear</button></div>') ..
+					'<button id="mixdown-clear-paths" onclick="ExportMixdown.clearPaths(document)">' ..
+					escape(gnubase.ui.translate{id="common.clear"}) .. '</button></div>') ..
 				'<div class="section"></div>' ..
-				field("Start (samples)", '<input type="text" class="text" id="mixdown-start"/>') ..
-				field("End (samples)", '<input type="text" class="text" id="mixdown-end"/>') ..
-				field("File Type", dropDown("mixdown-format", fileTypes, "wav")) ..
-				field("Sample Rate", dropDown("mixdown-sample-rate", rates, numberText(project.sampleRate))) ..
-				field("Bit Depth", dropDown("mixdown-bit-depth", bitDepths, "int24")) ..
-				field("Export as", dropDown("mixdown-channel-mode", channelModes, "interleaved")) ..
-				field("Dither", '<input type="checkbox" id="mixdown-dither"/>') ..
-				field("Normalize", '<input type="checkbox" id="mixdown-normalize"/>') ..
-				field("Peak (dB)", '<valuefield id="mixdown-peak" value="-0.3" min="-60" max="0" step="0.1" ' ..
-					'decimals="1"/>')
+				field(gnubase.ui.translate{id="mixdown.startSamples"},
+					'<input type="text" class="text" id="mixdown-start"/>') ..
+				field(gnubase.ui.translate{id="mixdown.endSamples"},
+					'<input type="text" class="text" id="mixdown-end"/>') ..
+				field(gnubase.ui.translate{id="mixdown.fileType"}, dropDown("mixdown-format", fileTypes, "wav")) ..
+				field(gnubase.ui.translate{id="mixdown.sampleRate"},
+					dropDown("mixdown-sample-rate", rates, numberText(project.sampleRate))) ..
+				field(gnubase.ui.translate{id="mixdown.bitDepth"}, dropDown("mixdown-bit-depth", bitDepths, "int24")) ..
+				field(gnubase.ui.translate{id="mixdown.exportAs"},
+					dropDown("mixdown-channel-mode", channelModes, "interleaved")) ..
+				field(gnubase.ui.translate{id="mixdown.dither"}, '<input type="checkbox" id="mixdown-dither"/>') ..
+				field(gnubase.ui.translate{id="mixdown.normalize"},
+					'<input type="checkbox" id="mixdown-normalize"/>') ..
+				field(gnubase.ui.translate{id="mixdown.peak"},
+					'<valuefield id="mixdown-peak" value="-0.3" min="-60" max="0" step="0.1" decimals="1"/>')
 			-- Listen only after all the controls exist: populating a select can dispatch change during parsing.
 			document:GetElementById("mixdown-bit-depth"):SetAttribute("onchange", "ExportMixdown.bitDepthChanged(document)")
 			mixdown.bitDepthChanged(document)
@@ -144,81 +191,96 @@
 </head>
 <body onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)"
-	onmixdownfolderchosen="ExportMixdown.folderChosen(document, event)">
+	onmixdownfolderchosen="ExportMixdown.folderChosen(document, event)"
+	data-i18n-document-title="mixdown.title">
 	<dialog id="export-mixdown-dialog">
-		<div class="dialog-titlebar">Export Audio Mixdown</div>
+		<div class="dialog-titlebar" data-i18n="mixdown.title"/>
 		<div class="content">
 			<div class="column">
-				<div>Channel Selection</div>
-				<input type="text" class="text" id="mixdown-channel-search" placeholder="Search channels"
+				<div data-i18n="mixdown.channelSelection"/>
+				<input type="text" class="text" id="mixdown-channel-search"
 					onchange="ExportMixdown.filterChannels(document)"/>
 				<div id="mixdown-channels"></div>
 				<div id="mixdown-missing-channels"></div>
 			</div>
 			<div class="column">
-				<button id="mixdown-use-locators" onclick="ExportMixdown.useLocators(document)">Use Locators</button>
+				<button id="mixdown-use-locators" onclick="ExportMixdown.useLocators(document)"
+					data-i18n="mixdown.useLocators"/>
 				<div id="mixdown-settings"></div>
 			</div>
 		</div>
 		<div class="row">
 			<button id="mixdown-format-options-toggle"
-				onclick="ExportMixdown.toggleFormatOptions(document)">File Format Presets and Options</button>
+				onclick="ExportMixdown.toggleFormatOptions(document)" data-i18n="mixdown.fileFormatOptions"/>
 		</div>
 		<div id="mixdown-format-options-panel">
-			<div class="field"><span class="label">Preset</span><select id="mixdown-format-preset"
+			<div class="field"><span class="label" data-i18n="mixdown.preset"/><select id="mixdown-format-preset"
 				onchange="ExportMixdown.selectFormatPreset(document)"></select></div>
-			<div class="field"><span class="label">Preset Name</span><input type="text" class="text" id="mixdown-preset-name"/>
-				<button id="mixdown-preset-save" onclick="ExportMixdown.saveFormatPreset(document)">Save Preset</button>
-				<button id="mixdown-preset-rename" onclick="ExportMixdown.renameFormatPreset(document)">Rename</button>
-				<button id="mixdown-preset-remove" onclick="ExportMixdown.removeFormatPreset(document)">Remove Preset</button></div>
-			<div class="field"><span class="label">Name Conflicts</span><select id="mixdown-conflicts">
-				<option value="unique" selected>Unique File Names</option>
-				<option value="overwrite">Overwrite Existing Files</option>
+			<div class="field"><span class="label" data-i18n="mixdown.presetName"/><input type="text" class="text" id="mixdown-preset-name"/>
+				<button id="mixdown-preset-save" onclick="ExportMixdown.saveFormatPreset(document)"
+					data-i18n="mixdown.savePreset"/>
+				<button id="mixdown-preset-rename" onclick="ExportMixdown.renameFormatPreset(document)"
+					data-i18n="mixdown.rename"/>
+				<button id="mixdown-preset-remove" onclick="ExportMixdown.removeFormatPreset(document)"
+					data-i18n="mixdown.removePreset"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.nameConflicts"/><select id="mixdown-conflicts">
+				<option value="unique" selected data-i18n="mixdown.uniqueFileNames"/>
+				<option value="overwrite" data-i18n="mixdown.overwriteExisting"/>
 			</select></div>
 			<div class="field"><input type="checkbox" id="mixdown-no-extensible"/>
-				<span class="format-option-label">Don't Use Wave Extensible Format</span></div>
+				<span class="format-option-label" data-i18n="mixdown.noExtensible"/></div>
 			<div class="field"><input type="checkbox" id="mixdown-no-rf64"/>
-				<span class="format-option-label">Don't Use RF64-Compliant File Format</span></div>
-			<div class="field"><span class="label">FLAC Compression</span><select id="mixdown-flac-compression">
-				<option value="0">0 (fastest)</option><option value="1">1</option><option value="2">2</option>
-				<option value="3">3</option><option value="4">4</option><option value="5" selected>5 (default)</option>
-				<option value="6">6</option><option value="7">7</option><option value="8">8 (most compression)</option>
+				<span class="format-option-label" data-i18n="mixdown.noRf64"/></div>
+			<div class="field"><span class="label" data-i18n="mixdown.flacCompression"/><select id="mixdown-flac-compression">
+				<option value="0" data-i18n="mixdown.flacCompression0"/><option value="1">1</option><option value="2">2</option>
+				<option value="3">3</option><option value="4">4</option><option value="5" selected data-i18n="mixdown.flacCompression5"/>
+				<option value="6">6</option><option value="7">7</option><option value="8" data-i18n="mixdown.flacCompression8"/>
 			</select></div>
-			<div class="field"><span class="label">Broadcast Wave</span>
+			<div class="field"><span class="label" data-i18n="mixdown.broadcastWave"/>
 				<input type="checkbox" id="mixdown-broadcast-wave"/></div>
-			<div class="field"><span class="label">Description</span>
+			<div class="field"><span class="label" data-i18n="mixdown.description"/>
 				<input type="text" class="text" id="mixdown-broadcast-description"/></div>
-			<div class="field"><span class="label">Author</span>
+			<div class="field"><span class="label" data-i18n="mixdown.author"/>
 				<input type="text" class="text" id="mixdown-broadcast-author"/></div>
-			<div class="field"><span class="label">Reference</span>
+			<div class="field"><span class="label" data-i18n="mixdown.reference"/>
 				<input type="text" class="text" id="mixdown-broadcast-reference"/></div>
 		</div>
 		<div class="row">
-			<button id="mixdown-queue-toggle" onclick="ExportMixdown.toggleQueue(document)">Export Queue</button>
+			<button id="mixdown-queue-toggle" onclick="ExportMixdown.toggleQueue(document)"
+				data-i18n="mixdown.exportQueue"/>
 			<span id="mixdown-queue-count"></span>
 		</div>
 		<div id="mixdown-queue-panel">
 			<div class="row">
-				<button id="mixdown-queue-add" onclick="ExportMixdown.queueAction(document, 'Add')">Add to Queue</button>
-				<button id="mixdown-queue-update" onclick="ExportMixdown.queueAction(document, 'Update')">Update Job</button>
-				<button id="mixdown-queue-remove" onclick="ExportMixdown.queueAction(document, 'Remove')">Remove Job</button>
-				<button id="mixdown-queue-clear" onclick="ExportMixdown.queueAction(document, 'Clear')">Remove All</button>
+				<button id="mixdown-queue-add" onclick="ExportMixdown.queueAction(document, 'Add')"
+					data-i18n="mixdown.addToQueue"/>
+				<button id="mixdown-queue-update" onclick="ExportMixdown.queueAction(document, 'Update')"
+					data-i18n="mixdown.updateJob"/>
+				<button id="mixdown-queue-remove" onclick="ExportMixdown.queueAction(document, 'Remove')"
+					data-i18n="mixdown.removeJob"/>
+				<button id="mixdown-queue-clear" onclick="ExportMixdown.queueAction(document, 'Clear')"
+					data-i18n="mixdown.removeAll"/>
 			</div>
 			<listview id="mixdown-queue-list" onchange="ExportMixdown.selectJob(document)"></listview>
 			<div class="row">
-				<button id="mixdown-queue-expand" onclick="ExportMixdown.queueDetails(document, true)">Expand All</button>
-				<button id="mixdown-queue-collapse" onclick="ExportMixdown.queueDetails(document, false)">Collapse All</button>
-				<button id="mixdown-queue-start" onclick="ExportMixdown.queueAction(document, 'Export')">Start Queue Export</button>
+				<button id="mixdown-queue-expand" onclick="ExportMixdown.queueDetails(document, true)"
+					data-i18n="mixdown.expandAll"/>
+				<button id="mixdown-queue-collapse" onclick="ExportMixdown.queueDetails(document, false)"
+					data-i18n="mixdown.collapseAll"/>
+				<button id="mixdown-queue-start" onclick="ExportMixdown.queueAction(document, 'Export')"
+					data-i18n="mixdown.startQueueExport"/>
 			</div>
 		</div>
 		<div class="row location-actions">
-			<input type="checkbox" id="mixdown-keep-open"/><span>Keep Dialog Open</span>
-			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)">Open Destination Folder</button>
+			<input type="checkbox" id="mixdown-keep-open"/><span data-i18n="mixdown.keepOpen"/>
+			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)"
+				data-i18n="mixdown.openFolder"/>
 		</div>
 		<div class="row">
 			<div id="mixdown-message"></div>
-			<button id="mixdown-cancel" result="cancel">Cancel</button>
-			<button id="mixdown-export" class="primary" onclick="ExportMixdown.export(document)">Export Audio</button>
+			<button id="mixdown-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="mixdown-export" class="primary" onclick="ExportMixdown.export(document)"
+				data-i18n="mixdown.exportAudio"/>
 		</div>
 	</dialog>
 </body>

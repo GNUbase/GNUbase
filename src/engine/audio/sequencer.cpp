@@ -127,6 +127,12 @@ namespace gnubase::engine
 			return track.heardAgain ? track.heardAgain->load(std::memory_order_relaxed) : HeardAgain::No;
 		}
 
+		// Whether the track's mute lane mutes at the position playback lands, as its mute button would (ChaseTrack).
+		bool mutedByLane(const ChaseTrack& track, int64_t position) noexcept
+		{
+			return !track.muteLane.empty() && automationValue(track.muteLane, position) >= 0.5;
+		}
+
 		bool raised(const ChaseTrack& track) noexcept
 		{
 			return heard(track) != HeardAgain::No;
@@ -1451,13 +1457,15 @@ namespace gnubase::engine
 		{
 			m_resent.fill(false);
 			for (const ChaseTrack& track : sequence.chase)
-				if (raised(track))
+				if (raised(track) && !mutedByLane(track, position))
 					for (const uint32_t kind : track.channelKinds)
 						m_resent[kind] = true;
 		}
 		for (size_t t = 0; t < sequence.chase.size(); ++t)
 		{
 			const ChaseTrack& track = sequence.chase[t];
+			if (mutedByLane(track, position))
+				continue;
 			const auto index = static_cast<uint16_t>(t);
 			if ((chase & g_chaseBeyondParts) != 0)
 			{

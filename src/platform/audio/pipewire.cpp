@@ -1029,6 +1029,7 @@ namespace gnubase::audio
 		{
 		public:
 			std::string name() const override { return "pipewire"; }
+			std::string defaultDevice() override { return "default"; }
 
 			std::vector<DeviceInfo> devices() override
 			{
