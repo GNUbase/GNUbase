@@ -1177,7 +1177,9 @@ namespace gnubase::ui
 		EventLanes* m_snapPoints = nullptr; // a line at each audio event's snap point (p. 105), over the waveforms
 		std::unique_ptr<EventWaveforms> m_waveforms; // over the lanes
 		PartContents* m_contents = nullptr;          // MIDI parts' notes and controllers, over the lanes (#1313)
+		PartContents* m_mutedContents = nullptr;     // muted parts' notes and controllers, styled by the theme (#1830)
 		EventNames* m_names = nullptr;               // the names of events and parts, over what they hold (#1313)
+		EventNames* m_mutedNames = nullptr;          // muted events' and parts' names, styled by the theme (#1830)
 		// By lane, as m_tracks: the names of the events and parts each shows, and its MIDI parts' contents, in seconds.
 		std::vector<EventNames::Lane> m_trackNames;
 		std::vector<PartContents::Lane> m_trackContents;

@@ -470,6 +470,14 @@ TEST_CASE("a missing media file is referred to by its path, and loading extracts
 	run(client, "project.load", {{"path", file}, {"mediaFolder", media}});
 	CHECK(run(client, "project.get").at("media")[0].at("path") == utf8(dir.path() / "media" / "audio" / "2-take.wav"));
 
+	// A numbered name that is there with other content is skipped too.
+	const std::filesystem::path numbered = dir.path() / "media" / "audio" / "2-take.wav";
+	settlePeaks(client);
+	run(client, "project.new");
+	writeWav(utf8(numbered), 44100.0, 1, 100);
+	run(client, "project.load", {{"path", file}, {"mediaFolder", media}});
+	CHECK(run(client, "project.get").at("media")[0].at("path") == utf8(dir.path() / "media" / "audio" / "3-take.wav"));
+
 	// Saved while its media file is missing, the project refers to the file where it was.
 	settlePeaks(client);
 	std::filesystem::remove(std::filesystem::u8path(audio));

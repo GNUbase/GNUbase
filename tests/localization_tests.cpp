@@ -153,6 +153,12 @@ TEST_CASE("the pseudo UI audit rejects ordinary words and unknown ids while allo
 	CHECK(!translatedTree(Json{{"attributes", {{"title", "Run"}}}}));
 	CHECK(!translatedTree(Json{{"options", {{{"value", "insert"}, {"text", "Insert Bars"}}}}}));
 	CHECK(translatedTree(Json{{"options", {{{"value", "4"}, {"text", "1/4"}}}}}));
+	// A list that mixes fixed entries with user names marks only the names: the fixed entries are still audited.
+	const Json fixedEntry = {{"value", "0"}, {"text", "No Bus"}};
+	const Json userName = {{"value", "1"}, {"text", "Drums"}, {"userData", true}};
+	CHECK(translatedTree(Json{{"options", {userName}}}));
+	CHECK(!translatedTree(Json{{"options", {fixedEntry, userName}}}));
+	CHECK(translatedTree(Json{{"options", {{{"value", "0"}, {"text", ui::pseudoLocalize("No Bus")}}, userName}}}));
 	const Json userSpan = {{"tag", "span"}, {"attributes", {{"data-i18n-user", ""}}}, {"text", "Song"}};
 	CHECK(translatedTree(Json{{"tag", "div"},
 		{"children", {{{"text", "["}}, userSpan, {{"text", ui::pseudoLocalize("already exists").substr(1)}}}}}));

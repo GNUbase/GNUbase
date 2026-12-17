@@ -183,6 +183,65 @@ TEST_CASE("Edit Hitpoints detects a clip's hitpoints, shows them and filters the
 	f.shown(g_bursts.size());
 }
 
+TEST_CASE("the Beats filter's pop-up and tolerance slider filter the shown hitpoints", "[ui]")
+{
+	Fixture f;
+	const auto filter = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("clips"))
+			if (each.at("id") == f.clip)
+				return each.at("hitpointFilter");
+		return Json::object();
+	};
+	// Off by default, shown on the pop-up, with the tolerance row hidden.
+	CHECK(f.text("#se-beats") == "Off");
+	CHECK(f.has("#se-beats-tolerance-row", "off"));
+	CHECK(f.has("#se-beats-menu menuitem[beats=off]", "checked"));
+	CHECK(filter().at("beats") == "off");
+	CHECK(filter().at("beatsTolerance") == 25.0);
+	f.edit();
+	f.shown(g_bursts.size());
+
+	// The bursts are every eighth note; half notes keep the first and the last of them at 25 %.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.click(of("#se-beats"));
+	f.click(of("#se-beats-menu menuitem[beats=\"1/2\"]"));
+	REQUIRE(f.app.waitUntil([&] { return filter().at("beats") == "1/2"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-beats") == "1/2"; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Filter hitpoints");
+	CHECK(!f.has("#se-beats-tolerance-row", "off"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-beats-menu menuitem[beats=\"1/2\"]", "checked"); }));
+	CHECK(!f.has("#se-beats-menu menuitem[beats=off]", "checked"));
+	f.shown(2);
+
+	// Dragging the tolerance to 50 % keeps all of them, as one undo step. The inspector scrolls the slider into view.
+	f.app.ui().move(f.window, of("#se-beats-tolerance"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const Json slider = f.box("#se-beats-tolerance");
+	const auto y = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));
+	f.drag({"", 0, ui::Point{static_cast<int>(slider.at("x").get<double>()) + 1, y}},
+		{"", 0, ui::Point{static_cast<int>(slider.at("x").get<double>() + slider.at("width").get<double>()) + 20, y}});
+	REQUIRE(f.app.waitUntil([&] { return filter().at("beatsTolerance") == 50.0; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 2);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Filter hitpoints");
+	f.shown(g_bursts.size());
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return filter().at("beatsTolerance") == 25.0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.shown(2);
+
+	// Off again shows every hitpoint, the pop-up says Off and the tolerance row hides.
+	f.click(of("#se-beats"));
+	f.click(of("#se-beats-menu menuitem[beats=\"off\"]"));
+	REQUIRE(f.app.waitUntil([&] { return filter().at("beats") == "off"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-beats") == "Off"; }));
+	CHECK(f.has("#se-beats-tolerance-row", "off"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-beats-menu menuitem[beats=off]", "checked"); }));
+	f.shown(g_bursts.size());
+}
+
 TEST_CASE("Edit Hitpoints off and on while it detects starts one job, and a hitpoint inserted meanwhile stays", "[ui]")
 {
 	Fixture f;

@@ -123,7 +123,7 @@ namespace gnubase::engine
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
 	Json toJson(const ClipRegion& region);
-	Json toJson(const Clip& clip);
+	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);
 	ClipWarp clipWarpFromJson(const Json& json); // as saved: values out of range clamped, edits out of order left out
 	Json toJson(const PoolFolder& folder);
@@ -206,6 +206,8 @@ namespace gnubase::engine
 	// The inverse of toJson(const Project&). Ids continue at nextId if the JSON has it, or else after the highest
 	// id. Throws std::exception for JSON that isn't such a project, and std::invalid_argument for automation that
 	// the automation commands wouldn't make: on no track or a track it doesn't fit, with target numbers out of
-	// range, or with points whose position, value or curve isn't a finite number in its range.
-	Project projectFromJson(const Json& json);
+	// range, or with points whose position, value or curve isn't a finite number in its range. Direct routing slots
+	// that repeat an earlier slot's destination are dropped, keeping the first; if warnings is given, each repair
+	// is appended there.
+	Project projectFromJson(const Json& json, std::vector<std::string>* warnings = nullptr);
 }

@@ -113,10 +113,10 @@
 
 		local settings = {} -- the setting as the dialog edits it, by type
 		local defaults = {}
-		local defaultWidth = 120 -- dp, where neither ui.trackWidths nor its default has a width (ui/tracklist.cpp)
-		-- ui.trackWidths as the dialog edits it, with what it doesn't know, e.g. from a later GNUbase
-		local widths = {name = defaultWidth, controls = {}}
-		local defaultWidths = {name = defaultWidth, controls = {}}
+		-- ui.trackWidths as the dialog edits it, with what it doesn't know, e.g. from a later GNUbase; the defaults
+		-- come from settings.list, so they can't drift from the engine.
+		local widths = {controls = {}}
+		local defaultWidths = {}
 		local shownType = "audio" -- the type whose controls area width the field shows
 
 		local function copy(list)
@@ -160,9 +160,9 @@
 			return shown
 		end
 
-		-- A type's controls area width in from, a value of ui.trackWidths.
+		-- A type's controls area width in from, a value of ui.trackWidths, or its default.
 		local function areaWidth(from, type)
-			return (from.controls or {})[type] or (defaultWidths.controls or {})[type] or defaultWidth
+			return (from.controls or {})[type] or (defaultWidths.controls or {})[type] or defaultWidths.name
 		end
 
 		function dialog.load(document)
@@ -179,13 +179,15 @@
 			for key, value in pairs(gnubase.settings.get{key = "ui.trackWidths"}.value) do
 				widths[key] = value
 			end
-			widths.name = widths.name or defaultWidth
+			widths.name = widths.name or defaultWidths.name
 			local controls = {}
 			for key, value in pairs(widths.controls or {}) do
 				controls[key] = value
 			end
 			widths.controls = controls
-			document:GetElementById("track-name-width"):SetAttribute("value", string.format("%g", widths.name))
+			local nameField = document:GetElementById("track-name-width")
+			nameField:SetAttribute("default", string.format("%g", defaultWidths.name))
+			nameField:SetAttribute("value", string.format("%g", widths.name))
 			dialog.show(document)
 		end
 
@@ -221,8 +223,9 @@
 			hiddenList:SetAttribute("value", contains(hidden, selected) and selected or "")
 			visibleList:SetAttribute("value", contains(shown, selected) and selected or "")
 			shownType = type
-			document:GetElementById("controls-area-width"):SetAttribute("value",
-				string.format("%g", areaWidth(widths, type)))
+			local widthField = document:GetElementById("controls-area-width")
+			widthField:SetAttribute("default", string.format("%g", areaWidth(defaultWidths, type)))
+			widthField:SetAttribute("value", string.format("%g", areaWidth(widths, type)))
 		end
 
 		function dialog.add(document)
@@ -329,10 +332,10 @@
 		</div>
 		<div class="row widths">
 			<label for="controls-area-width">Controls Area Width</label>
-			<valuefield id="controls-area-width" value="120" default="120" min="0" max="800" step="1" decimals="0"
+			<valuefield id="controls-area-width" min="0" max="800" step="1" decimals="0"
 				unit="dp" onchange="TrackControls.controlsWidth(element)"/>
 			<label for="track-name-width">Track Name Width (global)</label>
-			<valuefield id="track-name-width" value="120" default="120" min="20" max="400" step="1" decimals="0"
+			<valuefield id="track-name-width" min="20" max="400" step="1" decimals="0"
 				unit="dp" onchange="TrackControls.nameWidth(element)"/>
 		</div>
 		<div class="row">

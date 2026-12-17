@@ -613,6 +613,49 @@ TEST_CASE("the automation player waits for the graph's MIDI destination before r
 	CHECK(source.size() == 3);
 }
 
+TEST_CASE("a MIDI pan, program and bank changed and changed back while the track is soloed out or disabled send "
+		  "nothing again",
+	"[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.midiVolume = 100;
+	channel.midiPan = 50;
+	channel.program = 5;
+	channel.bank = 300;
+	AutomationPlayer player;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto play = [&]
+	{
+		source.clear();
+		fader.clear();
+		const graph::TransportSegment segment{0, 64, position};
+		player.play({true, position, &segment, 1}, {}, {}, source, fader, plugins);
+		position += 64;
+		return source.size();
+	};
+	CHECK(play() == 3);
+	channel.silent = true;
+	channel.quiet = true;
+	channel.midiPan = 20;
+	channel.program = 6;
+	channel.bank = 2;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.midiPan = 50;
+	channel.program = 5;
+	channel.bank = 300;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.silent = false;
+	channel.quiet = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	CHECK(play() == 0);
+}
+
 TEST_CASE("volume ramps, curves, steps and pan render as their golden file", "[integration]")
 {
 	Mixer mixer(128);
@@ -4021,6 +4064,45 @@ TEST_CASE("automation that changes only whether a MIDI or instrument track is so
 	// Playback ran while it was soloed out: the instrument track is chased now; the MIDI track, which its button still
 	// mutes, once it is heard.
 	CHECK(player.heardNow() == (type == TrackType::Midi ? HeardAgain::No : HeardAgain::Quiet));
+}
+
+TEST_CASE(
+	"a MIDI track heard again after a jump while only its button muted it is chased as muted, not soloed out", "[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.midiVolume = 100;
+	AutomationPlayer player;
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto play = [&](int64_t frames, bool jump)
+	{
+		source.clear();
+		fader.clear();
+		const int64_t at = jump ? position + 1000 : position;
+		const graph::TransportSegment segment{0, static_cast<uint32_t>(frames), at};
+		player.play({true, at, &segment, 1}, {}, {}, source, fader, plugins);
+		position = at + frames;
+	};
+	// Soloed out at a move: heard again, it is chased in full.
+	channel.quiet = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(64, false);
+	channel.quiet = false;
+	channel.muted = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	// A jump while only its button mutes it, then heard again: only its channel's kinds are chased.
+	play(64, true);
+	channel.muted = false;
+	channel.silent = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(64, false);
+	CHECK(player.heardNow() == HeardAgain::Muted);
 }
 
 TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of its channel's pitch bend lane and of a "

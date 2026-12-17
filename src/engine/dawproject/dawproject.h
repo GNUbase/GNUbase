@@ -69,8 +69,9 @@ namespace gnubase::engine
 	// GNUbase wrote it, the project is restored from gnubase.json; otherwise, as when another application wrote the
 	// file or changed it, it is built from project.xml. With extractMedia false nothing is extracted, and embedded
 	// media files keep their names inside the file as paths: for reading what a file holds without its media.
-	// An out-of-range native sample rate is clamped to the nearest bound, keeping the native data. If warnings is
-	// given, the repair is appended there after the native entry has been restored successfully.
+	// An out-of-range native sample rate is clamped to the nearest bound, keeping the native data, and direct routing
+	// slots that repeat an earlier slot's destination are dropped. If warnings is given, each repair is appended there
+	// after the native entry has been restored successfully.
 	// Throws DawProjectError.
 	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia = true,
 		std::vector<std::string>* warnings = nullptr);

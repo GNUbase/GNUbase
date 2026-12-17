@@ -563,12 +563,11 @@ namespace gnubase::engine
 		}
 		// Command thread, before the graph compiles: a routed MIDI track's own chase, which its source (the track's
 		// sequencer) fills in each block (MidiSequencer::stripChase). The strip doesn't send it on: its instrument
-		// chases the track with the others. It learns from it which pedals are down; with keep (the mute button
-		// mutes the track, so the instrument leaves it out), a mute keeps the values for unmuting.
-		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased, bool keep)
+		// chases the track with the others. It learns from it which pedals are down; where the track is muted at the
+		// position playback lands, by its button or its mute lane, its mute keeps the values for unmuting.
+		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased, bool /*keep*/)
 		{
 			m_chased = std::move(chased);
-			m_keepChase = keep;
 		}
 		// Command thread, before the graph compiles, MIDI tracks: the kinds of controller events its channel sends
 		// again when it is heard again after playback moved while it was silent (channelChaseKinds, as
@@ -646,8 +645,7 @@ namespace gnubase::engine
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
 		std::shared_ptr<PreFaderTap> m_unpanned;            // what the PostFader meter measures
 		std::shared_ptr<const graph::EventBuffer> m_chased; // see chaseFrom
-		bool m_keepChase = false;
-		std::vector<graph::ProcessEvent> m_channelKinds; // see chasedWhenHeard
+		std::vector<graph::ProcessEvent> m_channelKinds;    // see chasedWhenHeard
 		std::shared_ptr<const MidiSequencer> m_chaser;
 		uint64_t m_project = 0;                        // see playsProject
 		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)

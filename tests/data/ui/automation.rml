@@ -34,7 +34,7 @@
 	<div id="target"/>
 	<select id="sound">
 		<option value="piano">Grand  piano</option>
-		<option value="pad" selected>Warm pad</option>
+		<option value="pad" selected data-i18n-user="">Warm pad</option>
 	</select>
 </body>
 </rml>

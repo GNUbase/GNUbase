@@ -64,6 +64,7 @@ namespace gnubase::engine
 					saved.sends = channel.sends;
 					for (const ObjectId slot : channel.slots)
 						saved.slots.push_back(project.slots.at(slot));
+					saved.preFaderSlots = channel.preFaderSlots;
 				}
 				channels.push_back(std::move(saved));
 			}
@@ -160,7 +161,11 @@ namespace gnubase::engine
 				for (Send& send : channel.sends)
 					send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
 			}
-			if (!what.inserts || sameInserts(project, channel, saved.slots))
+			if (!what.inserts)
+				return false;
+			if (saved.preFaderSlots != channel.preFaderSlots)
+				channel.preFaderSlots = saved.preFaderSlots;
+			if (sameInserts(project, channel, saved.slots))
 				return false;
 			replaceSlots(project, context, id, saved.slots);
 			return true;
