@@ -4066,6 +4066,45 @@ TEST_CASE("automation that changes only whether a MIDI or instrument track is so
 	CHECK(player.heardNow() == (type == TrackType::Midi ? HeardAgain::No : HeardAgain::Quiet));
 }
 
+TEST_CASE(
+	"a MIDI track heard again after a jump while only its button muted it is chased as muted, not soloed out", "[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.midiVolume = 100;
+	AutomationPlayer player;
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto play = [&](int64_t frames, bool jump)
+	{
+		source.clear();
+		fader.clear();
+		const int64_t at = jump ? position + 1000 : position;
+		const graph::TransportSegment segment{0, static_cast<uint32_t>(frames), at};
+		player.play({true, at, &segment, 1}, {}, {}, source, fader, plugins);
+		position = at + frames;
+	};
+	// Soloed out at a move: heard again, it is chased in full.
+	channel.quiet = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(64, false);
+	channel.quiet = false;
+	channel.muted = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	// A jump while only its button mutes it, then heard again: only its channel's kinds are chased.
+	play(64, true);
+	channel.muted = false;
+	channel.silent = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(64, false);
+	CHECK(player.heardNow() == HeardAgain::Muted);
+}
+
 TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of its channel's pitch bend lane and of a "
 		  "controller lane on another MIDI channel",
 	"[unit]")

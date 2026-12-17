@@ -322,4 +322,6 @@ when that element is no longer `:active` without a dragend; splitters move the b
 below nothing. The color picker picks from its field, its hue strip and its numbers, draws the old and the new color,
 and follows its data. `widgets::fill` drops a fill of a drop-down list from the change that its own fill sends, also
 with a fill of another list in between, so the list keeps the options of the fill that sent it (#1719), and also from
-the change of another list that its change fills, at any depth (#1748). The splitters test also checks room taken from a flexible element that isn't next to the splitter, and the fallback to the element beside the splitter when no element of the row is flexible.
+the change of another list that its change fills, at any depth (#1748). The splitters test also checks room taken from
+a flexible element that isn't next to the splitter, and the fallback to the element beside the splitter when no element
+of the row is flexible.
