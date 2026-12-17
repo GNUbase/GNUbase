@@ -5443,6 +5443,7 @@ namespace gnubase::engine
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
+				announceBeatFilterChanges(beatFilterStates(before), before.clips, m_project, context);
 				if (context.unrecorded())
 					announceHistory(context, false); // no undo step: the history stays as it was
 				else if (action.empty())             // a transaction
@@ -5663,6 +5664,7 @@ namespace gnubase::engine
 		before.media = m_project.media;
 		before.clips = m_project.clips;
 		before.audioEvents = m_project.audioEvents;
+		const auto beatFilterBefore = beatFilterStates(m_project);
 		const Json layout = trackLayoutJson(m_project);
 		const Json visibility = trackVisibilityJson(m_project);
 		for (int64_t i = 0; i < steps; ++i)
@@ -5675,6 +5677,7 @@ namespace gnubase::engine
 			announce(*this, m_project, step.change, direction, context);
 		}
 		announceWarpedEvents(before, m_project, context);
+		announceBeatFilterChanges(beatFilterBefore, before.clips, m_project, context);
 		followTimeFormat(m_project, timeFormat, context);
 		followTrackFolders(m_project, context, visibility);
 		// The project keeps the heights and fold states of removed tracks for undo: a track that comes back or goes
