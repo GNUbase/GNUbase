@@ -2819,7 +2819,12 @@ namespace
 		for (const RenderChannel& channel : engine.renderSnapshots().acquire().channels)
 			if (channel.track == track)
 				for (const RenderNote& note : channel.notes)
-					played.push_back({note.start, note.pitch, note.channel, velocityToMidi1(note.velocity)});
+				{
+					uint16_t velocity = 0;
+					if (!note.playsOn(0, velocity))
+						continue;
+					played.push_back({note.start, note.pitch, note.channel, velocityToMidi1(velocity)});
+				}
 		std::sort(played.begin(), played.end());
 		return played;
 	}

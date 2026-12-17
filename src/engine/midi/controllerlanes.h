@@ -78,14 +78,15 @@ namespace gnubase::engine::midi
 
 	// Whether a note of a part plays: notePlays if it isn't muted and its play probability draws it,
 	// probabilityPlays by the probability alone. And the velocity it plays with, by its velocity variance. The draws
-	// are the same on every playback and for any number of threads, so rendering stays deterministic, and note.apply
-	// makes permanent what the probability plays, keeping muted notes and their mute: a number from 0 to 1 that the
-	// part's and the note's ids fix.
-	// ponytail: the same choice on every pass of a cycle; a seed per pass would vary it, at the cost of state on the
-	// audio thread.
-	bool notePlays(const Note& note, ObjectId part);
-	bool probabilityPlays(const Note& note, ObjectId part);
-	uint16_t playedVelocity(const Note& note, ObjectId part);
+	// are a number from 0 to 1 that the part's, the note's, the purpose and the pass fix: the same for any number of
+	// threads and on every playback of the same pass, so rendering stays deterministic (reference manual pp. 1171,
+	// 1173). Each cycle pass draws anew; pass 0 is the first, which note.apply makes permanent, keeping muted notes
+	// and their mute.
+	uint64_t rollSeed(ObjectId part, ObjectId note) noexcept;
+	double rollChance(uint64_t seed, uint64_t purpose, uint64_t pass) noexcept;
+	bool notePlays(const Note& note, ObjectId part, uint64_t pass = 0);
+	bool probabilityPlays(const Note& note, ObjectId part, uint64_t pass = 0);
+	uint16_t playedVelocity(const Note& note, ObjectId part, uint64_t pass = 0);
 
 	// The notes of a part by key, for its poly pressure: find gives the note whose key a poly pressure event presses,
 	// of the notes of its pitch and channel the one that sounds at its position, the latest started if several do, or
