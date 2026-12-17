@@ -803,8 +803,9 @@ namespace gnubase::engine
 								const auto channels = static_cast<size_t>(target.channels);
 								const auto audio = [&](int c)
 								{
-									return target.tap ? target.tap->channel(c)
-													  : (target.node >= 0 ? graph.audio(target.node)[c] : nullptr);
+									if (target.tap)
+										return target.tap->channel(c);
+									return target.node >= 0 ? graph.audio(target.node)[c] : nullptr;
 								};
 								if (target.downmix)
 								{

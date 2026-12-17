@@ -66,7 +66,7 @@ namespace gnubase::ui
 		void changeInsert(Rml::Element& control, const Rml::Event& event);
 		void assignQuickControl(int slot);
 		void setMenuLabels(bool select, bool remove, bool lastPre);
-		void showDivider(Rml::Element& container, int gap);
+		static void showDivider(Rml::Element& container, int gap);
 		void dragDivider(Rml::Element& target, const Rml::Event& event);
 		void showAgain();
 		std::function<void(const engine::Result&)> whenRefused();

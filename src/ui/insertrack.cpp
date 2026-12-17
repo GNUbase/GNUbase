@@ -1115,8 +1115,8 @@ namespace gnubase::ui
 
 	void InsertRack::dragDivider(Rml::Element& target, const Rml::Event& event)
 	{
-		Rml::Element* grip = nullptr;
-		for (Rml::Element* up = &target; up != nullptr; up = up->GetParentNode())
+		const Rml::Element* grip = nullptr;
+		for (const Rml::Element* up = &target; up != nullptr; up = up->GetParentNode())
 			if (up->IsClassSet("insert-divider"))
 			{
 				grip = up;
@@ -1126,7 +1126,7 @@ namespace gnubase::ui
 			return;
 		if (event.GetId() == Rml::EventId::Dragstart)
 		{
-			const std::string channelText = grip->GetAttribute<Rml::String>("channel", "");
+			const auto channelText = grip->GetAttribute<Rml::String>("channel", "");
 			if (channelText.empty())
 				return;
 			m_dragChannel = std::strtoull(channelText.c_str(), nullptr, 10);
@@ -1152,9 +1152,13 @@ namespace gnubase::ui
 		float nearest = std::numeric_limits<float>::max();
 		for (size_t gap = 0; gap <= rows.size(); ++gap)
 		{
-			const float y = gap == 0 ? top(rows[0])
-				: gap == rows.size() ? bottom(rows.back())
-									 : (bottom(rows[gap - 1]) + top(rows[gap])) / 2.0F;
+			float y = 0.0F;
+			if (gap == 0)
+				y = top(rows[0]);
+			else if (gap == rows.size())
+				y = bottom(rows.back());
+			else
+				y = (bottom(rows[gap - 1]) + top(rows[gap])) / 2.0F;
 			const float distance = std::abs(y - mouse);
 			if (distance < nearest)
 			{
