@@ -808,6 +808,21 @@ TEST_CASE("a sequencer's chase has a compact slot per parameter the sequence has
 	CHECK(sizeof(MidiSequencer) < 256 * 1024);
 }
 
+TEST_CASE("a chase covers every parameter the sequence has, sized by its slots, however many there are", "[unit]")
+{
+	// A sequence's chase slots aren't a fixed table: 1025 registered parameters, one more than the old table held, are
+	// all chased, each as its four control changes.
+	std::vector<RenderController> controllers;
+	controllers.reserve(1025);
+	for (int number = 0; number < 1025; ++number)
+		controllers.push_back(parameter(10, true, number, number % 128));
+	auto sequencer = chasing(chaseAll(), {}, controllers);
+	Player player(sequencer, 16);
+	player.locate(20);
+	player.play(16 * 5);
+	CHECK(ofType(player.heard, Type::Controller).size() == 1025 * 4);
+}
+
 TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased once with the latest value", "[unit]")
 {
 	// An instrument track's sequence holds the chase tracks of the MIDI tracks routed to it too, so the same

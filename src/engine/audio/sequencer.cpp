@@ -359,7 +359,6 @@ namespace gnubase::engine
 	{
 		// Number the distinct registered and assignable parameters the sequence has, so the sequencer's chase needs a
 		// slot per parameter it has, not one per MIDI channel and number (#2331): slot i's kind is g_notes + 32 + i.
-		// One beyond the slots isn't chased.
 		ParameterSlots slots;
 		// The parameters the sequence already has, so one on two of its chase tracks (an instrument's and a routed
 		// track's) keeps its one slot and kind.
@@ -372,12 +371,11 @@ namespace gnubase::engine
 			{
 				const ParameterKey key{controller.type == ControllerType::Registered, controller.channel,
 					static_cast<uint16_t>(controller.number % (g_maxParameterNumber + 1))};
-				if (slots.count(key) == 0 && sequence.parameters.size() < MidiSequencer::g_parameterSlots)
+				if (slots.count(key) == 0)
 				{
 					slots[key] = static_cast<uint32_t>(sequence.parameters.size());
 					sequence.parameters.push_back({key.registered, key.channel, key.number});
 				}
-				// One beyond the slots has no entry, so chaseKind gives it -1: not chased.
 			}
 		const auto kindOf = [&slots](const RenderController& controller) { return chaseKind(controller, slots); };
 		ChaseTrack track;
@@ -553,6 +551,28 @@ namespace gnubase::engine
 											 : -1;
 			},
 			sequence->noteOrder, sequence->noteLanes);
+
+		// The chase's scratch holds the kinds the chase tracks use, its parameter slots included: sized by the
+		// sequence, not a fixed table in the sequencer.
+		size_t kinds = 0;
+		const auto include = [&kinds](const ChaseIndex& index)
+		{
+			for (const ChaseLane& lane : index.lanes)
+				kinds = std::max(kinds, static_cast<size_t>(lane.kind) + 1);
+		};
+		for (const ChaseTrack& track : sequence->chase)
+		{
+			include(track.all);
+			for (const ChasePart& part : track.parts)
+				include(part.index);
+			include(track.slots);
+			for (const uint32_t kind : track.channelKinds)
+				kinds = std::max(kinds, static_cast<size_t>(kind) + 1);
+		}
+		sequence->chaseScratch = ChaseScratch();
+		sequence->chaseScratch.chased.resize(kinds);
+		sequence->chaseScratch.order.resize(kinds);
+		sequence->chaseScratch.resent.resize(kinds);
 
 		// An effect that stops playing loses its state: one that plays again starts afresh, and so does one that
 		// moves above or below the divider or to another output, or a send whose events come from elsewhere (the
@@ -765,7 +785,7 @@ namespace gnubase::engine
 			held.reset();
 		m_inputGo = false;
 		m_chaseNotes = false;
-		m_chasedSent = m_chasedCount;
+		sequence.chaseScratch.sent = sequence.chaseScratch.count;
 		m_resetChase = true;
 		m_insertsHeld.fill(false);
 		for (auto& held : m_sendHeld)
@@ -1379,7 +1399,8 @@ namespace gnubase::engine
 			const int64_t starting = note != sequence.notes.end() ? note->start : g_never;
 			const int64_t changing = controller != sequence.controllers.end() ? controller->position : g_never;
 			const int64_t expressing = expression != sequence.expressions.end() ? expression->position : g_never;
-			const bool chased = m_chasedSent < m_chasedCount && !sequence.chaseIntoStrip; // still to send here
+			const bool chased =
+				sequence.chaseScratch.sent < sequence.chaseScratch.count && !sequence.chaseIntoStrip; // still to send
 			const int64_t chasing = chased || m_chaseNotes ? begin : g_never;
 			const int64_t at = std::min({ending, starting, changing, expressing, chasing});
 			if (at >= end)
@@ -1446,27 +1467,29 @@ namespace gnubase::engine
 		const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept
 	{
 		if (std::any_of(sequence.chase.begin(), sequence.chase.end(), raised))
-			findChased(sequence, position, chase, stopped, m_chasedSent == m_chasedCount);
+			findChased(sequence, position, chase, stopped, sequence.chaseScratch.sent == sequence.chaseScratch.count);
 	}
 
 	void MidiSequencer::findChased(
 		const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped, bool heardAgain) noexcept
 	{
-		m_chasedSerial = sequence.serial; // the chase below holds this sequence's kinds (sendChased checks it)
-		for (size_t i = 0; i < m_touchedCount; ++i) // what the last chase left, sent or not: chased again whole
-			m_chased[m_chasedOrder[i]] = Chased();
-		m_touchedCount = 0;
-		m_chasedCount = 0;
-		m_chasedSent = 0;
+		ChaseScratch& scratch = sequence.chaseScratch;
+		scratch.serial = sequence.serial; // the chase below holds this sequence's kinds (sendChased checks it)
+		for (size_t i = 0; i < scratch.touched; ++i) // what the last chase left, sent or not: chased again whole
+			scratch.chased[scratch.order[i]] = ChasedController();
+		scratch.touched = 0;
+		scratch.count = 0;
+		scratch.sent = 0;
 		if ((chase & g_chaseControllerEvents) == 0)
 			return;
 		if (heardAgain)
 		{
-			m_resent.fill(false);
+			std::fill(scratch.resent.begin(), scratch.resent.end(), 0);
 			for (const ChaseTrack& track : sequence.chase)
 				if (raised(track) && !mutedByLane(track, position))
 					for (const uint32_t kind : track.channelKinds)
-						m_resent[kind] = true;
+						if (kind < scratch.resent.size())
+							scratch.resent[kind] = 1;
 		}
 		for (size_t t = 0; t < sequence.chase.size(); ++t)
 		{
@@ -1476,7 +1499,7 @@ namespace gnubase::engine
 			const auto index = static_cast<uint16_t>(t);
 			if ((chase & g_chaseBeyondParts) != 0)
 			{
-				consider(track.all, index, position, chase, stopped);
+				consider(scratch, track.all, index, position, chase, stopped);
 				continue;
 			}
 			for (const ChasePart& part : track.parts) // those under the position
@@ -1484,63 +1507,65 @@ namespace gnubase::engine
 				if (part.range.start > position)
 					break;
 				if (part.range.end > position)
-					consider(part.index, index, position, chase, stopped);
+					consider(scratch, part.index, index, position, chase, stopped);
 			}
 			// The sound slot the track sent last, wherever the part that sent it is (#1521); after the parts' events,
 			// as it plays after them at one position.
-			consider(track.slots, index, position, chase, stopped);
+			consider(scratch, track.slots, index, position, chase, stopped);
 		}
 
 		// The kinds found, in time order; at one position by track, then kind, so a bank select precedes its program.
 		// Per MIDI channel, the earlier bank select (CC 0 or CC 32) chased for tracks heard again, known by the time
 		// its program comes: the controllers' kinds come before the programs', so the touched kinds go in kind order.
-		std::sort(m_chasedOrder.begin(), m_chasedOrder.begin() + static_cast<std::ptrdiff_t>(m_touchedCount));
-		std::array<const Chased*, 16> bank{};
-		for (size_t t = 0; t < m_touchedCount; ++t)
+		std::sort(scratch.order.begin(), scratch.order.begin() + static_cast<std::ptrdiff_t>(scratch.touched));
+		std::array<const ChasedController*, 16> bank{};
+		for (size_t t = 0; t < scratch.touched; ++t)
 		{
-			const uint32_t kind = m_chasedOrder[t];
-			const Chased& found = m_chased[kind];
+			const uint32_t kind = scratch.order[t];
+			const ChasedController& found = scratch.chased[kind];
 			// Heard again: the parts of a track that was soloed out or disabled, and the kinds the channels sent.
 			const bool none = found.played || found.position == std::numeric_limits<int64_t>::min();
 			bool skipped =
-				!none && heardAgain && heard(sequence.chase[found.track]) != HeardAgain::Quiet && !m_resent[kind];
+				!none && heardAgain && heard(sequence.chase[found.track]) != HeardAgain::Quiet && !scratch.resent[kind];
 			const bool program = kind >= g_notes && kind < g_notes + 16;
 			// Another track's program change on that MIDI channel after the bank select, or after the earlier of CC 0
 			// and CC 32, follows it, as at a jump; the instrument would keep that program in the bank it had otherwise.
 			// An earlier one a jump sends before the bank select, which changes nothing until the next program change:
 			// it isn't sent again.
-			if (const Chased* select = program ? bank[kind - g_notes] : nullptr; skipped && select != nullptr &&
-				std::tie(found.position, found.track) > std::tie(select->position, select->track))
+			if (const ChasedController* select = program ? bank[kind - g_notes] : nullptr; skipped &&
+				select != nullptr && std::tie(found.position, found.track) > std::tie(select->position, select->track))
 				skipped = false;
 			if (none || skipped)
 			{
-				m_chased[kind] = Chased();
+				scratch.chased[kind] = ChasedController();
 				continue;
 			}
 			const auto number = static_cast<uint8_t>(kind % 128);
 			if (heardAgain && kind < g_notes && (number == 0 || number == 32))
 			{
-				const Chased*& select = bank[kind / 128];
+				const ChasedController*& select = bank[kind / 128];
 				if (select == nullptr ||
 					std::tie(found.position, found.track) < std::tie(select->position, select->track))
-					select = &m_chased[kind];
+					select = &scratch.chased[kind];
 			}
-			m_chasedOrder[m_chasedCount++] = kind;
+			scratch.order[scratch.count++] = kind;
 		}
-		std::sort(m_chasedOrder.begin(), m_chasedOrder.begin() + static_cast<std::ptrdiff_t>(m_chasedCount),
-			[this](uint32_t a, uint32_t b)
+		std::sort(scratch.order.begin(), scratch.order.begin() + static_cast<std::ptrdiff_t>(scratch.count),
+			[&scratch](uint32_t a, uint32_t b)
 			{
-				return std::tie(m_chased[a].position, m_chased[a].track, a) <
-					std::tie(m_chased[b].position, m_chased[b].track, b);
+				return std::tie(scratch.chased[a].position, scratch.chased[a].track, a) <
+					std::tie(scratch.chased[b].position, scratch.chased[b].track, b);
 			});
 	}
 
-	void MidiSequencer::consider(
-		const ChaseIndex& index, uint16_t track, int64_t position, uint8_t chase, bool stopped) noexcept
+	void MidiSequencer::consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
+		uint8_t chase, bool stopped) noexcept
 	{
 		for (const ChaseLane& lane : index.lanes)
 		{
 			if (!chases(lane.kind, chase))
+				continue;
+			if (lane.kind >= scratch.chased.size())
 				continue;
 			const auto first = index.controllers.begin() + lane.first;
 			const auto last = index.controllers.begin() + lane.last;
@@ -1550,21 +1575,21 @@ namespace gnubase::engine
 											 [](int64_t at, const RenderController& c) { return at < c.position; })
 									   : std::lower_bound(first, last, position,
 											 [](const RenderController& c, int64_t at) { return c.position < at; });
-			Chased& chased = m_chased[lane.kind];
+			ChasedController& chased = scratch.chased[lane.kind];
 			const bool empty = chased.position == std::numeric_limits<int64_t>::min() && !chased.played;
 			if (!stopped && found != last && found->position == position)
 				chased.played = true;
 			if (found == first)
 			{
-				if (empty && chased.played && m_touchedCount < m_chasedOrder.size())
-					m_chasedOrder[m_touchedCount++] = lane.kind;
+				if (empty && chased.played && scratch.touched < scratch.order.size())
+					scratch.order[scratch.touched++] = lane.kind;
 				continue;
 			}
 			const RenderController& controller = *std::prev(found);
 			if (controller.position < chased.position) // at one position the later track wins
 				continue;
-			if (empty && m_touchedCount < m_chasedOrder.size())
-				m_chasedOrder[m_touchedCount++] = lane.kind;
+			if (empty && scratch.touched < scratch.order.size())
+				scratch.order[scratch.touched++] = lane.kind;
 			chased = {
 				controller.position, controller.value, track, static_cast<uint8_t>(controller.number), chased.played};
 		}
@@ -1572,19 +1597,22 @@ namespace gnubase::engine
 
 	bool MidiSequencer::sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept
 	{
+		ChaseScratch& scratch = sequence.chaseScratch;
 		const size_t slots = g_notes + 32; // where the parameter slots' kinds start (chaseKind)
-		for (; m_chasedSent < m_chasedCount; ++m_chasedSent)
+		for (; scratch.sent < scratch.count; ++scratch.sent)
 		{
-			const uint32_t kind = m_chasedOrder[m_chasedSent];
-			const Chased& chased = m_chased[kind];
+			const uint32_t kind = scratch.order[scratch.sent];
+			if (kind >= scratch.chased.size())
+				continue;
+			const ChasedController& chased = scratch.chased[kind];
 			if (kind >= slots) // a registered or assignable parameter: its four control changes (#2331)
 			{
 				const size_t slot = kind - slots;
 				// A chase found in another sequence: its parameter slots could name another parameter here, so they
 				// are not sent (the other kinds tell their channel and number themselves).
-				if (sequence.serial != m_chasedSerial || slot >= sequence.parameters.size())
+				if (sequence.serial != scratch.serial || slot >= sequence.parameters.size())
 				{
-					m_chased[kind] = Chased();
+					scratch.chased[kind] = ChasedController();
 					continue;
 				}
 				const ChaseParameter& parameter = sequence.parameters[slot];
@@ -1598,10 +1626,10 @@ namespace gnubase::engine
 			{
 				return false;
 			}
-			m_chased[kind] = Chased();
+			scratch.chased[kind] = ChasedController();
 		}
-		m_chasedCount = 0;
-		m_chasedSent = 0;
+		scratch.count = 0;
+		scratch.sent = 0;
 		return true;
 	}
 
@@ -1975,7 +2003,7 @@ namespace gnubase::engine
 			const uint16_t index = m_sounding[i];
 			if (index < g_notes)
 				continue;
-			const RenderNote& note = m_routed[index - g_notes];
+			const RoutedNote& note = m_routed[index - g_notes];
 			if (note.output == output && (note.channel * 128) + note.pitch == key)
 				return index;
 		}
@@ -1987,7 +2015,7 @@ namespace gnubase::engine
 	{
 		if (index < g_notes)
 			return noteEvent(type, index, offset);
-		const RenderNote& note = m_routed[index - g_notes];
+		const RoutedNote& note = m_routed[index - g_notes];
 		graph::ProcessEvent event = noteEvent(type, static_cast<uint16_t>((note.channel * 128) + note.pitch), offset);
 		event.output = note.output;
 		return event;
@@ -2011,9 +2039,7 @@ namespace gnubase::engine
 		if (!noteOff(index, offset, out))
 			return false;
 		if (note.output != 0)
-		{
-			m_routed[index - g_notes] = note;
-		}
+			m_routed[index - g_notes] = {note.output, note.pitch, note.channel};
 		graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
 		event.velocity = note.velocity;
 		if (!out.add(event))
