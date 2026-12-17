@@ -407,7 +407,8 @@ namespace gnubase::engine
 
 	void MidiPorts::setRemoteControlInput(const std::string& key)
 	{
-		listOnce();
+		if (!key.empty())
+			listOnce();
 		m_remoteControlKey = key;
 		m_remoteControlPort.store(chordPadPortHash(key), std::memory_order_relaxed);
 		followSettings(); // opens the input, also when hidden, and closes one that was open only for the remote
