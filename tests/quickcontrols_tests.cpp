@@ -1092,10 +1092,10 @@ TEST_CASE(
 	run(client, "quickControl.remoteFocus", {{"track", second.track}});
 	send(0, 7, 64);
 	CHECK(panOf(first.track) == -1.0);
-	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs((64.0 / 127.0) * 2.0 - 1.0, 1e-9));
+	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs(((64.0 / 127.0) * 2.0) - 1.0, 1e-9));
 	run(client, "quickControl.remoteFocus", {{"track", nullptr}});
 	send(0, 7, 0);
-	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs((64.0 / 127.0) * 2.0 - 1.0, 1e-9));
+	CHECK_THAT(panOf(second.track), Catch::Matchers::WithinAbs(((64.0 / 127.0) * 2.0) - 1.0, 1e-9));
 
 	// Pick-up mode: a hardware value that isn't at the parameter's value yet leaves it alone until the control
 	// reaches it.
@@ -1105,11 +1105,11 @@ TEST_CASE(
 	send(0, 7, 10);
 	CHECK(panOf(first.track) == 0.5);
 	send(0, 7, 95); // where 0.5 lies on the 0 to 127 range
-	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + (95.0 / 127.0) * 2.0, 1e-9));
+	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + ((95.0 / 127.0) * 2.0), 1e-9));
 	// A parameter changed elsewhere disarms it again.
 	run(client, "parameter.set", {{"channel", first.channel}, {"target", {{"type", "pan"}}}, {"value", -0.5}});
 	send(0, 7, 100);
 	CHECK(panOf(first.track) == -0.5);
 	send(0, 7, 32); // where -0.5 lies
-	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + (32.0 / 127.0) * 2.0, 1e-9));
+	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + ((32.0 / 127.0) * 2.0), 1e-9));
 }
