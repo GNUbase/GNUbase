@@ -1518,9 +1518,9 @@ namespace gnubase::engine
 				for (const auto& [pad, drum] : channel.pads)
 					render.samples.at(static_cast<size_t>(pad)) = path(drum.sample);
 			}
-			for (const ObjectId id : channel.slots)
+			for (size_t slotIndex = 0; slotIndex < channel.slots.size(); ++slotIndex)
 			{
-				const Slot& slot = project.slots.at(id);
+				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts)
 					continue;
 				RenderSlot renderSlot;
@@ -1528,6 +1528,7 @@ namespace gnubase::engine
 				renderSlot.plugin = slot.plugin;
 				renderSlot.bypass = slot.bypass;
 				renderSlot.active = slot.active;
+				renderSlot.preFader = slotIndex < channel.preFaderSlots;
 				renderSlot.parameters = slot.parameters;
 				renderSlot.state = slot.state;
 				if (const auto reported = project.pluginParameters.find(slot.id);

@@ -827,16 +827,17 @@ TEST_CASE("channel.set divides a channel's insert slots between pre-fader and po
 	const ObjectId third = insert(client, audio.channel, "builtin:limiter");
 	const auto channelOf = [&client](ObjectId id)
 	{
-		for (const Json& channel : run(client, "project.get").at("channels"))
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
 			if (channel.at("id") == id)
 				return channel;
-		FAIL("no channel " << id);
 		return Json();
 	};
 	const auto preFaders = [&client, &audio]
 	{
 		std::vector<bool> pre;
-		for (const Json& slot : run(client, "plugin.list", {{"channel", audio.channel}}).at("slots"))
+		const Json list = run(client, "plugin.list", {{"channel", audio.channel}});
+		for (const Json& slot : list.at("slots"))
 			pre.push_back(slot.at("preFader").get<bool>());
 		return pre;
 	};
@@ -875,8 +876,8 @@ TEST_CASE("channel.set divides a channel's insert slots between pre-fader and po
 	CHECK_THAT(reject(client, "channel.set", {{"channel", audio.channel}, {"preFaderSlots", g_maxSlots + 1}}),
 		ContainsSubstring("preFaderSlots"));
 	const TestTrack midi = addTrack(client, "midi");
-	CHECK_THAT(reject(client, "channel.set", {{"channel", midi.channel}, {"preFaderSlots", 1}}),
-		ContainsSubstring("MIDI"));
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", midi.channel}, {"preFaderSlots", 1}}), ContainsSubstring("MIDI"));
 	CHECK(channelOf(audio.channel).at("preFaderSlots") == 1);
 
 	// It is kept with the project, in GNUbase's entry; files without it have every slot before the fader.

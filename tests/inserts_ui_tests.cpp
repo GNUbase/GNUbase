@@ -288,7 +288,8 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 }
 #endif
 
-TEST_CASE("the insert rack divides pre-fader and post-fader slots, and its divider moves from a slot's menu and by drag",
+TEST_CASE(
+	"the insert rack divides pre-fader and post-fader slots, and its divider moves from a slot's menu and by drag",
 	"[ui]")
 {
 	test::UiApp app({1280, 800});
@@ -303,16 +304,15 @@ TEST_CASE("the insert rack divides pre-fader and post-fader slots, and its divid
 	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
 	const auto preFaderSlots = [&]
 	{
-		for (const Json& channel : app.call("project.get").at("channels"))
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
 			if (channel.at("id").get<uint64_t>() == guitar.channel)
 				return channel.at("preFaderSlots").get<int>();
-		FAIL("no channel");
 		return -1;
 	};
 	const std::string first = rack + " .insert[slot=0]";
 	const std::string second = rack + " .insert[slot=1]";
-	const auto divider = [&rack](int gap)
-	{ return rack + " .insert-divider[gap=\"" + std::to_string(gap) + "\"]"; };
+	const auto divider = [&rack](int gap) { return rack + " .insert-divider[gap=\"" + std::to_string(gap) + "\"]"; };
 
 	// All sixteen slots start before the fader, with the divider after the last one.
 	CHECK(preFaderSlots() == 16);
@@ -353,8 +353,12 @@ TEST_CASE("the insert rack divides pre-fader and post-fader slots, and its divid
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 3; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(3)), "at"); }));
-	CHECK(has(element(app, window, rack + " .insert[slot=2]"), "pre-fader"));
-	CHECK(has(element(app, window, rack + " .insert[slot=3]"), "post-fader"));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return has(element(app, window, rack + " .insert[slot=2]"), "pre-fader") &&
+				has(element(app, window, rack + " .insert[slot=3]"), "post-fader");
+		}));
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
