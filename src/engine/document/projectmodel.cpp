@@ -3483,6 +3483,19 @@ namespace gnubase::engine
 				require(!sameFile(path, media.path), "path is media file " + idText(id) + "; choose a new file");
 		}
 
+		// Creates path if there is no file there yet and says whether it did; false if a file is already there.
+		// Throws CommandError if it can't be created for another reason.
+		bool createNewFile(const std::string& path)
+		{
+			if (detail::openFile(path, "wbx"))
+				return true;
+			const std::string problem = detail::lastError();
+			std::error_code error;
+			if (std::filesystem::exists(std::filesystem::u8path(path), error))
+				return false;
+			throw CommandError("can't create " + path + ": " + problem);
+		}
+
 		// media.relink; openedProject is the open project's ProjectModel::openedRevision.
 		Json relinkMedia(Project& project, CommandContext& context, uint64_t openedProject)
 		{
@@ -3562,6 +3575,8 @@ namespace gnubase::engine
 			const MediaFile& source = find(project.media, parameters.at("media").get<ObjectId>(), "media file");
 			const std::string path = parameters.at("path").get<std::string>();
 			requireNewMediaPath(project, path);
+			require(!jobs.writesFile(std::filesystem::u8path(path)),
+				"path " + path + " is being written by another job; choose a new file");
 			const double sampleRate = parameters.value("sampleRate", project.sampleRate);
 			require(sampleRate > 0.0, "sampleRate must be positive");
 			const ObjectId mediaId = source.id;
@@ -3578,7 +3593,9 @@ namespace gnubase::engine
 							job.checkCancelled();
 							job.progress(0.0, detail);
 							job.checkCancelled();
-							written.push_back(path);
+							// Only a file this job created is removed again if the conversion fails.
+							if (createNewFile(path))
+								written.push_back(path);
 							convertSampleRate(from, {path}, sampleRate,
 								[&](double fraction)
 								{
@@ -3598,7 +3615,7 @@ namespace gnubase::engine
 							throw;
 						}
 					},
-					std::filesystem::u8path(path).parent_path())}};
+					std::filesystem::u8path(path).parent_path(), nullptr, nullptr, std::filesystem::u8path(path))}};
 		}
 
 		Json finishConvertMedia(Project& project, CommandContext& context)
@@ -6915,10 +6932,10 @@ namespace gnubase::engine
 			{"media.convert", 2,
 				"Converts a media file to another sample rate (by default the project's), writes the result to path as "
 				"a 32-bit float WAV file and adds it as a new media file. path must not be one of the project's media "
-				"files. Runs as a job, off the command thread: returns the job at once, job.progress says how far the "
-				"conversion is, and job.cancel stops it. Once it finishes the media file is added as one undo step "
-				"(\"Convert media file\"); a cancelled or failed conversion changes nothing and removes the file it "
-				"wrote. job.result is {media}.",
+				"files, nor one a running conversion writes. Runs as a job, off the command thread: returns the job at "
+				"once, job.progress says how far the conversion is, and job.cancel stops it. Once it finishes the "
+				"media file is added as one undo step (\"Convert media file\"); a cancelled or failed conversion "
+				"changes nothing and removes only a file it created. job.result is {media}.",
 				objectSchema(
 					{{"media", idSchema}, {"path", stringSchema}, {"sampleRate", numberSchema}}, {"media", "path"}),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},

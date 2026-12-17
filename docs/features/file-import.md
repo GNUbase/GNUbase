@@ -50,7 +50,7 @@ job, off the command thread, as `media.convert` does, and the command returns th
 file it works on and `job.cancel` stops it. Once the job finishes, the import is one undo step ("Import audio files")
 made of the `media.add`, `clip.add`, `track.add` and `audioEvent.add` a client would send, so it emits their events. A
 cancelled or failed job changes nothing and removes the files it wrote. Undo leaves written files on disk, as for
-`media.convert`.
+`media.convert`, whose job removes only files it created and refuses a path a running conversion writes.
 
 ## MIDI files
 

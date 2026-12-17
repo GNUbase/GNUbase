@@ -114,7 +114,8 @@ the pool and conforming files to the project's sample rate. The engine commands 
 - **`media.convert`** converts a media file in a job, off the command thread: the command checks its parameters and
   returns the job at once, `job.progress` says how far the conversion is, and `job.cancel` stops it. Once done, the
   converted file is added as a media file in one undo step ("Convert media file"); a cancelled or failed conversion
-  changes nothing and removes the file it wrote. Its job result is `media` (`tests/streaming_tests.cpp`).
+  changes nothing and removes only a file the job created, so a file already at `path` stays. A second conversion to a
+  path a running conversion writes is refused. Its job result is `media` (`tests/streaming_tests.cpp`).
 - **The project a job started for.** The final command of `media.locate`'s and `media.conform`'s jobs, and of the
   media copy jobs (`startMediaCopy`, [backup.md](backup.md)), gives `project`: `ProjectModel::openedRevision` when
   the job started, as `recording.add` does. If another project was opened meanwhile, e.g. another version of the

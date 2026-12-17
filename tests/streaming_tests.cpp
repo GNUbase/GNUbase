@@ -7,6 +7,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -14,12 +15,14 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
 namespace test = gnubase::test;
 using namespace std::chrono_literals;
 
@@ -532,4 +535,76 @@ TEST_CASE("media.convert writes a copy at the project's sample rate", "[integrat
 	CHECK(cancelled.at("state") == "cancelled");
 	CHECK(!std::filesystem::exists(cancelledPath));
 	CHECK(client.call("project.get").value.at("media").size() == 2); // the source and the converted copy
+
+	// The cancelled conversion releases its path.
+	const Result again =
+		client.call("media.convert", {{"media", added.value.at("media").at("id")}, {"path", cancelledPath}});
+	INFO(again.error);
+	REQUIRE(again.ok());
+	const Json againJob = test::waitForJob(client, again.value.at("job").at("id").get<uint64_t>());
+	CHECK(againJob.at("state") == "done");
+	CHECK(std::filesystem::exists(cancelledPath));
+}
+
+TEST_CASE("a failed media.convert leaves a file already at path alone", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string source = (dir.path() / "offline.wav").u8string();
+	const std::string output = (dir.path() / "existing.wav").u8string();
+	REQUIRE(std::ofstream(output, std::ios::binary) << "already here");
+	Engine engine;
+	Client client(engine);
+	const Result added =
+		client.call("media.add", {{"path", source}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 48000}});
+	INFO(added.error);
+	REQUIRE(added.ok());
+	const ObjectId media = added.value.at("media").at("id").get<ObjectId>();
+	const Result converted = client.call("media.convert", {{"media", media}, {"path", output}});
+	INFO(converted.error);
+	REQUIRE(converted.ok());
+	const Json job = test::waitForJob(client, converted.value.at("job").at("id").get<uint64_t>());
+	CHECK(job.at("state") == "failed");
+	CHECK(std::filesystem::exists(output));
+	CHECK(test::readText(output) == "already here");
+	CHECK(client.call("project.get").value.at("media").size() == 1);
+
+	// The failed conversion releases its path.
+	const Result again = client.call("media.convert", {{"media", media}, {"path", output}});
+	INFO(again.error);
+	REQUIRE(again.ok());
+	CHECK(test::waitForJob(client, again.value.at("job").at("id").get<uint64_t>()).at("state") == "failed");
+	CHECK(test::readText(output) == "already here");
+}
+
+TEST_CASE("media.convert refuses a path a running conversion writes", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string input = (dir.path() / "take.wav").u8string();
+	const std::string output = (dir.path() / "take 48k.wav").u8string();
+	{
+		WriteOptions options;
+		options.sampleRate = 44100.0;
+		options.channels = 1;
+		const auto writer = AudioFileWriter::create(input, options);
+		const std::vector<float> samples = sine(440.0, 44100.0, 44100);
+		writer->write(samples.data(), samples.size());
+		writer->close();
+	}
+	Engine engine;
+	Client client(engine);
+	const Result added = client.call("media.add", {{"path", input}});
+	REQUIRE(added.ok());
+	const ObjectId media = added.value.at("media").at("id").get<ObjectId>();
+	const Json first = test::whileHeld(engine, client, "media.convert", {{"media", media}, {"path", output}},
+		[&](uint64_t)
+		{
+			const Result second = client.call("media.convert", {{"media", media}, {"path", output}});
+			CHECK_THAT(second.error, ContainsSubstring("being written"));
+			CHECK(!second.ok());
+		});
+	INFO(first.dump());
+	CHECK(first.at("state") == "done");
+	CHECK(first.at("result").at("media").at("path") == output);
+	CHECK(AudioFileReader::open(output)->info().frames == 48000);
+	CHECK(client.call("project.get").value.at("media").size() == 2);
 }
