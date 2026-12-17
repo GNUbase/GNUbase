@@ -405,7 +405,7 @@
 	flex-shrink: 0;
 }
 
-.se-filter slider, .se-filter valuefield
+.se-filter slider, .se-filter valuefield, .se-filter button
 {
 	flex: 1 1 0;
 }

@@ -255,7 +255,7 @@ namespace gnubase::engine
 				if (const Rescale* rescale = rescaleOf(id))
 				{
 					rescaleClip(clip, *rescale);
-					context.emit("clip.changed", {{"clip", toJson(clip)}});
+					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 				}
 			// Crossfades' outLength is in the frames of the event they come from, so read those before changing.
 			// Inactive track versions' events play the media too.
@@ -937,7 +937,7 @@ namespace gnubase::engine
 					if (clip.folder == id)
 					{
 						clip.folder = parent;
-						context.emit("clip.changed", {{"clip", toJson(clip)}});
+						context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 					}
 				project.poolFolders.erase(id);
 				context.emit("poolFolder.removed", {{"folder", id}});
@@ -987,7 +987,7 @@ namespace gnubase::engine
 					for (const ObjectId track : tracks)
 						context.emit("track.changed", {{"track", toJson(project.trackById.at(track))}});
 				}
-				Json changed = {{"clip", toJson(clip)}};
+				Json changed = {{"clip", toJson(project, clip)}};
 				context.emit("clip.changed", changed);
 				return changed;
 			});

@@ -211,6 +211,7 @@ namespace
 
 		std::string name() const override { return "fake"; }
 		bool listsPresence() const override { return !m_driver->asioLike; }
+		std::string defaultDevice() override { return "fake-1"; }
 
 		std::vector<DeviceInfo> devices() override
 		{
@@ -1574,6 +1575,34 @@ TEST_CASE("audio.setDevice falls back to the backend's default device first with
 	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "none"}});
 	status = run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-2"}, {"fallBackToDummy", true}});
 	CHECK(status.at("device").at("backend") == "dummy");
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"a saved device id that is the backend's default device isn't tried again as the default fallback", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+
+	// fake-1 is the fake backend's default device: as a saved id it is tried twice (the try and the retry) and then
+	// the dummy device plays, rather than the default fallback trying fake-1 once more.
+	driver->failOpens = 3;
+	Json status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-1"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("backend") == "dummy");
+	CHECK(status.at("running") == true);
+	CHECK(driver->failOpens == 1);
+	CHECK(status.at("failed") ==
+		Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
+
+	// Another device that fails still falls back to the backend's default device.
+	driver->failOpens = 0;
+	status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-2"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("id") == "fake-1");
+	CHECK(status.at("failed").at("device") == "fake-2");
 	run(client, "audio.stop");
 }
 

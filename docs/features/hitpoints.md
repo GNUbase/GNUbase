@@ -49,17 +49,24 @@ filters treat it as a detected one once it is unlocked. Inserting or moving one 
 ## In the engine
 
 The hitpoints are in the project: a clip's `hitpoints`, by position, each with its `position` (clip frames), `peak`
-(dBFS), `intensity` (0-1), `locked` and `disabled`, and its `hitpointFilter`: `threshold` (-60 to 0 dBFS),
-`intensity` (0-1) and `minimumLength` (clip frames). A hitpoint counts (`active`) when it isn't disabled and is locked
-or passes the filters: its peak and intensity reach theirs, and it starts the minimum length or more after the one
-before that counts. Clients get `active` with each hitpoint; the project file has them in `gnubase.json`, which
-DAWproject has no place for. Each command is one undo step and emits `clip.changed`.
+(dBFS), `intensity` (0-1), `locked` and `disabled`, and its `hitpointFilter`: `threshold` (-60 to 0 dBFS), `intensity`
+(0-1), `minimumLength` (clip frames), `beats` ("off", the default, or 1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/4T, 1/8T, 1/16T)
+and `beatsTolerance` (percent of the beat value, 1 to 50, default 25). A hitpoint counts (`active`) when it isn't
+disabled and is locked or passes the filters: its peak and intensity reach theirs, it starts the minimum length or more
+after the one before that counts, and its musical position is within the tolerance of the nearest line of the beat grid.
+The grid is the clip's musical position, not a fixed time grid: in musical mode its definition grid through its warp
+markers, with bars of its beats per bar; otherwise the project's tempo and signature where the clip's first event plays
+it, at the clip's sample rate. Locked (manual) hitpoints count regardless, and the filter never removes hitpoints.
+Clients get `active` with each hitpoint; the project file has them in `gnubase.json`, which DAWproject has no place for.
+Each command is one undo step and emits `clip.changed`; so does an edit, undo or redo that changes the grid of a clip
+with a Beats filter set, when its hitpoints that count change (a tempo, time signature or event move), once for each
+clip.
 
 | Command | What it does | Reference |
 |---|---|---|
 | `clip.detectHitpoints` | Detects the clip's hitpoints, in place of those it has then, as a job | p. 637 |
 | `clip.setHitpoints` | Sets a clip's hitpoints as given: what the detection found, or hitpoints from elsewhere; with `replaces`, only if the clip's are those; `step: false` (engine-posted commands only, the automatic detection's job) records no undo step | |
-| `clip.setHitpointFilter` | Threshold, Intensity and Minimum Length | p. 638 |
+| `clip.setHitpointFilter` | Threshold, Intensity, Minimum Length and Beats (`beats`, `beatsTolerance`) | p. 638 |
 | `clip.addHitpoint` | Inserts one, locked, measured where it is | p. 640 |
 | `clip.setHitpoint` | Moves (and so locks and measures) one, locks, disables or resets it | p. 640 |
 | `clip.removeHitpoints` | Remove All | p. 638 |
@@ -152,8 +159,10 @@ disabled ones.
 
 ```
 .sample-editor.edit-hitpoints          while Edit Hitpoints is on
-  .se-inspector                        #se-edit-hitpoints (.checked); slider#se-threshold, #se-intensity and
-                                       #se-minimum-length (milliseconds) in .se-filter rows; #se-remove-hitpoints;
+  .se-inspector                        #se-edit-hitpoints (.checked); slider#se-threshold, #se-intensity,
+                                       #se-minimum-length (milliseconds) and #se-beats-tolerance (percent) in
+                                       .se-filter rows; button#se-beats (menu se-beats-menu, menuitem[beats], Off shown
+                                       while off) with #se-beats-tolerance-row (.off while off); #se-remove-hitpoints;
                                        button.se-create[create] per Create button; .se-midi-options (.off until
                                        MIDI Notes): button.se-velocity-mode[velocity-mode] (.checked),
                                        valuefield#se-midi-velocity (1-127), #se-midi-pitch, #se-midi-length
@@ -164,8 +173,10 @@ disabled ones.
                                        .se-hitpoint-line and .se-hitpoint-handle at the top
 ```
 
-Edit Hitpoints detects the hitpoints of a clip that has none. A filter's drag is one undo step. While it is on, the
-display's gestures edit hitpoints instead of the tool's (pp. 636, 639-640):
+Edit Hitpoints detects the hitpoints of a clip that has none. A filter's drag is one undo step. The Beats pop-up offers
+Off and the beat values, showing Off while the filter is off and hiding the Tolerance row; choosing a value or Off sets
+the filter as one undo step. While Edit Hitpoints is on, the display's gestures edit hitpoints instead of the tool's
+(pp. 636, 639-640):
 
 | Gesture | What it does |
 |---|---|
@@ -200,8 +211,8 @@ the range selection tool selects ranges around with the Audio Segment Editing mo
 
 ## Not yet
 
-The Beats filter, which needs the clip's musical definition. The detection is checked on synthesized loops only;
-recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are yet to come.
+The detection is checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed,
+flams) are yet to come.
 
 ## Checks
 
@@ -282,3 +293,15 @@ recorded drum loops with hand-annotated onsets (room sound, bleed, flams) are ye
   while the zoom is high enough, none without a selection or while the filter leaves them all out, and only the first
   once they come closer than 4 dp; the preferences dialog shows `editing.automaticHitpointDetection` on its
   Editing - Audio page (`tests/preferences_tests.cpp`).
+
+- `tests/hitpoints_tests.cpp`: the Beats filter's beat values, tolerance bounds and default off, its effect on active
+  hitpoints on the project grid (tempo and signature changes, whole notes restarting at bars) and on a musical clip's
+  definition through warp markers, locked and disabled hitpoints, that it never removes hitpoints and Remove All still
+  does, undo/redo and the project file.
+
+- `tests/hitpoints_ui_tests.cpp`: the Beats pop-up and tolerance slider in the Hitpoints section, Off shown with the
+  tolerance row hidden, choosing a beat value filtering the shown hitpoints, the tolerance drag as one undo step and
+  undo, and Off again showing every hitpoint.
+- `tests/hitpoints_tests.cpp`: an event-following client gets `clip.changed` with updated counts when a tempo, signature
+  or event move changes a Beats filter's grid, also on undo, matching `project.get`, and once for a hitpoint
+  or tolerance edit of the clip itself and its undo.

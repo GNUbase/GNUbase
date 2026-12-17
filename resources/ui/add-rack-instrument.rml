@@ -16,7 +16,7 @@
 			table.sort(instruments, function(a, b) return a.name < b.name end)
 			local options = {}
 			for _, processor in ipairs(instruments) do
-				options[#options + 1] = '<option value="' .. escape(processor.id) .. '">' ..
+				options[#options + 1] = '<option value="' .. escape(processor.id) .. '" data-i18n-user="">' ..
 				escape(processor.name) .. '</option>'
 			end
 			document:GetElementById("rack-instrument").inner_rml = table.concat(options)
@@ -40,7 +40,7 @@
 	<dialog id="add-rack-instrument-dialog">
 		<div class="dialog-titlebar" data-i18n="rack.addTitle"/>
 		<div class="rack-field"><label for="rack-instrument" data-i18n="rack.instrument"/>
-			<select id="rack-instrument" data-i18n-user=""/></div>
+			<select id="rack-instrument"/></div>
 		<div class="rack-field"><label for="rack-name" data-i18n="common.name"/><input type="text" id="rack-name"/></div>
 		<div class="rack-field"><input type="checkbox" id="rack-create-midi" checked/>
 			<label for="rack-create-midi" data-i18n="rack.createMidiTrack"/></div>

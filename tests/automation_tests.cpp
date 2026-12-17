@@ -613,6 +613,49 @@ TEST_CASE("the automation player waits for the graph's MIDI destination before r
 	CHECK(source.size() == 3);
 }
 
+TEST_CASE("a MIDI pan, program and bank changed and changed back while the track is soloed out or disabled send "
+		  "nothing again",
+	"[unit]")
+{
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.midiVolume = 100;
+	channel.midiPan = 50;
+	channel.program = 5;
+	channel.bank = 300;
+	AutomationPlayer player;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto play = [&]
+	{
+		source.clear();
+		fader.clear();
+		const graph::TransportSegment segment{0, 64, position};
+		player.play({true, position, &segment, 1}, {}, {}, source, fader, plugins);
+		position += 64;
+		return source.size();
+	};
+	CHECK(play() == 3);
+	channel.silent = true;
+	channel.quiet = true;
+	channel.midiPan = 20;
+	channel.program = 6;
+	channel.bank = 2;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.midiPan = 50;
+	channel.program = 5;
+	channel.bank = 300;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.silent = false;
+	channel.quiet = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	CHECK(play() == 0);
+}
+
 TEST_CASE("volume ramps, curves, steps and pan render as their golden file", "[integration]")
 {
 	Mixer mixer(128);
