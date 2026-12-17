@@ -76,6 +76,14 @@ namespace
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
+	// Waits until the selector finds an element in the window, such as a control that the window builds after an
+	// engine answer.
+	void waitForElement(test::UiApp& app, std::optional<ui::WindowId> window, const std::string& selector)
+	{
+		INFO(selector);
+		REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, selector, 0).at("elements").empty(); }));
+	}
+
 	// Audits the dialog and closes it with Cancel.
 	void auditAndCancel(test::UiApp& app, const std::string& name, const std::string& dialog = {})
 	{
@@ -134,7 +142,7 @@ namespace
 	void startScreenMenu(test::UiApp& app, const std::string& list, const std::string& item)
 	{
 		const std::string row = "#" + list + " listitem";
-		REQUIRE(app.waitUntil([&app, &row] { return !app.ui().dom(std::nullopt, row, 0).at("elements").empty(); }));
+		waitForElement(app, std::nullopt, row);
 		app.ui().click(std::nullopt, {row, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 		app.shell().step(std::chrono::milliseconds(0));
 		app.ui().click(std::nullopt, {"#" + item, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
@@ -527,8 +535,7 @@ TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
 	// then VCA Fader Automation from leaving the VCA fader with OK. The strips come with the mixer's project read, a
 	// step after the window opens.
 	const std::string vcaStrip = ".mixer-channel[channel=" + std::to_string(bandChannel) + "]";
-	REQUIRE(
-		app.waitUntil([&] { return !app.ui().dom(window, vcaStrip + " .mixer-vca-menu", 0).at("elements").empty(); }));
+	waitForElement(app, window, vcaStrip + " .mixer-vca-menu");
 	click(app, window, vcaStrip + " .mixer-vca-menu");
 	REQUIRE(menuOpen("#mixer-link-menu"));
 	click(app, window, "#mixer-link-menu menuitem[link=settings]");
@@ -537,21 +544,16 @@ TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
 	click(app, link, "#link-group-settings-dialog button[result=ok]");
 	auditAndCancel(app, "link-group-automation");
 
-	// Mixer Snapshot Recall Settings, and the warning before a recall might delete plug-in automation.
+	// Mixer Snapshot Recall Settings, and the warning before a recall might delete plug-in automation. The snapshot
+	// menu's items come with the mixer's snapshot read, a step after the window opens too.
 	click(app, window, "#mixer-snapshot-functions");
 	REQUIRE(menuOpen("#mixer-snapshot-menu"));
+	waitForElement(app, window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
 	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
 	auditAndCancel(app, "mixer-snapshot-recall");
 	click(app, window, "#mixer-snapshot-functions");
 	REQUIRE(menuOpen("#mixer-snapshot-menu"));
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			return !app.ui()
-						.dom(window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]", 0)
-						.at("elements")
-						.empty();
-		}));
+	waitForElement(app, window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	click(app, window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	auditAndCancel(app, "mixer-snapshot-warning");
 
