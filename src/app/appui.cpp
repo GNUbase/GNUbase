@@ -794,6 +794,29 @@ namespace gnubase::app
 		m_rmlui.loadCursors(resources / "cursors");
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();
+		setupShellHooks();
+		setupTempoKeys();
+		setupPanels();
+		setupFileCommands();
+		setupTrackCommands();
+		setupProjectCommands();
+		setupTrackKeys();
+		setupTransportKeys();
+		addScripts();
+		addKeyCommandsDialog();
+		addWorkspaces();
+		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
+		// event for the binding to hear: show what audio.get says failed, if anything.
+		m_binding.send("audio.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.at("failed").is_object())
+					showAudioFallback(result.value.at("failed"), result.value.at("device"));
+			});
+	}
+
+	void AppUi::setupShellHooks()
+	{
 		m_shell.eachStep(
 			[this]
 			{
@@ -948,6 +971,10 @@ namespace gnubase::app
 				if (ui::OnScreenKeyboard* keyboard = this->keyboard(); keyboard != nullptr)
 					keyboard->relabel();
 			});
+	}
+
+	void AppUi::setupTempoKeys()
+	{
 		m_keys.add({"window.markers", "Opens or closes the markers window.",
 			// Later in the step: the key may be the markers window's own, which closing it would destroy.
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleMarkers(); }); }});
@@ -1037,7 +1064,10 @@ namespace gnubase::app
 				const std::vector<uint64_t> tracks = m_trackList->selection();
 				return std::find(tracks.begin(), tracks.end(), m_tempoLane->curve().tempo().track) != tracks.end();
 			});
+	}
 
+	void AppUi::setupPanels()
+	{
 		// The project window's panels (reference manual pp. 54, 73, 75-98), which their tickets fill: the inspector
 		// (docs/features/inspector.md) shows the selected track, the Channel zone's will show its channel strip (#107).
 		for (const ProjectPanel& panel : g_projectPanels)
@@ -1241,6 +1271,10 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+	}
+
+	void AppUi::setupFileCommands()
+	{
 		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
@@ -1441,6 +1475,10 @@ namespace gnubase::app
 					}});
 			}
 		}
+	}
+
+	void AppUi::setupTrackCommands()
+	{
 		// Track import and export and track presets (docs/features/track-presets.md).
 		addTrackFileCommands();
 		// Auto fades (docs/features/fades.md): the project's, or the first selected audio track's.
@@ -1533,6 +1571,10 @@ namespace gnubase::app
 			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*)
 				{ return m_trackList != nullptr && !m_trackList->selection().empty(); });
 		}
+	}
+
+	void AppUi::setupProjectCommands()
+	{
 		// Project > Project Colors Setup (docs/features/colors.md).
 		m_keys.add({"project.colorsSetup", "Opens the project colors setup dialog, which edits the project's colors.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "project-colors.rml"); }});
@@ -1633,6 +1675,10 @@ namespace gnubase::app
 				}
 			}
 		}
+	}
+
+	void AppUi::setupTrackKeys()
+	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
 		addAudioFunctions();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
@@ -1754,7 +1800,10 @@ namespace gnubase::app
 		watchLockRecord();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
+	}
 
+	void AppUi::setupTransportKeys()
+	{
 		// The transport controls' commands (docs/features/transport-bar.md); the engine's transport commands have
 		// their keys in the default key map.
 		m_keys.add({"window.transportPanel", "Shows or hides the transport panel.",
@@ -1865,17 +1914,6 @@ namespace gnubase::app
 				[this, field = std::string(command.field)](ui::Window&, Rml::Element*) { enter(field); }});
 			m_keys.bind({command.keys, command.id});
 		}
-		addScripts();
-		addKeyCommandsDialog();
-		addWorkspaces();
-		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
-		// event for the binding to hear: show what audio.get says failed, if anything.
-		m_binding.send("audio.get", engine::Json::object(),
-			[this](const engine::Result& result)
-			{
-				if (result.ok() && result.value.at("failed").is_object())
-					showAudioFallback(result.value.at("failed"), result.value.at("device"));
-			});
 	}
 
 	void AppUi::showAudioFallback(const engine::Json& failure, const engine::Json& device)
