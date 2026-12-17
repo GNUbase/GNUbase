@@ -1439,6 +1439,80 @@ TEST_CASE("plugin editors follow their slot's plugin in every hosting mode", "[i
 	}
 }
 
+TEST_CASE("plugin editor events arrive in the order the open and close commands were sent", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	manager.setDeadlines(patientOptions().deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
+		{
+			if (plugin == "builtin:gainPan")
+				return processors::BuiltinFactory(channels).create(plugin, host);
+			return engine.pluginHosts().loadHere(plugins::PluginRef{"test:gain", "", "GNUbase"}, &host);
+		});
+	const auto run = [&client](const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	run("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json track = run("track.add", {{"type", "audio"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot =
+		run("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id").get<ObjectId>();
+	const test::TempDir dir;
+	const std::string saved = (dir.path() / "order.dawproject").u8string();
+	run("project.save", {{"path", saved}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(saved);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("slots"))
+		if (item.at("id") == slot)
+			item["plugin"] = "test:gain";
+	entries["gnubase.json"] = extension.dump();
+	const std::string loaded = (dir.path() / "order-test.dawproject").u8string();
+	test::writeZip(loaded, entries);
+	run("project.load", {{"path", loaded}});
+	run("audio.updatePlugins");
+	test::waitForPlugin(client, slot);
+
+	// Each command is a job of its own that announces its event when the plugin has done it, and nothing keeps the
+	// jobs of two commands sent without waiting from announcing out of order.
+	constexpr int g_pairs = 100;
+	for (int i = 0; i < g_pairs; ++i)
+	{
+		run("plugin.openEditor", {{"slot", slot}, {"floating", true}});
+		run("plugin.closeEditor", {{"slot", slot}});
+	}
+	std::vector<std::string> announced;
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	auto quietSince = std::chrono::steady_clock::now();
+	while (std::chrono::steady_clock::now() < until &&
+		(announced.size() < 2 * g_pairs ||
+			std::chrono::steady_clock::now() < quietSince + std::chrono::milliseconds(200)))
+	{
+		const std::optional<Message> message = client.wait(std::chrono::milliseconds(20));
+		const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+		if (event != nullptr && (event->name == "plugin.editorOpened" || event->name == "plugin.editorClosed") &&
+			event->data.at("slot") == slot)
+		{
+			announced.push_back(event->name);
+			quietSince = std::chrono::steady_clock::now();
+		}
+	}
+	std::vector<std::string> expected;
+	for (int i = 0; i < g_pairs; ++i)
+	{
+		expected.emplace_back("plugin.editorOpened");
+		expected.emplace_back("plugin.editorClosed");
+	}
+	CHECK(announced == expected);
+}
+
 TEST_CASE("voices, context menus and track info pass through a host process in every hosting mode", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());

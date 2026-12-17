@@ -138,10 +138,11 @@ result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `h
 tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
 nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
 the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
-a slot with no editor open is a no-op without an event. Both commands take effect in the order they are sent, also
-when a client sends them without waiting between. When a slot's plugin goes away (removal, replacement, a host crash
-or a reload), the engine closes its editor and announces `plugin.editorClosed` once. Both commands require the same
-plugin instance that made the request, as their internal completion commands check by plugin id and generation.
+a slot with no editor open is a no-op without an event. Both commands take effect, and announce their events, in the
+order they are sent, also when a client sends them without waiting between: a slot's editor jobs finish one after the
+other. When a slot's plugin goes away (removal, replacement, a host crash or a reload), the engine closes its editor
+and announces `plugin.editorClosed` once. Both commands require the same plugin instance that made the request, as
+their internal completion commands check by plugin id and generation.
 Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
 calls and its size so tests run without a window.
 
