@@ -43,17 +43,17 @@ How recorded input lines up with what played, and how input is heard while it is
 - **Latency constraining** (#119, reference manual p. 994, Constrain Delay Compensation; the threshold is the Delay
   Compensation Threshold for Recording on p. 1622). While the user setting `audio.constrainLatency` is on, the insert
   slots of channels on a live path — instrument channels, record-enabled audio tracks, group and output channels;
-  plugins on effect channels are disregarded — whose
-  plugins report more latency than `audio.constrainLatencyThreshold` (in ms, 0 by default, so all of them) are
-  constrained at the graph build (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is
-  switched to its low-latency mode (`SlotInstances::setLowLatency`), out of the graph while the job thread switches
-  and activates it again, so its latency drops, and one without is turned off, its node left out of the graph so the
-  audio passes the slot unchanged; a plugin already in its low-latency mode keeps playing, even if that still reports
-  more than the threshold (p. 499: it gets the mode switched on, not turned off). Turning the setting off or the
-  channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency` reports
-  the affected slots with `off` or `lowLatency`, and
-  their latency as it now is. Constrain Delay Compensation limits what the graph's delay compensation does on the live
-  path; turning it off again restores full compensation (p. 994).
+  plugins on effect channels are disregarded — whose plugins report more latency than
+  `audio.constrainLatencyThreshold` (in ms, 0 by default, so all of them) are constrained at the graph build
+  (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is switched to its low-latency mode
+  (`SlotInstances::setLowLatency`), out of the graph while the job thread switches and activates it again, so its
+  latency drops, and one without is turned off, its node left out of the graph so the audio passes the slot unchanged;
+  a plugin already in its low-latency mode keeps playing, even if that still reports more than the threshold (p. 499:
+  it gets the mode switched on, not turned off). The mode crosses to plugins in host processes too. Turning the setting
+  off or the channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency`
+  reports the affected slots with `off` or `lowLatency`, and their latency as it now is. Constrain Delay Compensation
+  limits what the graph's delay compensation does on the live path; turning it off again restores full compensation
+  (p. 994).
 - **Delay compensation across the graph** (#71, reference manual p. 994). When the graph compiles, each node's path
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is
   shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and
