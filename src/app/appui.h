@@ -698,6 +698,15 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_workspaces;          // the open workspaces organizer's document
 		Rml::ObserverPtr<Rml::Element> m_profiles;            // the open profile manager's document
 		Rml::ObserverPtr<Rml::Element> m_windowsDialog;       // the open Windows dialog's document
+		// The constructor's setup steps, in the order it runs them.
+		void setupShellHooks();
+		void setupTempoKeys();
+		void setupPanels();
+		void setupFileCommands();
+		void setupTrackCommands();
+		void setupProjectCommands();
+		void setupTrackKeys();
+		void setupTransportKeys();
 		// User scripts (#209).
 		void addScripts();
 		// Finds the scripts in the folder and makes their commands; returns whether they changed.
