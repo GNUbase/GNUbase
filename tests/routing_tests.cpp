@@ -1220,3 +1220,241 @@ TEST_CASE(
 	const Json midi = run(client, "track.add", {{"type", "midi"}});
 	CHECK(!client.call("automationLane.add", {{"track", midi.at("track").at("id")}, {"target", target}}).ok());
 }
+
+TEST_CASE("channel.set sets direct routing slots, switches and sums them and undoes", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId midi = channelOf(run(client, "track.add", {{"type", "midi"}}));
+	const Json project = run(client, "project.get");
+	const ObjectId main = std::find_if(project.at("busses").begin(), project.at("busses").end(),
+		[](const Json& bus) { return bus.at("mainMix") == true; })
+							  ->at("id")
+							  .get<ObjectId>();
+	const ObjectId inputBus = std::find_if(project.at("busses").begin(), project.at("busses").end(),
+		[](const Json& bus) { return bus.at("direction") == "input"; })
+								  ->at("id")
+								  .get<ObjectId>();
+
+	// Eight slots: the first mirrors the main output and is active, the others are empty and off.
+	const Json fresh = channel(client, audio).at("directRouting");
+	CHECK(fresh.at("summing") == false);
+	REQUIRE(fresh.at("routes").size() == 8);
+	CHECK(fresh.at("routes")[0] == Json({{"destination", main}, {"active", true}}));
+	CHECK(fresh.at("routes")[1] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(channel(client, midi).at("directRouting") == Json({{"summing", false}, {"routes", Json::array()}}));
+
+	// Activating another slot switches to it; only what the item names changes.
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}}}});
+	Json routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(routes[0].at("active") == false);
+	CHECK(routes[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(channel(client, audio).at("output") == main);
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 3}, {"destination", group}, {"active", true}}}}}}});
+	routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(routes[1].at("active") == false);
+	CHECK(routes[2] == Json({{"destination", group}, {"active", true}}));
+
+	// Summing lets several slots play together; turning it off leaves the lowest active one.
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"summing", true}, {"routes", {{{"slot", 2}, {"active", true}}}}}}});
+	routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(channel(client, audio).at("directRouting").at("summing") == true);
+	CHECK(routes[1].at("active") == true);
+	CHECK(routes[2].at("active") == true);
+	run(client, "channel.set", {{"channel", audio}, {"directRouting", {{"summing", false}}}});
+	routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(routes[0].at("active") == false);
+	CHECK(routes[1].at("active") == true);
+	CHECK(routes[2].at("active") == false);
+
+	// The first slot's destination is the channel's output.
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 1}, {"destination", group}, {"active", true}}}}}}});
+	CHECK(channel(client, audio).at("output") == group);
+	CHECK(channel(client, audio).at("directRouting").at("routes")[0].at("destination") == group);
+	CHECK(channel(client, audio).at("directRouting").at("routes")[0].at("active") == true);
+	run(client, "history.undo");
+	CHECK(channel(client, audio).at("output") == main);
+
+	// Clearing the active destination deactivates it and falls back to the main output.
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}}}});
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", 0}}}}}}});
+	routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(routes[0].at("active") == true);
+	CHECK(routes[1] == Json({{"destination", 0}, {"active", false}}));
+
+	// Refusals: slot, empty active slot, destination type, MIDI channels and loops.
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 0}}}}}}}),
+		ContainsSubstring("direct routing slot"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 9}}}}}}}),
+		ContainsSubstring("direct routing slot"));
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 4}, {"active", true}}}}}}}),
+		ContainsSubstring("destination"));
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", inputBus}}}}}}}),
+		ContainsSubstring("direct routing"));
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", audio}}}}}}}),
+		ContainsSubstring("direct routing"));
+	CHECK_THAT(reject(client, "channel.set", {{"channel", midi}, {"directRouting", {{"summing", true}}}}),
+		ContainsSubstring("direct routing"));
+	run(client, "channel.set", {{"channel", group}, {"output", effect}});
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", effect}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", group}}}}}}}),
+		ContainsSubstring("loop"));
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", effect}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", effect}}}}}}}),
+		ContainsSubstring("loop"));
+
+	// Undo takes the last change back.
+	run(client, "channel.set", {{"channel", audio}, {"directRouting", {{"summing", true}}}});
+	run(client, "history.undo");
+	CHECK(channel(client, audio).at("directRouting").at("summing") == false);
+}
+
+TEST_CASE("direct routing connects a channel after its fader to its active destinations", "[integration]")
+{
+	const double half = gain(-6.0);
+	{
+		Sends mixer;
+		run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		checkGain(mixer.output(1000), 1.0);
+	}
+	// Only the direct route plays: the track's audio goes through the effect channel.
+	{
+		Sends mixer;
+		run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+		mixer.set({{"directRouting", {{"routes", {{{"slot", 2}, {"destination", mixer.effect}, {"active", true}}}}}}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		checkGain(mixer.output(1000), half);
+	}
+	// Summing plays through the main output and the effect channel.
+	{
+		Sends mixer;
+		run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+		mixer.set({{"directRouting",
+			{{"summing", true}, {"routes", {{{"slot", 2}, {"destination", mixer.effect}, {"active", true}}}}}}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		checkGain(mixer.output(1000), 1.0 + half);
+	}
+	// Both destinations are after the fader.
+	{
+		Sends mixer;
+		run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+		mixer.set({{"volume", -6.0},
+			{"directRouting",
+				{{"summing", true}, {"routes", {{{"slot", 2}, {"destination", mixer.effect}, {"active", true}}}}}}});
+		run(mixer.client, "audio.render", {{"frames", 1000}});
+		checkGain(mixer.output(1000), half * (1.0 + half));
+	}
+}
+
+TEST_CASE("direct routing adds graph edges only for its active destinations", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const Json fresh = run(client, "graph.get");
+	REQUIRE(fresh.at("nodes").size() == 4);
+	CHECK(fresh.at("nodes")[1].at("audioInputs") == Json::array({2, 3}));
+	CHECK(fresh.at("nodes")[3].at("audioInputs") == Json::array());
+
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}}}});
+	const Json routed = run(client, "graph.get");
+	CHECK(routed.at("nodes")[1].at("audioInputs") == Json::array({3}));
+	CHECK(routed.at("nodes")[3].at("audioInputs") == Json::array({2}));
+
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}}}});
+	const Json summed = run(client, "graph.get");
+	CHECK(summed.at("nodes")[1].at("audioInputs") == Json::array({2, 3}));
+	CHECK(summed.at("nodes")[3].at("audioInputs") == Json::array({2}));
+	CHECK(summed.at("order").size() == summed.at("nodes").size());
+
+	// A configured but inactive destination adds no edge.
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 2}, {"active", false}}}}}}});
+	const Json main = run(client, "graph.get");
+	CHECK(main.at("nodes")[1].at("audioInputs") == Json::array({2, 3}));
+	CHECK(main.at("nodes")[3].at("audioInputs") == Json::array());
+}
+
+TEST_CASE("direct routing is remapped, cleared and saved with its channel", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json folder = run(client, "track.add", {{"type", "folder"}});
+	const ObjectId folderTrack = trackOf(folder);
+	const Json audioAdded = run(client, "track.add", {{"type", "audio"}, {"parent", folderTrack}});
+	const ObjectId audio = channelOf(audioAdded);
+	const Json groupAdded = run(client, "track.add", {{"type", "group"}, {"parent", folderTrack}});
+	const ObjectId group = channelOf(groupAdded);
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", group}, {"active", true}}}}}}});
+
+	// Duplicating a folder sends the copies of the channels inside it to the copies of their destinations.
+	const Json copied = run(client, "track.duplicate", {{"track", folderTrack}});
+	const ObjectId copyFolder = trackOf(copied);
+	ObjectId copyAudio = 0;
+	ObjectId copyGroup = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& track : project.at("tracks"))
+		if (track.at("parent") == copyFolder)
+		{
+			if (track.at("type") == "audio")
+				copyAudio = track.at("channel").get<ObjectId>();
+			else if (track.at("type") == "group")
+				copyGroup = track.at("channel").get<ObjectId>();
+		}
+	REQUIRE(copyAudio != 0);
+	REQUIRE(copyGroup != 0);
+	CHECK(channel(client, copyAudio).at("directRouting").at("routes")[1].at("destination") == copyGroup);
+	CHECK(channel(client, copyAudio).at("directRouting").at("routes")[1].at("active") == true);
+	CHECK(channel(client, audio).at("directRouting").at("routes")[1].at("destination") == group);
+
+	// Removing the destination clears the route and falls back to the main output.
+	run(client, "track.remove", {{"track", trackOf(groupAdded)}});
+	Json routes = channel(client, audio).at("directRouting").at("routes");
+	CHECK(routes[1] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(routes[0].at("active") == true);
+
+	// The project file keeps the routes.
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", copyGroup}, {"active", true}}}}}}});
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "direct-routing.dawproject").u8string();
+	const Json before = run(client, "project.get");
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	CHECK(run(client, "project.get") == before);
+
+	// A hand-edited file drops an invalid or looping route and falls back to the main output.
+	Json edited = before;
+	for (Json& item : edited.at("channels"))
+		if (item.at("id") == audio)
+			item.at("directRouting")["routes"][1]["destination"] = audio;
+	const Project loaded = projectFromJson(edited);
+	const DirectRouting& route = loaded.channels.at(audio).directRouting;
+	CHECK(route.destinations[0] == 0);
+	CHECK(route.actives == 1);
+}

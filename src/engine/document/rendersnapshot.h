@@ -275,7 +275,9 @@ namespace gnubase::engine
 		// Kind::None for none, and for an input bus, which input holds: only an output bus reaches the input from the
 		// graph.
 		RenderTarget inputMix;
-		RenderTarget output;
+		RenderTarget output; // the first direct routing slot
+		// The active direct routing destinations after the fader and panner, in slot order; slot 1 is output.
+		std::vector<RenderTarget> outputs;
 		std::string instrument; // instrument tracks: a built-in instrument's id or a plugin id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's

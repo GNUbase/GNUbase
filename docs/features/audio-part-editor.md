@@ -121,6 +121,11 @@ than it, leaves that selection as it is.
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
+- **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
+  activates one; its search field narrows them to those whose names contain the text in any case, hiding track
+  headings with no matching part, and each opening shows every part again. Activate Next Part and Activate Previous
+  Part (`editor.activateNextPart` and `editor.activatePreviousPart`) have no default keys; assigned keys cycle the
+  shown parts in the menu's order, going round at the ends, in the editor window and the lower zone.
 - **Toolbox** (p. 65). A right click in the part display opens `#ape-toolbox`, the toolbar's tools at the mouse, by the
   user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click
   without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
@@ -201,12 +206,12 @@ than it, leaves that selection as it is.
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools;
-Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing menu;
-nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and the
-independent track loop; the toolbar's context menu and the part display's context menu; the zoom tool's rectangle and
-zoom history, zoom key commands and zoom presets; shared copies of audio parts (audio parts have none yet). The
-waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping
-show and move as if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
+Show Part Borders; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing;
+quantizing and the independent track loop; the toolbar's context menu and the part display's context menu; the zoom
+tool's rectangle and zoom history, zoom key commands and zoom presets; shared copies of audio parts (audio parts have
+none yet). The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with
+real-time warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp
+yet (#1293).
 
 ## Checks
 
@@ -288,3 +293,9 @@ show and move as if unstretched: their length and the press's time in the clip d
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.
+
+- `tests/audioparteditor_ui_tests.cpp`: the Activate Part for Editing menu's search field narrows the parts by name in
+  any case, hides track headings with no matching part and shows every part when the menu opens again; choosing a
+  filtered part activates it; `editor.activateNextPart` and `editor.activatePreviousPart` are listed without default
+  keys, and with keys assigned cycle the parts in the menu's order, going round at the ends, in the editor window and
+  the lower zone.

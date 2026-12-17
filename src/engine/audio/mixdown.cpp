@@ -152,6 +152,19 @@ namespace gnubase::engine
 					if (channel.output.index < 0)
 						channel.output.kind = RenderTarget::Kind::None;
 				}
+				for (RenderTarget& target : channel.outputs)
+				{
+					if (target.kind == RenderTarget::Kind::None)
+						continue;
+					const auto& indices = target.kind == RenderTarget::Kind::Bus ? busses : channels;
+					target.index = indices.at(static_cast<size_t>(target.index));
+					if (target.index < 0)
+						target.kind = RenderTarget::Kind::None;
+				}
+				channel.outputs.erase(
+					std::remove_if(channel.outputs.begin(), channel.outputs.end(),
+						[](const RenderTarget& target) { return target.kind == RenderTarget::Kind::None; }),
+					channel.outputs.end());
 				for (size_t i = 0; i < channel.midiSendOutputs.size(); ++i)
 					if (int& output = channel.midiSendOutputs[i]; output >= 0)
 					{
