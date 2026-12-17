@@ -138,13 +138,15 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp, except
   marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit on one line, and chord and arranger at
   160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default for that type, in both the track list
-  and its settings dialog (#857). The name and controls area are as wide as that, and controls go onto more lines when
-  they don't fit, as many as the track's height shows. In a row too narrow for both, such as deep in folders or in a
-  narrow track list, the name gives way; what still doesn't fit is hidden at the row's right. The dialog keeps what the
-  setting has that it doesn't know, such as another type's width from a later GNUbase.
-- **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only while
-  the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name opens the
-  Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
+  and its settings dialog (#857). Widths outside the limits, such as those a later GNUbase widened them to, are held at
+  the limits when the settings file is read. The name and controls area are as wide as that, and controls go onto more
+  lines when they don't fit, as many as the track's height shows. A track type with no controls shown has a controls
+  area 0 dp wide, so its name keeps the room. In a row too narrow for both, such as deep in folders or in a narrow track
+  list, the name gives way; what still doesn't fit is hidden at the row's right. The dialog keeps what the setting has
+  that it doesn't know, such as another type's width from a later GNUbase.
+- **Track colors** (#1314). Code gives a track's `.track-color` strip its color as `background-color` and, only
+  while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
+  opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
   (`art/mockups/main-window.webp`), draws the strip as a 5 dp bar at the row's left edge, tints a folder's row in its
   color and lights the selected row in its track's color with an outline in it: the strip stretches across the row, and
   a nine-patch skin in the row's color (`track-row-folder`, `track-row-selected`, and `track-row-folder-hover` and
@@ -169,29 +171,30 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   write pass runs on one of the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of
   those lanes are plugin parameters; the themes show enabled in the record color, writing in the mute's and plugin
   parameters' writing inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track,
-  which leaves it enabled, pp. 872, 885; [automation.md](automation.md)), `timeBase` (musical or
-  linear, `.checked` when linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1
-  to 16 that sends `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing,
-  pp. 349, 1113), a chooser of instruments, visible connected MIDI output ports and installed devices
+  which leaves it enabled, pp. 872, 885; [automation.md](automation.md)), `timeBase` (musical or linear, `.checked` when
+  linear) and on MIDI tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1 to 16 that sends
+  `channel.set` `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113),
+  a chooser of instruments, visible connected MIDI output ports and installed devices
   ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's program selector
   ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No Program and the
   programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
   ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens
   and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
-  ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration`
-  (Channel Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on
-  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
-  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read,
-  goes from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
+  ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration` (Channel
+  Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on formats
+  other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
+  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes
+  from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
   toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
   a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
   quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
   exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
   (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
-  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track:
-  selecting the track on a click on Solo is a preference (p. 1600, Select Channel/Track on Solo, not yet). Folders show
-  Group Editing (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else;
-  the signature track shows Lock (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
+  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track, except
+  on Solo while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which
+  selects the track as a click on its row does. Folders show Group Editing (`groupEditing`,
+  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
+  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
   (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
@@ -201,8 +204,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
   ([markers.md](markers.md)). The defaults: mute, solo, record, monitor and read on audio tracks; mute, solo and read on
   the others with a channel; all three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a
-  freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track
-  (p. 220, [render-in-place.md](render-in-place.md)).
+  freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p.
+  220, [render-in-place.md](render-in-place.md)).
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -294,11 +297,12 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
 
 `resources/ui/track-controls.rml` (pp. 189–191), opened by `#track-controls-settings`, the context menu or the UI
 command `track.controlsSettings`: the track types with controls on the left (audio, instrument, MIDI, group, effect,
-folder and tempo), the hidden and the visible controls of the selected
-type, Add, Remove (not for mute and solo), Move Up, Move Down and Reset (the type's controls and controls area width,
-from `settings.list`), and below them Controls Area Width (`#controls-area-width`, the selected type's) and Track Name
-Width (`#track-name-width`, global), held at the setting's limits. OK saves every type with `settings.set`
-`ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the changes.
+folder and tempo), the hidden and the visible controls of the selected type, Add, Remove (not for mute and solo), Move
+Up, Move Down and Reset (the type's controls and controls area width, from `settings.list`), and below them Controls
+Area Width (`#controls-area-width`, the selected type's) and Track Name Width (`#track-name-width`, global), held at the
+setting's limits. Ctrl-click on a width field sets its default from `settings.list`. OK saves every type with
+`settings.set` `ui.trackControls` and `ui.trackWidths`, which the track list follows; Cancel and Escape drop the
+changes.
 
 ## Not yet
 
@@ -381,20 +385,26 @@ events refresh the choices, without adding project reads on level changes. The c
   tracks as one undo step and reselecting the current port, an unselected row routed alone with no MIDI track selected
   or another MIDI track selected; the divider dragged both ways and to both limits, with the rows, the event display and
   its lanes following, its double click, the width in `ui.layout`, from another client and `Docking::setSize`, a size
-  too large for the window, a narrow window, a side zone squeezing the main zone, a larger UI scale and the dragged
-  width after a restart; and the track name and each type's controls area width from the dialog, its limits, Ctrl-click
-  to the default and Reset, from another client and with defaults for what the setting leaves out, the setting's unknown
-  keys kept, the controls on more lines in a narrow controls area at any track list width, and the name giving way deep
-  in folders and in a narrow track list; heights, folded folders and the selection not taken into a new project's tracks
-  with the same ids, and heights and folded folders back after saving and loading the project; sending only the changes;
-  Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after another
-  client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose release
-  never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed meanwhile)
-  showing the project's heights and folded folders again; a folded folder that undo brings back being folded in the
-  list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation tracks
-  enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
+  set before its window is attached refused, a size too large for the window, a narrow window, a side zone squeezing the
+  main zone, a larger UI scale and the dragged width after a restart; and the track name and each type's controls area
+  width from the dialog, its limits, Ctrl-click to the type's default and Reset, from another client and with defaults
+  for what the setting leaves out, the setting's unknown keys kept, the controls on more lines in a narrow controls area
+  at any track list width, and the name giving way deep in folders and in a narrow track list, and an empty controls
+  area taking no room in a narrow track list; heights, folded folders and the selection not taken into a new project's
+  tracks with the same ids, and heights and folded folders back after saving and loading the project; sending only the
+  changes; Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after
+  another client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose
+  release never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed
+  meanwhile) showing the project's heights and folded folders again; a folded folder that undo brings back being folded
+  in the list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation
+  tracks enabled, writing, writing only plugin parameters, and a click while it writes punching out and keeping write on
   (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and
   2, a row's MIDI Channel list open over the rows below it for the mouse, including a folder row's toggle under an open
   list, the hover skins on colored folder and selected rows and a selected folder row's selected skin, the compact row
   buttons in the default theme, the strip back to a bar when the selected track's color is removed, and the 4 dp strip
   in the other themes and the default theme's look again after switching back.
+- `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
+  while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
+  checks that it is a preference, off by default.
+- `tests/settings_tests.cpp`: track widths from a later GNUbase outside the limits are held at the limits when the
+  settings file is read, and the held values are written back once the setting changes.

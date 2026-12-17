@@ -1373,6 +1373,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
         (".insert.bypassed, .insert.inactive", {"color": c["textMuted"]}),
         (".insert.empty .insert-name", {"color": c["textMuted"]}),
+        # Slots after the pre-/post-fader divider (#113, docs/features/plugin-slots.md): the divider's line and the
+        # post-fader slots, which differ in color from the pre-fader ones
+        (".insert.post-fader", {"color": c["textMuted"]}),
+        (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

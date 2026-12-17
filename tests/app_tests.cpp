@@ -334,6 +334,7 @@ namespace
 		}
 
 		std::string name() const override { return "fake"; }
+		std::string defaultDevice() override { return "fake-1"; }
 
 		std::vector<gnubase::audio::DeviceInfo> devices() override
 		{
@@ -495,6 +496,22 @@ TEST_CASE("the windowed app retries the saved audio device once, and announces t
 		CHECK(data.at("failed") ==
 			Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
 		CHECK(data.at("device") == Json{{"backend", "dummy"}, {"id", "dummy"}, {"name", "Dummy device"}});
+	}
+
+	// With the fallback device default, the saved id is the fake backend's default device, so it isn't tried again as
+	// the default fallback: still only twice, and the dummy device plays.
+	{
+		gnubase::engine::Engine settings(fakeBackends(true, state), dir.path());
+		gnubase::engine::Client client(settings);
+		call(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	}
+	state->failOpens = 3;
+	{
+		gnubase::engine::Engine engine(fakeBackends(true, state), dir.path());
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, Options{}, err));
+		CHECK(state->failOpens == 1);
+		CHECK_THAT(err.str(), ContainsSubstring("playing on the dummy device instead"));
 	}
 }
 

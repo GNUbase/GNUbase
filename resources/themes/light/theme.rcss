@@ -1883,6 +1883,14 @@
 	{
 		color: #566273;
 	}
+	.insert.post-fader
+	{
+		color: #566273;
+	}
+	.insert-divider.at .insert-divider-line
+	{
+		background-color: #0969da;
+	}
 	menuitem svg.effect-favorite
 	{
 		color: #566273;

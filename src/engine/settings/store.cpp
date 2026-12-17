@@ -78,14 +78,15 @@ namespace gnubase::engine::settings
 		// nothing fits, also when no entry does. left gets the entries that don't fit.
 		std::optional<Json> fitting(const Json& value, const Definition& setting, Json& left)
 		{
-			if (validate(value, setting.schema, setting.key).empty())
-				return value;
+			Json accepted = setting.normalize ? setting.normalize(value) : value;
+			if (validate(accepted, setting.schema, setting.key).empty())
+				return accepted;
 			const auto entries = setting.schema.find("additionalProperties");
-			if (!value.is_object() || entries == setting.schema.end() || !entries->is_object())
+			if (!accepted.is_object() || entries == setting.schema.end() || !entries->is_object())
 				return std::nullopt;
 			const Json properties = setting.schema.value("properties", Json::object());
 			Json kept = Json::object();
-			for (const auto& [key, entry] : value.items())
+			for (const auto& [key, entry] : accepted.items())
 			{
 				const auto known = properties.find(key);
 				if (validate(entry, known != properties.end() ? *known : *entries, setting.key + "." + key).empty())
@@ -562,10 +563,11 @@ namespace gnubase::engine::settings
 				continue;
 			}
 			const Definition& setting = definition(key);
-			if (const std::string problem = validate(value, setting.schema, key); !problem.empty())
+			const Json accepted = setting.normalize ? setting.normalize(value) : value;
+			if (const std::string problem = validate(accepted, setting.schema, key); !problem.empty())
 			{
 				Json dropped = Json::object();
-				const std::optional<Json> part = fitting(value, setting, dropped);
+				const std::optional<Json> part = fitting(accepted, setting, dropped);
 				m_report.problems.push_back(prefix);
 				m_report.problems.back().append(problem).append(part
 						? "; using the entries that fit, the value is left in the file"
@@ -575,7 +577,7 @@ namespace gnubase::engine::settings
 				m_fileValues[key] = value;
 				continue;
 			}
-			found->second = value;
+			found->second = accepted;
 			if (value != setting.defaultValue)
 				m_fileValues[key] = value;
 		}

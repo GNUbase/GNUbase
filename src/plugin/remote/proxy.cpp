@@ -623,7 +623,7 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, TrackInfoListener>(
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(
 			this, id);
 	}
 
@@ -1292,6 +1292,162 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock lock(m_mutex);
 		m_remoteControls = std::move(pages);
 		return true;
+	}
+
+	bool RemotePlugin::guiIsApiSupported(WindowApi api, bool floating) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiIsApiSupported");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(static_cast<uint8_t>(api));
+		writer.u8(floating ? 1 : 0);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiIsApiSupported, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiCreate(WindowApi api, bool floating)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCreate");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(static_cast<uint8_t>(api));
+		writer.u8(floating ? 1 : 0);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCreate, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	void RemotePlugin::guiDestroy()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiDestroy");
+		if (!has(Gui::extensionId()))
+			return;
+		static_cast<void>(call(*binding(), Message::GuiDestroy, {}, m_deadlines.job));
+	}
+
+	bool RemotePlugin::guiSetScale(double scale)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetScale");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.f64(scale);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSize(uint32_t& width, uint32_t& height) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSize, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool sized = reader.u8() != 0;
+		const uint32_t reportedWidth = reader.u32();
+		const uint32_t reportedHeight = reader.u32();
+		if (!reader.ok() || !sized)
+			return false;
+		width = reportedWidth;
+		height = reportedHeight;
+		return true;
+	}
+
+	bool RemotePlugin::guiCanResize() const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCanResize");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCanResize, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiAdjustSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u32(width);
+		writer.u32(height);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiAdjustSize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool adjusted = reader.u8() != 0;
+		const uint32_t adjustedWidth = reader.u32();
+		const uint32_t adjustedHeight = reader.u32();
+		if (!reader.ok() || !adjusted)
+			return false;
+		width = adjustedWidth;
+		height = adjustedHeight;
+		return true;
+	}
+
+	bool RemotePlugin::guiSetSize(uint32_t width, uint32_t height)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetSize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u32(width);
+		writer.u32(height);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetSize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetParent(const WindowHandle& parent)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetParent");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		write(writer, parent);
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetParent, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetTransient(const WindowHandle& owner)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetTransient");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		write(writer, owner);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiSetTransient, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiShow()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiShow");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiHide()
+	{
+		rt::assertNotRealtime("RemotePlugin::guiHide");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiHide, {}, m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
 
 	void RemotePlugin::trackInfoChanged()
