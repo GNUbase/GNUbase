@@ -1441,7 +1441,7 @@ namespace gnubase::engine
 				}
 			}
 			const double newValue =
-				info.minimum + (static_cast<double>(hardware) / 127.0) * (info.maximum - info.minimum);
+				info.minimum + ((static_cast<double>(hardware) / 127.0) * (info.maximum - info.minimum));
 			const Json result =
 				applyParameterValue(project, context, model, channel, parameter, Json{{"value", newValue}});
 			state.tracking = true;
