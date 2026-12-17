@@ -76,7 +76,7 @@
 			for _, type in ipairs({"global", "project"}) do
 				local rml = {}
 				for index, workspace in ipairs(workspaces[type]) do
-					rml[#rml + 1] = '<listitem value="' .. index .. '">' .. escape(workspace.name) .. "</listitem>"
+					rml[#rml + 1] = '<listitem value="' .. index .. '" data-i18n-user="">' .. escape(workspace.name) .. "</listitem>"
 				end
 				local list = document:GetElementById("workspaces-" .. type)
 				list.inner_rml = table.concat(rml)
@@ -155,16 +155,17 @@
 		end
 	</script>
 </head>
-<body onload="WorkspacesOrganizer.load(document)" onunload="WorkspacesOrganizer.close()">
+<body onload="WorkspacesOrganizer.load(document)" onunload="WorkspacesOrganizer.close()"
+	data-i18n-document-title="workspaces.title">
 	<dialog id="workspaces-dialog">
-		<div class="dialog-titlebar">Workspaces</div>
+		<div class="dialog-titlebar" data-i18n="workspaces.title"/>
 		<div class="lists">
 			<div>
-				<div>Global Workspaces</div>
+				<div data-i18n="workspaces.global"/>
 				<listview id="workspaces-global" onchange="WorkspacesOrganizer.select('global')"/>
 			</div>
 			<div>
-				<div>Project Workspaces</div>
+				<div data-i18n="workspaces.project"/>
 				<listview id="workspaces-project" onchange="WorkspacesOrganizer.select('project')"/>
 			</div>
 		</div>
@@ -172,12 +173,12 @@
 			<input type="text" id="workspace-name" onchange="WorkspacesOrganizer.rename(event)"/>
 		</div>
 		<div class="row">
-			<button id="workspaces-add" onclick="gnubase.ui.command{command = 'window.addWorkspace'}">Add</button>
-			<button id="workspaces-delete" onclick="WorkspacesOrganizer.delete()">Delete</button>
-			<button id="workspaces-up" onclick="WorkspacesOrganizer.move(-1)">Move Up</button>
-			<button id="workspaces-down" onclick="WorkspacesOrganizer.move(1)">Move Down</button>
+			<button id="workspaces-add" onclick="gnubase.ui.command{command = 'window.addWorkspace'}" data-i18n="common.add"/>
+			<button id="workspaces-delete" onclick="WorkspacesOrganizer.delete()" data-i18n="common.delete"/>
+			<button id="workspaces-up" onclick="WorkspacesOrganizer.move(-1)" data-i18n="workspaces.moveUp"/>
+			<button id="workspaces-down" onclick="WorkspacesOrganizer.move(1)" data-i18n="workspaces.moveDown"/>
 			<div class="spacer"/>
-			<button id="workspaces-close" result="ok">Close</button>
+			<button id="workspaces-close" result="ok" data-i18n="common.close"/>
 		</div>
 	</dialog>
 </body>

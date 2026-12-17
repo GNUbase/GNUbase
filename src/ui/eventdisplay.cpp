@@ -6,6 +6,7 @@
 #include "ui/cursors.h"
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -103,8 +104,9 @@ namespace gnubase::ui
 		}
 	}
 
-	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root)
-		: m_engine(engine), m_binding(binding), m_reads(reads),
+	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads,
+		const StringTable& strings, Rml::Element& root)
+		: m_engine(engine), m_binding(binding), m_reads(reads), m_strings(strings),
 		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent)

@@ -33,6 +33,8 @@ namespace Rml
 // cursor, a cross-hair cursor, zoom and scrolling. docs/features/event-display.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// A track's height before vertical zoom, in dp, until it gets one of its own (setTrackHeight), and the limits.
 	inline constexpr double g_trackHeight = 40.0;
 	inline constexpr double g_minTrackHeight = 20.0;
@@ -135,7 +137,8 @@ namespace gnubase::ui
 	class EventDisplay final : private Rml::EventListener
 	{
 	public:
-		EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::Element& root);
+		EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
+			Rml::Element& root);
 		~EventDisplay() override;
 		EventDisplay(const EventDisplay&) = delete;
 		EventDisplay& operator=(const EventDisplay&) = delete;
@@ -1145,6 +1148,7 @@ namespace gnubase::ui
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
+		const StringTable& m_strings;
 		const std::string m_wheelSteps; // what the wheel's steps over events change, for EngineBinding::sendStep
 		const std::string m_curveSteps; // what Nudge and Delete of selected curve points change, as m_wheelSteps
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went

@@ -44,6 +44,9 @@
 	"addTrack.typeTempo": "Tempo",
 	"addTrack.typeTranspose": "Transpose",
 	"addTrack.typeVca": "VCA",
+	"addWorkspace.global": "Global Workspace",
+	"addWorkspace.project": "Project Workspace",
+	"addWorkspace.title": "New Workspace",
 	"backup.keepActive": "Keep Current Project Active",
 	"backup.minimize": "Minimize Audio Files",
 	"backup.offline": "Make Offline Processing Permanent",
@@ -92,6 +95,7 @@
 	"ccAutomation.saveAsDefault": "Save As Default",
 	"ccAutomation.title": "CC Automation Setup",
 	"ccAutomation.useGlobalSettings": "Use Global Settings",
+	"common.add": "Add",
 	"common.cancel": "Cancel",
 	"common.clear": "Clear",
 	"common.close": "Close",
@@ -499,5 +503,12 @@
 	"unfreeze.deleteFiles": "Delete Freeze Files",
 	"unfreeze.keepFiles": "Keep Freeze Files",
 	"unfreeze.title": "Unfreeze Channel Options",
-	"versions.renameTitle": "Rename Version"
+	"versions.renameTitle": "Rename Version",
+	"workspaces.global": "Global Workspaces",
+	"workspaces.moveDown": "Move Down",
+	"workspaces.moveUp": "Move Up",
+	"workspaces.project": "Project Workspaces",
+	"workspaces.title": "Workspaces",
+	"zoomPreset.title": "Save Preset",
+	"zoomPresets.title": "Organize Presets"
 }

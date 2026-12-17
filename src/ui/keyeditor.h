@@ -27,6 +27,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ControllerLanes;
+	class StringTable;
 	class Toolbox;
 	struct TimeContext;
 }
@@ -80,7 +81,8 @@ namespace gnubase::ui
 		// drum: the drum editor (#129, reference manual pp. 1221-1242): the active track's drum map's sound list
 		// instead of the keyboard, its rows in the map's order, notes as diamonds and the drumstick instead of the draw
 		// tool.
-		KeyEditor(EngineBinding& binding, Rml::Element& root, std::string view, bool drum = false);
+		KeyEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
+			bool drum = false);
 		~KeyEditor() override;
 		KeyEditor(const KeyEditor&) = delete;
 		KeyEditor& operator=(const KeyEditor&) = delete;
@@ -448,6 +450,7 @@ namespace gnubase::ui
 		void chooseAttribute(const std::string& name);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		// The piano keyboard beside the grid, or in the track list's row for an in-place editor (setKeysHost), and
 		// its host there: the .track-keyboard element in the track's row.

@@ -1044,7 +1044,7 @@ namespace gnubase::app
 				added.create = [this, editor = added.id == "editor"](Rml::Element& element)
 				{
 					Rml::Element& page = editor || !m_trackVisibility ? element : m_trackVisibility->showPanel(element);
-					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_projectReads, page, "lower",
+					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_strings, m_projectReads, page, "lower",
 						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility);
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
@@ -1060,7 +1060,7 @@ namespace gnubase::app
 				added.create = [this](Rml::Element& element)
 				{
 					return std::make_shared<ui::MidiEditor>(
-						m_binding, m_projectReads, element, "lower", ui::EditorPart::EditorInspector);
+						m_binding, m_strings, m_projectReads, element, "lower", ui::EditorPart::EditorInspector);
 				};
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")
@@ -2615,7 +2615,7 @@ namespace gnubase::app
 		if (const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock())
 			floating->line.reset(); // before the event display it shows goes
 		m_toolbarQuantize.reset();
-		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, *root);
+		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, m_strings, *root);
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
@@ -2694,7 +2694,7 @@ namespace gnubase::app
 			[this](const std::string& events, float x, float y) { return dropArrangerEvents(events, x, y); });
 		m_rulerLanes = std::make_unique<ui::RulerLanes>(*m_eventDisplay);
 		m_inPlace = std::make_unique<ui::InPlaceEditors>(
-			*m_eventDisplay, m_binding, [this] { return m_trackList.get(); },
+			*m_eventDisplay, m_binding, m_strings, [this] { return m_trackList.get(); },
 			[this] { return m_engine.playbackPosition(); });
 		fillFloatingToolbar();
 		fillFloatingInfoLine();
@@ -3300,12 +3300,12 @@ namespace gnubase::app
 		m_docking.add({"editorVisibility", "Visibility", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_projectReads, element, "window", ui::EditorPart::Visibility);
+					m_binding, m_strings, m_projectReads, element, "window", ui::EditorPart::Visibility);
 			}});
 		m_docking.add({"editorInspector", "Inspector", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
-					m_binding, m_projectReads, element, "window", ui::EditorPart::GlobalTracks);
+					m_binding, m_strings, m_projectReads, element, "window", ui::EditorPart::GlobalTracks);
 			}});
 		m_editorSubscriptions.push_back(
 			m_binding.on("editor.changed", [this](const engine::Event& event) { followEditor(event.data); }));
@@ -3638,8 +3638,8 @@ namespace gnubase::app
 		}
 		document->Show();
 		// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
-		m_editor.editor = std::make_unique<ui::MidiEditor>(
-			m_binding, m_projectReads, *root, "window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
+		m_editor.editor = std::make_unique<ui::MidiEditor>(m_binding, m_strings, m_projectReads, *root, "window",
+			ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
 		m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
 		m_editor.editor->setCommandRunner(
 			[this](const std::string& command, Rml::Element* zone)
