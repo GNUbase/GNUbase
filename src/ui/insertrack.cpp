@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,6 +68,48 @@ namespace gnubase::ui
 			const auto found = std::find_if(processors.begin(), processors.end(), [&](const Json& each)
 				{ return each.at("id") == plugin.substr(prefix.size()) && each.at("instrument") == false; });
 			return found != processors.end() ? &*found : nullptr;
+		}
+
+		struct EffectItem
+		{
+			std::string id;
+			std::string name;
+		};
+
+		// The effects the selector offers: built-in ones processor.list marks offered, and third-party ones
+		// plugins.get lists as effects that are not hidden and in the active effect collection.
+		std::vector<EffectItem> offeredEffects(const Json& processors, const Json& plugins)
+		{
+			std::vector<EffectItem> effects;
+			for (const Json& effect : processors)
+			{
+				if (effect.at("instrument") == true || !effect.value("offered", true))
+					continue;
+				effects.push_back(
+					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>()});
+			}
+			if (!plugins.is_object())
+				return effects;
+			const auto collections = plugins.find("collections");
+			if (collections == plugins.end() || !collections->is_object())
+				return effects;
+			const auto kind = collections->find("effect");
+			if (kind == collections->end() || !kind->is_object())
+				return effects;
+			const std::string active = kind->value("activeCollection", std::string());
+			if (active.empty())
+				return effects;
+			for (const Json& plugin : plugins.value("plugins", Json::array()))
+			{
+				if (plugin.value("format", std::string()) == "builtin" || plugin.at("kind") != "effect" ||
+					plugin.value("hidden", false) || plugin.value("blocklisted", false))
+					continue;
+				const auto in = plugin.find("collections");
+				if (in == plugin.end() || !in->is_array() || std::find(in->begin(), in->end(), active) == in->end())
+					continue;
+				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>()});
+			}
+			return effects;
 		}
 
 		widgets::Options splitDestinations(const Json& project, uint64_t own)
@@ -118,6 +161,9 @@ namespace gnubase::ui
 																					m_effectMenuSlot = -1;
 																					m_menuChannel = 0;
 																					m_menuSlot = -1;
+																					m_dragDivider = -1;
+																					m_dragChannel = 0;
+																					m_dragContainer = nullptr;
 																				})),
 		  m_settingsChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
@@ -134,7 +180,12 @@ namespace gnubase::ui
 						  fillEffectMenu();
 				  }
 			  })),
-		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { readProcessors(); }))
+		  m_pluginsChanged(binding.on("plugins.changed",
+			  [this](const engine::Event&)
+			  {
+				  readProcessors();
+				  readPlugins();
+			  }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -145,6 +196,8 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.search")) + R"("/></menu><menu id=")" +
 				m_insertMenuId + R"("><menuitem class="insert-menu-select">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.selectEffect")) +
+				R"(</menuitem><menuitem class="insert-menu-last-pre">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.lastPreFader")) +
 				R"(</menuitem><menuitem class="insert-menu-remove">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) + "</menuitem>" +
 				quickSlotsMenuRml() + "</menu>");
@@ -162,8 +215,11 @@ namespace gnubase::ui
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Mousedown, this);
 		root.AddEventListener(Rml::EventId::Change, this);
+		for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
+			root.AddEventListener(id, this);
 
 		readProcessors();
+		readPlugins();
 		m_binding.send("settings.get", {{"key", "ui.effectFavorites"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -190,6 +246,8 @@ namespace gnubase::ui
 			root->RemoveEventListener(Rml::EventId::Click, this);
 			root->RemoveEventListener(Rml::EventId::Mousedown, this);
 			root->RemoveEventListener(Rml::EventId::Change, this);
+			for (const Rml::EventId id : {Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend})
+				root->RemoveEventListener(id, this);
 		}
 	}
 
@@ -217,6 +275,8 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxSlots; ++slot)
 		{
 			const std::string name = "inserts-" + std::to_string(slot);
+			rml += R"(<div class="insert-divider" gap=")" + std::to_string(slot) + R"(" title=")" +
+				text("inserts.dividerTip") + R"("><div class="insert-divider-line"/></div>)";
 			rml += R"(<div class="insert" slot=")";
 			rml += std::to_string(slot);
 			rml += R"(" contextmenu=")";
@@ -260,6 +320,8 @@ namespace gnubase::ui
 			rml += text("inserts.splitRightTip");
 			rml += R"(" data-i18n-user=""/></div></div><div class="insert-panel"/></div>)";
 		}
+		rml += R"(<div class="insert-divider" gap=")" + std::to_string(engine::g_maxSlots) + R"(" title=")" +
+			text("inserts.dividerTip") + R"("><div class="insert-divider-line"/></div>)";
 		return rml;
 	}
 
@@ -386,6 +448,19 @@ namespace gnubase::ui
 			});
 	}
 
+	void InsertRack::readPlugins()
+	{
+		m_binding.send("plugins.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_plugins = result.value;
+				if (m_effectMenu && m_effectMenu->IsClassSet("open"))
+					fillEffectMenu();
+			});
+	}
+
 	void InsertRack::show(const Json& project, const Json& channel, Rml::Element& container, uint64_t read)
 	{
 		m_project = &project;
@@ -393,6 +468,8 @@ namespace gnubase::ui
 			return;
 		m_showing = true;
 		const uint64_t channelId = channel.at("id").get<uint64_t>();
+		const int preFaderSlots =
+			static_cast<int>(channel.value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 		const widgets::Options destinations = splitDestinations(project, channelId);
 		const std::string channelText = std::to_string(channelId);
 		for (size_t index = 0; index < engine::g_maxSlots; ++index)
@@ -406,6 +483,8 @@ namespace gnubase::ui
 			const Json* slot = slotAt(channel, static_cast<int>(index));
 			const bool loaded = slot != nullptr;
 			setClass(*box, "empty", !loaded);
+			setClass(*box, "pre-fader", static_cast<int>(index) < preFaderSlots);
+			setClass(*box, "post-fader", static_cast<int>(index) >= preFaderSlots);
 			setClass(*box, "bypassed", loaded && slot->at("bypass") == true);
 			setClass(*box, "inactive", loaded && slot->at("active") == false);
 			setClass(*box, "open", loaded && m_openPanels.count(slot->at("id").get<uint64_t>()) != 0);
@@ -502,7 +581,22 @@ namespace gnubase::ui
 				}
 			}
 		}
+		showDivider(container, preFaderSlots);
 		m_showing = false;
+	}
+
+	void InsertRack::showDivider(Rml::Element& container, int gap)
+	{
+		Rml::ElementList dividers;
+		container.QuerySelectorAll(dividers, ".insert-divider");
+		const Rml::Element* row = container.QuerySelector(".insert[channel]");
+		const std::string channel = row != nullptr ? row->GetAttribute<Rml::String>("channel", "") : std::string();
+		for (Rml::Element* each : dividers)
+		{
+			if (!channel.empty() && each->GetAttribute<Rml::String>("channel", "") != channel)
+				each->SetAttribute("channel", channel);
+			setClass(*each, "at", each->GetAttribute<int>("gap", -1) == gap);
+		}
 	}
 
 	void InsertRack::changeInsert(Rml::Element& control, const Rml::Event& event)
@@ -635,7 +729,7 @@ namespace gnubase::ui
 	{
 		if (m_effectMenu == nullptr)
 			return;
-		const auto encode = [](const Json& value) { return Rml::StringUtilities::EncodeRml(value.get<std::string>()); };
+		const auto encode = [](const std::string& value) { return Rml::StringUtilities::EncodeRml(value); };
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.search")) + R"("/>)";
 		const Json* channel = projectChannel(m_effectMenuChannel);
@@ -646,32 +740,36 @@ namespace gnubase::ui
 				rml += R"(<menuitem class="no-effect">)" +
 					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.noEffect")) + "</menuitem><menuseparator/>";
 		}
-		std::vector<const Json*> favorites;
+		const std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
+		std::vector<const EffectItem*> favorites;
 		for (const Json& plugin : m_effectFavorites)
-			if (const Json* effect = builtinEffect(m_processors, plugin.get<std::string>()))
-				if (effect->value("offered", true))
-					favorites.push_back(effect);
+		{
+			const auto id = plugin.get<std::string>();
+			const auto found = std::find_if(
+				effects.begin(), effects.end(), [&id](const EffectItem& effect) { return effect.id == id; });
+			if (found != effects.end())
+				favorites.push_back(&*found);
+		}
+		const auto item = [&encode](const EffectItem& effect, const char* extra)
+		{
+			return R"(<menuitem )" + std::string(extra) + R"(effect=")" + encode(effect.id) + R"(" match=")" +
+				encode(text::asciiLower(effect.name)) + R"("><span data-i18n-user="">)" + encode(effect.name) +
+				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+		};
 		if (!favorites.empty())
 		{
 			rml += R"(<menuitem class="effect-header" disabled>)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.favorites")) + "</menuitem>";
-			for (const Json* effect : favorites)
-				rml += R"(<menuitem class="favorite" effect="builtin:)" + encode(effect->at("id")) +
-					R"("><span data-i18n-user="">)" + encode(effect->at("name")) +
-					R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+			for (const EffectItem* effect : favorites)
+				rml += item(*effect, R"(class="favorite" )");
 			rml += "<menuseparator/>";
 		}
-		for (const Json& effect : m_processors)
+		for (const EffectItem& effect : effects)
 		{
-			if (effect.at("instrument") == true || !effect.value("offered", true))
+			if (std::any_of(favorites.begin(), favorites.end(),
+					[&effect](const EffectItem* each) { return each->id == effect.id; }))
 				continue;
-			const bool favorite = std::any_of(favorites.begin(), favorites.end(),
-				[&effect](const Json* each) { return each->at("id") == effect.at("id"); });
-			if (favorite)
-				continue;
-			rml += R"(<menuitem effect="builtin:)" + encode(effect.at("id")) + R"("><span data-i18n-user="">)" +
-				encode(effect.at("name")) +
-				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+			rml += item(effect, "");
 		}
 		m_effectMenu->SetInnerRML(rml);
 	}
@@ -763,7 +861,7 @@ namespace gnubase::ui
 			});
 	}
 
-	void InsertRack::setMenuLabels(bool select, bool remove)
+	void InsertRack::setMenuLabels(bool select, bool remove, bool lastPre)
 	{
 		if (m_insertMenu == nullptr)
 			return;
@@ -778,6 +876,7 @@ namespace gnubase::ui
 			}
 		};
 		enable(".insert-menu-select", select);
+		enable(".insert-menu-last-pre", lastPre);
 		enable(".insert-menu-remove", remove);
 		const bool has = !m_menuParameter.is_null();
 		const std::string argument = has && !m_menuName.empty() ? "\"" + m_menuName + "\"" : std::string();
@@ -802,7 +901,7 @@ namespace gnubase::ui
 		m_menuTrack = track;
 		m_menuParameter = target;
 		m_menuName = name;
-		setMenuLabels(false, false);
+		setMenuLabels(false, false, false);
 	}
 
 	void InsertRack::assignQuickControl(int slot)
@@ -851,6 +950,20 @@ namespace gnubase::ui
 		}
 		if (m_insertMenu == nullptr)
 			return;
+		if (target.IsClassSet("insert-menu-last-pre") || target.Closest(".insert-menu-last-pre") != nullptr)
+		{
+			const Json* channel = projectChannel(m_menuChannel);
+			if (channel == nullptr || m_menuSlot < 0)
+				return;
+			const auto to = static_cast<int>(engine::g_maxSlots) < m_menuSlot + 1 ? static_cast<int>(engine::g_maxSlots)
+																				  : m_menuSlot + 1;
+			const int current =
+				static_cast<int>(channel->value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
+			if (to == current)
+				return;
+			m_binding.send("channel.set", {{"channel", m_menuChannel}, {"preFaderSlots", to}}, whenRefused());
+			return;
+		}
 		if (target.IsClassSet("insert-menu-select"))
 		{
 			if (m_menuSlot < 0 || m_menuChannel == 0)
@@ -918,7 +1031,12 @@ namespace gnubase::ui
 							}
 				}
 			}
-			setMenuLabels(true, loaded);
+			const int preFaderSlots = channel != nullptr
+				? static_cast<int>(channel->value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)))
+				: static_cast<int>(engine::g_maxSlots);
+			const bool lastPre =
+				loaded && m_menuSlot >= 0 && m_menuSlot < preFaderSlots && m_menuSlot + 1 != preFaderSlots;
+			setMenuLabels(true, loaded, lastPre);
 			break;
 		}
 		case Rml::EventId::Click:
@@ -976,13 +1094,8 @@ namespace gnubase::ui
 					const std::string search = text::asciiLower(target->GetAttribute<Rml::String>("value", ""));
 					for (int i = 0; i < m_effectMenu->GetNumChildren(); ++i)
 						if (Rml::Element* item = m_effectMenu->GetChild(i); item->HasAttribute("effect"))
-						{
-							const Json* effect =
-								builtinEffect(m_processors, item->GetAttribute<Rml::String>("effect", ""));
-							const std::string name =
-								effect != nullptr ? text::asciiLower(effect->at("name").get<std::string>()) : "";
-							setClass(*item, "hidden", name.find(search) == std::string::npos);
-						}
+							setClass(*item, "hidden",
+								item->GetAttribute<Rml::String>("match", "").find(search) == std::string::npos);
 				}
 				break;
 			}
@@ -990,8 +1103,83 @@ namespace gnubase::ui
 				target->GetAttribute<Rml::String>("control", "").rfind("inserts-", 0) == 0)
 				changeInsert(*target, event);
 			break;
+		case Rml::EventId::Dragstart:
+		case Rml::EventId::Drag:
+		case Rml::EventId::Dragend:
+			dragDivider(*target, event);
+			break;
 		default:
 			break;
 		}
+	}
+
+	void InsertRack::dragDivider(Rml::Element& target, const Rml::Event& event)
+	{
+		const Rml::Element* grip = nullptr;
+		for (const Rml::Element* up = &target; up != nullptr; up = up->GetParentNode())
+			if (up->IsClassSet("insert-divider"))
+			{
+				grip = up;
+				break;
+			}
+		if (grip == nullptr)
+			return;
+		if (event.GetId() == Rml::EventId::Dragstart)
+		{
+			const auto channelText = grip->GetAttribute<Rml::String>("channel", "");
+			if (channelText.empty())
+				return;
+			m_dragChannel = std::strtoull(channelText.c_str(), nullptr, 10);
+			m_dragDivider = grip->GetAttribute<int>("gap", -1);
+			Rml::Element* container = grip->GetParentNode();
+			m_dragContainer = container != nullptr ? container->GetObserverPtr() : nullptr;
+			return;
+		}
+		if (m_dragChannel == 0 || m_dragDivider < 0 || m_dragContainer == nullptr)
+			return;
+		Rml::Element* container = m_dragContainer.get();
+		if (container == nullptr)
+			return;
+		Rml::ElementList rows;
+		container->QuerySelectorAll(rows, ".insert[channel=" + std::to_string(m_dragChannel) + "]");
+		if (rows.empty())
+			return;
+		const auto top = [](Rml::Element* row) { return row->GetAbsoluteOffset(Rml::BoxArea::Border).y; };
+		const auto bottom = [&top](Rml::Element* row)
+		{ return top(row) + row->GetBox().GetSize(Rml::BoxArea::Border).y; };
+		const float mouse = event.GetParameter("mouse_y", 0.0F);
+		int nearestGap = m_dragDivider;
+		float nearest = std::numeric_limits<float>::max();
+		for (size_t gap = 0; gap <= rows.size(); ++gap)
+		{
+			float y = 0.0F;
+			if (gap == 0)
+				y = top(rows[0]);
+			else if (gap == rows.size())
+				y = bottom(rows.back());
+			else
+				y = (bottom(rows[gap - 1]) + top(rows[gap])) / 2.0F;
+			const float distance = std::abs(y - mouse);
+			if (distance < nearest)
+			{
+				nearest = distance;
+				nearestGap = static_cast<int>(gap);
+			}
+		}
+		m_dragDivider = nearestGap;
+		showDivider(*container, m_dragDivider);
+		if (event.GetId() != Rml::EventId::Dragend)
+			return;
+		const int to = m_dragDivider;
+		const uint64_t channelId = m_dragChannel;
+		m_dragDivider = -1;
+		m_dragChannel = 0;
+		m_dragContainer = nullptr;
+		const Json* channel = projectChannel(channelId);
+		if (channel == nullptr)
+			return;
+		const int current = static_cast<int>(channel->value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
+		if (current != to)
+			m_binding.send("channel.set", {{"channel", channelId}, {"preFaderSlots", to}}, whenRefused());
 	}
 }

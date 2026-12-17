@@ -414,6 +414,43 @@ TEST_CASE(
 	openPool(app, 6);
 }
 
+TEST_CASE("window.pool and the pool commands bring its window to the front when it is in one of its own", "[ui]")
+{
+	std::vector<ui::WindowId> raised;
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	docking.setFloating("pool", true);
+	const ui::Window* window = docking.windowOf("pool");
+	REQUIRE(window != nullptr);
+	const ui::WindowId panel = window->id();
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+
+	app.keys().run("window.pool", Json::object(), app.main(), nullptr);
+	CHECK(raised == std::vector<ui::WindowId>{panel});
+
+	// The pool's commands report their results in it, also from the Media menu, and its window comes to the front.
+	const auto viaMenu = [&](const std::string& command)
+	{
+		raised.clear();
+		click(app, "#menu-bar button[menu=media-menu]");
+		click(app, "#media-menu menuitem[command=\"" + command + "\"]");
+		REQUIRE(app.waitUntil([&] { return !raised.empty(); }));
+		CHECK(raised == std::vector<ui::WindowId>{panel});
+	};
+	viaMenu("pool.removeUnused");
+	viaMenu("media.removeMissing");
+	viaMenu("media.conform");
+
+	raised.clear();
+	app.keys().run("pool.findMissing", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {dir.path()});
+	REQUIRE(app.waitUntil([&] { return !raised.empty(); }));
+	CHECK(raised == std::vector<ui::WindowId>{panel});
+}
+
 TEST_CASE("the pool panel shows why Conform Files from the Media menu failed", "[ui]")
 {
 	const test::TempDir dir;

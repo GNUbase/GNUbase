@@ -100,3 +100,6 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
   when the rows are made again, at the maximum number of steps it moves up a row with its step, and a note for the
   oldest step goes with it when a new step drops it, also among steps of one action within a second, where it stays with its step by id. Enter racing another client's lower maximum, before the panel has seen it, sends the note to the step it was typed for, and a note for the step that maximum drops goes to no step. At the maximum, a drag ends when another client's new step drops the oldest one. The caret inside a note and a selection stay where they were when the rows are made again. A note for the last step goes when another client's gesture that ends where it started removes it, and when a new project clears the history. `tests/history_tests.cpp` also checks `history.describe` by id after the oldest steps went, and its refusals. `tests/uithemes_tests.cpp` checks that every theme dims the undone
   rows and their details and draws the separator.
+
+`tests/historypanel_tests.cpp` also checks that `window.history` brings the history panel's window to the front when it
+is in one of its own.

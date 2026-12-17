@@ -1733,7 +1733,7 @@ namespace gnubase::engine
 					++folder)
 					context.emit("poolFolder.added", {{"folder", toJson(folder->second)}});
 				for (auto clip = project.clips.lower_bound(firstNew); clip != project.clips.end(); ++clip)
-					context.emit("clip.added", {{"clip", toJson(clip->second)}});
+					context.emit("clip.added", {{"clip", toJson(project, clip->second)}});
 				return Json{{"tracks", tracks}};
 			});
 		model.addEdit(engine,

@@ -42,16 +42,18 @@ modes, solo defeat, the Deactivate All buttons and listen.
 
 ## In the mixer
 
-- Each strip's fader section has M, S and, for audio channels, L (`button[control=listen]`). A click switches the
-  state; on S, Ctrl-click (Cmd on macOS) solos exclusively, and Alt-click and click and hold (half a second,
-  `ui::SoloHold`) switch solo defeat (`ui::soloClick`).
-  S has `.checked` while soloed and `.defeated` with solo defeat; the themes draw solo defeat in the solo color on an
-  unlit button, and a listening L like monitoring.
+- Each strip's fader section has M, S and, for audio channels, L (`button[control=listen]`). A click switches the state;
+  on S, Ctrl-click (Cmd on macOS) solos exclusively, and Alt-click and click and hold (half a second, `ui::SoloHold`)
+  switch solo defeat (`ui::soloClick`). S has `.checked` while soloed and `.defeated` with solo defeat; the themes draw
+  solo defeat in the solo color on an unlit button, and a listening L like monitoring. A click on S selects the channel
+  while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on; off, it leaves
+  the selection as it is.
 - The toolbar's M, S and L buttons (`.mixer-toolbar button[deactivate=<state>]`) are Deactivate All Mute, Solo and
   Listen States: `.checked` while any channel has the state (solo or solo defeat), a click sends
   `channel.deactivateAll`.
-- The track list's S, and the inspector's S and L (not for MIDI channels), take the same clicks and show solo
-  defeat and listen too.
+- The track list's S, and the inspector's S and L (not for MIDI channels), take the same clicks and show solo defeat and
+  listen too. The track list's S selects its track when `ui.selectOnSolo` is on, and leaves the selection as it is when
+  off.
 - The project window's toolbar has the same Deactivate All buttons (p. 58) in its State Buttons section
   (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends.
 
@@ -72,7 +74,9 @@ Channels: Mute Sources as well (p. 1622); solo on directly monitored inputs with
   track out once listening ends, and the track glides in again and a second listening track beside it.
 - `tests/mixdown_tests.cpp`: a mixdown while a channel listens is the main mix, bit for bit.
 - `tests/dawproject_tests.cpp` saves and loads solo defeat and listen.
-- `tests/mixerwindow_tests.cpp`: S, Ctrl-click, Alt-click and click and hold on S, L, M and the toolbar's Deactivate
-  All buttons; `tests/tracklist_tests.cpp` the track list's Ctrl-click, Alt-click and click and hold on S;
-  `tests/inspector_tests.cpp` the inspector's S with its modifiers and L, and the project window toolbar's state
-  buttons.
+- `tests/mixerwindow_tests.cpp`: S, Ctrl-click, Alt-click and click and hold on S, L, M and the toolbar's Deactivate All
+  buttons, and Select Channel/Track on Solo (`ui.selectOnSolo`) selecting the channel only while it is on;
+  `tests/tracklist_tests.cpp` the track list's Ctrl-click, Alt-click and click and hold on S and Select Channel/Track on
+  Solo selecting its track only while the preference is on; `tests/preferences_tests.cpp` the preference's flag and
+  default; `tests/inspector_tests.cpp` the inspector's S with its modifiers and L, and the project window toolbar's
+  state buttons.

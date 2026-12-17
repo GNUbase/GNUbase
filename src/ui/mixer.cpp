@@ -7,6 +7,7 @@
 #include "platform/text.h"
 #include "ui/docking.h"
 #include "ui/insertrack.h"
+#include "ui/localization.h"
 #include "ui/metercolors.h"
 #include "ui/stringtable.h"
 #include "ui/widgets.h"
@@ -17,6 +18,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -68,6 +70,7 @@ namespace gnubase::ui
 		constexpr double g_sendKnobMin = -60.0;    // a send level knob's lowest level, as the fader's
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 8;                 // engine::g_maxSends
+		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
 		constexpr const char* g_addEffect = "add"; // a send destination list's Add Effect Track to Send
 		// The channel meters' +3 dB digital scale (reference manual pp. 467-468, 1614): -60 to +3 dB, and the marks
 		// beside its bars, each placed at its level's height on the bars.
@@ -270,6 +273,13 @@ namespace gnubase::ui
 		Json paramChange(const std::string& param, Json value)
 		{
 			const std::vector<std::string> keys = paramPath(param);
+			if (keys.size() == 4 && keys[0] == "directRouting" && keys[1] == "routes")
+			{
+				Json route = Json::object();
+				route["slot"] = std::stoi(keys[2]);
+				route[keys[3]] = std::move(value);
+				return Json{{"directRouting", {{"routes", Json::array({std::move(route)})}}}};
+			}
 			for (size_t i = keys.size(); i-- > 0;)
 			{
 				if (i > 0 && (keys[i - 1] == "bands" || keys[i - 1] == "sends"))
@@ -288,8 +298,8 @@ namespace gnubase::ui
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
 		// by default, the channel settings window shows them.
-		std::string sectionsRml(
-			bool audio, bool shown, bool hasSends, const std::string& insertsLabel, const std::string& insertsControls)
+		std::string sectionsRml(bool audio, bool shown, bool hasSends, bool direct, const std::string& insertsLabel,
+			const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			const auto knob = [&number](
@@ -366,17 +376,37 @@ namespace gnubase::ui
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
 							knob("strip.limiter.threshold", "Threshold", -30.0, 0.0, 0.0))) +
 				section("sends", "Sends", hasSends ? sends : "");
+			std::string directControls;
+			for (int slot = 1; slot <= g_directRoutes; ++slot)
+			{
+				const std::string path = "directRouting.routes." + std::to_string(slot) + ".";
+				const std::string label = std::to_string(slot);
+				const std::string title = "Direct Routing Slot " + label;
+				directControls +=
+					R"(<div class="mixer-row" slot=")" + label + R"(" contextmenu="mixer-direct-routing-menu">)";
+				directControls += toggle(path + "active", title.c_str(), label);
+				directControls += R"(<select param=")" + path + R"(destination" title="Direct Routing Destination )";
+				directControls += label + R"("/></div>)";
+			}
+			if (direct)
+				rml += R"(<div class="mixer-section mixer-direct-routing" section="directRouting" )"
+					   R"(label="Direct Routing" default="hidden" contextmenu="mixer-direct-routing-menu">)" +
+					(hasSends ? directControls : "") + "</div>";
 			return rml;
 		}
 
-		// The Quick Controls section (reference manual p. 495): a row per slot with the list of the track's parameters
-		// to assign and, once a parameter is assigned, its value. The strip is narrow, so the value goes below its
-		// list. The slots of a track's strip are filled by Mixer::showQuickControls.
-		std::string quickControlsRml()
+		// The Quick Controls section (reference manual p. 495): a header whose menu chooses whether destination and
+		// value show separately or combined, then a row per slot with the list of the track's parameters to assign
+		// and, once a parameter is assigned, its value. The strip is narrow, so in the separate view the value goes
+		// below its list. The slots of a track's strip are filled by Mixer::showQuickControls.
+		std::string quickControlsRml(const StringTable& strings)
 		{
-			std::string rml =
-				R"(<div class="mixer-section mixer-quick-controls" section="quickControls" label="Quick Controls" )"
-				R"(default="hidden">)";
+			const std::string title = encode(strings.text("quickControls.title"));
+			const std::string assignment = encode(strings.text("quickControls.parameterAssignment"));
+			std::string rml = R"(<div class="mixer-section mixer-quick-controls" section="quickControls" label=")" +
+				title +
+				R"(" default="hidden"><div class="mixer-quick-controls-header" contextmenu="mixer-quickcontrols-menu">)" +
+				title + "</div>";
 			for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 			{
 				const std::string number = std::to_string(slot);
@@ -384,7 +414,7 @@ namespace gnubase::ui
 				rml += number;
 				rml += R"("><select control="quickControl-)";
 				rml += number;
-				rml += R"(" title="Parameter Assignment"/><div class="quick-control-value" slot=")";
+				rml += R"(" title=")" + assignment + R"("/><div class="quick-control-value" slot=")";
 				rml += number;
 				rml += R"("/></div>)";
 			}
@@ -402,10 +432,14 @@ namespace gnubase::ui
 			return {{"bell", "Parametric"}, {"highShelf", "High Shelf"}, {"highCut", "High Cut"}};
 		}
 
-		// Where a channel plays: its output and its sends' destinations.
+		// Where a channel plays: its output, its direct routing destinations and its sends' destinations.
 		std::vector<Json> routing(const Json& channel)
 		{
 			std::vector<Json> to{channel.value("output", Json())};
+			const auto direct = channel.find("directRouting");
+			if (direct != channel.end() && direct->is_object())
+				for (const Json& route : direct->value("routes", Json::array()))
+					to.push_back(route.value("destination", Json()));
 			for (const Json& send : channel.value("sends", Json::array()))
 				to.push_back(send.value("destination", Json()));
 			return to;
@@ -841,7 +875,16 @@ namespace gnubase::ui
 		menus.emplace_back(R"(<menu id="mixer-send-slot-menu">)",
 			R"(<menuitem id="mixer-send-position">Move to Pre-Fader</menuitem>)"
 			R"(<menuitem id="mixer-send-add-effect">Add Effect Track to Send...</menuitem>)");
+		menus.emplace_back(R"(<menu id="mixer-direct-routing-menu">)",
+			R"(<menuitem type="toggle" direct-routing="summing" checked="">Summing Mode</menuitem>)");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
+		// The Quick Controls section header's menu (reference manual pp. 495-496).
+		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
+			R"(<menuitem submenu="quickControlsView">)" + encode(strings.text("quickControls.showAs")) + R"(<menu>)" +
+				R"(<menuitem quick-controls-view="combined">)" + encode(strings.text("quickControls.combined")) +
+				"</menuitem>"
+				R"(<menuitem quick-controls-view="separate" checked="">)" +
+				encode(strings.text("quickControls.separate")) + "</menuitem></menu></menuitem>");
 		menus.emplace_back(R"(<menu id="mixer-layout-pane" class="setup-pane">)", layout);
 		for (const auto& [open, items] : menus)
 		{
@@ -880,7 +923,8 @@ namespace gnubase::ui
 					// The History tab and the toolbar's Undo and Redo (reference manual pp. 443-444, 450).
 					if (reset)
 					{
-						m_sendSource.reset();    // a new project may reuse the same channel ids and rows
+						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
+						m_directSource.reset();
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
 						requestHistory();
@@ -1000,7 +1044,7 @@ namespace gnubase::ui
 		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
 				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
 				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
-				 "ui.selectionBrightness", "mixer.scrollToSelectedChannel"})
+				 "ui.selectionBrightness", "ui.selectOnSolo", "mixer.scrollToSelectedChannel"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -1998,6 +2042,25 @@ namespace gnubase::ui
 			});
 	}
 
+	void Mixer::showQuickControlsView()
+	{
+		const std::string name = m_quickControlsView == QuickControlsView::Combined ? "combined" : "separate";
+		if (Rml::Element* menu = this->menu("mixer-quickcontrols-menu"))
+		{
+			Rml::ElementList items;
+			menu->QuerySelectorAll(items, "[quick-controls-view]");
+			for (Rml::Element* item : items)
+				setChecked(*item, attribute(*item, "quick-controls-view") == name);
+		}
+		Rml::ElementList sections;
+		if (m_faderSection)
+			m_faderSection->QuerySelectorAll(sections, ".mixer-quick-controls");
+		for (Rml::Element* section : sections)
+			section->SetClass("combined", m_quickControlsView == QuickControlsView::Combined);
+		if (const Rml::Element* strips = m_strips.get(); strips != nullptr && strips->GetContext() != nullptr)
+			strips->GetContext()->RequestNextUpdate(0);
+	}
+
 	void Mixer::buildStrips(const std::vector<const MixerChannel*>& strips)
 	{
 		leaveNotes();
@@ -2041,10 +2104,11 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-				m_strings.text("inserts.title"), audio ? m_insertRack->rowsRml() : std::string());
+				m_kind != MixerKind::ChannelSettings, m_strings.text("inserts.title"),
+				audio ? m_insertRack->rowsRml() : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
-				rml += quickControlsRml();
+				rml += quickControlsRml(m_strings);
 			rml += R"(<div class="mixer-notes" section="notes" label="Notepad" default="hidden">)";
 			if (channel->channel != nullptr)
 				rml += R"(<textarea class="mixer-notes-field" rows="4"/>)";
@@ -2130,12 +2194,17 @@ namespace gnubase::ui
 			strip->QuerySelectorAll(sendControls, ".mixer-sends [param]");
 			for (Rml::Element* control : sendControls)
 				control->SetAttribute("contextmenu", "mixer-send-slot-menu");
+			Rml::ElementList directControls;
+			strip->QuerySelectorAll(directControls, ".mixer-direct-routing [param], .mixer-direct-routing .mixer-row");
+			for (Rml::Element* control : directControls)
+				control->SetAttribute("contextmenu", "mixer-direct-routing-menu");
 			m_stripOf[channel->id] = strip;
 		}
 		m_docking.arrangeSections(scrolled);
 		for (Rml::Element* zone : zones)
 			if (zone != nullptr)
 				m_docking.arrangeSections(*zone);
+		showQuickControlsView();
 		showMeters(readMeters()); // the watch shows only what changes
 	}
 
@@ -2238,6 +2307,11 @@ namespace gnubase::ui
 		{
 			m_defaultSendLevel = value.get<double>();
 			show();
+			return;
+		}
+		if (key == "ui.selectOnSolo")
+		{
+			m_selectOnSolo = value.get<bool>();
 			return;
 		}
 		if (key == "meter.position")
@@ -2488,6 +2562,12 @@ namespace gnubase::ui
 										 : outputChoices(m_project, channel.type, channel.id),
 						std::to_string(value.get<uint64_t>()));
 			}
+			else if (param.rfind("directRouting.routes.", 0) == 0 && endsWith(param, ".destination"))
+			{
+				if (value.is_number())
+					widgets::fill(*control, outputChoices(m_project, channel.type, channel.id),
+						std::to_string(value.get<uint64_t>()));
+			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
 			{
 				if (!value.is_null())
@@ -2674,6 +2754,18 @@ namespace gnubase::ui
 			m_binding.send("channel.set", std::move(parameters));
 		}
 		m_sendSource.reset();
+	}
+
+	void Mixer::showDirectRoutingMenu(Rml::Element& section)
+	{
+		m_directSource.reset();
+		Rml::Element* slotMenu = menu("mixer-direct-routing-menu");
+		Rml::Element* item = slotMenu != nullptr ? slotMenu->QuerySelector("[direct-routing=summing]") : nullptr;
+		const MixerChannel* channel = channelOf(&section);
+		if (item == nullptr || channel == nullptr || channel->channel == nullptr)
+			return;
+		m_directSource = section.GetObserverPtr();
+		setChecked(*item, channel->channel->value("directRouting", Json::object()).value("summing", false));
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -3369,11 +3461,18 @@ namespace gnubase::ui
 				faders.emplace_back(std::to_string(channel.id), channel.name);
 		const auto vca = group->at("vca").get<uint64_t>();
 		std::string fader = vca != 0 ? std::to_string(vca) : std::string();
-		faders.emplace_back("new", "New VCA Fader"); // or a new one (p. 517)
+		faders.emplace_back("new", m_strings.text("linkGroup.newVca")); // or a new one (p. 517)
 		if (fader.empty())
 			fader = faders.front().first;
 		if (Rml::Element* select = field("vcaFader"))
+		{
 			widgets::fill(*select, faders, fader);
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i);
+						option != nullptr && option->GetAttribute<Rml::String>("value", "") != "new")
+						option->SetAttribute("data-i18n-user", "");
+		}
 		for (const std::string link : {"vca", "volume", "pan", "eq", "dynamics", "sends", "inserts", "mute",
 				 "automation", "routing", "selection", "record"})
 			if (Rml::Element* box = field(link))
@@ -3496,12 +3595,11 @@ namespace gnubase::ui
 			return;
 		m_latencyDialog = dialog->GetObserverPtr();
 		m_latencyDialogChannel = channel;
-		std::string title = "Channel Latency Overview";
-		for (const MixerChannel& each : m_channels)
-			if (each.id == channel)
-				title += " - " + each.name;
 		if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
-			setText(*bar, title);
+			if (const auto found = std::find_if(m_channels.begin(), m_channels.end(),
+					[channel](const MixerChannel& each) { return each.id == channel; });
+				found != m_channels.end())
+				bar->SetInnerRML(localizedRml(m_strings, "latency.titleNamed", {{"name", found->name}}));
 		dialog->AddEventListener(g_dialogCloseEvent, this);
 		dialog->Show(Rml::ModalFlag::Modal);
 		m_binding.send("channel.latency", Json{{"channels", {channel}}},
@@ -3525,8 +3623,11 @@ namespace gnubase::ui
 		Rml::Element* foot = dialog != nullptr ? dialog->QuerySelector(".latency-total") : nullptr;
 		if (body == nullptr || foot == nullptr)
 			return;
-		const auto cell = [](std::string& rml, const std::string& text, const char* cls)
-		{ rml += "<td class=\"" + std::string(cls) + "\">" + encode(text) + "</td>"; };
+		const auto cell = [](std::string& rml, const std::string& text, const char* cls, bool user = false)
+		{
+			rml += "<td class=\"" + std::string(cls) + "\"" + (user ? " data-i18n-user=\"\"" : "") + ">" +
+				encode(text) + "</td>";
+		};
 		const auto ms = [](double value)
 		{
 			std::ostringstream text;
@@ -3537,19 +3638,19 @@ namespace gnubase::ui
 		std::string rml;
 		for (const Json& source : latency.at("sources"))
 		{
-			std::string type = "Panner";
+			std::string type = m_strings.text("latency.panner");
 			std::string msText = ms(source.at("ms").get<double>());
 			if (source.at("type") == "insert")
 			{
-				type = "Insert effect";
+				type = m_strings.text("latency.insert");
 				msText += source.value("hasLowLatency", false) ? " (*)" : " (**)";
 			}
 			else if (source.at("type") == "strip")
 			{
-				type = "Channel strip module";
+				type = m_strings.text("latency.strip");
 			}
 			rml += "<tr>";
-			cell(rml, source.at("name").get<std::string>(), "name");
+			cell(rml, source.at("name").get<std::string>(), "name", true);
 			cell(rml, type, "type");
 			cell(rml, msText, "ms");
 			cell(rml, std::to_string(source.at("latency").get<uint64_t>()), "samples");
@@ -3557,9 +3658,9 @@ namespace gnubase::ui
 		}
 		body->SetInnerRML(rml);
 		std::string total;
-		total += R"(<tr><td class="name">Total Channel Latency</td><td class="type"></td><td class="ms">)" +
-			encode(ms(latency.at("totalMs").get<double>())) + R"(</td><td class="samples">)" +
-			std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
+		total += R"(<tr><td class="name">)" + encode(m_strings.text("latency.total")) +
+			R"(</td><td class="type"></td><td class="ms">)" + encode(ms(latency.at("totalMs").get<double>())) +
+			R"(</td><td class="samples">)" + std::to_string(latency.at("total").get<uint64_t>()) + "</td></tr>";
 		foot->SetInnerRML(total);
 	}
 
@@ -3706,7 +3807,19 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
+			if (target->HasAttribute("direct-routing"))
+			{
+				Rml::Element* source = m_directSource.get();
+				m_directSource.reset();
+				if (source == nullptr || !m_root || !m_root->Contains(source))
+					break;
+				const MixerChannel* channel = channelOf(source);
+				if (channel == nullptr || channel->channel == nullptr)
+					break;
+				m_binding.send("channel.set",
+					{{"channel", channel->id}, {"directRouting", {{"summing", event.GetParameter("value", true)}}}});
+			}
+			else if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
 			{
 				const int count = std::clamp(static_cast<int>(std::lround(event.GetParameter("value", 0.0F))), 1,
 					engine::g_mixerMaxChannelCount);
@@ -3997,6 +4110,13 @@ namespace gnubase::ui
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
 			}
+			else if (target->HasAttribute("quick-controls-view"))
+			{
+				m_quickControlsView = attribute(*target, "quick-controls-view") == "combined"
+					? QuickControlsView::Combined
+					: QuickControlsView::Separate;
+				showQuickControlsView();
+			}
 			else if (target->HasAttribute("eq-transition")) // EQ/Filter Transition (pp. 461-462)
 			{
 				m_binding.send(
@@ -4097,6 +4217,9 @@ namespace gnubase::ui
 		{
 			const int button = event.GetParameter<int>("button", 0);
 			if (button == 1)
+				if (Rml::Element* section = closest(target, "mixer-direct-routing", m_root.get()))
+					showDirectRoutingMenu(*section);
+			if (button == 1)
 				if (Rml::Element* row = closest(target, "mixer-row", m_root.get());
 					row != nullptr && row->HasAttribute("send"))
 					showSendMenu(*row);
@@ -4114,9 +4237,21 @@ namespace gnubase::ui
 				break;
 			}
 			const Rml::Element* strip = closest(target, "mixer-channel", m_root.get());
+			Rml::Element* soloButton = target->HasAttribute("control") && attribute(*target, "control") == "solo"
+				? target
+				: target->Closest("[control=solo]");
+			// Select Channel/Track on Solo off (reference manual p. 1600): a click on Solo leaves the selection as it
+			// is.
+			if (strip != nullptr && button == 0 && soloButton != nullptr && !m_selectOnSolo &&
+				strip->Contains(soloButton))
+			{
+				m_pressed = 0;
+				m_pressedPlain = false;
+				m_pressedSelected = false;
+			}
 			// With Q-Link on or Shift+Alt held (p. 461), pressing a selected channel's controls keeps the selection
 			// that their changes go on to.
-			if (strip != nullptr && (m_quickLink || m_routeAll) &&
+			else if (strip != nullptr && (m_quickLink || m_routeAll) &&
 				m_selected.count(idAttribute(*strip, "channel")) != 0 &&
 				closest(target, "mixer-channel-name", m_root.get()) == nullptr)
 			{

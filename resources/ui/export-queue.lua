@@ -63,10 +63,10 @@ function mixdown.parameters(document)
 	local start, finish = tonumber(valueOf(document, "mixdown-start")), tonumber(valueOf(document, "mixdown-end"))
 	parameters.start, parameters["end"] = start and math.tointeger(start), finish and math.tointeger(finish)
 	local problem
-	if parameters.name == "" then problem = "Enter a name for the exported file"
-	elseif #parameters.channels == 0 then problem = "Choose a channel to export"
+	if parameters.name == "" then problem = gnubase.ui.translate{id="mixdown.errorName"}
+	elseif #parameters.channels == 0 then problem = gnubase.ui.translate{id="mixdown.errorChannel"}
 	elseif not parameters.start or not parameters["end"] or parameters.start < 0 or
-		parameters["end"] <= parameters.start then problem = "Enter a nonempty range in whole project samples" end
+		parameters["end"] <= parameters.start then problem = gnubase.ui.translate{id="mixdown.errorRange"} end
 	return parameters, problem
 end
 
@@ -78,21 +78,41 @@ local function same(a, b)
 	return true
 end
 
+local function queueDetails(settings, projectSampleRate)
+	local marker = "\x1f"
+	local hz = function(value)
+		return gnubase.ui.translate{id="mixdown.hz", arguments={value=mixdown.numberText(value)}}
+	end
+	local details = gnubase.ui.translate{id="mixdown.queueDetails", arguments={
+		folder = marker,
+		format = mixdown.choiceLabel(mixdown.fileTypes, settings.format),
+		sampleRate = hz(settings.sampleRate),
+		bitDepth = mixdown.choiceLabel(mixdown.bitDepths, settings.sampleFormat),
+		channelMode = mixdown.choiceLabel(mixdown.channelModes, settings.channelMode),
+		channels = gnubase.ui.translate{id="mixdown.channelCount", count=#settings.channels},
+		start = mixdown.numberText(settings.start),
+		["end"] = mixdown.numberText(settings["end"]),
+		projectRate = hz(projectSampleRate),
+		point = mixdown.pointLabel(settings.point),
+	}}
+	return (escape(details):gsub(marker, function()
+		return '<span data-i18n-user="">' .. escape(settings.folder) .. "</span>"
+	end))
+end
+
 local function showQueue(document)
 	local st, rows = state(document), {}
 	st.busy = true
 	for index, entry in ipairs(st.entries) do
 		local settings = entry.settings
-		local details = settings.folder .. " | " .. settings.format .. " | " .. mixdown.numberText(settings.sampleRate) ..
-			" Hz | " .. settings.sampleFormat .. " | " .. settings.channelMode .. " | " .. #settings.channels ..
-			" channel(s) | " .. mixdown.numberText(settings.start) .. " - " .. mixdown.numberText(settings["end"]) ..
-			" samples at " .. mixdown.numberText(entry.projectSampleRate) .. " Hz | " .. settings.point
 		rows[#rows + 1] = '<listitem id="mixdown-job-' .. index .. '" value="' .. index .. '"' ..
-			(st.selected == index and ' selected' or '') .. '>' .. index .. ". " .. escape(settings.name) ..
-			'<div class="queue-details">' .. escape(details) .. '</div></listitem>'
+			(st.selected == index and ' selected' or '') .. '>' .. index .. '. <span data-i18n-user="">' ..
+			escape(settings.name) .. '</span><div class="queue-details">' ..
+			queueDetails(settings, entry.projectSampleRate) .. '</div></listitem>'
 	end
 	document:GetElementById("mixdown-queue-list").inner_rml = table.concat(rows)
-	document:GetElementById("mixdown-queue-count").inner_rml = #st.entries .. " / 20 jobs"
+	document:GetElementById("mixdown-queue-count").inner_rml =
+		escape(gnubase.ui.translate{id="mixdown.queueCount", arguments={count=tostring(#st.entries)}})
 	enable(document, "mixdown-queue-add", #st.entries < 20)
 	enable(document, "mixdown-queue-start", #st.entries > 0)
 	enable(document, "mixdown-queue-clear", #st.entries > 0)
@@ -142,7 +162,9 @@ function mixdown.selectJob(document)
 	for id in pairs(wanted) do
 		st.channels[#st.channels + 1] = id
 		missing[#missing + 1] = '<div class="field channel"><input type="checkbox" id="mixdown-channel-' ..
-			id .. '"/><span>Missing channel ' .. id .. '</span></div>'
+			id .. '"/><span>' ..
+			escape(gnubase.ui.translate{id="mixdown.missingChannel", arguments={id=tostring(id)}}) ..
+			'</span></div>'
 	end
 	document:GetElementById("mixdown-missing-channels").inner_rml = table.concat(missing)
 	wanted = {}
