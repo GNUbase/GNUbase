@@ -574,3 +574,128 @@ TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
 	click(app, latency, "#channel-latency-dialog .buttons button");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "channel-latency"); }));
 }
+
+TEST_CASE("the recording and click dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+
+	// Lock Record, asking to stop and to punch out: Lua writes the punch out question and the confirm button.
+	app.call("transport.set", {{"lockRecord", true}});
+	app.call("transport.record");
+	app.ui().key(std::nullopt, "Num0");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "lock-record"); }));
+	{
+		const ui::WindowId window = audit(app, "lock-record");
+		const Json question = app.ui().dom(window, "#lock-record-question", 0).at("elements");
+		REQUIRE(question.size() == 1);
+		CHECK(test::translated(question[0].value("text", std::string())));
+		click(app, window, "#lock-record-dialog button[result=cancel]");
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "lock-record"); }));
+	}
+	app.ui().key(std::nullopt, "Num*");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "lock-record"); }));
+	{
+		const ui::WindowId window = audit(app, "lock-record");
+		const Json question = app.ui().dom(window, "#lock-record-question", 0).at("elements");
+		REQUIRE(question.size() == 1);
+		CHECK(test::translated(question[0].value("text", std::string())));
+		click(app, window, "#lock-record-dialog button[result=cancel]");
+		REQUIRE(app.waitUntil([&app] { return !shown(app, "lock-record"); }));
+	}
+	app.call("transport.set", {{"lockRecord", false}});
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("recording") == false; }));
+
+	// Max. Record Time: its title and the remaining time StatusLine writes, first without a recording track and then
+	// with one, so that the hours and minutes or minutes and seconds text is translated too.
+	run(app, "window.maxRecordTime");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "max-record-time"); }));
+	const ui::WindowId recordTimeWindow = shownDocument(app, "max-record-time").first;
+	const auto recordTime = [&app, recordTimeWindow]() -> std::string
+	{
+		const Json elements = app.ui().dom(recordTimeWindow, "#record-time", 0).at("elements");
+		return elements.size() == 1 ? elements[0].value("text", std::string()) : std::string();
+	};
+	REQUIRE(app.waitUntil([&] { return !recordTime().empty(); }));
+	audit(app, "max-record-time", "#record-time");
+	const Json recorded = app.call("track.add", {{"type", "audio"}, {"channels", 1}});
+	app.call("channel.set", {{"channel", recorded.at("channel").at("id")}, {"recordEnable", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::string text = recordTime();
+			return std::any_of(text.begin(), text.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+		},
+		std::chrono::seconds(10)));
+	audit(app, "max-record-time", "#record-time");
+	run(app, "window.maxRecordTime");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "max-record-time"); }));
+
+	// Click Pattern Editor: the heading C++ writes, the library's list with the fixed User Pattern entry and pattern
+	// names as user data, the stored message and the count error.
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.appUi().docking().setSectionHidden("project", "transport", "clickPattern", false);
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(app.main().id(), "#click-pattern", 0).at("elements").empty(); }));
+	click(app, std::nullopt, "#click-pattern");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "click-pattern"); }));
+	const ui::WindowId pattern = audit(app, "click-pattern", "#click-pattern-editor");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json button = app.ui().dom(pattern, "#click-pattern-store", 0).at("elements");
+			return !button.empty() && !button[0].value("attributes", Json::object()).contains("disabled");
+		}));
+	click(app, pattern, "#click-pattern-store");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json elements = app.ui().dom(pattern, "#click-pattern-error", 0).at("elements");
+			return !elements.empty() && !elements[0].value("text", std::string()).empty();
+		}));
+	audit(app, "click-pattern", "#click-pattern-editor");
+	typeText(app, pattern, "#click-pattern-count", "65");
+	click(app, pattern, "#click-pattern-heading");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json elements = app.ui().dom(pattern, "#click-pattern-error", 0).at("elements");
+			return !elements.empty() && !elements[0].value("text", std::string()).empty();
+		}));
+	audit(app, "click-pattern", "#click-pattern-editor");
+	click(app, pattern, "#click-pattern-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "click-pattern"); }));
+
+	// Metronome Setup, on every tab, with an output bus, an instrument track, an unavailable port and a saved pattern
+	// so that the lists show both fixed entries and user data.
+	const Json bus =
+		app.call("bus.add", {{"direction", "output"}, {"name", "Click & Cue"}, {"format", "stereo"}}).at("bus");
+	app.call("metronome.set", {{"audio", {{"outputs", {bus.at("id")}}}}, {"midi", {{"port", "dummy/out/Unplugged"}}}});
+	app.call("track.add", {{"type", "instrument"}, {"name", "Click Instrument"}});
+	app.call("metronome.savePatternPreset",
+		{{"numerator", 4}, {"denominator", 4}, {"name", "Foo"}, {"accents", {1, 2, 2, 2}}});
+	run(app, "window.metronomeSetup");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "metronome-setup"); }));
+	const ui::WindowId setup = shownDocument(app, "metronome-setup").first;
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(setup, "#click-active", 0).at("elements").empty(); }));
+	audit(app, "metronome-setup", "#metronome-setup");
+	click(app, setup, "#metronome-sounds-tab");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(setup, "#click-midi-channel", 0).at("elements").empty(); }));
+	audit(app, "metronome-setup", "#metronome-setup");
+	click(app, setup, "#metronome-patterns-tab");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(setup, "#pattern-clicks", 0).at("elements").empty(); }));
+	audit(app, "metronome-setup", "#metronome-setup");
+	click(app, setup, "#metronome-sounds-tab");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(setup, "#click-midi-channel", 0).at("elements").empty(); }));
+	typeText(app, setup, "#click-midi-channel", "17");
+	click(app, setup, "#metronome-ok");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json elements = app.ui().dom(setup, "#metronome-message", 0).at("elements");
+			return !elements.empty() && !elements[0].value("text", std::string()).empty();
+		}));
+	audit(app, "metronome-setup", "#metronome-setup");
+	click(app, setup, "#metronome-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
+}

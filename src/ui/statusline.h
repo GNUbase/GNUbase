@@ -15,16 +15,18 @@ namespace Rml
 // The project window's status line (#407): docs/features/status-line.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// Fills the status line's fields in root from audio.get and audio.changed: #record-format with the project's
 	// sample rate, with the class mismatch while the device runs at another one, and #lost-device with the name of
 	// the device that went away and the reason and its id as its title, with the class hidden while none is lost;
 	// #silent-device likewise with the name of a device that plays silence and why as its title; and
 	// #record-time with the remaining record time from recording.remainingTime, read again by update(). Use it on the
-	// UI thread; the binding must outlive it. Fields that root lacks, or that go, show nothing.
+	// UI thread; the binding and the table must outlive it. Fields that root lacks, or that go, show nothing.
 	class StatusLine
 	{
 	public:
-		StatusLine(EngineBinding& binding, Rml::Element& root);
+		StatusLine(EngineBinding& binding, const StringTable& strings, Rml::Element& root);
 
 		// Reads the remaining record time again, which the disk filling up changes too, while #record-time is
 		// shown; the app calls it every second.
@@ -35,6 +37,7 @@ namespace gnubase::ui
 		void showRecordTime(const engine::Json& time);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_recordFormat;
 		Rml::ObserverPtr<Rml::Element> m_lostDevice;
 		Rml::ObserverPtr<Rml::Element> m_silentDevice;

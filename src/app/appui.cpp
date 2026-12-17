@@ -1953,7 +1953,7 @@ namespace gnubase::app
 		m_docking.addStrip({"statusLine", "project", "Status Line", [this](Rml::Element& element)
 			{
 				// Its fields, which the docking system copied from the docked status line.
-				auto line = std::make_shared<ui::StatusLine>(m_binding, element);
+				auto line = std::make_shared<ui::StatusLine>(m_binding, m_strings, element);
 				m_floatingStatusLine = line;
 				return line;
 			}});
@@ -2017,7 +2017,8 @@ namespace gnubase::app
 		const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock();
 		if (!floating || !floating->element || !m_eventDisplay)
 			return;
-		floating->line = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, *floating->element.get());
+		floating->line =
+			std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *floating->element.get());
 		floating->line->followMarkers(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
@@ -2363,7 +2364,7 @@ namespace gnubase::app
 					root.RemoveChild(root.GetChild(i));
 		const ui::WindowId id = window.id();
 		auto controls = std::make_unique<ui::TransportControls>(
-			m_engine, m_binding, root,
+			m_engine, m_binding, m_strings, root,
 			[this, id](const std::string& command, const engine::Json& parameters)
 			{
 				if (ui::Window* found = m_shell.find(id))
@@ -2468,7 +2469,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Max. Record Time";
+		spec.title = m_strings.text("maxRecordTime.title");
 		spec.size = {260, 60};
 		spec.bounds = m_docking.bounds("maxRecordTime");
 		spec.hidden = m_hidden;
@@ -2483,7 +2484,7 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		m_maxRecordTime = std::make_unique<ui::StatusLine>(m_binding, *document);
+		m_maxRecordTime = std::make_unique<ui::StatusLine>(m_binding, m_strings, *document);
 		m_docking.saveWindows();
 	}
 
@@ -2650,10 +2651,10 @@ namespace gnubase::app
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
-		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, *document);
+		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, *document);
 		if (Rml::Element* info = document->GetElementById("info-line"))
 		{
-			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, *info);
+			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *info);
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document->GetElementById("track-list"))
@@ -2685,7 +2686,7 @@ namespace gnubase::app
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, *workspaces);
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
-		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding);
+		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
 		m_transposeLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding);
 		m_chordLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Chord);
 		m_scaleLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Scale);
@@ -4214,7 +4215,7 @@ namespace gnubase::app
 				if (field == nullptr)
 					return engine::Json::object();
 				ui::FileDialog dialog;
-				dialog.title = "Choose Click Sound";
+				dialog.title = m_strings.text("metronomeSetup.chooseSound");
 				dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
 				dialog.parent = m_main.id();
 				for (const ui::Window* window : m_shell.windows())
