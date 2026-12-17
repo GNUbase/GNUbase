@@ -64,9 +64,9 @@ namespace gnubase::ui
 			"ui.showControllers", "ui.noteBrightness", "ui.controllerBrightness", "editing.useDrumEditor"};
 
 		// What the display listens to in its root element and in its document.
-		constexpr std::array<Rml::EventId, 7> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+		constexpr std::array<Rml::EventId, 8> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
 			Rml::EventId::Mouseover, Rml::EventId::Mouseout, Rml::EventId::Mousescroll, Rml::EventId::Dblclick,
-			Rml::EventId::Dragdrop};
+			Rml::EventId::Dragdrop, Rml::EventId::Dragend};
 		constexpr std::array<Rml::EventId, 7> g_documentEvents = {Rml::EventId::Mousemove, Rml::EventId::Mouseup,
 			Rml::EventId::Resize, Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Keydown,
 			Rml::EventId::Keyup};
@@ -1170,6 +1170,17 @@ namespace gnubase::ui
 		return std::make_pair(m_laneTracks[lane], static_cast<int64_t>(std::llround(m_time.tempo.toTicks(seconds))));
 	}
 
+	bool EventDisplay::dropPhrase(uint64_t track, float x, float y)
+	{
+		if (!alive() || track == 0)
+			return false;
+		const std::optional<std::pair<uint64_t, int64_t>> drop = trackAt(x, y);
+		if (!drop)
+			return false;
+		m_binding.send("sampler.slicePhrase", {{"track", track}, {"target", drop->first}, {"position", drop->second}});
+		return true;
+	}
+
 	void EventDisplay::followChordPads(const Json& pads)
 	{
 		m_stepInput = pads.value("stepInput", false);
@@ -2159,11 +2170,11 @@ namespace gnubase::ui
 			if (const auto* dragged =
 					static_cast<const Rml::Element*>(event.GetParameter<void*>("drag_element", nullptr));
 				dragged != nullptr && dragged->HasAttribute("phrase"))
-				if (const auto drop =
-						trackAt(event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F)))
-					m_binding.send("sampler.slicePhrase",
-						{{"track", dragged->GetAttribute<int64_t>("phrase", 0)}, {"target", drop->first},
-							{"position", drop->second}});
+				dropPhrase(static_cast<uint64_t>(dragged->GetAttribute<int64_t>("phrase", 0)),
+					event.GetParameter<float>("mouse_x", 0.0F), event.GetParameter<float>("mouse_y", 0.0F));
+			break;
+		case Rml::EventId::Dragend:
+			dragEndedOutside(event);
 			break;
 		case Rml::EventId::Click:
 			click(target, event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0);
