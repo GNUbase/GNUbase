@@ -46,6 +46,9 @@ namespace gnubase::engine
 	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
 	inline constexpr int g_maxAudioChannels = 16;
 
+	// A channel has at most this many plugin slots (reference manual p. 544).
+	inline constexpr size_t g_maxSlots = 16;
+
 	enum class BusDirection : uint8_t
 	{
 		Input,
@@ -409,9 +412,13 @@ namespace gnubase::engine
 		bool solo = false;
 		bool soloDefeat = false;
 		bool listen = false;
-		// Audio channels: the plugin slots, from top to bottom; the audio passes through them before the fader.
+		// Audio channels: the plugin slots, from top to bottom. The first preFaderSlots pass the audio before the
+		// fader; the others pass it after the fader (reference manual pp. 477, 544).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::vector<ObjectId> slots = {};
+		// Audio channels: how many of the slots, from the top, are before the fader; the rest are after it
+		// (reference manual pp. 477, 544). 0 to g_maxSlots; every slot is before the fader by default.
+		size_t preFaderSlots = g_maxSlots;
 		// The notepad (reference manual p. 168): the user's notes on the channel, in the inspector and the mixer.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::string notes = {};
@@ -428,9 +435,6 @@ namespace gnubase::engine
 		// The loaded instrument stays in the document while its live source is inactive.
 		bool instrumentActive = true;
 	};
-
-	// A channel has at most this many plugin slots (reference manual p. 544).
-	inline constexpr size_t g_maxSlots = 16;
 
 	// A plugin slot has at most this many side-chain sources (#74).
 	inline constexpr size_t g_maxSideChainSources = 8;
@@ -1951,13 +1955,15 @@ namespace gnubase::engine
 		bool panBypass = false;
 		ChannelSections sections = {};
 		std::array<Send, g_maxSends> sends = {};
-		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+		std::vector<Slot> slots;           // the inserts, from top to bottom, with the ids they had
+		size_t preFaderSlots = g_maxSlots; // how many of the inserts are before the fader
 
 		bool operator==(const SnapshotChannel& other) const
 		{
 			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
 				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
-				sections == other.sections && sends == other.sends && slots == other.slots;
+				sections == other.sections && sends == other.sends && slots == other.slots &&
+				preFaderSlots == other.preFaderSlots;
 		}
 	};
 
@@ -2362,6 +2368,16 @@ namespace gnubase::engine
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
 
+	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
+	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
+	struct DirectRoutingRepeat
+	{
+		size_t slot = 0;
+		size_t first = 0;
+		ObjectId destination = 0;
+	};
+	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
+
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
 	// would come back to the track is routingLoops's.
@@ -2414,14 +2430,14 @@ namespace gnubase::engine
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
-				   a.directRouting, a.instrumentActive) ==
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
+				   a.sends, a.directRouting, a.instrumentActive) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
-				b.directRouting, b.instrumentActive);
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
+				b.sends, b.directRouting, b.instrumentActive);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

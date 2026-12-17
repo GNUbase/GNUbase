@@ -555,6 +555,34 @@ namespace gnubase::ui
 		return options;
 	}
 
+	namespace
+	{
+		// A direct routing slot's destination choices: the channel's output choices without the destinations another
+		// slot of the channel already uses (#108).
+		widgets::Options directRoutingChoices(
+			const Json& project, const std::string& type, uint64_t channel, const Json& channelJson, size_t slot)
+		{
+			widgets::Options options = outputChoices(project, type, channel);
+			const auto direct = channelJson.find("directRouting");
+			const Json routes = direct != channelJson.end() && direct->is_object()
+				? direct->value("routes", Json::array())
+				: Json::array();
+			for (size_t other = 0; other < routes.size(); ++other)
+			{
+				if (other == slot)
+					continue;
+				const uint64_t used = routes[other].value("destination", uint64_t{0});
+				if (used == 0)
+					continue;
+				const std::string value = std::to_string(used);
+				options.erase(std::remove_if(options.begin(), options.end(),
+								  [&value](const auto& option) { return option.first == value; }),
+					options.end());
+			}
+			return options;
+		}
+	}
+
 	// Where an audio track records from: an input bus, or an output bus, a group or an effect channel whose audio
 	// doesn't come back to it, which it then plays as it monitors it (reference manual pp. 472-473).
 	widgets::Options inputChoices(const Json& project, uint64_t channel)
@@ -2565,8 +2593,12 @@ namespace gnubase::ui
 			else if (param.rfind("directRouting.routes.", 0) == 0 && endsWith(param, ".destination"))
 			{
 				if (value.is_number())
-					widgets::fill(*control, outputChoices(m_project, channel.type, channel.id),
+				{
+					const std::vector<std::string> keys = paramPath(param);
+					const size_t slot = std::stoul(keys[2]) - 1;
+					widgets::fill(*control, directRoutingChoices(m_project, channel.type, channel.id, json, slot),
 						std::to_string(value.get<uint64_t>()));
+				}
 			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
 			{

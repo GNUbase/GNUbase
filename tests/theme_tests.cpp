@@ -789,6 +789,10 @@ TEST_CASE(
 		INFO("theme " << theme);
 		const bool tinted = std::string_view(theme) == "gnubase";
 		std::map<std::string, std::set<std::string>> values; // by property, the values the theme's rules give it
+		bool insetsFades = false;
+		bool insetsMarkers = false;
+		bool dimsNames = false;
+		bool dimsContents = false;
 		for (const auto& [selector, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
 		{
 			for (const char* property : {"own-fill-opacity", "own-color-tint", "event-inset"})
@@ -803,7 +807,21 @@ TEST_CASE(
 				INFO(selector);
 				CHECK(declarations.find("padding") == std::string::npos);
 			}
+			if (declarations.find("\tevent-inset: ") != std::string::npos)
+			{
+				insetsFades = insetsFades || selector.find("fade-lines") != std::string::npos;
+				insetsMarkers = insetsMarkers || selector.find("marker-events") != std::string::npos;
+			}
+			if (declarations.find("\tcolor: ") != std::string::npos)
+			{
+				dimsNames = dimsNames || selector.find("event-names.muted-events") != std::string::npos;
+				dimsContents = dimsContents || selector.find("part-contents.muted-events") != std::string::npos;
+			}
 		}
+		CHECK(insetsFades);
+		CHECK(insetsMarkers);
+		CHECK(dimsNames);
+		CHECK(dimsContents);
 		const std::map<std::string, std::string> defaults{
 			{"own-fill-opacity", "1"}, {"own-color-tint", "none"}, {"event-inset", "0dp"}};
 		for (const auto& [property, value] : defaults)
