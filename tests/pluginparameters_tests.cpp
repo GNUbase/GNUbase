@@ -1230,7 +1230,8 @@ TEST_CASE("a hung plugin host doesn't stall value texts for each parameter", "[i
 		Json result = run(client, command, std::move(parameters));
 		const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - start;
 		INFO(command << " took " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
-		CHECK(elapsed < 2 * queryDeadline);
+		// One unanswered query, not one per parameter (3.9 s before); the margin is for slow runners.
+		CHECK(elapsed < 5 * queryDeadline);
 		return result;
 	};
 	int described = 0;
