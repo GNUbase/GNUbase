@@ -1179,6 +1179,26 @@ TEST_CASE(
 			std::vector<Heard>{{0, Type::Controller, 0, 1, 2, {}}, {16, Type::Controller, 0, 1, 2, {}},
 				{16, Type::Controller, 0, 7, 100, {}}, {16, Type::Controller, 0, 10, 5, {}}});
 	}
+	SECTION("after a chase that didn't fit, a track only its mute button muted is chased in full too")
+	{
+		// The channel's kinds are CC 7 alone; after the incomplete chase the sequencer chases every kind again, next
+		// to what the strip sends.
+		auto withKinds = std::make_unique<MidiSequence>();
+		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}, *withKinds));
+		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {}, *withKinds);
+		heard.heardAgain = heardAgain;
+		heard.channelKinds = {7};
+		withKinds->chase.push_back(std::move(heard));
+		instrument->setSequence(std::move(withKinds));
+		fillInputBut(player, 1);
+		player.locate(100);
+		player.play(16); // room for CC 1 alone
+		heardAgain->store(HeardAgain::Muted);
+		player.play(16);
+		CHECK(ofType(player.heard, Type::Controller) ==
+			std::vector<Heard>{{0, Type::Controller, 0, 1, 2, {}}, {16, Type::Controller, 0, 1, 2, {}},
+				{16, Type::Controller, 0, 7, 100, {}}, {16, Type::Controller, 0, 10, 5, {}}});
+	}
 }
 
 TEST_CASE("a bank select chased for a track heard again brings its MIDI channel's later program after it", "[unit]")
@@ -1387,6 +1407,56 @@ TEST_CASE("a routed MIDI track heard again chases into its strip alone, in that 
 		CHECK(stripChase() == expected);
 	}
 	CHECK(ofType(player.heard, Type::Controller).empty());
+}
+
+TEST_CASE("a chase into a MIDI track's strip that doesn't fit goes on in the next block", "[unit]")
+{
+	// More controller kinds than a block holds: the strip's chase buffer fills in the first block, and the rest
+	// follows at the start of the next one, each once.
+	std::vector<RenderController> controllers;
+	for (int channel = 0; channel < 16; ++channel)
+		for (int number = 1; number <= 70; ++number)
+		{
+			if (number == 6 || number == 38)
+				continue;
+			RenderController event = control(10, number, 1);
+			event.channel = static_cast<uint8_t>(channel);
+			controllers.push_back(event);
+		}
+	REQUIRE(controllers.size() > graph::g_maxEventsPerBlock);
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack(controllers, {}, *sequence));
+	sequence->chaseIntoStrip = true;
+	auto sequencer = std::make_shared<MidiSequencer>();
+	sequencer->setSequence(std::move(sequence));
+	sequencer->setChase(chaseAll());
+	sequencer->prepareFor(48000.0, 16);
+	graph::EventBuffer input(graph::g_maxEventsPerBlock);
+	graph::EventBuffer output(graph::g_maxEventsPerBlock);
+	std::array<float, 16> samples{};
+	std::array<float*, 2> audio{samples.data(), samples.data()};
+	int64_t position = 100;
+	const auto block = [&](int64_t frames)
+	{
+		output.clear();
+		const graph::TransportSegment segment{0, static_cast<uint32_t>(frames), position};
+		graph::TransportBlock transport;
+		transport.playing = true;
+		transport.position = position;
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		sequencer->process({audio.data(), 2, static_cast<uint32_t>(frames), input, output, transport});
+		position += frames;
+	};
+	block(16);
+	REQUIRE(sequencer->stripChase()->size() == graph::g_maxEventsPerBlock);
+	const size_t rest = controllers.size() - graph::g_maxEventsPerBlock;
+	block(16);
+	REQUIRE(sequencer->stripChase()->size() == rest);
+	for (const ProcessEvent& event : *sequencer->stripChase())
+		CHECK(event.offset == 0);
+	block(16);
+	CHECK(sequencer->stripChase()->empty());
 }
 
 TEST_CASE("a chase that doesn't fit into the event buffer goes on in the next blocks, each event once", "[unit]")
