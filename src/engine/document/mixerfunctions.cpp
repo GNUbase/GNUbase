@@ -88,6 +88,7 @@ namespace gnubase::engine
 			saved.sends = channel.sends;
 			for (const ObjectId slot : channel.slots)
 				saved.slots.push_back(project.slots.at(slot));
+			saved.preFaderSlots = channel.preFaderSlots;
 			return saved;
 		}
 
@@ -126,7 +127,7 @@ namespace gnubase::engine
 				{"volume", saved.volume}, {"pan", saved.pan},
 				{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", saved.panLeft},
 				{"panRight", saved.panRight}, {"panBypass", saved.panBypass}, {"sends", std::move(sends)},
-				{"slots", std::move(slots)}};
+				{"slots", std::move(slots)}, {"preFaderSlots", saved.preFaderSlots}};
 			json.update(toJson(saved.sections));
 			return json;
 		}
@@ -162,6 +163,9 @@ namespace gnubase::engine
 			settings.panRight = checkedNumber(entry.value("panRight", Json(1.0)), 1.0, -1.0, 1.0, name + " panRight");
 			settings.panBypass = entry.value("panBypass", false);
 			settings.sections = sectionsFromJson(entry);
+			if (entry.contains("preFaderSlots"))
+				settings.preFaderSlots = static_cast<size_t>(checkedNumber(entry.at("preFaderSlots"), g_maxSlots, 0.0,
+					static_cast<double>(g_maxSlots), name + " preFaderSlots"));
 			const Json sends = entry.value("sends", Json::array());
 			for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
 			{
@@ -229,6 +233,7 @@ namespace gnubase::engine
 			channel.sends = saved.sends;
 			for (Send& send : channel.sends)
 				send.level = std::clamp(send.level, g_minChannelVolume, project.maxVolume);
+			channel.preFaderSlots = saved.preFaderSlots;
 			replaceSlots(project, context, id, saved.slots);
 		}
 
@@ -275,6 +280,7 @@ namespace gnubase::engine
 				channel.sections.eq = ChannelSections{}.eq;
 				channel.sections.eqBypass = false;
 				replaceSlots(project, context, id, {}); // the inserts go, with their plugins' automation
+				channel.preFaderSlots = g_maxSlots;
 				channel.sends = {};
 			}
 			else if (type == TrackType::Midi)
