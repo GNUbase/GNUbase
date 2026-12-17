@@ -275,3 +275,6 @@ Remove deleting it and saying so, and a refused `media.cleanup` (a project file 
 path) and found files that changed meanwhile counted among those looked for, and the files Clean Up Media Folders
 couldn't remove (`failed`) named with `.error`. `tests/docking_tests.cpp` checks `Docking::showing`,
 `tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
+
+`tests/poolpanel_tests.cpp` checks that `window.pool` and the results of `pool.removeUnused`, `media.locate`,
+`media.removeMissing` and `media.conform` bring the pool's window to the front when it is in one of its own.

@@ -165,7 +165,12 @@ One cycle on the audio thread:
 
 The **processing graph** (`src/engine/graph`) is what the audio thread runs:
 
-- Its nodes are busses, channels, built-in processors and plugin slots, joined by audio connections and event connections (notes, controllers, parameter changes). `describe` turns a render snapshot into a graph description: a node per bus, then a node per channel, with each channel's input and output routing; MIDI channels send events to their instrument channel instead of audio. A channel with plugin slots also gets a source node, which takes what plays into the channel and runs its source, and a plugin slot node per slot after it; the channel's own node then only runs the fader (#282). `graph.get` returns it.
+- Its nodes are busses, channels, built-in processors and plugin slots, joined by audio connections and event
+connections (notes, controllers, parameter changes). `describe` turns a render snapshot into a graph description: a node
+per bus, then a node per channel, with each channel's input and output routing; MIDI channels send events to their
+instrument channel instead of audio. A channel with plugin slots also gets a source node, which takes what plays into
+the channel and runs its source, a plugin slot node per pre-fader slot after it, then the channel's node, then a plugin
+slot node per post-fader slot (#282, #113); the channel's own node runs the strip and the fader. `graph.get` returns it.
 - The command thread compiles the description into a `CompiledGraph`: it orders the nodes, allocates every audio and event buffer and the delay lines that line up each node's audio inputs, prepares the processors, and computes each node's path latency from its longest input plus its own (#71). Compiling a new graph never stops the old one; `rt::SnapshotPublisher` swaps it in between two blocks, and the old one is freed on the command thread.
 - Every node sums its audio inputs in the order of their node indices once all are done. An input whose path latency is shorter than the node's longest is delayed by the difference in a ring buffer allocated at compile, so the sum is sample-aligned and stays bit-identical for any number of threads. A graph that replaces a playing one takes the rings over for the paths whose compensation stayed the same, matched by node and input, and moves or crossfades the others at the swap on the audio thread, choosing there from the graph that actually played and continuing any hold or fade, so a rebuild doesn't make the delayed paths drop out (#2510). Tracks, sends, group, effect and output channels, busses and the listen bus are all nodes, so their paths are compensated the same way, and so are plugin side-chain inputs (#74), each another audio input of its slot's node.
 - Processors (`graph::Processor`) belong to the descriptions, not to a compiled graph, so the next graph reuses them with their state and a rebuild causes no glitch. They are prepared again only when the sample rate or the block size changes, which only happens while audio is stopped.
@@ -274,17 +279,17 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
 
 - **`plugin::remote::RemotePlugin`**, the proxy, implements `plugin::Plugin` with the extensions `AudioPorts`,
   `ConfigurableAudioPorts`, `AudioPortsActivation`, `NotePorts`, `NoteNames`, `Params`, `State`, `Presets`, `Latency`,
-  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls` and `TrackInfoListener` by forwarding to
-  its instance; it caches ports, note ports, parameter infos, latency, tail, the render requirement, the voice info and
-  the remote control pages, and mirrors every parameter value from the events it sends and gets back. Note names and
-  key switches are asked each time, so they follow the loaded preset. A port switch while processing goes with the next
-  block on the audio connection. The proxy reads the ports again as soon as a layout request is applied, and keeps the
-  last layout requested per port and the ports switched, to configure a new instance the same way after a move or a
-  reload before it activates. The engine's track info goes with the plugin's creation, so the plugin can read it in
-  `init`, and is pushed when it changes and after a move or a reload; the plugin hears it through its
-  `TrackInfoListener`, which the proxy always offers. A change that would wait behind a slow call, such as a state
-  transfer, goes as a job instead. The other extensions follow with their tickets (#69). `process` is real-time safe:
-  it fills the block, rings the host and waits for the answer until the deadline, in slices of 1 ms, so a host that
+  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui` and `TrackInfoListener` by
+  forwarding to its instance; it caches ports, note ports, parameter infos, latency, tail, the render requirement, the
+  voice info and the remote control pages, and mirrors every parameter value from the events it sends and gets back.
+  Note names and key switches are asked each time, so they follow the loaded preset. A port switch while processing
+  goes with the next block on the audio connection. The proxy reads the ports again as soon as a layout request is
+  applied, and keeps the last layout requested per port and the ports switched, to configure a new instance the same
+  way after a move or a reload before it activates. The engine's track info goes with the plugin's creation, so the
+  plugin can read it in `init`, and is pushed when it changes and after a move or a reload; the plugin hears it through
+  its `TrackInfoListener`, which the proxy always offers. A change that would wait behind a slow call, such as a state
+  transfer, goes as a job instead. The other extensions follow with their tickets. `process` is real-time safe: it
+  fills the block, rings the host and waits for the answer until the deadline, in slices of 1 ms, so a host that
   crashed or was marked hung meanwhile fails the block at once. A request whose reply comes too late may still be
   carried out: a late create is followed by a destroy, a late activate by a deactivate.
 - **`plugin::remote::HostConnection`** starts a host process, shakes hands with it and runs its plugin control thread, which reads replies and notifications and is the only thread that touches the process: `kill()` asks it to end the process, so it never waits for a lock the monitor holds.
@@ -298,9 +303,11 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
   pass notifications on, send the host invalid blocks, kill a host in the middle of rendering, let one hang, kill an
   engine whose host's main thread hangs, and send control messages in parts, halfway and over the limit; they also
   compare note ports, note names, the render requirement, the process mode, the port layouts and activation, voices,
-  context menus, remote controls and track info in process and in every hosting mode, and check the note-port,
-  note-name and voice-info rescans and a track-info change, and that a configured plugin keeps its port layout, switched
-  ports and track info when it moves or is reloaded. A test in `rtcheck_tests.cpp` runs the proxy under the RT checker.
+  context menus, remote controls, the `Gui` extension and track info in process and in every hosting mode, open and
+  close the test format's fake editor with `plugin.openEditor` and `plugin.closeEditor` and check their events and a
+  host crash with the editor open, and check the note-port, note-name and voice-info rescans and a track-info change,
+  and that a configured plugin keeps its port layout, switched ports and track info when it moves or is reloaded. A
+  test in `rtcheck_tests.cpp` runs the proxy under the RT checker.
 - A watchdog gives every host process a deadline per audio cycle, so a plugin that stops answering delays one block at most before the recovery above takes over.
 - Plugin editors are windows of the host process, kept in front of and positioned relative to GNUbase's windows (#69).
 - Inside the host, every format is adapted to the **GNUbase plugin API**, modeled on CLAP: a core interface (`plugin::Plugin`, `plugin::Host`) plus extensions looked up by id, in `src/plugin`. [plugin-api.md](plugin-api.md) describes it, how each format maps onto it, and how it is split between the processes. GNUbase's own built-in plugins implement the same API but run inside the engine (#114).

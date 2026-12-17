@@ -9,8 +9,9 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
 - **What a snapshot keeps** (`MixerSnapshot` and `SnapshotChannel` in `src/engine/document/document.h`,
   `Project::mixerSnapshots`): a name, notes, and the settings of the audio-related channels (p. 451): of each channel
   with audio its fader, pan (the panner, its positions and pan bypass), pre section (filters, gain and phase),
-  equalizer, strip modules, sends and inserts (the plugins with their settings); of each VCA channel its fader; of
-  each bus its fader, pre section, equalizer and strip modules. MIDI channels and automation are not in snapshots.
+  equalizer, strip modules, sends and inserts (the plugins with their settings and `preFaderSlots`); of each VCA
+  channel its fader; of each bus its fader, pre section, equalizer and strip modules. MIDI channels and automation are
+  not in snapshots.
 - **Commands** (`src/engine/document/mixersnapshots.cpp`), numbered from 1 in the order the snapshots were saved:
   - `mixer.snapshots` lists them with their names and notes.
   - `mixer.snapshotAutomation` says, read-only, which of a snapshot's recalled channels contain automation data
@@ -72,14 +73,14 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
 ## Checks
 
 `tests/mixersnapshots_tests.cpp`: a recall gives the channels with audio, a VCA fader and a bus their saved fader, pan,
-pre gain, equalizer, send and inserts, leaves MIDI channels alone, and is one undo step; inserts as saved keep their
-ids; the recall settings and `channels` limit what is recalled, and channels added or removed since are left alone;
-snapshots are named, renamed, given notes and updated, not as undo steps, at most ten, and saved and loaded with the
-project; updating or setting a snapshot to what it already has changes nothing, leaving the revision, the history and
-the events alone; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have automation
-data, a fader and a plug-in lane counting and a lane without points not, `mixer.snapshotAutomation` answers the same
-without recalling and leaves the lanes in place, and the recall settings are the user setting `mixer.snapshotRecall`,
-with its defaults, bad values refused, and kept across a restart on the same settings folder.
+pre gain, equalizer, send, inserts and `preFaderSlots`, leaves MIDI channels alone, and is one undo step; inserts as
+saved keep their ids; the recall settings and `channels` limit what is recalled, and channels added or removed since are
+left alone; snapshots are named, renamed, given notes and updated, not as undo steps, at most ten, and saved and loaded
+with the project; updating or setting a snapshot to what it already has changes nothing, leaving the revision, the
+history and the events alone; a recall returns and announces (`mixer.snapshotRecalled`) the recalled channels that have
+automation data, a fader and a plug-in lane counting and a lane without points not, `mixer.snapshotAutomation` answers
+the same without recalling and leaves the lanes in place, and the recall settings are the user setting
+`mixer.snapshotRecall`, with its defaults, bad values refused, and kept across a restart on the same settings folder.
 `tests/mixersnapshots_ui_tests.cpp` drives a mixer window: the toolbar saves a snapshot, the Snapshot
 Functions menu updates and recalls it as one undo step, and Save Mixer Snapshot is disabled at ten; the Snapshots tab
 lists, selects and renames snapshots (Enter, Escape, a click elsewhere), keeps typed notes, updates the snapshot a

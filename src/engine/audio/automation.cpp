@@ -767,16 +767,25 @@ namespace gnubase::engine
 		// Not heard: a silent MIDI track, or an instrument track that is soloed out or disabled, whose sequencer may
 		// miss its parts' events too.
 		const bool absent = silent || automation.quiet;
-		const auto hear = [&](bool moved)
+		const auto hear = [&](bool moved, bool playing)
 		{
 			if (!silent)
 				m_heard = automation.revision;
 			else if (moved || newProcessors)
 				m_heard = 0;
 			if (!absent)
+			{
 				m_missed = HeardAgain::No;
+			}
 			else if (moved)
-				m_missed = automation.quiet ? HeardAgain::Quiet : std::max(m_missed, HeardAgain::Muted);
+			{
+				if (automation.quiet)
+					m_missed = HeardAgain::Quiet;
+				else
+					// A jump while only its button mutes it goes back from the full chase to the kinds its channel
+					// sends; a stop keeps it, where the strip gets no chase.
+					m_missed = playing ? HeardAgain::Muted : std::max(m_missed, HeardAgain::Muted);
+			}
 		};
 		// Heard again after playback moved while it was absent: its parts are chased after what it sends here.
 		m_heardAgain->store(absent ? HeardAgain::No : m_missed, std::memory_order_relaxed);
@@ -824,7 +833,7 @@ namespace gnubase::engine
 					if (out && value && !(lane.points.empty() && lane.reported))
 						emit(lane, 0, *value, glide(lane), *out, !renewed(lane, transport.position));
 				}
-			hear(moved);
+			hear(moved, false);
 			m_stoppedAt = transport.position;
 			m_next = -1;
 			return;
@@ -843,7 +852,7 @@ namespace gnubase::engine
 			first = false;
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.
-			hear(moved || automation.quiet);
+			hear(moved || automation.quiet, true);
 			m_next = segment.position + segment.frames;
 		}
 	}
@@ -1441,9 +1450,9 @@ namespace gnubase::engine
 						state.midiDropped.forget(event);
 			}
 		}
-		const auto take = [this, &state, &track](const graph::ProcessEvent& event) noexcept
+		const auto take = [&state, &track](const graph::ProcessEvent& event) noexcept
 		{
-			if (state.midiMuted && m_keepChase)
+			if (state.midiMuted)
 			{
 				state.midiDropped.drop(event);
 				return;

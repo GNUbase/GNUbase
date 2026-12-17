@@ -256,11 +256,12 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
-				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
-				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), RemoteControls::extensionId(), TrackInfoListener::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
+				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(),
+				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -550,6 +551,24 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		return true;
+	}
+
+	void write(Writer& writer, const WindowHandle& handle)
+	{
+		writer.u8(static_cast<uint8_t>(handle.api));
+		writer.u64(handle.handle);
+		writer.string(handle.exported);
+	}
+
+	bool read(Reader& reader, WindowHandle& handle)
+	{
+		const uint8_t api = reader.u8();
+		if (!reader.ok() || api > static_cast<uint8_t>(WindowApi::Wayland))
+			return false;
+		handle.api = static_cast<WindowApi>(api);
+		handle.handle = reader.u64();
+		handle.exported = reader.string();
+		return reader.ok();
 	}
 
 	void write(Writer& writer, const EventList& events)

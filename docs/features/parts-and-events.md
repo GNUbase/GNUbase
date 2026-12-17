@@ -122,13 +122,13 @@ modifiers, which change the keys below):
 | Gesture | Does | Reference |
 |---|---|---|
 | Click | Selects the event, or nothing on an empty spot | p. 253 |
-| Ctrl (Cmd) or Shift and a click | Adds the event to the selection or takes it out, also where the keys are a drag's tool modifier (Copy, Shared Copy, Disable Snapping at an edge): a press with them released without a drag. Such a press leaves the selection as it is until the drag starts, and the release works out the click from the selection then, without events that went meanwhile | |
+| Ctrl (Cmd) or Shift and a click | Adds the event to the selection or takes it out, also where the keys are a drag's tool modifier (Copy, Shared Copy, Disable Snapping at a lower corner): a press with them released without a drag. Such a press leaves the selection as it is until the drag starts, and the release works out the click from the selection then, without events that went meanwhile | |
 | Drag | Moves the selection, also onto other tracks; snapped ([snap.md](snap.md)) | p. 256 |
 | Alt and a drag; with Shift too | Copies the selection; shared copies of parts | pp. 270–271 |
 | Constraint Direction modifier (Ctrl/Cmd by default) while dragging | Keeps a move or copy across or up and down, whichever the mouse went further | pp. 256, 271 |
 | Left, Right | Selects the event before or after the selected one on its track | p. 253 |
 | Up, Down | Steps the track selection above or below, and selects the first event on the new track; an empty track keeps the selected events, and at the first or last track nothing changes | pp. 218, 253 |
-| Drag within 6 dp of an event's left or right edge | Resizes the selection: normal sizing, or sizing moves contents (`setSizingMovesContents`); Escape cancels the drag | p. 265 |
+| Drag within 6 dp of an event's lower left or right corner, the lower half of its lane | Resizes the selection: normal sizing, or sizing moves contents (`setSizingMovesContents`); Escape cancels the drag | p. 265 |
 | Drag of the repeat handle to the right; with Shift | Repeats the selection: real copies, shared ones with Shift (see below) | p. 271 |
 | Alt and a drag of the last selected event's lower right corner to the right; with Shift too | The same: real copies, shared ones with Alt and Shift | p. 271 |
 | Alt and a click | Splits the event there | p. 268 |
@@ -136,6 +136,10 @@ modifiers, which change the keys below):
 | Double click on an empty audio lane between the locators | Adds an audio part from one locator to the other | p. 250 |
 | Alt and a drag or click on an empty lane | Draws a part, as the draw tool does ([tools.md](tools.md)) | p. 250 |
 | Double click below the tracks | Adds a MIDI track ([add-track.md](add-track.md)) | p. 198 |
+
+The object selection tool resizes only at an event's lower left or right corner, the 6 dp edge in the lower half of its
+lane (p. 265); the rest of the edge acts as the event's middle, selecting and moving it. The fade handles in the upper
+corners and the volume control stay as they are ([fades.md](fades.md), [volume-curves.md](volume-curves.md)).
 
 Moving or copying a selection past the project start limits its shared offset after snapping: the earliest event
 lands at zero, even when another event was pressed. Musical moves keep their tick distances; linear moves keep their
@@ -165,10 +169,10 @@ With Alt held, and Shift too for shared copies, the lower right corner of the la
 its 6 dp edge) repeats instead of resizing or splitting. The copies follow the drag back to back after the selection,
 as many as the snapped distance covers in steps of the selection's length (from its first start to its last end),
 rounded to the nearest; the selected events show them while the button is held, and the release makes them with
-`repeat(count, shared)`, the dialog's `event.duplicate`, one undo step. Elsewhere the border still resizes, as before.
-Copies, duplicates and new parts become the selection. `app::AppUi` binds the reference's keys for them in the project
-window ([key-commands.md](key-commands.md)): Delete and Backspace delete, Mod+D duplicates, Mod+K repeats, Alt+X splits
-at the cursor, Mod and the arrows nudge, and so on.
+`repeat(count, shared)`, the dialog's `event.duplicate`, one undo step. The rest of the border acts on the event's
+middle, the lower corners resizing it. Copies, duplicates and new parts become the selection. `app::AppUi` binds the
+reference's keys for them in the project window ([key-commands.md](key-commands.md)): Delete and Backspace delete, Mod+D
+duplicates, Mod+K repeats, Alt+X splits at the cursor, Mod and the arrows nudge, and so on.
 
 The toolbar's Nudge section (`[section=nudge]`, hidden by default, pp. 62-63, 257-258, 267) has the Nudge Settings,
 whose button `#nudge-settings` opens the menu `#nudge-settings-menu` of the nudge grid ([snap.md](snap.md)); the points
@@ -247,30 +251,32 @@ Not yet: the info line (#89, which `event.get` feeds).
   `editing.dragDelay` setting in milliseconds; a selection on two tracks moved two tracks down and copied back in one
   undo step each, and only in time when a track's type doesn't fit; the arrow keys' commands along a track and at its
   ends, and the arrow keys and Up and Down scrolling the event they select into view, across and onto its lane
-  vertically; resizing at the edges, splitting with Alt, adding parts with a double click at a bar and between the
-  locators; the edit commands on the selection (delete, mute, lock, nudging, duplicating, moving to the cursor,
-  splitting at the cursor and the locators, gluing, filling the locators with the last copy cut, converting a shared
-  copy to a real one), the select submenu, muted events shown greyed out and locked ones kept; the lock and shared icons
-  inside the event's upper right corner, side by side, following `event.set`, a shared `event.copy`, `event.toRealCopy`
-  and undo; repeating by dragging: the handle's pointer, a drag over two lengths showing and making two real copies in
-  one undo step, with Shift shared ones, less than half a length none, Alt at the last selected event's lower right
-  corner, and a lane lower than two rows resizing there instead; a drag of an audio event's end and start showing, at
-  every step, the box, waveform, fades and volume line the release leaves: both edges in both sizing modes, snapped and
-  with Disable Snapping pressed and released mid-drag, while another client moves the event; an audio event and a MIDI
-  part selected together, and a second drag pressed before the display has the first one's project; a locked event
-  staying as it is; Escape cancelling it without reaching the key commands; an edge on a zero crossing with Snap to Zero
-  Crossing; a MIDI part's note drawn where the release puts it, in both modes; a drag whose release the display didn't
-  see, and one whose pressed event went, ending without their preview. With the engine held, a second release before the
-  first one's project reaches the display, and the project that lands a release coming in during the next drag with
-  another client's move in it, which asks that drag's preview again. A click on the same event right after a scripted
-  drag is a single click.
+  vertically; resizing at the lower corners, a press in the middle of the right edge moving the event instead, splitting
+  with Alt, adding parts with a double click at a bar and between the locators; the edit commands on the selection
+  (delete, mute, lock, nudging, duplicating, moving to the cursor, splitting at the cursor and the locators, gluing,
+  filling the locators with the last copy cut, converting a shared copy to a real one), the select submenu, and
+  `canRun`'s length rule for a range of no length (Split Range and the track nudges only); muted events shown greyed out
+  and locked ones kept; the lock and shared icons inside the event's upper right corner, side by side, following
+  `event.set`, a shared `event.copy`, `event.toRealCopy` and undo; repeating by dragging: the handle's pointer, a drag
+  over two lengths showing and making two real copies in one undo step, with Shift shared ones, less than half a length
+  none, Alt at the last selected event's lower right corner, and a lane lower than two rows resizing at its lower corner
+  instead; a drag of an audio event's end and start showing, at every step, the box, waveform, fades and volume line the
+  release leaves: both lower corners in both sizing modes, snapped and with Disable Snapping pressed and released
+  mid-drag, while another client moves the event; an audio event and a MIDI part selected together, and a second drag
+  pressed before the display has the first one's project; a locked event staying as it is; Escape cancelling it without
+  reaching the key commands; an edge on a zero crossing with Snap to Zero Crossing; a MIDI part's note drawn where the
+  release puts it, in both modes; a drag whose release the display didn't see, and one whose pressed event went, ending
+  without their preview. With the engine held, a second release before the first one's project reaches the display, and
+  the project that lands a release coming in during the next drag with another client's move in it, which asks that
+  drag's preview again. A click on the same event right after a scripted drag is a single click.
 - `tests/uiapp_tests.cpp` presses the default keys in the app's project window: select all, duplicate, mute, nudge and
   Backspace; Left and Right selecting parts, Up and Down stepping the tracks and selecting their first parts, also
   across a track without parts, only the track with no part selected, and changing nothing at the first or last track;
   and Mod+K, whose Repeat Events dialog makes three shared copies, and real copies from just a number typed and Enter;
   its count is edited as the dialog shows, before the next update, and again when Tab or Shift+Tab moves to it. It also
   adds MIDI and instrument parts while the start screen is open and after it closed, which show at their time and length
-  (#1855).
+  (#1855). It chooses a tool in the toolbox with a modifier held and checks the pointer keeps it, and runs the Edit
+  menu's Cut Time, Delete Time and Insert Silence, disabled without a range with a length and enabled with one.
 - The project-start checks cover move and copy previews and release at 1024 by 600, single and multiple selections,
   snapping on and off, musical and linear tracks, other tracks, and one-step undo. The fake-window checks cover left
   nudges, moving to the cursor, a musical preview across a tempo change, and musical nudges of mixed audio/MIDI

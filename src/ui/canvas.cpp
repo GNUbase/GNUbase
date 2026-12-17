@@ -914,15 +914,23 @@ namespace gnubase::ui
 		const double right = frame.right - frame.left;
 		const Rml::Property* size = GetProperty("handle-size");
 		const double handleSize = size == nullptr ? 0.0 : std::round(ResolveLength(size->GetNumericValue()));
+		const float inset = eventInset();
 		Rml::Mesh mesh;
 		double top = 0.0; // dp
 		for (const Lane& lane : m_lanes)
 		{
-			const double y0 = std::round(top * frame.dpRatio);
+			double y0 = std::round(top * frame.dpRatio);
 			top += lane.height;
-			const double y1 = std::round(top * frame.dpRatio);
+			double y1 = std::round(top * frame.dpRatio);
 			if (y1 <= frame.top || y0 >= frame.bottom || y1 - y0 < 2.0)
 				continue;
+			// Off the lane's edges as <event-lanes> keeps events, if the lane is high enough to keep a pixel between
+			// them.
+			if (y1 - y0 > 2.0 * inset)
+			{
+				y0 += inset;
+				y1 -= inset;
+			}
 			const auto y = [&](double gain) { return frame.y(y1 - (gain * (y1 - y0 - width)) - (width / 2.0)); };
 			if (colour.alpha != 0 && width > 0.0F)
 				for (const FadeLine& fade : lane.fades)

@@ -53,88 +53,88 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="render.settingsTitle">
 	<dialog id="render-settings-dialog">
-		<div class="dialog-titlebar" id="render-settings-title">Render Tracks</div>
+		<div class="dialog-titlebar" id="render-settings-title" data-i18n="render.tracksTitle"/>
 		<div class="row">
-			<label for="render-mode">Mode</label>
+			<label for="render-mode" data-i18n="render.mode"/>
 			<select id="render-mode">
-				<option value="separateEvents">As Separate Events</option>
-				<option value="blockEvents">As Block Events</option>
-				<option value="oneEvent" selected="">As One Event</option>
+				<option value="separateEvents" data-i18n="render.separateEvents"/>
+				<option value="blockEvents" data-i18n="render.blockEvents"/>
+				<option value="oneEvent" selected="" data-i18n="render.oneEvent"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="render-processing">Processing</label>
+			<label for="render-processing" data-i18n="render.processing"/>
 			<select id="render-processing">
-				<option value="dry">Dry</option>
-				<option value="channelSettings" selected="">Channel Settings</option>
-				<option value="completeSignalPath">Complete Signal Path</option>
-				<option value="completeSignalPathMasterFx">Complete Signal Path + Master FX</option>
+				<option value="dry" data-i18n="render.dry"/>
+				<option value="channelSettings" selected="" data-i18n="render.channelSettings"/>
+				<option value="completeSignalPath" data-i18n="render.completeSignalPath"/>
+				<option value="completeSignalPathMasterFx" data-i18n="render.completeSignalPathMasterFx"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="render-tail-mode">Tail Mode</label>
+			<label for="render-tail-mode" data-i18n="render.tailMode"/>
 			<select id="render-tail-mode">
-				<option value="bars">Bars &amp; Beats</option>
-				<option value="seconds">Seconds</option>
-				<option value="off" selected="">Off</option>
+				<option value="bars" data-i18n="render.tailBars"/>
+				<option value="seconds" data-i18n="render.seconds"/>
+				<option value="off" selected="" data-i18n="render.off"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="render-tail">Tail Size</label>
+			<label for="render-tail" data-i18n="render.tailSize"/>
 			<valuefield id="render-tail" value="0" min="0" max="60" step="0.5" decimals="1"/>
 		</div>
 		<div class="row">
-			<label for="render-format">Bit Depth</label>
+			<label for="render-format" data-i18n="render.bitDepth"/>
 			<select id="render-format">
-				<option value="int16">16 Bit</option>
-				<option value="int24">24 Bit</option>
-				<option value="int32">32 Bit</option>
-				<option value="float32" selected="">32 Bit Float</option>
-				<option value="float64">64 Bit Float</option>
+				<option value="int16" data-i18n="bitDepth.int16"/>
+				<option value="int24" data-i18n="bitDepth.int24"/>
+				<option value="int32" data-i18n="bitDepth.int32"/>
+				<option value="float32" selected="" data-i18n="bitDepth.float32"/>
+				<option value="float64" data-i18n="bitDepth.float64"/>
 			</select>
 		</div>
 		<div class="row">
-			<label for="render-custom-name">Use Custom Name</label>
+			<label for="render-custom-name" data-i18n="render.useCustomName"/>
 			<input type="checkbox" id="render-custom-name"/>
 		</div>
 		<div class="row">
-			<label for="render-name">Name</label>
+			<label for="render-name" data-i18n="render.name"/>
 			<input type="text" id="render-name" value=""/>
 		</div>
 		<div class="row">
-			<label for="render-folder">File Path</label>
+			<label for="render-folder" data-i18n="render.filePath"/>
 			<input type="text" id="render-folder" value=""/>
 			<button id="render-folder-choose">...</button>
 		</div>
 		<div class="row" id="render-mixdown-row">
-			<label for="render-mixdown">Mix down to One Audio File</label>
+			<label for="render-mixdown" data-i18n="render.mixDownToOne"/>
 			<input type="checkbox" id="render-mixdown"/>
 		</div>
 		<div class="row" id="render-source-row">
-			<label for="render-source">Source Tracks</label>
+			<label for="render-source" data-i18n="render.sourceTracks"/>
 			<select id="render-source">
-				<option value="keep" selected="">Keep Source Tracks Unchanged</option>
-				<option value="mute">Mute Source Tracks</option>
-				<option value="disable">Disable Source Tracks</option>
-				<option value="remove">Remove Source Tracks</option>
+				<option value="keep" selected="" data-i18n="render.keepSourceTracks"/>
+				<option value="mute" data-i18n="render.muteSourceTracks"/>
+				<option value="disable" data-i18n="render.disableSourceTracks"/>
+				<option value="remove" data-i18n="render.removeSourceTracks"/>
 			</select>
 		</div>
 		<div class="row" id="render-hide-row">
-			<label for="render-hide">Hide Source Tracks</label>
+			<label for="render-hide" data-i18n="render.hideSourceTracks"/>
 			<input type="checkbox" id="render-hide"/>
 		</div>
 		<div class="row" id="render-source-events-row">
-			<label for="render-source-events">Source Events</label>
+			<label for="render-source-events" data-i18n="render.sourceEvents"/>
 			<select id="render-source-events">
-				<option value="keep" selected="">Keep Source Events Unchanged</option>
-				<option value="mute">Mute Source Events</option>
+				<option value="keep" selected="" data-i18n="render.keepSourceEvents"/>
+				<option value="mute" data-i18n="render.muteSourceEvents"/>
 			</select>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="render-settings-render" class="primary" result="ok">Render</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="render-settings-render" class="primary" result="ok" data-i18n="render.render"/>
 		</div>
 	</dialog>
 </body>

@@ -838,8 +838,12 @@ namespace gnubase::ui
 		std::optional<size_t> visibleLaneAt(double y) const;
 		// Whether y dp down the event lanes is in the lower half of the lane.
 		bool inLowerHalf(size_t lane, double y) const;
-		// The edge of the event at x dp across the lanes that a press there resizes: -1 its start, 1 its end, 0 none.
+		// The edge strip of the event at x dp across the lanes: -1 its start, 1 its end, 0 none.
 		int edgeAt(const Shown& shown, double x) const;
+		// The edge of the event at x, y dp that the object selection tool resizes: as edgeAt, but only at its lower
+		// left or right corner, the lower half of its lane, so that the rest of the edge selects and moves it
+		// (reference manual p. 265); 0 for none.
+		int cornerEdgeAt(const Shown& shown, double x, double y) const;
 		// Whether a press with the keys at x, y dp on the event repeats the selection by dragging (#2009, reference
 		// manual p. 271), on lanes at least two rows high: the middle of its right border, above the lower corner,
 		// without keys or with Shift; or the lower right corner of the last selected event with Alt, or Alt and Shift.
@@ -849,8 +853,7 @@ namespace gnubase::ui
 		// How many copies a repeat drag dx dp to the right makes: the snapped distance in the selection's lengths.
 		int repeatCount(double dx) const;
 		// The edge of the audio event at x, y dp that a press of the play tool in scrub mode resizes, scrubbing along:
-		// as edgeAt, but only at the event's lower left or right corner, the lower half of its lane, so that the rest
-		// of the edge scrubs the track (reference manual p. 268); 0 for none.
+		// as cornerEdgeAt, so that the rest of the edge scrubs the track (reference manual p. 268); 0 for none.
 		int scrubEdgeAt(double x, double y) const;
 		// Sends audition.scrub for the auditioned track at x dp across.
 		void scrubAt(double x);
@@ -1165,7 +1168,9 @@ namespace gnubase::ui
 		EventLanes* m_snapPoints = nullptr; // a line at each audio event's snap point (p. 105), over the waveforms
 		std::unique_ptr<EventWaveforms> m_waveforms; // over the lanes
 		PartContents* m_contents = nullptr;          // MIDI parts' notes and controllers, over the lanes (#1313)
+		PartContents* m_mutedContents = nullptr;     // muted parts' notes and controllers, styled by the theme (#1830)
 		EventNames* m_names = nullptr;               // the names of events and parts, over what they hold (#1313)
+		EventNames* m_mutedNames = nullptr;          // muted events' and parts' names, styled by the theme (#1830)
 		// By lane, as m_tracks: the names of the events and parts each shows, and its MIDI parts' contents, in seconds.
 		std::vector<EventNames::Lane> m_trackNames;
 		std::vector<PartContents::Lane> m_trackContents;

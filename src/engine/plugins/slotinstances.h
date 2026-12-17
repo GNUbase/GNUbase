@@ -88,6 +88,21 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
+		// What opening or closing a slot's plugin editor returned.
+		struct EditorResult
+		{
+			bool ok = false;
+			bool floating = false;
+			uint32_t width = 0;
+			uint32_t height = 0;
+			bool canResize = false;
+			std::string error;
+		};
+		struct PendingEditor
+		{
+			uint64_t generation = 0;
+			std::future<EditorResult> result;
+		};
 		// [command thread] Starts an action on the slot's current plugin instance on the plugin job thread; the job
 		// gets only the instance handle and the action, never the slot table. generation identifies the instance for
 		// the completion command: it changes when the slot gets another plugin instance.
@@ -104,6 +119,9 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+		// [command thread] Starts opening or closing the slot's plugin editor on the plugin job thread.
+		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
+		PendingEditor closeEditor(uint64_t slot);
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;

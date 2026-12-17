@@ -439,7 +439,7 @@ namespace gnubase::engine::midi
 				for (const ObjectId clip : warpQuantize(project, events, grid, range))
 				{
 					clips.push_back(clip);
-					context.emit("clip.changed", {{"clip", toJson(project.clips.at(clip))}});
+					context.emit("clip.changed", {{"clip", toJson(project, project.clips.at(clip))}});
 				}
 			}
 			else
@@ -503,7 +503,7 @@ namespace gnubase::engine::midi
 				if (!event.lock && resetWarpQuantize(clip))
 				{
 					clips.push_back(clip.id);
-					context.emit("clip.changed", {{"clip", toJson(clip)}});
+					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 				}
 			}
 			if (!removed.empty())

@@ -526,7 +526,7 @@ namespace gnubase::engine::processors
 	{
 		if (event.type != Type::NoteOn && event.type != Type::NoteOff)
 		{
-			out.add(event);
+			put(out, event);
 			return;
 		}
 		// The note another event made is held until another one makes its note-off, and counts as a held note does.
@@ -608,7 +608,7 @@ namespace gnubase::engine::processors
 		if (event.type != Type::NoteOn)
 		{
 			if (pass)
-				out.add(event);
+				put(out, event);
 			if (emit)
 				playMade(changed, out);
 			return;

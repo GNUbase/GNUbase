@@ -58,6 +58,28 @@ namespace gnubase::ui
 			{"event", "Select Event"},
 		}};
 
+		// The Beats filter's beat values (p. 638, #753), with the labels the pop-up shows.
+		constexpr std::array<std::pair<const char*, const char*>, 10> g_beats = {{
+			{"off", "Off"},
+			{"1/1", "1/1"},
+			{"1/2", "1/2"},
+			{"1/4", "1/4"},
+			{"1/8", "1/8"},
+			{"1/16", "1/16"},
+			{"1/32", "1/32"},
+			{"1/4T", "1/4 Triplet"},
+			{"1/8T", "1/8 Triplet"},
+			{"1/16T", "1/16 Triplet"},
+		}};
+
+		std::string beatLabel(const std::string& beats)
+		{
+			for (const auto& [value, label] : g_beats)
+				if (beats == value)
+					return label;
+			return beats;
+		}
+
 		// The Hitpoints section's Create section (p. 638), as event.fromHitpoints names them.
 		constexpr std::array<std::pair<const char*, const char*>, 7> g_creates = {{
 			{"slices", "Slices"},
@@ -210,12 +232,20 @@ namespace gnubase::ui
 			return std::string(R"(<div class="se-filter"><span class="se-filter-label">)") + label +
 				R"(</span><slider id=")" + id + R"(" )" + range + "/></div>";
 		};
+		std::string beatsMenu;
+		for (const auto& [value, label] : g_beats)
+			beatsMenu += std::string(R"(<menuitem type="toggle" beats=")") + value + '"' +
+				(std::string(value) == "off" ? " checked" : "") + ">" + label + "</menuitem>";
 		// The Hitpoints section (pp. 637-647), with the options of Convert Hitpoints to MIDI Notes (pp. 646-647).
 		const std::string hitpoints = R"(<div class="section-header">Hitpoints</div>)"
 									  R"(<button id="se-edit-hitpoints">Edit Hitpoints</button>)" +
 			filter("se-threshold", "Threshold", R"(min="-60" max="0" default="-60" step="0.5")") +
 			filter("se-intensity", "Intensity", R"(min="0" max="1" default="0" step="0.01")") +
 			filter("se-minimum-length", "Minimum Length", R"(min="0" max="1000" default="0" step="1")") +
+			R"(<div class="se-filter"><span class="se-filter-label">Beats</span>)" +
+			R"(<button id="se-beats" menu="se-beats-menu">Off</button></div>)" +
+			R"(<div class="se-filter off" id="se-beats-tolerance-row"><span class="se-filter-label">Tolerance</span>)" +
+			R"(<slider id="se-beats-tolerance" min="1" max="50" default="25" step="1"/></div>)" +
 			R"(<button id="se-remove-hitpoints">Remove All</button><div class="section-header">Create</div>)" +
 			creates +
 			R"(<div class="se-midi-options off"><div class="section-header">Convert Hitpoints to MIDI Notes</div>)"
@@ -290,7 +320,8 @@ namespace gnubase::ui
 			R"(<menuitem zoom="outVertical">Zoom Out Vertically</menuitem>)"
 			R"(<menuitem zoom="inWaveform">Zoom In On Waveform Vertically</menuitem>)"
 			R"(<menuitem zoom="outWaveform">Zoom Out Of Waveform Vertically</menuitem>)"
-			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu></div>)");
+			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu>)" +
+			R"(<menu id="se-beats-menu">)" + beatsMenu + R"(</menu></div>)");
 		std::vector<ToolboxItem> toolboxItems;
 		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
@@ -788,6 +819,20 @@ namespace gnubase::ui
 			setValue(root->QuerySelector("#se-intensity"), filter.at("intensity").get<double>());
 			setValue(root->QuerySelector("#se-minimum-length"),
 				std::round(filter.at("minimumLength").get<double>() * 1000.0 / sampleRate()));
+			const std::string beats = filter.value("beats", "off");
+			setInner(root->QuerySelector("#se-beats"), Rml::StringUtilities::EncodeRml(beatLabel(beats)));
+			setClass(root->QuerySelector("#se-beats-tolerance-row"), "off", beats == "off");
+			setValue(root->QuerySelector("#se-beats-tolerance"), filter.value("beatsTolerance", 25.0));
+			Rml::ElementList beatItems;
+			root->QuerySelectorAll(beatItems, "#se-beats-menu menuitem");
+			for (Rml::Element* menuItem : beatItems)
+			{
+				const bool checked = attribute(*menuItem, "beats") == beats;
+				if (!checked && menuItem->HasAttribute("checked"))
+					menuItem->RemoveAttribute("checked");
+				else if (checked && !menuItem->HasAttribute("checked"))
+					menuItem->SetAttribute("checked", "");
+			}
 		}
 
 		// The info line (p. 614): the clip's format and length, the selection range and the zoom, in sample frames.
@@ -1347,6 +1392,13 @@ namespace gnubase::ui
 			process(attribute(*item, "process"));
 			return;
 		}
+		if (const Rml::Element* item = withAttribute(&target, "beats", root))
+		{
+			if (hasEvent())
+				m_binding.send(
+					"clip.setHitpointFilter", {{"clip", m_view.at("clip")}, {"beats", attribute(*item, "beats")}});
+			return;
+		}
 		if (const Rml::Element* button = withAttribute(&target, "se-tool", root))
 		{
 			for (const auto& [tool, name] : g_tools)
@@ -1641,7 +1693,8 @@ namespace gnubase::ui
 				"clip.setWarp", {{"clip", m_view.at("clip")}, {"tempo", event.GetParameter<float>("value", 120.0F)}});
 			return;
 		}
-		if (!hasEvent() || (id != "se-threshold" && id != "se-intensity" && id != "se-minimum-length"))
+		if (!hasEvent() ||
+			(id != "se-threshold" && id != "se-intensity" && id != "se-minimum-length" && id != "se-beats-tolerance"))
 			return;
 		const double value = event.GetParameter<float>("value", 0.0F);
 		Json parameters = {{"clip", m_view.at("clip")}};
@@ -1649,8 +1702,10 @@ namespace gnubase::ui
 			parameters["threshold"] = value;
 		else if (id == "se-intensity")
 			parameters["intensity"] = value;
-		else
+		else if (id == "se-minimum-length")
 			parameters["minimumLength"] = std::llround(value * sampleRate() / 1000.0);
+		else
+			parameters["beatsTolerance"] = value;
 		m_binding.sendStep(event.GetParameter<int>("gesture", 0), "hitpoint filter " + id, "Filter hitpoints",
 			Json::array({{{"command", "clip.setHitpointFilter"}, {"parameters", parameters}}}));
 	}

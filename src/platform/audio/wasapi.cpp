@@ -709,6 +709,7 @@ namespace gnubase::audio
 			explicit WasapiBackend(bool exclusive) : m_exclusive(exclusive) {}
 
 			std::string name() const override { return m_exclusive ? "wasapi-exclusive" : "wasapi"; }
+			std::string defaultDevice() override { return "default"; }
 
 			std::vector<DeviceInfo> devices() override
 			{

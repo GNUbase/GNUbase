@@ -27,6 +27,9 @@ namespace gnubase::engine::settings
 		// A preference: one of the settings the preferences dialog shows and preference presets can set
 		// (docs/features/preferences.md). The others have a place of their own in the UI, or the UI keeps them.
 		bool preference = false;
+		// Brings a value a later GNUbase saved within this version's accepted range before validation, such as holding
+		// out-of-range numbers at the schema's limits. Empty leaves the value as it is.
+		std::function<Json(const Json&)> normalize = nullptr;
 	};
 
 	// Turns the values of a file at version from into those of version from + 1: renames keys, converts values.

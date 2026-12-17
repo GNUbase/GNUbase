@@ -236,6 +236,13 @@ namespace gnubase::engine
 			return std::to_string(id);
 		}
 
+		std::string directRoutingRepeatText(ObjectId channel, const DirectRoutingRepeat& repeat)
+		{
+			return "direct routing slot " + std::to_string(repeat.slot) + " of channel " + idText(channel) +
+				" would use destination " + idText(repeat.destination) + ", which slot " +
+				std::to_string(repeat.first) + " already uses";
+		}
+
 		template <typename Map> auto& find(Map& objects, ObjectId id, const char* what)
 		{
 			const auto found = objects.find(id);
@@ -1840,6 +1847,16 @@ namespace gnubase::engine
 						item.destination = 0;
 						send = true;
 					}
+				bool direct = false;
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+					if (ObjectId& item = channel.directRouting.destinations[slot - 1]; item != 0 && isGone(item))
+					{
+						item = 0;
+						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						direct = true;
+					}
+				if (direct)
+					normalizeDirectRouting(channel.directRouting);
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (slot.output != 0 && isGone(slot.output))
 					{
@@ -1849,8 +1866,11 @@ namespace gnubase::engine
 				if (input)
 					channel.input = 0;
 				if (output)
+				{
 					channel.output = 0;
-				if (input || output || send)
+					direct = true;
+				}
+				if (input || output || send || direct)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2248,6 +2268,9 @@ namespace gnubase::engine
 				Channel& channel = project.channels.at(duplicate);
 				if (const auto output = targets.find(channel.output); output != targets.end())
 					channel.output = output->second;
+				for (ObjectId& destination : channel.directRouting.destinations)
+					if (const auto target = targets.find(destination); target != targets.end())
+						destination = target->second;
 				for (Send& send : channel.sends)
 					if (const auto destination = targets.find(send.destination); destination != targets.end())
 						send.destination = destination->second;
@@ -2460,6 +2483,79 @@ namespace gnubase::engine
 			}
 		}
 
+		// channel.set's directRouting: summing and the routes, each if given its slot (1 to 8), destination and active.
+		// Slot 1's destination mirrors the channel's output.
+		void setDirectRouting(const Project& project, Channel& changed, const Json& routing)
+		{
+			require(changed.format != ChannelFormat::None, "a MIDI or VCA channel has no direct routing");
+			require(routing.is_object(), "directRouting must be an object");
+			const Json empty = Json::array();
+			const Json& routes = routing.contains("routes") ? routing.at("routes") : empty;
+			require(routes.is_array(), "directRouting routes must be an array");
+			if (routing.contains("summing"))
+				changed.directRouting.summing = routing.at("summing").get<bool>();
+			const auto destination = [&changed](size_t slot) -> ObjectId
+			{ return slot == 0 ? changed.output : changed.directRouting.destinations[slot - 1]; };
+			const auto checkActive = [&changed, &destination](size_t slot)
+			{
+				if (((changed.directRouting.actives >> slot) & 1) != 0 && destination(slot) == 0)
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+			};
+			for (const Json& item : routes)
+			{
+				require(item.is_object(), "a direct routing route must be an object");
+				const auto number = item.at("slot").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
+				if (!item.contains("destination"))
+					continue;
+				const auto slot = static_cast<size_t>(number - 1);
+				const ObjectId target = item.at("destination").get<ObjectId>();
+				if (slot == 0)
+				{
+					changed.output = target;
+					checkOutput(project, changed, target, &changed);
+					if (target != 0)
+						changed.midiPort.clear();
+				}
+				else
+				{
+					require(target == 0 || isOutputDestination(project, target),
+						"a direct routing destination must be an output bus, a group or an effect channel");
+					changed.directRouting.destinations[slot - 1] = target;
+				}
+				if (target == 0)
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				checkActive(slot);
+			}
+			for (const Json& item : routes)
+			{
+				if (!item.contains("active"))
+					continue;
+				const auto number = item.at("slot").get<int64_t>();
+				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
+				const auto slot = static_cast<size_t>(number - 1);
+				if (item.at("active").get<bool>())
+				{
+					require(destination(slot) != 0, "a direct routing slot needs a destination to be active");
+					if (!changed.directRouting.summing)
+						changed.directRouting.actives = 0;
+					changed.directRouting.actives |= static_cast<uint8_t>(1u << slot);
+				}
+				else
+				{
+					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				}
+				checkActive(slot);
+			}
+			normalizeDirectRouting(changed.directRouting);
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				const ObjectId target = destination(slot);
+				require(target == 0 || !routingLoops(project, changed.id, target, &changed),
+					"direct routing channel " + idText(changed.id) + " to " + idText(target) + " would make a loop");
+			}
+		}
+
 		// A linked channel's sections: the pre section's, the equalizer's or the strip's changes go on by as much as
 		// they moved on the channel (p. 460, without Abs), stopping at the parameters' ends; a switch, or with absolute
 		// every value, goes on as it is now.
@@ -2638,6 +2734,8 @@ namespace gnubase::engine
 						{
 							trial.output = parameters.at("output").get<ObjectId>();
 							checkOutput(project, trial, trial.output, &trial);
+							if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
+								throw CommandError(directRoutingRepeatText(other, *repeat));
 							if (trial.output != 0)
 								trial.midiPort.clear();
 						}
@@ -2810,6 +2908,13 @@ namespace gnubase::engine
 			if (parameters.contains("listen"))
 				require(listens, "a MIDI channel has no listen");
 			changed.listen = parameters.value("listen", changed.listen) && listens;
+			if (parameters.contains("preFaderSlots"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no preFaderSlots");
+				const auto count = parameters.at("preFaderSlots").get<int64_t>();
+				requireRange(count, 0, static_cast<int64_t>(g_maxSlots), "preFaderSlots");
+				changed.preFaderSlots = static_cast<size_t>(count);
+			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
 			{
@@ -2883,6 +2988,15 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("sends"))
 				setSends(project, changed, parameters.at("sends"));
+			if (parameters.contains("directRouting"))
+			{
+				setDirectRouting(project, changed, parameters.at("directRouting"));
+				require(changed.input == 0 || !routingLoops(project, changed.input, changed.id, &changed),
+					"recording channel " + idText(changed.input) + " into " + idText(changed.id) +
+						" would make a loop");
+			}
+			if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(changed))
+				throw CommandError(directRoutingRepeatText(changed.id, *repeat));
 			// A MIDI slot's automation goes with its effect when the slot gets another one (or none).
 			removeMidiEffectLanes(project, context, channel, changed);
 			const Channel before = channel;
@@ -3709,7 +3823,7 @@ namespace gnubase::engine
 			clip.name = parameters.value("name", std::filesystem::path(media.path).stem().string());
 			clip.id = project.newId();
 			project.clips[clip.id] = clip;
-			Json result = {{"clip", toJson(clip)}};
+			Json result = {{"clip", toJson(project, clip)}};
 			context.emit("clip.added", result);
 			return result;
 		}
@@ -4449,8 +4563,17 @@ namespace gnubase::engine
 
 		// Announces undone or redone objects with the same events as the commands that change them; a track and
 		// its channel come as separate track and channel events.
-		template <typename T> void announceObjects(const std::vector<ObjectChange<T>>& changes, Direction direction,
-			const std::string& kind, const char* key, CommandContext& context)
+		template <typename T> Json objectJson(const Project& project, const T& value)
+		{
+			(void)project;
+			return toJson(value);
+		}
+		inline Json objectJson(const Project& project, const Clip& clip)
+		{
+			return toJson(project, clip);
+		}
+		template <typename T> void announceObjects(const Project& project, const std::vector<ObjectChange<T>>& changes,
+			Direction direction, const std::string& kind, const char* key, CommandContext& context)
 		{
 			for (const ObjectChange<T>& change : changes)
 			{
@@ -4459,7 +4582,7 @@ namespace gnubase::engine
 				if (!current)
 					context.emit(kind + ".removed", {{key, change.id}});
 				else
-					context.emit(kind + (previous ? ".changed" : ".added"), {{key, toJson(*current)}});
+					context.emit(kind + (previous ? ".changed" : ".added"), {{key, objectJson(project, *current)}});
 			}
 		}
 
@@ -4503,18 +4626,18 @@ namespace gnubase::engine
 			for (const ObjectChange<Track>& track : change.tracks)
 				reordered = reordered || !track.before || !track.after || track.before->parent != track.after->parent ||
 					track.before->children != track.after->children;
-			announceObjects(change.tracks, direction, "track", "track", context);
-			announceObjects(change.channels, direction, "channel", "channel", context);
-			announceObjects(change.media, direction, "media", "media", context);
-			announceObjects(change.poolFolders, direction, "poolFolder", "folder", context);
-			announceObjects(change.clips, direction, "clip", "clip", context);
-			announceObjects(change.audioParts, direction, "audioPart", "part", context);
-			announceObjects(change.audioEvents, direction, "audioEvent", "event", context);
-			announceObjects(change.markers, direction, "marker", "marker", context);
-			announceObjects(change.linkGroups, direction, "linkGroup", "group", context);
-			announceObjects(change.drumMaps, direction, "drumMap", "map", context);
-			announceObjects(change.articulationMaps, direction, "articulationMap", "map", context);
-			announceObjects(change.patterns, direction, "pattern", "pattern", context);
+			announceObjects(project, change.tracks, direction, "track", "track", context);
+			announceObjects(project, change.channels, direction, "channel", "channel", context);
+			announceObjects(project, change.media, direction, "media", "media", context);
+			announceObjects(project, change.poolFolders, direction, "poolFolder", "folder", context);
+			announceObjects(project, change.clips, direction, "clip", "clip", context);
+			announceObjects(project, change.audioParts, direction, "audioPart", "part", context);
+			announceObjects(project, change.audioEvents, direction, "audioEvent", "event", context);
+			announceObjects(project, change.markers, direction, "marker", "marker", context);
+			announceObjects(project, change.linkGroups, direction, "linkGroup", "group", context);
+			announceObjects(project, change.drumMaps, direction, "drumMap", "map", context);
+			announceObjects(project, change.articulationMaps, direction, "articulationMap", "map", context);
+			announceObjects(project, change.patterns, direction, "pattern", "pattern", context);
 			// Slots as plugin.insert, plugin.remove and the other plugin.* commands announce them. Those of a channel
 			// that came or went are in its events.
 			std::set<ObjectId> channels; // that came or went
@@ -5499,6 +5622,7 @@ namespace gnubase::engine
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
+				announceBeatFilterChanges(beatFilterStates(before), before.clips, m_project, context);
 				if (context.unrecorded())
 					announceHistory(context, false); // no undo step: the history stays as it was
 				else if (action.empty())             // a transaction
@@ -5719,6 +5843,7 @@ namespace gnubase::engine
 		before.media = m_project.media;
 		before.clips = m_project.clips;
 		before.audioEvents = m_project.audioEvents;
+		const auto beatFilterBefore = beatFilterStates(m_project);
 		const Json layout = trackLayoutJson(m_project);
 		const Json visibility = trackVisibilityJson(m_project);
 		for (int64_t i = 0; i < steps; ++i)
@@ -5731,6 +5856,7 @@ namespace gnubase::engine
 			announce(*this, m_project, step.change, direction, context);
 		}
 		announceWarpedEvents(before, m_project, context);
+		announceBeatFilterChanges(beatFilterBefore, before.clips, m_project, context);
 		followTimeFormat(m_project, timeFormat, context);
 		followTrackFolders(m_project, context, visibility);
 		// The project keeps the heights and fold states of removed tracks for undo: a track that comes back or goes
@@ -6046,12 +6172,13 @@ namespace gnubase::engine
 		add(engine,
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
-				"channel with plugin slots a channelSource node with what plays on the channel and a pluginSlot node "
-				"per slot, which pass the audio on to the channel's node, and while channels listen a listen node per "
-				"listening channel, which receives the channel's node and glides it in and out, and a listenBus node "
-				"that receives the listen nodes) with the nodes they receive audio and events from, the nodes a "
-				"side-chain input receives from, listed apart by input, and the order they are processed in. object is "
-				"the bus, channel or slot id.",
+				"channel with plugin slots a channelSource node with what plays on the channel, a pluginSlot node per "
+				"slot before the fader and, after the channel's node, one per slot after the fader, and while channels "
+				"listen a listen node per listening channel, which receives the channel's output and glides it in and "
+				"out, and a listenBus node that receives the listen nodes) with the nodes they receive audio and "
+				"events "
+				"from, the nodes a side-chain input receives from, listed apart by input, and the order they are "
+				"processed in. object is the bus, channel or slot id.",
 				objectSchema({}), {{"type", "object"}}, true},
 			[this](Project&, CommandContext&) { return graphToJson(graph::describe(m_snapshots.latest())); });
 		Json saveJob = Jobs::schema();
@@ -6555,8 +6682,10 @@ namespace gnubase::engine
 				"the slot's output events, and the notes after it get the slot's channel, transpose and velocity. "
 				"nameList, for a MIDI or instrument track, is its name list (reference manual p. 1239), which names "
 				"its pitches in the editors while it has no drum map: gm for GM Default, General MIDI's percussion "
-				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), none for No "
-				"Names. pitchbendGrid, for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
+				"sounds, pads for the names of the pads of the drum machine it plays (drum.create), device for the "
+				"patch names of the MIDI device the track plays through (channel.set device), by program from the "
+				"bank Bank Assignment gives its MIDI channel and else all banks, none for No Names. pitchbendGrid, "
+				"for a MIDI or instrument track, sets its pitchbend controller lane's semitones "
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
@@ -6581,7 +6710,7 @@ namespace gnubase::engine
 						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
 						{"enabled", booleanSchema}, {"groupChannel", booleanSchema}, {"groupEditing", booleanSchema},
 						{"picture", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
-						{"nameList", enumSchema({"none", "gm", "pads"})},
+						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
@@ -6750,8 +6879,9 @@ namespace gnubase::engine
 				"strip's sections (audio channels only; "
 				"each object changes only what it has, as project.get shows them) run before the fader: pre "
 				"{gain (dB, -24 to 24), phase (inverts the polarity), lowCut and highCut {on, frequency (Hz, 20 or "
-				"for the high cut 50 to 20000), slope (6, 12, 24, 36 or 48 dB per octave)}} before the plugin slots; "
-				"after them strip {gate {on, threshold (dB, -80 to 0), range (dB, -80 to 0), attack (ms, 0.01 to "
+				"for the high cut 50 to 20000), slope (6, 12, 24, 36 or 48 dB per octave)}} before the pre-fader "
+				"plugin slots; after them strip {gate {on, threshold (dB, -80 to 0), range (dB, -80 to 0), attack (ms, "
+				"0.01 to "
 				"100), release (ms, 1 to 4000)}, compressor {on, threshold (dB, -60 to 0), ratio (1 to 20), attack "
 				"(ms, 0.1 to 100), release (ms, 10 to 2000), makeup (dB, 0 to 24)}}, then eq {bypass, bands: "
 				"[{band (1 to 4), on, type (bell; band 1 also lowShelf or lowCut, band 4 highShelf or highCut, cuts "
@@ -6759,16 +6889,29 @@ namespace gnubase::engine
 				"the strip's limiter {on, threshold (dB, -30 to 0: no sample leaves above it, 1 ms of latency), "
 				"release (ms, 1 to 1000)}. Everything starts off; changes glide, the gate and the compressor "
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
-				"changes the channel's latency and starts it with 1 ms of silence. sends (audio channels only) "
+				"changes the channel's latency and starts it with 1 ms of silence. preFaderSlots (audio channels "
+				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "
+				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
+				"channels only) "
 				"changes the channel's eight sends, each by its send number (1 to 8) and only in what it has: "
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
-				"strip's sections; default after the fader). A send starts off and without a destination. Neither "
-				"an output, a send nor an input may lead back to the channel through other outputs, sends and "
-				"inputs, on or off, so routing never makes a loop; removing a destination's track clears the "
-				"destination and the inputs of the tracks that recorded from it. A send's level "
-				"and on glide over one audio block. While playback runs, a change of volume, pan, panLeft, panRight, "
+				"strip's sections; default after the fader). A send starts off and without a destination. "
+				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
+				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
+				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
+				"the channel's output, which its destination sets; the others take an output bus, a group or an "
+				"effect channel or child, 0 for none; a non-zero destination can be used by only one slot of the "
+				"channel, so a slot refusing one another already uses fails with an error), active (default false "
+				"except slot 1; activating a slot switches to it unless summing; a slot without a destination can't "
+				"be active)}]. Unless summing, "
+				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
+				"an output, a direct route, a send nor an input may lead back to the channel through other "
+				"outputs, direct routes, sends and inputs, on or off, so routing never makes a loop; removing a "
+				"destination's track clears the destination and the inputs of the tracks that recorded from it. A "
+				"send's level and on glide over one audio block. While playback runs, a change of volume, pan, "
+				"panLeft, panRight, "
 				"mute, a send's level (sendLevel, number 1-8) or a section parameter that pre, eq or strip changes "
 				"(strip, as parameter.list names them) is written as a point of its lane's write pass while the "
 				"lane or the track writes (automationLane.set, track.set's writeAutomation). A VCA track's channel has "
@@ -6814,12 +6957,27 @@ namespace gnubase::engine
 														{"description",
 															"An instrument channel id, a MIDI output port key, or 0 "
 															"for Track Output."}}}}}})}}}}},
-						{"inputTransformer", {{"type", "object"}}},
+						{"inputTransformer", {{"type", "object"}}}, {"preFaderSlots", integerSchema},
 						{"sends",
 							arraySchema(
 								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 												 {"level", numberSchema}, {"preFader", booleanSchema}},
-									{"send"}))}},
+									{"send"}))},
+						{"directRouting",
+							{{"type", "object"},
+								{"properties",
+									{{"summing", booleanSchema},
+										{"routes",
+											arraySchema(objectSchema(
+												{{"slot", integerSchema},
+													{"destination",
+														{{"type", "integer"},
+															{"description",
+																"Slot 1 mirrors the channel's output; a non-zero "
+																"destination can be used by only one slot of the "
+																"channel."}}},
+													{"active", booleanSchema}},
+												{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
 			[this, &manager, &hosts](Project& project, CommandContext& context)

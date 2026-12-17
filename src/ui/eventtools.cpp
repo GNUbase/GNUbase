@@ -423,9 +423,9 @@ namespace gnubase::ui
 		const std::optional<size_t> lane = visibleLaneAt(y);
 		const Shown* shown = eventAt(x, y);
 		if (toolAt(y) != Tool::Play || m_playMode != PlayMode::Scrub || !lane || m_laneTypes[*lane] != "audio" ||
-			shown == nullptr || m_fades.count(shown->id) == 0 || !inLowerHalf(*lane, y))
+			shown == nullptr || m_fades.count(shown->id) == 0)
 			return 0;
-		return edgeAt(*shown, x);
+		return cornerEdgeAt(*shown, x, y);
 	}
 
 	void EventDisplay::scrubAt(double x)

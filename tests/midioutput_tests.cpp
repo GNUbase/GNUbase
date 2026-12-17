@@ -204,6 +204,35 @@ TEST_CASE("a MIDI track routed to a MIDI output port plays its notes there at th
 	CHECK(arrived == expected);
 }
 
+TEST_CASE("a MIDI track on a MIDI output port heard again after a move is chased there", "[integration]")
+{
+	Setup setup;
+	const ObjectId channel = setup.midiTrack({}, toSynth());
+	const Json project = run(setup.client, "project.get");
+	ObjectId track = 0;
+	for (const Json& item : project.at("tracks"))
+		if (item.at("channel") == channel)
+			track = item.at("id").get<ObjectId>();
+	REQUIRE(track != 0);
+	ObjectId part = 0;
+	for (const Json& item : project.at("midiParts"))
+		if (item.at("track") == track)
+			part = item.at("id").get<ObjectId>();
+	REQUIRE(part != 0);
+	run(setup.client, "controller.add",
+		{{"part", part},
+			{"controllers",
+				{{{"position", 0}, {"type", "program"}, {"number", 9}},
+					{{"position", 0}, {"number", 1}, {"value", 1.0}}}}});
+	run(setup.client, "audio.render", {{"frames", 64}}); // the graph with the channel's state
+	run(setup.client, "track.set", {{"track", track}, {"enabled", false}});
+	run(setup.client, "transport.play");
+	run(setup.client, "audio.render", {{"frames", 4096}}); // playback ran while it was disabled
+	run(setup.client, "track.set", {{"track", track}, {"enabled", true}});
+	run(setup.client, "audio.render", {{"frames", 4096}});
+	CHECK(setup.waitForControls(1) == std::vector<std::vector<int>>{{0xB0, 1, 127}});
+}
+
 TEST_CASE("a MIDI send plays to a MIDI output port beside the track's output", "[integration]")
 {
 	Setup setup;

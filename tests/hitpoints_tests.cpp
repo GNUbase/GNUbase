@@ -20,6 +20,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
@@ -533,6 +534,416 @@ TEST_CASE("clips have hitpoints, detected, filtered and edited as undo steps and
 	f.clip = loaded.at("id").get<int64_t>();
 	CHECK(f.call("clip.removeHitpoints", {{"clip", f.clip}}).at("hitpoints").empty());
 	CHECK(f.detect().at("hitpoints") == detected);
+}
+
+TEST_CASE("the beats filter keeps hitpoints near the grid's musical positions", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const auto fails = [&](const std::string& command, const Json& parameters)
+	{
+		const engine::Result result = client.call(command, parameters);
+		REQUIRE(!result.ok());
+		return result.error;
+	};
+	const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const auto clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 192000}});
+	const auto setHitpoints = [&](const Json& hitpoints)
+	{ return call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", hitpoints}}); };
+	const auto active = [&]
+	{
+		const Json project = call("project.get");
+		for (const Json& item : project.at("clips"))
+			if (item.at("id") == clip)
+			{
+				Json positions = Json::array();
+				for (const Json& hitpoint : item.at("hitpoints"))
+					if (hitpoint.at("active").get<bool>())
+						positions.push_back(hitpoint.at("position"));
+				return positions;
+			}
+		return Json::array();
+	};
+	Json hitpoints = Json::array();
+	for (const int64_t position : {int64_t{0}, int64_t{6000}, int64_t{13000}, int64_t{24000}, int64_t{48000}})
+		hitpoints.push_back({{"position", position}, {"peak", -3.0}, {"intensity", 1.0}});
+	Json result = setHitpoints(hitpoints);
+	CHECK(result.at("hitpoints").at(0).at("active") == true);
+	// Off by default.
+	CHECK(call("project.get").at("clips").at(0).at("hitpointFilter").at("beats") == "off");
+	CHECK(call("project.get").at("clips").at(0).at("hitpointFilter").at("beatsTolerance") == 25.0);
+	CHECK(active() == Json::array({0, 6000, 13000, 24000, 48000}));
+
+	// A half note is 48000 frames at 120 BPM; 25 % of it is 12000 frames.
+	result = call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/2"}, {"beatsTolerance", 25.0}});
+	CHECK(active() == Json::array({0, 6000, 48000}));
+	CHECK(result.at("hitpoints").at(2).at("active") == false);
+	const auto clipFilter = [&]
+	{
+		const Json project = call("project.get");
+		for (const Json& item : project.at("clips"))
+			if (item.at("id") == clip)
+				return item.at("hitpointFilter");
+		return Json::object();
+	};
+	CHECK(clipFilter().at("beats") == "1/2");
+	CHECK(clipFilter().at("beatsTolerance") == 25.0);
+	CHECK(call("history.get").at("steps").back().at("action") == "Filter hitpoints");
+	CHECK_THAT(fails("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/2."}}), ContainsSubstring("beats"));
+	CHECK_THAT(fails("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 0.0}}),
+		ContainsSubstring("beatsTolerance"));
+	CHECK_THAT(fails("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 51.0}}),
+		ContainsSubstring("beatsTolerance"));
+	CHECK_THAT(fails("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", -1.0}}),
+		ContainsSubstring("beatsTolerance"));
+
+	// At 30 % (14400 frames), 13000 is kept and 24000 still is not.
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 30.0}});
+	CHECK(active() == Json::array({0, 6000, 13000, 48000}));
+	// A locked hitpoint counts whatever the filter; a disabled one never does.
+	call("clip.setHitpoint", {{"clip", clip}, {"position", 24000}, {"locked", true}});
+	call("clip.setHitpoint", {{"clip", clip}, {"position", 48000}, {"disabled", true}});
+	CHECK(active() == Json::array({0, 6000, 13000, 24000}));
+	call("clip.setHitpoint", {{"clip", clip}, {"position", 24000}, {"locked", false}});
+	call("clip.setHitpoint", {{"clip", clip}, {"position", 48000}, {"disabled", false}});
+	CHECK(active() == Json::array({0, 6000, 13000, 48000}));
+	// The filter changes what counts, not the hitpoints.
+	const Json all = call("project.get").at("clips").at(0).at("hitpoints");
+	CHECK(all.size() == 5);
+
+	// A quarter note is 24000 frames: at 10 % (2400 frames) only its lines count, at 26 % (6240) 6000 does too.
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+	CHECK(active() == Json::array({0, 24000, 48000}));
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 26.0}});
+	CHECK(active() == Json::array({0, 6000, 24000, 48000}));
+
+	// A triplet beat value: 1/8 triplet is a third of a quarter, 8000 frames.
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/8T"}, {"beatsTolerance", 10.0}});
+	CHECK(active() == Json::array({0, 24000, 48000}));
+	// Its grid lines at 8000, 16000 and 32000; a hitpoint at 8000 counts.
+	setHitpoints(hitpoints = Json::array({{{"position", 8000}, {"peak", -3.0}, {"intensity", 1.0}},
+					 {{"position", 16000}, {"peak", -3.0}, {"intensity", 1.0}}}));
+	CHECK(active() == Json::array({8000, 16000}));
+
+	// Undo and redo the filter; the hitpoints stay.
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/16"}});
+	call("history.undo");
+	CHECK(clipFilter().at("beats") == "1/8T");
+	CHECK(active() == Json::array({8000, 16000}));
+	call("history.redo");
+	CHECK(clipFilter().at("beats") == "1/16");
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "off"}});
+	CHECK(active() == Json::array({8000, 16000}));
+	CHECK(clipFilter().at("beats") == "off");
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/16"}, {"beatsTolerance", 40.0}});
+	const Json before = clipFilter();
+	const std::string file = (dir.path() / "beats.dawproject").u8string();
+	call("project.save", {{"path", file}, {"embedMedia", false}});
+	call("project.new");
+	call("project.load", {{"path", file}});
+	const Json loaded = call("project.get").at("clips").at(0);
+	CHECK(loaded.at("hitpointFilter") == before);
+	CHECK(loaded.at("hitpointFilter").at("beats") == "1/16");
+	CHECK(loaded.at("hitpointFilter").at("beatsTolerance") == 40.0);
+	call("clip.removeHitpoints", {{"clip", clip}});
+	CHECK(call("project.get").at("clips").at(0).at("hitpoints").empty());
+}
+
+TEST_CASE("the beats filter follows the project's tempo and signature or a clip's warp grid", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const auto clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	// The clip starts half a quarter into the project at 120 BPM: clip frame 12000 is on the quarter grid.
+	call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 12000}, {"offset", 0}, {"length", 192000}});
+	call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+					{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+					{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+	const auto active = [&]
+	{
+		const Json project = call("project.get");
+		for (const Json& item : project.at("clips"))
+			if (item.at("id") == clip)
+			{
+				Json positions = Json::array();
+				for (const Json& hitpoint : item.at("hitpoints"))
+					if (hitpoint.at("active").get<bool>())
+						positions.push_back(hitpoint.at("position"));
+				return positions;
+			}
+		return Json::array();
+	};
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+	// Project frames 12000, 24000, 36000: 24000 is the quarter line, 12000 is half a quarter off, 36000 is 12000
+	// after 24000 and 12000 before 48000, half a quarter off.
+	CHECK(active() == Json::array({12000}));
+
+	// At 60 BPM a quarter is 48000 frames: the three hitpoints play at 12000, 24000 and 36000, none within 10 % of
+	// 0 or 48000; at 30 % (14400 frames) the first and the last do.
+	call("project.set", {{"tempo", 60.0}});
+	CHECK(active().empty());
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 30.0}});
+	CHECK(active() == Json::array({0, 24000}));
+
+	// A whole note starts again at every bar: in 4/4 at 120 BPM clip frame 96000 is a whole-note line, at 96000
+	// frames after the clip's start (the clip starts at 12000), while in 3/4 bars are 72000 frames long.
+	call("project.set", {{"tempo", 120.0}});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/1"}, {"beatsTolerance", 10.0}});
+	call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				Json::array({{{"position", 84000}, {"peak", -3.0}, {"intensity", 1.0}},
+					{{"position", 132000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+	// Project frames 96000 (whole note from 0) and 144000 (4 quarters after 48000, the second bar's midpoint in
+	// 4/4? 144000 is 2 quarters before 192000, so it is not a 1/1 line in 4/4 unless it is a bar start: it isn't).
+	CHECK(active() == Json::array({84000}));
+	call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+	// 3/4 bars every 72000 project frames: 0 and 72000 and 144000. Clip frames 84000 and 132000 play at 96000 and
+	// 144000: 144000 is a bar start and 96000 is a quarter past 72000 (25 %, over 10 %).
+	CHECK(active() == Json::array({132000}));
+
+	// A musical clip's grid follows its definition and warp markers: at 120 BPM clip frame 8000 maps to beat 1
+	// through the marker at 8000 playing at 24000, where it is on the quarter grid.
+	call("clip.setWarp", {{"clip", clip}, {"tempo", 120.0}, {"musical", true}});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+	call("clip.setHitpoints",
+		{{"clip", clip},
+			{"hitpoints",
+				Json::array({{{"position", 8000}, {"peak", -3.0}, {"intensity", 1.0}},
+					{{"position", 4000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+	CHECK(active().empty());
+	call("clip.addWarpMarker", {{"clip", clip}, {"position", 8000}, {"target", 24000}});
+	CHECK(active() == Json::array({8000}));
+}
+
+TEST_CASE("a beats filter announces clip.changed when tempo, signature or event moves change its grid", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	struct Follower
+	{
+		explicit Follower(engine::Client& source) : client(source) {}
+
+		engine::Client& client;
+		std::map<int64_t, Json> clips;
+		std::vector<Json> clipChanges;
+
+		void drain()
+		{
+			while (const auto message = client.poll())
+			{
+				const auto* event = message ? std::get_if<engine::Event>(&*message) : nullptr;
+				if (event == nullptr)
+					continue;
+				if (event->name == "clip.added" || event->name == "clip.changed")
+				{
+					const Json& clip = event->data.at("clip");
+					clips[clip.at("id").get<int64_t>()] = clip;
+					if (event->name == "clip.changed")
+						clipChanges.push_back(clip);
+				}
+			}
+		}
+	};
+	const auto activePositions = [](const Json& clip)
+	{
+		Json positions = Json::array();
+		for (const Json& hitpoint : clip.at("hitpoints"))
+			if (hitpoint.at("active").get<bool>())
+				positions.push_back(hitpoint.at("position"));
+		return positions;
+	};
+	const auto projectClip = [&](int64_t id)
+	{
+		const Json project = call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == id)
+				return clip;
+		return Json::object();
+	};
+	const auto makeClip = [&](int64_t eventPosition)
+	{
+		const int64_t track =
+			call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
+		const int64_t media = call(
+			"media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+								  .at("media")
+								  .at("id")
+								  .get<int64_t>();
+		const int64_t clip = call("clip.add", {{"media", media}}).at("clip").at("id").get<int64_t>();
+		const int64_t event = call("audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", eventPosition}, {"offset", 0}, {"length", 192000}})
+								  .at("event")
+								  .at("id")
+								  .get<int64_t>();
+		return std::make_pair(clip, event);
+	};
+	SECTION("a tempo change")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("project.set", {{"tempo", 60.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()).empty());
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("a signature change")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 84000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 132000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/1"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({84000}));
+
+		call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({132000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		call("history.undo");
+		follower.drain();
+		REQUIRE(!follower.clipChanges.empty());
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({84000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("moving the clip's earliest playing event")
+	{
+		const auto [clip, event] = makeClip(12000);
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("event.move", {{"events", Json::array({event})}, {"delta", -12000}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({0, 24000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		call("history.undo");
+		follower.drain();
+		REQUIRE(!follower.clipChanges.empty());
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("edits of the filtered clip itself announce it once")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 36000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000, 36000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 50.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({0, 12000, 24000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
 }
 
 TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI notes are made of hitpoints", "[unit]")
