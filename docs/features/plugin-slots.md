@@ -319,8 +319,8 @@ the divider is after every slot.
   third-party effect has no parameter controls in its panel yet.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
-  preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+- FX chain presets, default effect presets, copying and pasting presets between effects and the preset browser UI are
+  not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
