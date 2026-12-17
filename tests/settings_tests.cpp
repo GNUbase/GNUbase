@@ -837,6 +837,34 @@ TEST_CASE(
 	CHECK(fs::exists(dir.path() / "settings.v2.json")); // the old file kept, for going back to an older GNUbase
 }
 
+TEST_CASE("out-of-range track widths from a later GNUbase are held at their limits", "[unit]")
+{
+	const TempDir dir;
+	const fs::path file = dir.path() / "settings.json";
+	const Json widths = {
+		{"name", 500}, {"controls", {{"audio", 900}, {"tempo", -10}, {"chord", 200}}}, {"channel", 60}};
+	writeText(file, Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", widths}}}}.dump());
+	{
+		settings::Store store(settings::userFormat(), dir.path());
+		CHECK(store.loadReport().status == settings::LoadStatus::Loaded);
+		CHECK(store.loadReport().problems.empty());
+		const Json held = {
+			{"name", 400}, {"controls", {{"audio", 800}, {"tempo", 0}, {"chord", 200}}}, {"channel", 60}};
+		CHECK(store.value("ui.trackWidths") == held);
+		// The file keeps the later build's value until this one writes the setting, and then writes the held
+		// widths rather than the defaults.
+		CHECK(readJson(file).at("values").at("ui.trackWidths") == widths);
+		CHECK(!store.set("ui.trackWidths", held)); // its value already, but the file gets the held widths
+		CHECK(readJson(file).at("values").at("ui.trackWidths") == held);
+	}
+	// A value of another shape still falls back to the default.
+	writeText(file,
+		Json{{"version", settings::userFormat().version}, {"values", {{"ui.trackWidths", {{"name", "wide"}}}}}}.dump());
+	const settings::Store bad(settings::userFormat(), dir.path());
+	CHECK(bad.value("ui.trackWidths") == settings::Store(settings::userFormat()).value("ui.trackWidths"));
+	CHECK(!bad.loadReport().problems.empty());
+}
+
 TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 {
 	const settings::Store store(settings::userFormat());

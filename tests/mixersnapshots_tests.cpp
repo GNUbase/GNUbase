@@ -75,7 +75,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
 	REQUIRE(f.find("busses", output).at("direction") == "output");
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}},
+		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"preFaderSlots", 1}, {"pre", {{"gain", 3.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
@@ -105,7 +105,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	// Everything changes after the save.
 	const ObjectId audioSlot = f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id").get<ObjectId>();
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}},
+		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"preFaderSlots", 0}, {"pre", {{"gain", 0.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"gain", -4.0}}}}}}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
 	f.call("plugin.insert", {{"channel", effect}, {"plugin", "builtin:gainPan"}});
@@ -117,6 +117,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	Json channel = f.find("channels", audio);
 	CHECK(channel.at("volume") == -6.0);
 	CHECK(channel.at("pan") == -0.5);
+	CHECK(channel.at("preFaderSlots") == 1);
 	CHECK(channel.at("pre").at("gain") == 3.0);
 	CHECK(channel.at("eq").at("bands").at(0).at("gain") == 4.0);
 	CHECK(channel.at("sends").at(0).at("level") == -10.0);

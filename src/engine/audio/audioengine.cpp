@@ -1435,9 +1435,14 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
-				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+			{
+				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
+				// (#638), so its plugin is made for that many channels.
+				const ChannelFormat base = slot.preFader ? channel.format : output;
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
@@ -2343,8 +2348,12 @@ namespace gnubase::engine
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
 		bool monitoredDirectly(const RenderChannel& channel)
 		{
+			const bool mainOnly = channel.outputs.empty()
+				? channel.output.kind == RenderTarget::Kind::Bus
+				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
+					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
@@ -2913,10 +2922,11 @@ namespace gnubase::engine
 				// it is the one that failed. Then the dummy device without capture memory. Both at the sample rate
 				// and block size asked for, unless the dummy device's parameters are given.
 				std::vector<Json> fallbacks;
-				const bool known = std::any_of(m_backends.begin(), m_backends.end(),
+				const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
 					[&backend](const std::unique_ptr<audio::Backend>& candidate)
 					{ return candidate->name() == backend; });
-				if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() && known)
+				if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() &&
+					configured != m_backends.end() && (*configured)->defaultDevice() != device)
 					fallbacks.push_back({{"backend", backend}});
 				fallbacks.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
 				for (Json& fallback : fallbacks)
@@ -3201,7 +3211,13 @@ namespace gnubase::engine
 		// The dummy device without capture memory, which it would only fill with what can't be heard.
 		std::vector<Json> candidates;
 		if (fallback == "default" && lost.backend != "dummy")
-			candidates.push_back({{"backend", lost.backend}});
+		{
+			const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
+				[&lost](const std::unique_ptr<audio::Backend>& candidate)
+				{ return candidate->name() == lost.backend; });
+			if (configured != m_backends.end() && (*configured)->defaultDevice() != lost.device)
+				candidates.push_back({{"backend", lost.backend}});
+		}
 		candidates.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
 		for (const Json& parameters : candidates)
 		{

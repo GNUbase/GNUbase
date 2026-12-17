@@ -1671,6 +1671,11 @@ namespace gnubase::engine::settings
 					"Whether Remove Selected Tracks asks before it removes tracks that aren't empty: that hold events, "
 					"parts, markers or automation, or are folders with such tracks inside (reference manual p. 213).",
 					Json{{"type", "boolean"}}, true, true},
+				{"ui.selectOnSolo",
+					"Select Channel/Track on Solo (reference manual p. 1600): whether a click on a channel's or "
+					"track's "
+					"Solo button selects that channel in the mixer or that track in the track list. Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.mixdownRecentPaths",
 					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
@@ -1819,7 +1824,9 @@ namespace gnubase::engine::settings
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160.",
+					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. A width "
+					"outside those limits, such as one a later GNUbase widened them for, is held at the limit when the "
+					"file is read.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
@@ -1956,6 +1963,33 @@ namespace gnubase::engine::settings
 				if (definition.key == "meter.presets")
 					definition.schema["additionalProperties"] = {
 						{"type", "object"}, {"properties", thresholds}, {"additionalProperties", false}};
+				else if (definition.key == "ui.trackWidths")
+					definition.normalize = [](const Json& value)
+					{
+						Json accepted = value;
+						if (!accepted.is_object())
+							return accepted;
+						if (const auto name = accepted.find("name"); name != accepted.end() && name->is_number())
+						{
+							const double width = name->get<double>();
+							if (width < 20.0)
+								*name = 20.0;
+							else if (width > 400.0)
+								*name = 400.0;
+						}
+						if (const auto controls = accepted.find("controls");
+							controls != accepted.end() && controls->is_object())
+							for (auto width = controls->begin(); width != controls->end(); ++width)
+								if (width.value().is_number())
+								{
+									const double dp = width.value().get<double>();
+									if (dp < 0.0)
+										width.value() = 0.0;
+									else if (dp > 800.0)
+										width.value() = 800.0;
+								}
+						return accepted;
+					};
 			// From version 1 on, ui.eventColors has the gridMatch palette; an older file's value gets the default
 			// one, keeping the colors the user chose for the other schemes (#553). From version 2 on, it also has
 			// the voice and scaleChords palettes, added the same way. Version 4 drops hub.templateOrder, which the

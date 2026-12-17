@@ -4,6 +4,9 @@
 #include "engine/document/document.h"
 #include "engine/midi/quantizesettings.h"
 
+#include <map>
+#include <optional>
+#include <string>
 #include <vector>
 
 // Hitpoints and slices (#143, docs/features/hitpoints.md): finding where sounds start in a clip, editing and filtering
@@ -32,6 +35,12 @@ namespace gnubase::engine
 	// recorded audio gets its hitpoints detected automatically.
 	bool automaticHitpointDetection(CommandContext& context);
 
+	// The Beats filter's beat values (reference manual p. 638, #753): "off" and the note values it offers, and the
+	// text it stores them as. parseHitpointBeats leaves beats empty for "off" and returns false for another text.
+	const std::vector<std::string>& hitpointBeatsNames();
+	std::string hitpointBeatsText(const std::optional<midi::NoteValue>& beats);
+	bool parseHitpointBeats(const std::string& text, std::optional<midi::NoteValue>& beats);
+
 	// The groove of an audio event's hitpoints that count (event.fromHitpoints with groove, quantize.extractGroove): a
 	// position at each, the groove as long as the event and its origin the tick where the event starts. Throws
 	// CommandError when the event has none.
@@ -41,6 +50,15 @@ namespace gnubase::engine
 		time::Ticks origin = 0;
 	};
 	HitpointGroove hitpointGroove(const Project& project, const AudioEvent& event);
+
+	// The hitpoints that count of the clips that have a Beats filter, by clip id.
+	std::map<ObjectId, std::vector<bool>> beatFilterStates(const Project& project);
+
+	// Announces clip.changed for the clips that still have a Beats filter, were not themselves edited, and whose
+	// hitpoints that count differ from before (beatFilterStates), as when a tempo, time signature or event move
+	// changes their grid.
+	void announceBeatFilterChanges(const std::map<ObjectId, std::vector<bool>>& before,
+		const std::map<ObjectId, Clip>& beforeClips, const Project& project, CommandContext& context);
 
 	// clip.detectHitpoints (a job), clip.setHitpoints, clip.setHitpointFilter, clip.addHitpoint, clip.setHitpoint,
 	// clip.removeHitpoints, event.fromHitpoints, event.closeGaps, event.deleteOverlaps, track.divideAtHitpoints and

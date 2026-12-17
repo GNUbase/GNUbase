@@ -168,9 +168,9 @@ namespace gnubase::engine
 			double m_startSamples = 0.0;
 		};
 
-		Json warpResult(const Clip& clip, CommandContext& context)
+		Json warpResult(const Project& project, const Clip& clip, CommandContext& context)
 		{
-			Json json = toJson(clip);
+			Json json = toJson(project, clip);
 			Json warp = json.at("warp");
 			context.emit("clip.changed", {{"clip", std::move(json)}});
 			return {{"clip", clip.id}, {"warp", std::move(warp)}};
@@ -412,6 +412,13 @@ namespace gnubase::engine
 		return project.tempo.bpmAt(playing.value_or(inactive.value_or(0)));
 	}
 
+	double definitionBeatAt(const Project& project, const Clip& clip, double frame)
+	{
+		const MediaFile& media = mediaOf(project, clip);
+		const Definition definition(clip.warp, definitionTempo(project, clip), media.sampleRate);
+		return definition.beatAt(dsp::warpTarget(markerMap(clip.warp, static_cast<double>(media.length)), frame));
+	}
+
 	double warpedOffset(const Project& project, const AudioEvent& event, double frame)
 	{
 		return EventWarp(project, event).offset(frame);
@@ -569,7 +576,7 @@ namespace gnubase::engine
 				if (warp.musical)
 					defineTempo(project, clip);
 				checkBeats(warp, length);
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -597,7 +604,7 @@ namespace gnubase::engine
 				const auto end = parameters.value("end", media.length);
 				require(start >= 0 && start < end && end <= media.length,
 					"the section must be within the clip (0 to " + std::to_string(media.length) + ")");
-				const std::vector<bool> active = activeHitpoints(clip);
+				const std::vector<bool> active = activeHitpoints(project, clip);
 				std::vector<time::Samples> hits;
 				for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 					if (active[i] && clip.hitpoints[i].position >= start && clip.hitpoints[i].position < end)
@@ -642,7 +649,7 @@ namespace gnubase::engine
 					event->second.snapPoint = start;
 					context.emit("audioEvent.changed", {{"event", toJson(event->second)}});
 				}
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -718,7 +725,7 @@ namespace gnubase::engine
 				}
 				sortBeats(warp);
 				checkBeats(warp, media.length);
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -783,7 +790,7 @@ namespace gnubase::engine
 					"there is a warp marker at " + std::to_string(position) + " already");
 				clip.warp.markers.push_back({position, parameters.value("target", position)});
 				checkMarkers(clip.warp, mediaOf(project, clip).length, unchanged);
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -803,7 +810,7 @@ namespace gnubase::engine
 				markerAt(clip.warp, parameters.at("position").get<time::Samples>()).target =
 					parameters.at("target").get<time::Samples>();
 				checkMarkers(clip.warp, mediaOf(project, clip).length, unchanged);
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -832,7 +839,7 @@ namespace gnubase::engine
 					created.erase(std::remove(created.begin(), created.end(), marker.position), created.end());
 					clip.warp.markers.erase(clip.warp.markers.begin() + (&marker - clip.warp.markers.data()));
 				}
-				return warpResult(clip, context);
+				return warpResult(project, clip, context);
 			});
 
 		addEdit(engine,
@@ -854,7 +861,7 @@ namespace gnubase::engine
 					clip.warp.musical = false;
 					clip.warp.markers.clear();
 					clip.warp.created.clear();
-					context.emit("clip.changed", {{"clip", toJson(clip)}});
+					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 					clips.push_back(clip.id);
 				}
 				return Json{{"clips", std::move(clips)}};
@@ -946,7 +953,7 @@ namespace gnubase::engine
 					event.sliceOrigin.reset();
 					event.slicedFrom = 0;
 					project.clips[clip.id] = clip;
-					context.emit("clip.added", {{"clip", toJson(clip)}});
+					context.emit("clip.added", {{"clip", toJson(project, clip)}});
 					context.emit("audioEvent.changed", {{"event", toJson(event)}});
 					flattened.push_back(id);
 					media.push_back(file.id);

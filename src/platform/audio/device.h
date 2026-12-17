@@ -276,6 +276,10 @@ namespace gnubase::audio
 		// The devices there are now. Throws DeviceError if the driver can't list them.
 		virtual std::vector<DeviceInfo> devices() = 0;
 
+		// The id of the device open opens when DeviceConfig::device is empty, as devices lists it; empty if the
+		// backend doesn't say which listed device that is.
+		virtual std::string defaultDevice() { return {}; }
+
 		// False if a device's unavailableReason says only why it last failed to open, not whether its hardware is
 		// there now (ASIO, whose drivers tell that only when they are opened).
 		virtual bool listsPresence() const { return true; }

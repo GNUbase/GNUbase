@@ -318,7 +318,7 @@ namespace gnubase::engine
 								copied.media = mono.at(static_cast<size_t>(c));
 								copied.name = clip.name + " " + splitChannelName(media.channels, c);
 								project.clips[copied.id] = copied;
-								context.emit("clip.added", {{"clip", toJson(copied)}});
+								context.emit("clip.added", {{"clip", toJson(project, copied)}});
 								split = copied.id;
 							}
 							event.clip = split;

@@ -80,6 +80,35 @@
 	flex-shrink: 0;
 }
 
+/* The instrument's own global (VST) quick controls (reference manual pp. 985-986, 1089-1090): a row per slot like
+   the track quick controls, with the focus and show/hide buttons above them. */
+#instrument-rack .instrument-global-focus,
+#instrument-rack .instrument-global-toggle
+{
+	margin-top: 4dp;
+	margin-right: 4dp;
+}
+
+#instrument-rack .instrument-global-control
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin-top: 4dp;
+}
+
+#instrument-rack .instrument-global-control span
+{
+	flex: 1;
+	word-break: break-all;
+}
+
+#instrument-rack .instrument-global-value
+{
+	width: 80dp;
+	flex-shrink: 0;
+}
+
 #instrument-rack #instrument-find, #instrument-rack .instrument-program
 {
 	width: 100%;

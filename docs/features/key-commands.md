@@ -145,6 +145,10 @@ The other edit commands ([parts-and-events.md](parts-and-events.md)) have no def
 transport controls' commands (F2, the enter commands, Exchange Time Formats, P for Locators to Selection) are in
 [transport-bar.md](transport-bar.md).
 
+Activate Next Part and Activate Previous Part (`editor.activateNextPart` and `editor.activatePreviousPart`, p. 702)
+have no default keys: bound by the user, they cycle the parts the focused editor shows, going round at the ends
+([midi-editors.md](midi-editors.md)).
+
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`

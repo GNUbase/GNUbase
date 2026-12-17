@@ -26,8 +26,8 @@ local to each rack window and adds no undo step.
 Show All Track QCs expands every slot's existing track quick controls; with all expanded it becomes Hide All Track QCs.
 When only some sections are open, Show All opens the others. Both actions keep the toolbar button alive while changing
 the sections, use the existing small quick-control queries and add no project reads or history steps. The control is
-disabled in an empty rack. These remain track assignments, and the rack has no section for the instrument's own
-global (VST) quick controls, which `quickControl.globalList` lists, or their remote-control focus yet.
+disabled in an empty rack. These remain track assignments; each loaded instrument also has its own global (VST)
+quick controls below.
 
 Double-click an entry's name to rename its instrument track or return (reference manual p. 987). Enter or leaving the
 field commits through `track.set` in one undo step; Escape cancels. Renaming updates the track list, MIDI routing names
@@ -46,6 +46,20 @@ Parameter. Continuous values use a value field and parameters with named options
 is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier replies. Channel-only steps
 query expanded slots without reading the full project. Closing the section stops these queries. These are track
 assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
+
+Each loaded instrument also has its own up to 8 global (VST) quick controls (reference manual pp. 985–986,
+1089–1090), which the user doesn't assign: `quickControl.globalList` lists the instrument's defaults. A focus button
+(`.instrument-global-focus`), a Show/Hide global quick controls button (`.instrument-global-toggle`) and up to 8 rows
+(`.instrument-global-controls`) show the parameter's name, or No Parameter for an empty slot, and a value field or
+options list; a value gesture sends `parameter.set` with the slot's target in one undo step, and the rows update in
+place when the engine answers. The toolbar has Show All/Hide All global quick controls (`#instrument-global-all`),
+previous and next focus buttons (`#instrument-focus-prev`, `#instrument-focus-next`) wrapping among loaded instruments,
+and Settings (`#instrument-global-settings`, menu `#instrument-global-settings-menu`) with Show global quick controls
+for One Slot Only (`#instrument-global-one`) and Remote-Control Focus for global quick controls follows track selection
+(`#instrument-focus-follow`). The focus follows a selected instrument track or rack return, or the instrument a selected
+MIDI track plays into. The modes, focus and expansions are local to each rack window and add no undo step. Unloaded
+returns have no global quick controls. The slots follow the instrument a track plays, and channel-only steps refresh
+their values without a project read.
 
 ## Instrument selector
 
@@ -180,6 +194,11 @@ sends its `parameter.set` commands in one undoable transaction; subsequent sourc
 It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
 clipboard lasts for the application session and can be used after the source panel closes.
 
+A right click on a parameter in the panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x"
+to Quick Controls Slot (reference manual p. 1009); they send `quickControl.assign` with the parameter's instrument
+target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md) describes. Elsewhere the
+right click opens the Functions menu.
+
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
 Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
@@ -287,9 +306,10 @@ the first-release delegation. The current engine accepts built-in instruments an
 
 Current built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and
 Side-Chaining controls (reference manual pp. 987–988) do not apply to them; support for those controls on future hosted
-instruments waits on M05. Global quick-control defaults and remote focus remain separate from the track assignments
-exposed in the rack. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing
-searches or filters by them before the media browser.
+instruments waits on M05. Global quick controls are the instrument's own and shown on each loaded instrument; MIDI
+Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel selector yet. Preset
+attributes are the instrument presets' own; track presets don't have them yet, and nothing searches or filters by them
+before the media browser.
 
 ## Checks
 
@@ -342,6 +362,14 @@ same audio after reactivation.
 The rack quick-control tests cover eight slots, initially collapsed sections, continuous and option values, grouped
 wheel edits, undo, external value changes and removed assignments on instrument tracks and returns in docked and
 floating racks at both compact window sizes. They count project reads during gestures and external level-only changes.
+The global quick-control tests cover the instrument's own slots, value edits through `parameter.set` in one undo step
+without project reads, values following an external `parameter.set` and a changed instrument, Show All/Hide All,
+per-instrument and Previous/Next focus with wrapping, Show global quick controls for One Slot Only, the focus following
+the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on
+unloaded returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's
+parameter context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track
+and a rack return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are
+taken, and its menu text is translated in pseudo mode.
 
 The replacement tests check both instrument types: a different loaded instrument reactivates, same-instrument and
 program edits preserve deactivation, invalid replacements are atomic, undo/redo restore the old state and loading after

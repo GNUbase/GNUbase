@@ -1463,7 +1463,7 @@ namespace gnubase::engine
 					Clip clip = project.clips.at(event->clip);
 					clip.id = project.newId();
 					project.clips[clip.id] = clip;
-					context.emit("clip.added", {{"clip", toJson(clip)}});
+					context.emit("clip.added", {{"clip", toJson(project, clip)}});
 					event->clip = clip.id;
 				}
 				announce(project, context, item, "changed");

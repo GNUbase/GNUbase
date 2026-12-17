@@ -651,6 +651,12 @@ namespace gnubase::audio
 
 			std::string name() const override { return "coreaudio"; }
 
+			std::string defaultDevice() override
+			{
+				const AudioObjectID device = defaultDevices().current();
+				return device == kAudioObjectUnknown ? std::string() : uid(device);
+			}
+
 			std::vector<DeviceInfo> devices() override
 			{
 				std::vector<DeviceInfo> devices;

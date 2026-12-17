@@ -6,6 +6,7 @@
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -250,6 +251,7 @@ namespace gnubase::ui
 		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
+		void showDirectRoutingMenu(Rml::Element& section);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -339,6 +341,14 @@ namespace gnubase::ui
 		void showQuickControls();
 		void changeQuickControl(Rml::Element& control, Rml::Event& event);
 		bool quickControlShows(uint64_t track, uint64_t channel) const;
+		// The Quick Controls section header's Show Quick Controls as menu (reference manual pp. 495-496): whether the
+		// slots show destination and value separately or combined, and updating the strips and menu to it.
+		enum class QuickControlsView : uint8_t
+		{
+			Separate,
+			Combined,
+		};
+		void showQuickControlsView();
 		// The meters' values, per channel in m_metered: each audio channel's peak and its peak mark, held as the
 		// Global Meter Settings say (empty without Hold Peaks), then the peak level.
 		std::vector<std::vector<std::string>> readMeters();
@@ -412,6 +422,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_window;             // its context's root, which every mouseup reaches
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
+		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
@@ -497,8 +508,10 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_quickControls;
 		std::map<uint64_t, engine::Json> m_quickParameters;
 		bool m_quickControlsVisible = false;
+		QuickControlsView m_quickControlsView = QuickControlsView::Separate;
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
+		bool m_selectOnSolo = false;     // ui.selectOnSolo: a click on Solo selects the channel
 		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,
 		// ui.showSelectedChannelColor and ui.selectionBrightness, which tintStrip applies.
 		bool m_colorize = false;
