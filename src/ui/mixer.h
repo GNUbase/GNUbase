@@ -250,6 +250,7 @@ namespace gnubase::ui
 		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
+		void showDirectRoutingMenu(Rml::Element& section);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -415,6 +416,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_window;             // its context's root, which every mouseup reaches
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
+		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
