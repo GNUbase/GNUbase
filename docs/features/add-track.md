@@ -19,7 +19,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 | Page | Settings | `track.add` parameters |
 |---|---|---|
 | Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
-| Instrument | Instrument (the built-in instruments of `processor.list`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
+| Instrument | Instrument (the offered built-in and third-party instruments from `processor.list` and `plugins.get`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
 | Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Event Type, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `eventType`, `name` |
 | Drum | Output Routing, Event Type, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `eventType`, `name` |
 | MIDI | Output Routing (the instrument tracks' channels), Event Type, Name, Count (p. 149) | `output`, `eventType`, `name` |
@@ -28,12 +28,14 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 | Marker | Name, Count | `name` |
 | Ruler | Time Format, Time Offset, Count | `timeFormat`, `timeOffset` and `timeOffsetOn` ([ruler-tracks.md](ruler-tracks.md)) |
 
-- **Choices** come from the engine whenever a page shows: the input busses (and No Bus), the output busses, the
-  group channels of group tracks and folders and the effect channels (and No Bus), the instrument channels for MIDI tracks (and Not
-  Connected), the formats and time formats of `track.add`'s schema (`engine.commands`) and the instruments of
-  `processor.list`. Each starts at the engine's default: the first input bus, the main output, stereo, no instrument,
-  bars and beats, MIDI Part. Event Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts
-  drawn on the track are MIDI parts or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio 01", "Audio 02" and so on).
+- **Choices** come from the engine whenever a page shows: the input busses (and No Bus), the output busses, the group
+  channels of group tracks and folders and the effect channels (and No Bus), the instrument channels for MIDI tracks
+  (and Not Connected), the formats and time formats of `track.add`'s schema (`engine.commands`) and the instruments
+  the plugin manager offers, from `processor.list` and the active instrument collection of `plugins.get`. Each starts at
+  the engine's default: the first input bus, the main output, stereo, no instrument, bars and beats, MIDI Part. Event
+  Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts drawn on the track are MIDI parts
+  or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio
+  01", "Audio 02" and so on).
 - **Add Track** adds Count tracks (1 to 100, as in the reference) with the page's settings, all with the same
   parameters, in one `history.transaction` named "Add Track", so one undo removes them. New tracks go below the selected
   track (p. 198), the lowest one if several are, in its folder and in the order they were added, as `track.add`'s
@@ -92,11 +94,10 @@ them).
 
 ## Not yet
 
-The track color (the default color until the color picker joins the dialog), the reference's other track types
-(the video track with its ticket; the arranger, transpose and chord tracks are there, once
-per project, [arranger.md](arranger.md), [transpose.md](transpose.md), [chord-track.md](chord-track.md)), an
-instrument or effect plugin chosen on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, and
-track presets.
+The track color (the default color until the color picker joins the dialog), the reference's other track types (the
+video track with its ticket; the arranger, transpose and chord tracks are there, once per project,
+[arranger.md](arranger.md), [transpose.md](transpose.md), [chord-track.md](chord-track.md)), an effect plugin chosen
+on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, and track presets.
 
 ## Checks
 
@@ -113,6 +114,8 @@ track presets.
   Keep Dialog Open below those, and a marker track below the folder), with Keep Dialog Open below the selection
   after an effect track into the project's FX folder, and double-clicks in the track list and the
   event display with a selected audio track, a selected MIDI track (its MIDI input, in one undo step) and none.
+- `tests/addtrack_tests.cpp` also lists and adds a scanned third-party instrument from the active collection, leaves
+  an effect out, and follows hiding and the active collection.
 - `tests/sampler_ui_tests.cpp` and `tests/drummachine_ui_tests.cpp` add a sampler and a drum track on their pages, Event
   Type starting at MIDI Part and set to Pattern Event.
 - `tests/channelsettings_tests.cpp` adds an effect track to a send below the track whose send it is.

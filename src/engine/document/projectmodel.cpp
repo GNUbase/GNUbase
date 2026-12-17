@@ -1791,14 +1791,19 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(Project& project, CommandContext& context)
+		Json createRackInstrument(Project& project, CommandContext& context, const plugins::PluginManager& manager,
+			const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
-			require(info != nullptr && info->instrument, "select a built-in instrument");
-			const std::string name = parameters.value("name", std::string());
-			const std::string title = name.empty() ? info->name : name;
+			if (info != nullptr)
+				require(info->instrument, instrument + " is not an instrument");
+			else
+				requireInstrumentPlugin(manager, hosts, instrument);
+			std::string title = parameters.value("name", std::string());
+			if (title.empty())
+				title = info != nullptr ? std::string(info->name) : manager.entry(instrument).value("name", instrument);
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
@@ -6505,8 +6510,10 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"instrument.createRack", 1,
-				"Creates a built-in rack instrument in an instance folder under the top-level Rack Instruments folder, "
-				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
+				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
+				"reusing the first folder of that name or adding it. instrument is a built-in instrument (see "
+				"processor.list) or a plugin instrument id (\"<format>:<id>\", as channel.set takes). name defaults "
+				"to the instrument's name. output "
 				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
 				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
 				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset), and the "
@@ -6519,7 +6526,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", createRackInstrument);
+			"Add Rack Instrument", [&manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(project, context, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "

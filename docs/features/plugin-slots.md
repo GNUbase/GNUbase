@@ -52,10 +52,10 @@ none) and like an effect slot's (#71). Until the plugin is active, the track pla
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
 `plugin.changed` event yet: only a channel's insert slots are announced.
 
-`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
-and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
-no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
-isn't retried until the instrument changes.
+`channel.set`, `track.add` and `instrument.createRack` accept a plugin instrument id only if the plugin manager knows
+it, it is an instrument and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert`
+does; in the safe mode no third-party instrument loads at all. An id a project file names but this build can't make
+stays a failed slot, which isn't retried until the instrument changes.
 
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
@@ -255,7 +255,9 @@ the divider is after every slot.
   instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
   a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
   instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
-  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot;
+  `instrument.createRack` accepts an offered plugin instrument, names the return after it, and refuses an effect, an
+  unknown plugin and a hidden one.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.

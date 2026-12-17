@@ -304,6 +304,27 @@ TEST_CASE("channel.set and track.add refuse plugin instruments the selectors don
 	CHECK(deactivated.error.find("deactivated") != std::string::npos);
 }
 
+TEST_CASE("instrument.createRack accepts a plugin instrument the selectors offer", "[integration]")
+{
+	// Add Rack Instrument offers plugin instruments, so the command makes a return for one and names it after the
+	// plugin when no name is given (#73).
+	Engine engine;
+	Client client(engine);
+	registerTestSynth(engine);
+	registerTestPlugin(engine, "gain", "audio-effect");
+	const Json rack = run(client, "instrument.createRack", {{"instrument", "test:synth"}});
+	CHECK(rack.at("track").at("type") == "rackInstrument");
+	CHECK(rack.at("track").at("name") == "GNUbase Test synth");
+	CHECK(rack.at("channel").at("instrument") == "test:synth");
+	CHECK(rack.at("channel").at("instrumentActive") == true);
+	CHECK(rack.at("midiTrack") != 0);
+	// An effect, an unknown plugin and a hidden instrument are refused, as in channel.set.
+	CHECK(!client.call("instrument.createRack", {{"instrument", "test:gain"}}).ok());
+	CHECK(!client.call("instrument.createRack", {{"instrument", "test:nonexistent"}}).ok());
+	run(client, "plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	CHECK(!client.call("instrument.createRack", {{"instrument", "test:synth"}}).ok());
+}
+
 TEST_CASE("loading a project keeps a plugin instrument id", "[integration]")
 {
 	// A plugin instrument survives a save and load round trip: the file keeps the id, and loading doesn't clear it the
