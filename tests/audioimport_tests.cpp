@@ -16,7 +16,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -25,6 +27,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -52,6 +55,28 @@ namespace
 		const Result result = client.call(command, std::move(parameters));
 		REQUIRE(!result.ok());
 		return result.error;
+	}
+
+	// Runs audioFile.import, waits for its job and returns the import's result.
+	Json importAudio(Client& client, Json parameters)
+	{
+		const Json started = run(client, "audioFile.import", std::move(parameters));
+		REQUIRE(started.at("job").is_object());
+		const Json job = waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	}
+
+	// Runs audioFile.import, waits for its job to fail and returns its error.
+	std::string importFailed(Client& client, Json parameters)
+	{
+		const Json started = run(client, "audioFile.import", std::move(parameters));
+		REQUIRE(started.at("job").is_object());
+		const Json job = waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "failed");
+		return job.at("error").get<std::string>();
 	}
 
 	std::string utf8(const fs::path& path)
@@ -206,7 +231,7 @@ TEST_CASE("audioFile.import puts files of every supported format on new tracks a
 
 	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
 	Client client(engine);
-	const Json result = run(client, "audioFile.import", {{"files", files}, {"position", 96000}});
+	const Json result = importAudio(client, {{"files", files}, {"position", 96000}});
 	REQUIRE(result.at("tracks").size() == files.size());
 	REQUIRE(result.at("events").size() == files.size());
 	REQUIRE(result.at("media").size() == files.size());
@@ -261,8 +286,7 @@ TEST_CASE("audioFile.import lays files out one after another on one track", "[in
 
 	SECTION("on a new track with oneTrack")
 	{
-		const Json result =
-			run(client, "audioFile.import", {{"files", files}, {"position", 48000}, {"oneTrack", true}});
+		const Json result = importAudio(client, {{"files", files}, {"position", 48000}, {"oneTrack", true}});
 		REQUIRE(result.at("tracks").size() == 1);
 		const Json project = run(client, "project.get");
 		REQUIRE(project.at("audioEvents").size() == 3);
@@ -280,8 +304,7 @@ TEST_CASE("audioFile.import lays files out one after another on one track", "[in
 	{
 		const Json track =
 			run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"name", "Drums"}}).at("track");
-		const Json result =
-			run(client, "audioFile.import", {{"files", files}, {"track", track.at("id")}, {"oneTrack", true}});
+		const Json result = importAudio(client, {{"files", files}, {"track", track.at("id")}, {"oneTrack", true}});
 		CHECK(result.at("tracks").empty());
 		const Json project = run(client, "project.get");
 		REQUIRE(project.at("tracks").size() == 1);
@@ -298,8 +321,7 @@ TEST_CASE("audioFile.import lays files out one after another on one track", "[in
 	{
 		const Json track =
 			run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"name", "Drums"}}).at("track");
-		const Json result =
-			run(client, "audioFile.import", {{"files", files}, {"track", track.at("id")}, {"position", 48000}});
+		const Json result = importAudio(client, {{"files", files}, {"track", track.at("id")}, {"position", 48000}});
 		REQUIRE(result.at("tracks").size() == 2);
 		Json project = run(client, "project.get");
 		REQUIRE(project.at("tracks").size() == 3);
@@ -327,7 +349,7 @@ TEST_CASE("audioFile.import converts files into the media folder at the project'
 	writeFile(song.library / "slow.wav", 4410, 2, 44100.0);
 	writeFile(song.library / "fine.wav", 4800, 2, 48000.0);
 	const Json files = {utf8(song.library / "slow.wav"), utf8(song.library / "fine.wav"), dataFile("sine440.mp3")};
-	const Json result = run(song.client, "audioFile.import", {{"files", files}, {"convert", true}});
+	const Json result = importAudio(song.client, {{"files", files}, {"convert", true}});
 	const Json project = run(song.client, "project.get");
 
 	// The 44.1 kHz file and the MP3 become 48 kHz WAV files in the media folder; the 48 kHz WAV file stays.
@@ -357,7 +379,7 @@ TEST_CASE("audioFile.import always converts MP3 and Ogg Vorbis files to WAV file
 	writeFile(song.library / "take.flac", 4410, 2, 44100.0, AudioFormat::Flac, SampleFormat::Int16);
 	const std::vector<std::string> files{
 		utf8(song.library / "song.mp3"), utf8(song.library / "loop.ogg"), utf8(song.library / "take.flac")};
-	const Json result = run(song.client, "audioFile.import", {{"files", files}});
+	const Json result = importAudio(song.client, {{"files", files}});
 	const Json project = run(song.client, "project.get");
 
 	// Without convert, the MP3 and the Ogg Vorbis file become 32-bit float WAV files at their own sample rate, with
@@ -384,15 +406,15 @@ TEST_CASE("audioFile.import always converts MP3 and Ogg Vorbis files to WAV file
 	CHECK(!fs::exists(song.media / "take.wav"));
 
 	// With copy, a converted file isn't copied as well; with convert, it also goes to the project's sample rate.
-	const Json copied = run(song.client, "audioFile.import", {{"files", {files[0]}}, {"copy", true}});
+	const Json copied = importAudio(song.client, {{"files", {files[0]}}, {"copy", true}});
 	CHECK(copied.at("job").is_null());
 	CHECK(byId(run(song.client, "project.get").at("media"), copied.at("media")[0]).at("path") ==
 		utf8(song.media / "song-2.wav"));
-	const Json converted = run(song.client, "audioFile.import", {{"files", {files[1]}}, {"convert", true}});
+	const Json converted = importAudio(song.client, {{"files", {files[1]}}, {"convert", true}});
 	CHECK(byId(run(song.client, "project.get").at("media"), converted.at("media")[0]).at("sampleRate") == 48000.0);
 
 	// So does the pool's Import Medium.
-	const Json pooled = run(song.client, "audioFile.import", {{"files", {files[0]}}, {"clipsOnly", true}});
+	const Json pooled = importAudio(song.client, {{"files", {files[0]}}, {"clipsOnly", true}});
 	CHECK(byId(run(song.client, "project.get").at("media"), pooled.at("media")[0]).at("path") ==
 		utf8(song.media / "song-3.wav"));
 }
@@ -410,13 +432,14 @@ TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved proj
 
 	// A file that fails after an MP3 file was converted: nothing is imported and the converted file is removed.
 	const Json empty = run(client, "project.get");
-	CHECK_THAT(reject(client, "audioFile.import", {{"files", {files[0], utf8(dir.path() / "gone.wav")}}}),
-		ContainsSubstring("gone.wav"));
+	CHECK_THAT(
+		importFailed(client, {{"files", {files[0], utf8(dir.path() / "gone.wav")}}}), ContainsSubstring("gone.wav"));
 	CHECK(run(client, "project.get") == empty);
+	CHECK(run(client, "history.get").at("steps").empty());
 	CHECK(!fs::exists(recordings / "sine440.wav"));
 
 	// Like the recordings of an unsaved project, they go into Recordings in the settings folder.
-	const Json result = run(client, "audioFile.import", {{"files", files}, {"oneTrack", true}});
+	const Json result = importAudio(client, {{"files", files}, {"oneTrack", true}});
 	const Json project = run(client, "project.get");
 	const std::vector<std::string> names{"sine440.wav", "sine440-2.wav"};
 	for (size_t i = 0; i < names.size(); ++i)
@@ -467,9 +490,31 @@ TEST_CASE("audioFile.import refuses MP3 files of an unsaved project without a fo
 	Engine engine;
 	Client client(engine);
 	const Json before = run(client, "project.get");
-	CHECK_THAT(
-		reject(client, "audioFile.import", {{"files", {dataFile("sine440.mp3")}}}), ContainsSubstring("no folder"));
+	CHECK_THAT(importFailed(client, {{"files", {dataFile("sine440.mp3")}}}), ContainsSubstring("no folder"));
 	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE(
+	"converted imports of an unsaved project stay in Recordings when it closes without saving (#611)", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path recordings = dir.path() / "settings" / "Recordings";
+	const std::string mp3 = dataFile("sine440.mp3");
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+		Client client(engine);
+		const Json result = importAudio(client, {{"files", {mp3}}});
+		REQUIRE(result.at("media").size() == 1);
+		CHECK(byId(run(client, "project.get").at("media"), result.at("media")[0]).at("path") ==
+			utf8(recordings / "sine440.wav"));
+		CHECK(fs::exists(recordings / "sine440.wav"));
+
+		// Closing the unsaved project deletes nothing.
+		run(client, "project.new");
+		CHECK(fs::exists(recordings / "sine440.wav"));
+	}
+	CHECK(fs::exists(recordings / "sine440.wav"));
+	CHECK(readAll(utf8(recordings / "sine440.wav")) == readAll(mp3));
 }
 
 TEST_CASE("audioFile.import splits channels into mono files on tracks of their own", "[integration]")
@@ -480,7 +525,7 @@ TEST_CASE("audioFile.import splits channels into mono files on tracks of their o
 	writeFile(song.library / "surround.wav", 1000, 6);
 	const Json files = {
 		utf8(song.library / "room.wav"), utf8(song.library / "voice.wav"), utf8(song.library / "surround.wav")};
-	const Json result = run(song.client, "audioFile.import", {{"files", files}, {"splitChannels", true}});
+	const Json result = importAudio(song.client, {{"files", files}, {"splitChannels", true}});
 	REQUIRE(result.at("tracks").size() == 9);
 	const Json project = run(song.client, "project.get");
 
@@ -513,7 +558,7 @@ TEST_CASE("audioFile.import splits channels into mono files on tracks of their o
 	writeFile(song.library / "kit.wav", 1000, 2);
 	writeFile(song.library / "clap.wav", 1000, 1);
 	const Json drums = run(song.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
-	const Json placed = run(song.client, "audioFile.import",
+	const Json placed = importAudio(song.client,
 		{{"files", {utf8(song.library / "kit.wav"), utf8(song.library / "clap.wav")}}, {"splitChannels", true},
 			{"track", drums.at("id")}, {"position", 4800}});
 	REQUIRE(placed.at("tracks").size() == 2);
@@ -549,7 +594,7 @@ TEST_CASE("audioFile.import combines oneTrack with splitChannels for mixed mono 
 		monoTrack = track.at("id");
 		parameters["track"] = monoTrack;
 	}
-	const Json result = run(song.client, "audioFile.import", parameters);
+	const Json result = importAudio(song.client, parameters);
 	REQUIRE(result.at("tracks").size() == (existingTrack ? 2 : 3));
 	REQUIRE(result.at("events").size() == 4);
 	REQUIRE(result.at("media").size() == 4);
@@ -593,7 +638,7 @@ TEST_CASE("audioFile.import names split files as nameFormat says", "[integration
 	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
 	writeFile(song.library / "room.wav", 1000, 2);
 	writeFile(song.library / "big.wav", 100, 10); // beyond 8 channels: numbered
-	const Json result = run(song.client, "audioFile.import",
+	const Json result = importAudio(song.client,
 		{{"files", {utf8(song.library / "room.wav"), utf8(song.library / "big.wav")}}, {"splitChannels", true},
 			{"nameFormat", format.format}});
 	REQUIRE(result.at("media").size() == 12);
@@ -612,8 +657,8 @@ TEST_CASE("audioFile.import names split files as nameFormat says", "[integration
 
 	// The default is dash; an unknown format is rejected.
 	writeFile(song.library / "hall.wav", 1000, 2);
-	const Json plain = run(song.client, "audioFile.import",
-		{{"files", {utf8(song.library / "hall.wav")}}, {"splitChannels", true}, {"clipsOnly", true}});
+	const Json plain = importAudio(
+		song.client, {{"files", {utf8(song.library / "hall.wav")}}, {"splitChannels", true}, {"clipsOnly", true}});
 	CHECK(byId(run(song.client, "project.get").at("media"), plain.at("media")[0]).at("path") ==
 		utf8(song.media / "hall-L.wav"));
 	const Json before = run(song.client, "project.get");
@@ -633,8 +678,8 @@ TEST_CASE("audioFile.import splits and converts a file in one pass into mono fil
 	SavedProject song;
 	REQUIRE(run(song.client, "project.get").at("sampleRate") == 48000.0);
 	writeFile(song.library / "room.wav", frames, 2, 44100.0);
-	const Json result = run(song.client, "audioFile.import",
-		{{"files", {utf8(song.library / "room.wav")}}, {"splitChannels", true}, {"convert", true}});
+	const Json result = importAudio(
+		song.client, {{"files", {utf8(song.library / "room.wav")}}, {"splitChannels", true}, {"convert", true}});
 	REQUIRE(result.at("tracks").size() == 2);
 	REQUIRE(result.at("media").size() == 2);
 	const Json project = run(song.client, "project.get");
@@ -705,7 +750,7 @@ TEST_CASE("audioFile.import copies files into the media folder with one job", "[
 	writeFile(song.library / "b.wav", 480);
 	writeFile(song.media / "inside.wav", 480); // already in the project folder
 	const Json files = {utf8(song.library / "a.wav"), utf8(song.library / "b.wav"), utf8(song.media / "inside.wav")};
-	const Json result = run(song.client, "audioFile.import", {{"files", files}, {"copy", true}});
+	const Json result = importAudio(song.client, {{"files", files}, {"copy", true}});
 	REQUIRE(result.at("job").is_object());
 	CHECK(result.at("job").at("kind") == "audioFile.import");
 	const Json job = waitForJob(song.client, result.at("job").at("id").get<uint64_t>());
@@ -728,8 +773,7 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 	Client client(engine);
 
 	CHECK_THAT(reject(client, "audioFile.import", {{"files", Json::array()}}), ContainsSubstring("files"));
-	CHECK_THAT(reject(client, "audioFile.import", {{"files", {utf8(dir.path() / "gone.wav")}}}),
-		ContainsSubstring("gone.wav"));
+	CHECK_THAT(importFailed(client, {{"files", {utf8(dir.path() / "gone.wav")}}}), ContainsSubstring("gone.wav"));
 	for (const char* option : {"copy", "convert", "splitChannels"})
 	{
 		INFO(option);
@@ -746,11 +790,99 @@ TEST_CASE("audioFile.import rejects what it can't do and then changes nothing", 
 	fs::create_directories(folder);
 	run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}});
 	const Json before = run(client, "project.get");
-	CHECK_THAT(
-		reject(client, "audioFile.import", {{"files", {slow, utf8(dir.path() / "gone.wav")}}, {"convert", true}}),
+	CHECK_THAT(importFailed(client, {{"files", {slow, utf8(dir.path() / "gone.wav")}}, {"convert", true}}),
 		ContainsSubstring("gone.wav"));
 	CHECK(run(client, "project.get") == before);
 	CHECK(!fs::exists(folder / "Audio" / "slow.wav"));
+}
+
+TEST_CASE("audioFile.import converts as a job and adds the import as one undo step when it finishes", "[integration]")
+{
+	SavedProject song;
+	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
+	const std::string mp3 = dataFile("sine440.mp3");
+	gnubase::test::HeldJob held(song.engine, "audioFile.import");
+	const Json started = run(song.client, "audioFile.import", {{"files", {mp3}}});
+	REQUIRE(started.at("job").is_object());
+	CHECK(started.at("job").at("kind") == "audioFile.import");
+	const uint64_t id = started.at("job").at("id").get<uint64_t>();
+	REQUIRE(held.waitUntilHeld());
+	// While the job runs, nothing is imported and there is no undo step.
+	CHECK(run(song.client, "project.get").at("media").empty());
+	CHECK(run(song.client, "project.get").at("tracks").empty());
+	CHECK(run(song.client, "history.get").at("steps").empty());
+	REQUIRE(held.release());
+
+	const Json job = waitForJob(song.client, id);
+	REQUIRE(job.at("state") == "done");
+	const Json& result = job.at("result");
+	REQUIRE(result.at("media").size() == 1);
+	REQUIRE(result.at("events").size() == 1);
+	CHECK(result.at("job").is_null());
+	const std::string wav = utf8(song.media / "sine440.wav");
+	CHECK(byId(run(song.client, "project.get").at("media"), result.at("media")[0]).at("path") == wav);
+	CHECK(AudioFileReader::open(wav)->info().format == AudioFormat::Wav);
+	CHECK(run(song.client, "history.get").at("steps").size() == 1);
+	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Import audio files");
+}
+
+TEST_CASE("a cancelled conversion removes its partial file and adds no undo step", "[integration]")
+{
+	SavedProject song;
+	run(song.client, "settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
+	// Several conversion pieces, so that a partial file is written before the job is cancelled.
+	writeFile(song.library / "long.wav", 200000, 2, 44100.0);
+	const fs::path output = song.media / "long.wav";
+	struct State
+	{
+		std::mutex mutex;
+		std::condition_variable changed;
+		int seen = 0;
+		bool held = false;
+		bool released = false;
+	};
+	const auto state = std::make_shared<State>();
+	song.engine.setJobProgressHook(
+		[state](uint64_t, const std::string& kind)
+		{
+			if (kind != "audioFile.import")
+				return;
+			std::unique_lock lock(state->mutex);
+			++state->seen;
+			if (state->seen != 2)
+				return;
+			state->held = true;
+			state->changed.notify_all();
+			state->changed.wait(lock, [&state] { return state->released; });
+		});
+	struct ClearHook
+	{
+		Engine& engine;
+		~ClearHook() { engine.setJobProgressHook({}); }
+	} const clear{song.engine};
+
+	const Json started =
+		run(song.client, "audioFile.import", {{"files", {utf8(song.library / "long.wav")}}, {"convert", true}});
+	const uint64_t id = started.at("job").at("id").get<uint64_t>();
+	{
+		std::unique_lock lock(state->mutex);
+		REQUIRE(state->changed.wait_for(lock, std::chrono::seconds(30), [&state] { return state->held; }));
+	}
+	// Part of the output file is there while the conversion runs.
+	REQUIRE(fs::exists(output));
+	CHECK(run(song.client, "job.cancel", {{"job", id}}).at("job").at("state") == "running");
+	{
+		const std::scoped_lock lock(state->mutex);
+		state->released = true;
+	}
+	state->changed.notify_all();
+
+	const Json job = waitForJob(song.client, id);
+	CHECK(job.at("state") == "cancelled");
+	CHECK(!fs::exists(output));
+	CHECK(run(song.client, "project.get").at("media").empty());
+	CHECK(run(song.client, "project.get").at("audioEvents").empty());
+	CHECK(run(song.client, "history.get").at("steps").empty());
 }
 
 namespace

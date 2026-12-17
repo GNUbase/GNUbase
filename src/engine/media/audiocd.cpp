@@ -330,7 +330,11 @@ namespace gnubase::engine
 								if (!projectStillOpen(job, revision))
 									throw std::runtime_error("another project was opened meanwhile");
 								import["files"] = written;
-								Json result = job.command("audioFile.import", import);
+								Json outputs = Json::array();
+								for (const std::string& file : written)
+									outputs.push_back(Json::array({file}));
+								import["outputs"] = std::move(outputs);
+								Json result = job.command("audioFile.finishImport", import);
 								result["files"] = written;
 								return result;
 							}
