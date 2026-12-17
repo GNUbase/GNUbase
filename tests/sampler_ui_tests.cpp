@@ -93,6 +93,9 @@ namespace
 					return window != nullptr &&
 						!app.ui().dom(window->id(), "#sampler-panel [parameter]", 0).at("elements").empty();
 				}));
+			// The empty lower zone left behind stays open with its height; close it so that the project window's
+			// lanes fit in its half of a small monitor too.
+			app.appUi().docking().setVisible("project", "lower", false);
 			const ui::Rect screen = app.shell().displays().front().usable;
 			app.shell().setBounds(
 				app.main().id(), {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
