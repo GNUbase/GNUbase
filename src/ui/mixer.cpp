@@ -966,7 +966,7 @@ namespace gnubase::ui
 					// The History tab and the toolbar's Undo and Redo (reference manual pp. 443-444, 450).
 					if (reset)
 					{
-						m_sendSource.reset();    // a new project may reuse the same channel ids and rows
+						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
 						m_directSource.reset();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
