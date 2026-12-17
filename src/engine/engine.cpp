@@ -197,6 +197,8 @@ namespace gnubase::engine
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
 		m_audio->registerCommands(*this);
+		m_project->setQuickControlRemoteInput(
+			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);

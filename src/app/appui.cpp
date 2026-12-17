@@ -891,6 +891,13 @@ namespace gnubase::app
 					const std::vector<uint64_t> tracks =
 						m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 					const uint64_t first = tracks.empty() ? 0 : tracks.front();
+					// The track quick controls' remote control drives the selected track (reference manual p. 1088).
+					if (first != m_quickControlRemoteFocus)
+					{
+						m_quickControlRemoteFocus = first;
+						m_binding.send("quickControl.remoteFocus",
+							{{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}});
+					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
 							tracks, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());

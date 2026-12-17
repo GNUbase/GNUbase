@@ -140,6 +140,9 @@ namespace gnubase::engine
 		}
 		// Command thread: the MIDI preference Reset on Stop.
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
+		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
+		// remote control, or "" for none (#195).
+		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -524,6 +527,9 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
+		// The control changes the quick controls' remote control input received since the last call, as
+		// quickControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		Json quickControlRemoteEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
 		// (automation.pluginChanges), one command per gesture or run of changes without one.
 		void postPluginChanges();
