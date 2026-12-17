@@ -4,6 +4,7 @@
 // changes the assigned parameter's value, and quickControl.clear removes all assignments; all in one undo step, and
 // saved with the project.
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/processors/gainpan.h"
@@ -11,6 +12,7 @@
 #include "engine/processors/testsynth.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldcuethread.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,11 +20,13 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -1112,4 +1116,122 @@ TEST_CASE(
 	CHECK(panOf(first.track) == -0.5);
 	send(0, 7, 32); // where -0.5 lies
 	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + ((32.0 / 127.0) * 2.0), 1e-9));
+}
+
+TEST_CASE("quickControl.remoteInput ignores events from a port other than the remote control input", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack track = addTrack(client, "audio");
+	assign(client, track.track, 0, Json{{"type", "pan"}});
+	run(client, "quickControl.setRemote",
+		{{"input", "dummy/in/Keys"},
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", track.track}});
+	const auto panOf = [&client, id = track.track]
+	{
+		const Json listed = run(client, "quickControl.list", {{"track", id}}).at("quickControls");
+		for (const Json& each : listed)
+			if (each.value("name", std::string()) == "Pan")
+				return each.at("value").get<double>();
+		return 100.0;
+	};
+	const uint64_t keys = chordPadPortHash("dummy/in/Keys");
+	const uint64_t other = chordPadPortHash("dummy/in/Other");
+
+	// An event from another port is dropped, and the current port's event applies.
+	run(client, "quickControl.remoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 127}, {"port", other}}}}});
+	CHECK(panOf() == 0.0);
+	run(client, "quickControl.remoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 127}, {"port", keys}}}}});
+	CHECK(panOf() == 1.0);
+
+	// Changing the input drops leftover events tagged with the former input.
+	run(client, "quickControl.setRemote", {{"input", "dummy/in/Other"}});
+	run(client, "quickControl.remoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 0}, {"port", keys}}}}});
+	CHECK(panOf() == 1.0);
+	run(client, "quickControl.remoteInput",
+		{{"events", {{{"channel", 0}, {"controller", 7}, {"value", 0}, {"port", other}}}}});
+	CHECK(panOf() == -1.0);
+
+	// Untagged events, as other clients send them, still apply.
+	run(client, "quickControl.remoteInput", {{"events", {{{"channel", 0}, {"controller", 7}, {"value", 64}}}}});
+	CHECK_THAT(panOf(), Catch::Matchers::WithinAbs(((64.0 / 127.0) * 2.0) - 1.0, 1e-9));
+}
+
+TEST_CASE(
+	"changing the remote control input while the device runs drops queued events from the old port", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Old");
+	backend.addLoopback("New");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "midi.ports");
+	const auto oldPort = backend.openOutput("Old");
+	const auto newPort = backend.openOutput("New");
+	const auto send = [](gnubase::midi::Output& port, uint8_t controller, uint8_t value)
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {0xB0, controller, value};
+		port.send(message, gnubase::hostTime() - 1000000000);
+	};
+	const TestTrack track = addTrack(client, "audio");
+	assign(client, track.track, 0, Json{{"type", "pan"}});
+	assign(client, track.track, 1, Json{{"type", "panLeft"}});
+	run(client, "quickControl.setRemote",
+		{{"input", "dummy/in/Old"},
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, Json{{"channel", 0}, {"controller", 8}}, nullptr,
+					nullptr, nullptr, nullptr, nullptr, nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", track.track}});
+	const auto valueOf = [&client, id = track.track](const char* name)
+	{
+		const Json listed = run(client, "quickControl.list", {{"track", id}}).at("quickControls");
+		for (const Json& each : listed)
+			if (each.value("name", std::string()) == name)
+				return each.at("value").get<double>();
+		return 100.0;
+	};
+	CHECK(valueOf("Pan") == 0.0);
+	CHECK(valueOf("Pan left") == -1.0);
+
+	gnubase::test::HeldCueThread held(engine);
+	run(client, "audio.start");
+	REQUIRE(held.waitUntilHeld());
+	run(client, "midi.monitor", {{"start", true}});
+	const auto waitForMessage = [&client]
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (run(client, "midi.monitor").at("received").empty() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		REQUIRE(std::chrono::steady_clock::now() < deadline);
+	};
+
+	// The old port's event waits in the queue for the command thread while the cue thread is held.
+	send(*oldPort, 7, 127);
+	waitForMessage();
+	// The remote input changes before the cue thread takes it, and the new port's event is queued after it.
+	run(client, "quickControl.setRemote", {{"input", "dummy/in/New"}});
+	send(*newPort, 8, 127);
+	waitForMessage();
+	CHECK(held.release());
+
+	// The new port's event applies, and the old port's event is dropped rather than changing Pan.
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (valueOf("Pan left") < 1.0 && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	REQUIRE(std::chrono::steady_clock::now() < deadline);
+	CHECK(valueOf("Pan") == 0.0);
+	CHECK(valueOf("Pan left") == 1.0);
+	run(client, "audio.stop");
 }

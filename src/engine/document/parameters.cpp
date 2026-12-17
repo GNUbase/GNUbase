@@ -1749,7 +1749,9 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"quickControl.remoteInput", 1,
 				"The control changes that came in on the remote control's MIDI input, as the audio engine reports "
-				"them (#195): each event has its MIDI channel (0 to 15), controller (0 to 127) and value (0 to 127). "
+				"them (#195): each event has its MIDI channel (0 to 15), controller (0 to 127) and value (0 to 127), "
+				"and optionally the port it came from as the audio engine tags it; events tagged with a port other "
+				"than the remote control's current input are ignored. "
 				"While a slot is learning (quickControl.learnRemote), the first event assigns it there and removes "
 				"that control from any other slot; otherwise the focused track's slots bound to it change their "
 				"parameters over their ranges, with pick-up mode waiting until the control reaches the parameter's "
@@ -1761,17 +1763,21 @@ namespace gnubase::engine
 								objectSchema(
 									{{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
 										{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-										{"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
+										{"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										{"port", {{"type", "integer"}, {"minimum", 0}}}},
 									{"channel", "controller", "value"})}}}},
 					{"events"}),
 				objectSchema(Json::object()), false},
 			"Remote control",
 			[this, remote](Project& project, CommandContext& context)
 			{
+				const uint64_t inputPort = chordPadPortHash(remote->input);
 				auto controls = remote->controls;
 				bool learned = false;
 				for (const Json& event : context.parameters().at("events"))
 				{
+					if (const auto port = event.find("port"); port != event.end() && port->get<uint64_t>() != inputPort)
+						continue;
 					const int channel = event.at("channel").get<int>();
 					const int controller = event.at("controller").get<int>();
 					const int hardware = event.at("value").get<int>();

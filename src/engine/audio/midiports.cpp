@@ -410,10 +410,6 @@ namespace gnubase::engine
 		listOnce();
 		m_remoteControlKey = key;
 		m_remoteControlPort.store(chordPadPortHash(key), std::memory_order_relaxed);
-		RemoteControlEvent event;
-		while (m_remoteControls.tryPop(event))
-		{
-		}
 		followSettings(); // opens the input, also when hidden, and closes one that was open only for the remote
 	}
 
@@ -523,7 +519,8 @@ namespace gnubase::engine
 				if (const uint64_t remoteControl = m_remoteControlPort.load(std::memory_order_relaxed);
 					remoteControl != 0 && hash == remoteControl && status == 0xB0 && message.size == 3)
 					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
-						static_cast<uint8_t>(message.bytes[1] & 0x7F), static_cast<uint8_t>(message.bytes[2] & 0x7F)});
+						static_cast<uint8_t>(message.bytes[1] & 0x7F), static_cast<uint8_t>(message.bytes[2] & 0x7F),
+						hash});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))

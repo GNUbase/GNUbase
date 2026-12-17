@@ -180,6 +180,7 @@ namespace gnubase::engine
 			uint8_t channel = 0;    // 0 to 15
 			uint8_t controller = 0; // 0 to 127
 			uint8_t value = 0;      // 0 to 127
+			uint64_t port = 0;      // chordPadPortHash of the input port's key it came from
 		};
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
 		// remote control, or "" for none. Lists and opens the port, also when it is hidden.
