@@ -46,6 +46,9 @@ namespace gnubase::engine
 	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
 	inline constexpr int g_maxAudioChannels = 16;
 
+	// A channel has at most this many plugin slots (reference manual p. 544).
+	inline constexpr size_t g_maxSlots = 16;
+
 	enum class BusDirection : uint8_t
 	{
 		Input,
@@ -225,6 +228,29 @@ namespace gnubase::engine
 
 	// An audio channel has this many sends (reference manual p. 542).
 	inline constexpr size_t g_maxSends = 8;
+
+	// An audio channel has this many direct routing slots (reference manual p. 492).
+	inline constexpr size_t g_maxDirectRoutes = 8;
+
+	// An audio channel's direct routing (reference manual pp. 492-494): up to eight destinations after the fader and
+	// panner. The first slot mirrors Channel::output; the other slots are in destinations. actives has a bit for each
+	// active slot, and unless summing only one slot is active.
+	struct DirectRouting
+	{
+		std::array<ObjectId, g_maxDirectRoutes - 1> destinations = {};
+		uint8_t actives = 1;
+		bool summing = false;
+	};
+
+	inline bool operator==(const DirectRouting& a, const DirectRouting& b)
+	{
+		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing;
+	}
+
+	inline bool operator!=(const DirectRouting& a, const DirectRouting& b)
+	{
+		return !(a == b);
+	}
 
 	// A pad of a drum track's drum machine (#182): its name, or empty for its sample's or a General MIDI sound's, the
 	// pool clip it plays, or 0, and the note whose General MIDI sound names it without either: a copy's goes by the
@@ -412,9 +438,13 @@ namespace gnubase::engine
 		bool solo = false;
 		bool soloDefeat = false;
 		bool listen = false;
-		// Audio channels: the plugin slots, from top to bottom; the audio passes through them before the fader.
+		// Audio channels: the plugin slots, from top to bottom. The first preFaderSlots pass the audio before the
+		// fader; the others pass it after the fader (reference manual pp. 477, 544).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::vector<ObjectId> slots = {};
+		// Audio channels: how many of the slots, from the top, are before the fader; the rest are after it
+		// (reference manual pp. 477, 544). 0 to g_maxSlots; every slot is before the fader by default.
+		size_t preFaderSlots = g_maxSlots;
 		// The notepad (reference manual p. 168): the user's notes on the channel, in the inspector and the mixer.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::string notes = {};
@@ -425,6 +455,9 @@ namespace gnubase::engine
 		// Audio channels: the sends, in the order of their numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<Send, g_maxSends> sends = {};
+		// Audio channels: direct routing, after the fader and panner.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		DirectRouting directRouting = {};
 		// The loaded instrument stays in the document while its live source is inactive.
 		bool instrumentActive = true;
 	};
@@ -1929,13 +1962,15 @@ namespace gnubase::engine
 		bool panBypass = false;
 		ChannelSections sections = {};
 		std::array<Send, g_maxSends> sends = {};
-		std::vector<Slot> slots; // the inserts, from top to bottom, with the ids they had
+		std::vector<Slot> slots;           // the inserts, from top to bottom, with the ids they had
+		size_t preFaderSlots = g_maxSlots; // how many of the inserts are before the fader
 
 		bool operator==(const SnapshotChannel& other) const
 		{
 			return id == other.id && volume == other.volume && pan == other.pan && panner == other.panner &&
 				panLeft == other.panLeft && panRight == other.panRight && panBypass == other.panBypass &&
-				sections == other.sections && sends == other.sends && slots == other.slots;
+				sections == other.sections && sends == other.sends && slots == other.slots &&
+				preFaderSlots == other.preFaderSlots;
 		}
 	};
 
@@ -2332,6 +2367,14 @@ namespace gnubase::engine
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
+	// Whether an object can be an output or direct routing destination: an output bus, a group or effect channel
+	// (including a folder's), or one of their child busses.
+	bool isOutputDestination(const Project& project, ObjectId output);
+
+	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
+	// first active slot plays.
+	void normalizeDirectRouting(DirectRouting& routing);
+
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
 	// would come back to the track is routingLoops's.
@@ -2384,14 +2427,14 @@ namespace gnubase::engine
 				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
 				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.notes, a.sections, a.sends,
-				   a.instrumentActive, a.instrumentSideChain) ==
+				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
+				   a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.notes, b.sections, b.sends,
-				b.instrumentActive, b.instrumentSideChain);
+				b.midiInput, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots, b.notes, b.sections,
+				b.sends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

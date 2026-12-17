@@ -39,6 +39,15 @@ namespace
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
+	// Opens the Snapshot Functions menu and clicks the item once it is there: the menu's items come with the mixer's
+	// snapshot read, a step after the window opens.
+	void clickSnapshotMenu(test::UiApp& app, Window window, const std::string& item)
+	{
+		click(app, window, "#mixer-snapshot-functions");
+		REQUIRE(app.waitUntil([&] { return !elements(app, window, item).empty(); }));
+		click(app, window, item);
+	}
+
 	bool disabled(test::UiApp& app, Window window, const std::string& selector)
 	{
 		return element(app, window, selector).value("attributes", Json::object()).contains("disabled");
@@ -104,8 +113,7 @@ TEST_CASE("the mixer's toolbar saves snapshots, and its Snapshot Functions menu 
 
 	// Update Selected Snapshot (p. 451) saves the settings again.
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -3.0}});
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, menu + " menuitem[snapshot-function=update]");
+	clickSnapshotMenu(app, mixer.window, menu + " menuitem[snapshot-function=update]");
 	// Once the update has reached the engine, a recall gives the -3 dB back.
 	REQUIRE(app.waitUntil(
 		[&]
@@ -118,8 +126,7 @@ TEST_CASE("the mixer's toolbar saves snapshots, and its Snapshot Functions menu 
 
 	// A snapshot picked in the menu is recalled (p. 452), as one undo step.
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, menu + " menuitem[snapshot-recall=\"1\"]");
+	clickSnapshotMenu(app, mixer.window, menu + " menuitem[snapshot-recall=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == -3.0; }));
 	app.call("history.undo");
 	CHECK(volume(app, mixer.guitar) == -12.0);
@@ -237,8 +244,7 @@ TEST_CASE("the snapshot recall settings choose what a recall gives back, and to 
 	// The recall settings dialog (pp. 453-454), from the Snapshot Functions menu: Volume off, Selected Channels only
 	// on.
 	const std::string dialog = "#mixer-snapshot-recall-dialog";
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, dialog).size() == 1; }));
 	CHECK(element(app, mixer.window, dialog + " [recall=volume]").at("attributes").contains("checked"));
 	CHECK(!element(app, mixer.window, dialog + " [recall=selectedOnly]").at("attributes").contains("checked"));
@@ -249,8 +255,7 @@ TEST_CASE("the snapshot recall settings choose what a recall gives back, and to 
 
 	// Only the selected channel gets its pan back, and no channel its fader.
 	click(app, mixer.window, ".mixer-channel[channel=" + std::to_string(mixer.guitar) + "] .mixer-channel-name");
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, mixer.guitar).at("pan") == 0.0; }));
 	CHECK(volume(app, mixer.guitar) == -6.0);
 	CHECK(volume(app, mixer.bass) == -6.0);
@@ -260,8 +265,7 @@ TEST_CASE("the snapshot recall settings choose what a recall gives back, and to 
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(2) != nullptr; }));
 	const Window second = app.appUi().mixerWindow(2);
 	REQUIRE(app.waitUntil([&] { return elements(app, second, "#mixer-snapshot-functions").size() == 1; }));
-	click(app, second, "#mixer-snapshot-functions");
-	click(app, second, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	clickSnapshotMenu(app, second, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
 	REQUIRE(app.waitUntil([&] { return elements(app, second, dialog).size() == 1; }));
 	CHECK(!element(app, second, dialog + " [recall=volume]").at("attributes").contains("checked"));
 	CHECK(element(app, second, dialog + " [recall=selectedOnly]").at("attributes").contains("checked"));
@@ -294,8 +298,7 @@ TEST_CASE(
 
 	// A menu recall with Warn Before Deleting Plug-in Automation on (p. 454) opens the warning while the plug-in
 	// automation the recall might delete is still there: the guitar is still at -12 dB.
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
 	CHECK(volume(app, mixer.guitar) == -12.0);
 
@@ -307,8 +310,7 @@ TEST_CASE(
 	CHECK(elements(app, mixer.window, "notification.mixer-message").empty());
 
 	// Recall: the snapshot is recalled, and the message says so (pp. 452-453).
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, "#mixer-snapshot-warning-dialog").size() == 1; }));
 	click(app, mixer.window, "#mixer-snapshot-warning-dialog button[result=recall]");
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == 0.0; }));
@@ -346,8 +348,7 @@ TEST_CASE(
 	// Warn Before Deleting Plug-in Automation off (p. 454), in the recall settings dialog: the user setting
 	// mixer.snapshotRecall keeps it, for every mixer and across projects and restarts.
 	const std::string dialog = "#mixer-snapshot-recall-dialog";
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-function=settings]");
 	REQUIRE(app.waitUntil([&] { return elements(app, mixer.window, dialog).size() == 1; }));
 	CHECK(element(app, mixer.window, dialog + " [recall=warnBeforeDeletingPluginAutomation]")
 			.at("attributes")
@@ -367,8 +368,7 @@ TEST_CASE(
 	// for it proves the recall's event arrived, and only then is the warning checked for.
 	app.call("mixer.setSnapshot", {{"snapshot", 1}, {"name", "Bridge"}});
 	app.call("channel.set", {{"channel", mixer.guitar}, {"volume", -12.0}});
-	click(app, mixer.window, "#mixer-snapshot-functions");
-	click(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
+	clickSnapshotMenu(app, mixer.window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return volume(app, mixer.guitar) == 0.0; }));
 	REQUIRE(app.waitUntil(
 		[&]

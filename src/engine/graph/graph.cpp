@@ -87,11 +87,12 @@ namespace gnubase::engine::graph
 			graph.channelMaps.push_back({bus.parent, child, std::move(channels)});
 		}
 
-		// A channel with plugin slots: its source node, then a node per slot, then the channel's node with the fader.
-		// What plays into the channel reaches its source node. A slot whose stereo output is split (#638) feeds the
-		// two mono channels it is routed to instead of its own channel's chain: its node runs in at least stereo, so
-		// both sides of the plugin's output reach them, and the nodes after it in its own channel get no audio from it.
+		// A channel with plugin slots: its source node, then its pre-fader slot nodes, then the channel's node with
+		// the strip and fader, then its post-fader slot nodes. What plays into the channel reaches its source node. A
+		// slot whose stereo output is split (#638) feeds the two mono channels it is routed to instead of the nodes
+		// after it in its own channel: its node runs in at least stereo, and the chain after it gets no audio from it.
 		std::vector<int> entry(snapshot.channels.size());
+		std::vector<int> outputNode(snapshot.channels.size()); // the channel's last node, -1 if a split ends it
 		struct SplitOutput
 		{
 			int node = 0; // the slot's node
@@ -103,17 +104,16 @@ namespace gnubase::engine::graph
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
-			entry[i] = firstChannel + static_cast<int>(i);
+			const int channelNode = firstChannel + static_cast<int>(i);
+			entry[i] = channelNode;
+			outputNode[i] = channelNode;
 			if (channel.slots.empty())
 				continue;
-			int previous = static_cast<int>(graph.nodes.size());
-			graph.nodes.push_back({NodeKind::ChannelSource, channel.id, channel.format, nullptr});
-			entry[i] = previous;
-			bool splitBefore = false; // the slot before this one split its output: this one gets no audio from it
-			for (const RenderSlot& slot : channel.slots)
+			const auto addSlot = [&](const RenderSlot& slot, int& previous, bool& splitBefore, bool postFader)
 			{
+				const ChannelFormat base = postFader ? channelOutputFormat(channel) : channel.format;
 				const int node = static_cast<int>(graph.nodes.size());
-				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, slotNodeFormat(channel.format, slot), nullptr});
+				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, slotNodeFormat(base, slot), nullptr});
 				slotNodes[slot.id] = node;
 				if (!splitBefore)
 					graph.audio.push_back({previous, node});
@@ -121,9 +121,27 @@ namespace gnubase::engine::graph
 				previous = node;
 				if (splitBefore)
 					splits.push_back({node, slot.splitLeft, slot.splitRight});
-			}
+			};
+			int previous = static_cast<int>(graph.nodes.size());
+			graph.nodes.push_back({NodeKind::ChannelSource, channel.id, channel.format, nullptr});
+			entry[i] = previous;
+			bool splitBefore = false; // the slot before this one split its output: this one gets no audio from it
+			for (const RenderSlot& slot : channel.slots)
+				if (slot.preFader)
+					addSlot(slot, previous, splitBefore, false);
 			if (!splitBefore)
-				graph.audio.push_back({previous, firstChannel + static_cast<int>(i)});
+				graph.audio.push_back({previous, channelNode});
+			int postPrevious = channelNode;
+			bool postSplitBefore = false;
+			bool post = false;
+			for (const RenderSlot& slot : channel.slots)
+				if (!slot.preFader)
+				{
+					addSlot(slot, postPrevious, postSplitBefore, true);
+					post = true;
+				}
+			if (post)
+				outputNode[i] = postSplitBefore ? -1 : postPrevious;
 		}
 		// A split slot's output: each side to its mono destination's first node, mapped channel to channel, so that
 		// the destination's own inserts, fader and routing take that side. Both sides may go to the same channel.
@@ -170,7 +188,7 @@ namespace gnubase::engine::graph
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
-			const int node = firstChannel + static_cast<int>(i);
+			const int node = outputNode[i];
 			if (channel.input >= 0)
 				graph.audio.push_back({channel.input, entry[i]});
 			// An audio track records what the channel or the output bus it plays from plays, after that one's fader
@@ -183,27 +201,57 @@ namespace gnubase::engine::graph
 				graph.audio.push_back({channel.inputMix.index, entry[i]});
 				break;
 			case RenderTarget::Kind::Channel:
-				graph.audio.push_back({firstChannel + channel.inputMix.index, entry[i]});
+				if (outputNode[static_cast<size_t>(channel.inputMix.index)] >= 0)
+					graph.audio.push_back({outputNode[static_cast<size_t>(channel.inputMix.index)], entry[i]});
 				break;
 			}
-			switch (channel.output.kind)
+			if (channel.type == TrackType::Midi)
 			{
-			case RenderTarget::Kind::None:
-				break;
-			case RenderTarget::Kind::Bus:
-				graph.audio.push_back({node, channel.output.index});
-				break;
-			case RenderTarget::Kind::Channel:
-				(channel.type == TrackType::Midi ? graph.events : graph.audio)
-					.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
-				break;
+				switch (channel.output.kind)
+				{
+				case RenderTarget::Kind::None:
+					break;
+				case RenderTarget::Kind::Bus:
+					if (node >= 0)
+						graph.audio.push_back({node, channel.output.index});
+					break;
+				case RenderTarget::Kind::Channel:
+					if (node >= 0)
+						graph.events.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
+					break;
+				}
+			}
+			else
+			{
+				// The channel's outputs, direct routes included, leave after the post-fader slots, as the main output.
+				const std::vector<RenderTarget> active =
+					channel.outputs.empty() && channel.output.kind != RenderTarget::Kind::None
+					? std::vector<RenderTarget>{channel.output}
+					: channel.outputs;
+				for (const RenderTarget& target : active)
+				{
+					switch (target.kind)
+					{
+					case RenderTarget::Kind::None:
+						break;
+					case RenderTarget::Kind::Bus:
+						if (node >= 0)
+							graph.audio.push_back({node, target.index});
+						break;
+					case RenderTarget::Kind::Channel:
+						if (node >= 0)
+							graph.audio.push_back({node, entry[static_cast<size_t>(target.index)]});
+						break;
+					}
+				}
 			}
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
-			const int from = firstChannel + static_cast<int>(i);
+			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
+			const int out = outputNode[i];                       // after the post-fader slots too
 			const ChannelFormat output = pannerOutput(channel.panner);
 			const auto addSend = [&](int destination, bool preFader, int bus, uint32_t identity)
 			{
@@ -211,7 +259,10 @@ namespace gnubase::engine::graph
 				graph.nodes.push_back(
 					{NodeKind::Send, channel.id, preFader || output == ChannelFormat::None ? channel.format : output,
 						nullptr, ChannelFormat::None, identity});
-				(preFader ? graph.events : graph.audio).push_back({from, node});
+				if (preFader)
+					graph.events.push_back({from, node});
+				else if (out >= 0)
+					graph.audio.push_back({out, node});
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
 			for (const RenderSend& send : channel.sends)
@@ -235,7 +286,10 @@ namespace gnubase::engine::graph
 					graph.nodes.push_back({NodeKind::Send, channel.id,
 						source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr,
 						ChannelFormat::None, sideChainIdentity++});
-					(source.preFader ? graph.events : graph.audio).push_back({from, node});
+					if (source.preFader)
+						graph.events.push_back({from, node});
+					else if (out >= 0)
+						graph.audio.push_back({out, node});
 					graph.audio.push_back({node, target, static_cast<int>(source.input)});
 				}
 			};
@@ -301,7 +355,8 @@ namespace gnubase::engine::graph
 			graph.nodes.push_back({NodeKind::VcaMeter, vca.id,
 				mainMix != snapshot.busses.end() ? mainMix->format : ChannelFormat::Stereo, nullptr});
 			for (const int channel : vca.channels)
-				graph.audio.push_back({firstChannel + channel, node});
+				if (outputNode[static_cast<size_t>(channel)] >= 0)
+					graph.audio.push_back({outputNode[static_cast<size_t>(channel)], node});
 		}
 		const auto listens = [&fading](const RenderChannel& channel)
 		{
@@ -315,13 +370,13 @@ namespace gnubase::engine::graph
 			for (size_t i = 0; i < snapshot.channels.size(); ++i)
 			{
 				const RenderChannel& channel = snapshot.channels[i];
-				if (!listens(channel))
+				if (!listens(channel) || outputNode[i] < 0)
 					continue;
 				const ChannelFormat output = pannerOutput(channel.panner);
 				nodes.push_back(static_cast<int>(graph.nodes.size()));
 				graph.nodes.push_back(
 					{NodeKind::Listen, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr});
-				graph.audio.push_back({firstChannel + static_cast<int>(i), nodes.back()});
+				graph.audio.push_back({outputNode[i], nodes.back()});
 			}
 			const int listen = static_cast<int>(graph.nodes.size());
 			graph.nodes.push_back({NodeKind::ListenBus, 0, mainMix->format, nullptr});
@@ -942,7 +997,8 @@ namespace gnubase::engine::graph
 			[object](const Node& n)
 			{
 				return n.object == object &&
-					(n.kind == NodeKind::InputBus || n.kind == NodeKind::OutputBus || n.kind == NodeKind::Channel);
+					(n.kind == NodeKind::InputBus || n.kind == NodeKind::OutputBus || n.kind == NodeKind::Channel ||
+						n.kind == NodeKind::PluginSlot);
 			});
 		return node != m_nodes.end() ? static_cast<int>(node - m_nodes.begin()) : -1;
 	}

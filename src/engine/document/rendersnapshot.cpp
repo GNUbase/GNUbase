@@ -1518,9 +1518,9 @@ namespace gnubase::engine
 				for (const auto& [pad, drum] : channel.pads)
 					render.samples.at(static_cast<size_t>(pad)) = path(drum.sample);
 			}
-			for (const ObjectId id : channel.slots)
+			for (size_t slotIndex = 0; slotIndex < channel.slots.size(); ++slotIndex)
 			{
-				const Slot& slot = project.slots.at(id);
+				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts)
 					continue;
 				RenderSlot renderSlot;
@@ -1528,6 +1528,7 @@ namespace gnubase::engine
 				renderSlot.plugin = slot.plugin;
 				renderSlot.bypass = slot.bypass;
 				renderSlot.active = slot.active;
+				renderSlot.preFader = slotIndex < channel.preFaderSlots;
 				renderSlot.parameters = slot.parameters;
 				renderSlot.state = slot.state;
 				if (const auto reported = project.pluginParameters.find(slot.id);
@@ -1649,23 +1650,55 @@ namespace gnubase::engine
 			{
 				render.inputMix = {RenderTarget::Kind::Channel, source->second};
 			}
-			const ObjectId output = channel.output;
-			if (const auto bus = busIndex.find(output); bus != busIndex.end())
+			const auto resolve = [&](ObjectId destination) -> RenderTarget
 			{
-				render.output = {RenderTarget::Kind::Bus, bus->second};
-				render.panner = pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus->second)].format);
-				if (const ObjectId parent = snapshot->busses[static_cast<size_t>(bus->second)].parentChannel;
-					parent != 0)
-					feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
-						static_cast<size_t>(channelIndex.at(parent)));
-			}
-			else if (const auto target = channelIndex.find(output); target != channelIndex.end())
+				if (const auto bus = busIndex.find(destination); bus != busIndex.end())
+				{
+					if (snapshot->busses[static_cast<size_t>(bus->second)].direction == BusDirection::Output)
+						return {RenderTarget::Kind::Bus, bus->second};
+					return {};
+				}
+				if (const auto target = channelIndex.find(destination); target != channelIndex.end())
+					return {RenderTarget::Kind::Channel, target->second};
+				return {};
+			};
+			const auto formatOf = [&snapshot](const RenderTarget& target) -> ChannelFormat
 			{
-				render.output = {RenderTarget::Kind::Channel, target->second};
-				render.panner =
-					pannerFor(render.format, snapshot->channels[static_cast<size_t>(target->second)].format);
-				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(static_cast<size_t>(target->second));
+				if (target.kind == RenderTarget::Kind::Bus)
+					return snapshot->busses[static_cast<size_t>(target.index)].format;
+				if (target.kind == RenderTarget::Kind::Channel)
+					return snapshot->channels[static_cast<size_t>(target.index)].format;
+				return ChannelFormat::None;
+			};
+			const auto self = static_cast<size_t>(channelIndex.at(render.id));
+			const auto follow = [&](const RenderTarget& target)
+			{
+				if (target.kind == RenderTarget::Kind::Channel)
+					feeds[self].push_back(static_cast<size_t>(target.index));
+				else if (target.kind == RenderTarget::Kind::Bus)
+					if (const ObjectId parent = snapshot->busses[static_cast<size_t>(target.index)].parentChannel;
+						parent != 0)
+						feeds[self].push_back(static_cast<size_t>(channelIndex.at(parent)));
+			};
+			render.output = resolve(channel.output);
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+				const RenderTarget target = slot == 0 ? render.output : resolve(destination);
+				if (target.kind == RenderTarget::Kind::None)
+					continue;
+				follow(target);
+				if (render.format != ChannelFormat::None && ((channel.directRouting.actives >> slot) & 1) != 0)
+					render.outputs.push_back(target);
 			}
+			// The first direct routing slot defines the channel width for the panner.
+			RenderTarget width;
+			if (render.output.kind != RenderTarget::Kind::None)
+				width = render.output;
+			else if (!render.outputs.empty())
+				width = render.outputs.front();
+			if (formatOf(width) != ChannelFormat::None)
+				render.panner = pannerFor(render.format, formatOf(width));
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)

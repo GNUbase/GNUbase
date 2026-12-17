@@ -90,7 +90,7 @@ TEST_CASE(
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", {target}}}), ContainsSubstring("nothing"));
 
 	run(client, "channel.set",
-		{{"channel", source}, {"volume", -12.0}, {"pre", {{"gain", 6.0}, {"phase", true}}},
+		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"pre", {{"gain", 6.0}, {"phase", true}}},
 			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", -4.5}}}}}},
 			{"strip", {{"compressor", {{"on", true}, {"ratio", 8.0}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -3.0}}}}});
@@ -116,6 +116,7 @@ TEST_CASE(
 		CHECK(channel.at("sends").at(0).at("level") == -3.0);
 		// The fader stays the channel's own.
 		CHECK(channel.at("volume") == 0.0);
+		CHECK(channel.at("preFaderSlots") == 1);
 		// The inserts are copies of the source's, in their order, instead of the channel's own.
 		CHECK(plugins(client, id) == std::vector<std::string>{"builtin:eq", "builtin:gainPan"});
 	}

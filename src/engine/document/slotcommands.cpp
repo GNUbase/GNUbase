@@ -86,8 +86,11 @@ namespace gnubase::engine
 		{
 			Json json = toJson(slot);
 			json.erase("state"); // only files need it
-			const std::vector<ObjectId>& slots = project.channels.at(slot.channel).slots;
-			json["index"] = std::distance(slots.begin(), std::find(slots.begin(), slots.end(), slot.id));
+			const Channel& channel = project.channels.at(slot.channel);
+			const auto index = static_cast<size_t>(
+				std::distance(channel.slots.begin(), std::find(channel.slots.begin(), channel.slots.end(), slot.id)));
+			json["index"] = index;
+			json["preFader"] = index < channel.preFaderSlots;
 			json["status"] = status ? status(slot.id) : "noDevice";
 			return json;
 		}
@@ -468,10 +471,12 @@ namespace gnubase::engine
 		const Json slotResult = {
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
 		const std::string slotText =
-			"A slot has its id, channel, index (0 is the top), plugin, name, bypass, active, the parameters set on its "
-			"plugin (see parameter.list), its split (the mono channels its stereo output is routed to, left and right, "
-			"absent when off), its sideChain (the sources of its side-chain inputs: each input, channel, level and "
-			"preFader, absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
+			"A slot has its id, channel, index (0 is the top), preFader (whether the channel's preFaderSlots divider "
+			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
+			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
+			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
+			"channel, level and preFader, absent when off) and the status of its plugin in the audio engine: "
+			"\"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
 			"open). A command reports the status as of the command; plugin.changed announces it when it changes.";
@@ -488,7 +493,8 @@ namespace gnubase::engine
 			{"plugin.insert", 1,
 				"Puts a plugin into a slot of a channel with audio (not a MIDI channel), at index or else below the "
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
-				"audio passes through the slots from top to bottom before the fader. plugin is a built-in effect, "
+				"audio passes through the slots from top to bottom, those before the channel's preFaderSlots divider "
+				"before the fader and the others after it. plugin is a built-in effect, "
 				"\"builtin:<id>\" with an id from processor.list that isn't an instrument, or an effect of another "
 				"format the plugin scan knows (\"<format>:<id>\", see plugins.get). The plugin must be one the "
 				"selectors offer: not hidden (plugins.setHidden) and in its kind's active collection "

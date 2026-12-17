@@ -152,6 +152,19 @@ namespace gnubase::engine
 					if (channel.output.index < 0)
 						channel.output.kind = RenderTarget::Kind::None;
 				}
+				for (RenderTarget& target : channel.outputs)
+				{
+					if (target.kind == RenderTarget::Kind::None)
+						continue;
+					const auto& indices = target.kind == RenderTarget::Kind::Bus ? busses : channels;
+					target.index = indices.at(static_cast<size_t>(target.index));
+					if (target.index < 0)
+						target.kind = RenderTarget::Kind::None;
+				}
+				channel.outputs.erase(
+					std::remove_if(channel.outputs.begin(), channel.outputs.end(),
+						[](const RenderTarget& target) { return target.kind == RenderTarget::Kind::None; }),
+					channel.outputs.end());
 				for (size_t i = 0; i < channel.midiSendOutputs.size(); ++i)
 					if (int& output = channel.midiSendOutputs[i]; output >= 0)
 					{
@@ -221,6 +234,7 @@ namespace gnubase::engine
 			std::vector<float> block;                // interleaved
 			std::vector<float> converted;
 			std::shared_ptr<PreFaderTap> tap; // where its audio comes from when rendered from inside its strip
+			bool silent = false;              // a channel whose last post-fader slot splits its output away
 			uint32_t skip = 0;                // leading frames of the path's latency to leave out of the file
 			uint64_t remaining = 0;           // frames of the range and tail still to write
 			float peak = 0.0f;
@@ -608,8 +622,33 @@ namespace gnubase::engine
 				else
 				{
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
+					const std::vector<RenderChannel>& channels = m_snapshots.latest().channels;
+					const auto channel = std::find_if(channels.begin(), channels.end(),
+						[&target](const RenderChannel& candidate) { return candidate.id == target.object; });
 					target.node = graph.find(target.object);
 					target.sourceChannels = target.node >= 0 ? graph.outputChannels(target.node) : 0;
+					if (channel != channels.end())
+					{
+						// The channel's output ends at its last post-fader slot; a split slot there routes its output
+						// away, so the channel's own output is silence.
+						const RenderSlot* lastPost = nullptr;
+						for (const RenderSlot& slot : channel->slots)
+							if (!slot.preFader)
+								lastPost = &slot;
+						if (lastPost != nullptr)
+						{
+							if (splitOutput(*lastPost))
+							{
+								target.silent = true;
+								target.sourceChannels = channelCount(channelOutputFormat(*channel));
+							}
+							else
+							{
+								target.node = graph.find(lastPost->id);
+								target.sourceChannels = target.node >= 0 ? graph.outputChannels(target.node) : 0;
+							}
+						}
+					}
 				}
 				require(target.sourceChannels > 0, target.name + " has no audio");
 				target.channels = target.sourceChannels;
@@ -790,18 +829,27 @@ namespace gnubase::engine
 								target.remaining -= count;
 								const auto channels = static_cast<size_t>(target.channels);
 								const auto audio = [&](int c)
-								{ return target.tap ? target.tap->channel(c) : graph.audio(target.node)[c]; };
+								{
+									if (target.tap)
+										return target.tap->channel(c);
+									return target.node >= 0 ? graph.audio(target.node)[c] : nullptr;
+								};
 								if (target.downmix)
 								{
 									std::fill_n(target.block.data(), count, 0.0F);
-									for (int c = 0; c < target.sourceChannels; ++c)
-									{
-										const float* source = audio(c) + begin;
-										for (uint32_t i = 0; i < count; ++i)
-											target.block[i] += source[i];
-									}
+									if (!target.silent)
+										for (int c = 0; c < target.sourceChannels; ++c)
+										{
+											const float* source = audio(c) + begin;
+											for (uint32_t i = 0; i < count; ++i)
+												target.block[i] += source[i];
+										}
 									for (uint32_t i = 0; i < count; ++i)
 										target.block[i] *= target.monoGain;
+								}
+								else if (target.silent)
+								{
+									std::fill_n(target.block.data(), count * channels, 0.0F);
 								}
 								else
 								{

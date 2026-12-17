@@ -499,6 +499,25 @@ namespace gnubase::engine
 		return isSendDestination(project, source);
 	}
 
+	bool isOutputDestination(const Project& project, ObjectId output)
+	{
+		if (output == 0)
+			return false;
+		const auto bus = std::find_if(
+			project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
+		if (bus != project.busses.end())
+			return bus->direction == BusDirection::Output;
+		return isSendDestination(project, output);
+	}
+
+	void normalizeDirectRouting(DirectRouting& routing)
+	{
+		if (routing.actives == 0)
+			routing.actives = 1;
+		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
+			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
 	bool midiEventLoops(
 		const Project& project, ObjectId channel, ObjectId to, const std::set<std::pair<ObjectId, ObjectId>>& ignored)
 	{
@@ -585,6 +604,8 @@ namespace gnubase::engine
 			if (found == nullptr)
 				continue;
 			pending.push_back(found->output);
+			for (const ObjectId destination : found->directRouting.destinations)
+				pending.push_back(destination);
 			for (const Send& send : found->sends)
 				pending.push_back(send.destination);
 			// A slot's split output plays into its two destinations, as a send's does (#638).

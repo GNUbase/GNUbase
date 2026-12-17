@@ -170,18 +170,19 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
-    [section=inserts]              audio tracks: .insert[slot=0..15] (.empty, .bypassed, .inactive, .open with its
-                                   control panel, .split with its split output on) with
+    [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
+                                   .inactive, .open with its control panel, .split with its split output on),
+                                   .insert-divider[gap=0..16] (.at at the divider's place), with
                                    button[control=inserts-0-bypass], button.insert-name,
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
                                    while the split is off), and .insert-panel with [control=inserts-0-parameter-0]
                                    etc.; a slot's context menu
-                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-remove), and the
-                                   effect selector #inspector-effect-menu with input.insert-search,
-                                   menuitem.no-effect (on a loaded slot) and menuitem[effect=builtin:eq]
-                                   (.favorite, with svg.effect-favorite)
+                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
+                                   .insert-menu-remove), and the effect selector #inspector-effect-menu with
+                                   input.insert-search, menuitem.no-effect (on a loaded slot) and
+                                   menuitem[effect=builtin:eq] (.favorite, with svg.effect-favorite)
     [section=notepad]              textarea.notepad
 ```
 
@@ -315,6 +316,10 @@ no editor is displayed in the lower zone.
   the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
   other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
   and the ones whose audio comes back to it, which would close a loop.
+- **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
+  slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
+  pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends
+  `channel.set` `preFaderSlots`, one undo step; rows above the divider are `.pre-fader`, those below it `.post-fader`.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project

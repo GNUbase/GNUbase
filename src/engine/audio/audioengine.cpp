@@ -1435,9 +1435,14 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
-				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+			{
+				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
+				// (#638), so its plugin is made for that many channels.
+				const ChannelFormat base = slot.preFader ? channel.format : output;
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
@@ -2348,8 +2353,12 @@ namespace gnubase::engine
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
 		bool monitoredDirectly(const RenderChannel& channel)
 		{
+			const bool mainOnly = channel.outputs.empty()
+				? channel.output.kind == RenderTarget::Kind::Bus
+				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
+					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
