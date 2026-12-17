@@ -524,8 +524,12 @@ TEST_CASE("the mixer dialogs have no untranslated text in pseudo mode", "[ui]")
 	{ return app.waitUntil([&] { return !app.ui().dom(window, menu + ".open", 0).at("elements").empty(); }); };
 
 	// Link Group Settings from the VCA fader's menu, whose Select VCA Fader list mixes VCA names with New VCA Fader,
-	// then VCA Fader Automation from leaving the VCA fader with OK.
-	click(app, window, ".mixer-channel[channel=" + std::to_string(bandChannel) + "] .mixer-vca-menu");
+	// then VCA Fader Automation from leaving the VCA fader with OK. The strips come with the mixer's project read, a
+	// step after the window opens.
+	const std::string vcaStrip = ".mixer-channel[channel=" + std::to_string(bandChannel) + "]";
+	REQUIRE(
+		app.waitUntil([&] { return !app.ui().dom(window, vcaStrip + " .mixer-vca-menu", 0).at("elements").empty(); }));
+	click(app, window, vcaStrip + " .mixer-vca-menu");
 	REQUIRE(menuOpen("#mixer-link-menu"));
 	click(app, window, "#mixer-link-menu menuitem[link=settings]");
 	const ui::WindowId link = audit(app, "link-group-settings");
