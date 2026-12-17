@@ -414,6 +414,11 @@ namespace gnubase::engine
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
 	}
 
+	const Json& Engine::setting(std::string_view key) const
+	{
+		return m_settings->value(key);
+	}
+
 	Json Engine::modifySetting(
 		CommandContext& context, std::string_view key, const std::function<Json(const Json& value)>& change)
 	{

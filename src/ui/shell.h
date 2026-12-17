@@ -126,9 +126,13 @@ namespace gnubase::ui
 		void onCloseRequest(std::function<void(Window&)> handler) { m_closeRequest = std::move(handler); }
 
 		// Runs handler, with the main window, instead of quitting when the user closes the main window or asks to quit
-		// through the OS (Cmd+Q in the macOS app menu, SIGTERM), e.g. to ask about unsaved changes first
+		// through the OS (Cmd+Q in the macOS app menu), e.g. to ask about unsaved changes first
 		// (ui/projectfiles.h). The handler calls quit() once GNUbase may quit. Without a handler they quit at once.
 		void onQuitRequest(std::function<void(Window& main)> handler) { m_quitRequest = std::move(handler); }
+
+		// Runs handler, with the main window, when SIGINT or SIGTERM asks GNUbase to end (WindowEventKind::SignalQuit),
+		// e.g. to auto save and quit without asking (ui/projectfiles.h). Without a handler it quits at once.
+		void onSignalQuit(std::function<void(Window& main)> handler) { m_signalQuit = std::move(handler); }
 
 		// The user's UI scale (the user setting ui.scale, #53), on top of each monitor's scale.
 		void setUiScale(float scale);
@@ -315,6 +319,7 @@ namespace gnubase::ui
 		std::function<void(Window&)> m_closeRequest;
 		std::function<void(float, float)> m_uiScaleChanged;
 		std::function<void(Window&)> m_quitRequest;
+		std::function<void(Window&)> m_signalQuit;
 		std::function<void(Window&)> m_menuBarToggled;
 		std::function<void()> m_keymapChanged;
 		std::function<void(WindowId)> m_raise;

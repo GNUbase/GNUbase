@@ -3,6 +3,7 @@
 
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
@@ -165,7 +166,7 @@ namespace gnubase::engine::midi
 			{ deleteNotes(part, selection, settings); };
 		}
 
-		Json runMerge(Project& project, CommandContext& context)
+		Json runMerge(Project& project, CommandContext& context, const Engine& engine)
 		{
 			const Json& parameters = context.parameters();
 			MergeSettings settings;
@@ -173,6 +174,7 @@ namespace gnubase::engine::midi
 			settings.end = parameters.at("end").get<time::Samples>();
 			require(settings.start >= 0, "start must not be negative");
 			require(settings.end > settings.start, "end must be after start");
+			settings.midiDeviceOutputs = deviceOutputs(engine.setting("midi.devices"));
 			for (const ObjectId id : parameters.value("tracks", std::vector<ObjectId>{}))
 			{
 				noteTrack(project, id, "track " + std::to_string(id));
@@ -180,7 +182,7 @@ namespace gnubase::engine::midi
 			}
 			if (settings.tracks.empty())
 			{
-				settings.tracks = playingTracks(project);
+				settings.tracks = playingTracks(project, settings.midiDeviceOutputs);
 				require(!settings.tracks.empty(), "no MIDI or instrument track plays");
 			}
 			settings.destination = parameters.value("destination", ObjectId{0});
@@ -655,8 +657,9 @@ namespace gnubase::engine::midi
 				"new part on the destination track from start, or from the first merged event if that is earlier, to "
 				"end, named "
 				"name (default: the track's name). Without tracks, the MIDI and instrument tracks that play, by "
-				"playback's solo and mute rules: neither their channel nor one it plays into is muted, silenced by a "
-				"solo or on a disabled track (sends aren't followed); it refuses if none does. Muted parts are left "
+				"playback's rules: neither their channel nor one it plays into is muted, silenced by a solo or on a "
+				"disabled track, their output leads to a bus, or a MIDI track plays to a MIDI output port, its own or "
+				"its MIDI device's output (sends aren't followed); it refuses if none does. Muted parts are left "
 				"out. Notes keep their "
 				"length, cut where their part ends, and get their parts' transpose and velocity as playback applies "
 				"them, after their tracks' drum maps and the chord track, so they are written as played; a destination "
@@ -719,7 +722,8 @@ namespace gnubase::engine::midi
 								 {"includeSends", booleanSchema}, {"name", {{"type", "string"}}}},
 					{"start", "end"}),
 				changesResult, false},
-			"Merge MIDI in loop", runMerge);
+			"Merge MIDI in loop",
+			[&engine](Project& project, CommandContext& context) { return runMerge(project, context, engine); });
 		model.addEdit(engine,
 			{"midi.dissolve", 1,
 				"Dissolves MIDI parts by MIDI channel or by pitch (by: channel or pitch): for each channel or pitch "
