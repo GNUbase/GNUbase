@@ -2,6 +2,8 @@
 #include "ui/midieditor.h"
 
 #include "engine/midi/chords.h"
+#include "platform/text.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -115,6 +117,8 @@ namespace gnubase::ui
 				holder->SetInnerRML(std::string(R"(<menu id=")") + menu + R"("/>)");
 				Rml::Element* added = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				added->AddEventListener(Rml::EventId::Click, this);
+				added->AddEventListener(Rml::EventId::Change, this);
+				added->AddEventListener(g_menuOpenEvent, this);
 				m_menus.push_back(added->GetObserverPtr());
 			}
 		}
@@ -218,6 +222,8 @@ namespace gnubase::ui
 			if (Rml::Element* element = menu.get())
 			{
 				element->RemoveEventListener(Rml::EventId::Click, this);
+				element->RemoveEventListener(Rml::EventId::Change, this);
+				element->RemoveEventListener(g_menuOpenEvent, this);
 				if (Rml::Element* parent = element->GetParentNode())
 					parent->RemoveChild(element);
 			}
@@ -331,6 +337,12 @@ namespace gnubase::ui
 		Rml::Element* root = m_root.get();
 		if (root == nullptr || m_view.empty() || !m_project.contains("tracks"))
 			return;
+		if (m_pendingActivePart != 0)
+		{
+			const Json parts = m_view.value("parts", Json::array());
+			if (m_view.value("activePart", uint64_t{0}) == m_pendingActivePart || !contains(parts, m_pendingActivePart))
+				m_pendingActivePart = 0;
+		}
 		if (m_part == EditorPart::Editor)
 		{
 			if (Rml::Element* editor = root->QuerySelector(".midi-editor"))
@@ -614,8 +626,8 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* menu = m_menus.at(1).get())
 		{
-			// Under the name of each track, its parts by position (p. 1143).
-			std::string rml;
+			// Under the name of each track, its parts by position (pp. 701, 1143), with a search field above them.
+			std::string rml = R"(<input type="text" class="editor-part-search" placeholder="Search"/>)";
 			uint64_t last = 0;
 			const Json parts = projectParts();
 			for (const Json& id : m_view.at("parts"))
@@ -630,12 +642,81 @@ namespace gnubase::ui
 								encode(found != nullptr ? found->at("name").get<std::string>() : "") + "</menuitem>";
 							last = owner;
 						}
-						rml += R"(<menuitem type="toggle" active-part=")" + id.dump() + '"' +
-							(id == m_view.at("activePart") ? R"( checked="")" : "") + ">" +
-							encode(part.at("name").get<std::string>()) + "</menuitem>";
+						const std::string name = part.at("name").get<std::string>();
+						rml += R"(<menuitem type="toggle" active-part=")" + id.dump() + R"(" part-name=")" +
+							encode(name) + '"' + (id == m_view.at("activePart") ? R"( checked="")" : "") + ">" +
+							encode(name) + "</menuitem>";
 					}
 			setInner(menu, rml);
 		}
+	}
+
+	void MidiEditor::filterPartMenu(const std::string& search)
+	{
+		const Rml::Element* menu = m_menus.size() > 1 ? m_menus.at(1).get() : nullptr;
+		if (menu == nullptr)
+			return;
+		Rml::Element* heading = nullptr;
+		bool headingMatches = false;
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			if (item->IsClassSet("editor-menu-track"))
+			{
+				if (heading != nullptr)
+					heading->SetClass("hidden", !headingMatches);
+				heading = item;
+				headingMatches = false;
+				continue;
+			}
+			if (!item->HasAttribute("part-name"))
+				continue;
+			const std::string name = text::asciiLower(item->GetAttribute<Rml::String>("part-name", ""));
+			const bool match = search.empty() || name.find(search) != std::string::npos;
+			item->SetClass("hidden", !match);
+			headingMatches = headingMatches || match;
+		}
+		if (heading != nullptr)
+			heading->SetClass("hidden", !headingMatches);
+	}
+
+	void MidiEditor::activatePart(bool next)
+	{
+		const Json parts = m_view.value("parts", Json::array());
+		if (parts.empty())
+			return;
+		const uint64_t active =
+			m_pendingActivePart != 0 ? m_pendingActivePart : m_view.value("activePart", uint64_t{0});
+		size_t current = parts.size();
+		for (size_t i = 0; i < parts.size(); ++i)
+			if (parts.at(i) == active)
+			{
+				current = i;
+				break;
+			}
+		size_t target = 0;
+		if (current == parts.size())
+			target = next ? 0 : parts.size() - 1;
+		else if (next)
+			target = (current + 1) % parts.size();
+		else
+			target = (current + parts.size() - 1) % parts.size();
+		if (parts.at(target).get<uint64_t>() != active)
+		{
+			m_pendingActivePart = parts.at(target).get<uint64_t>();
+			set({{"activePart", m_pendingActivePart}});
+		}
+	}
+
+	bool MidiEditor::owns(const Rml::Element* element) const
+	{
+		const Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return false;
+		for (const Rml::Element* each = element; each != nullptr; each = each->GetParentNode())
+			if (each == root)
+				return true;
+		return false;
 	}
 
 	void MidiEditor::set(Json parameters)
@@ -679,6 +760,20 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || m_view.empty())
 			return;
+		if (event.GetType() == g_menuOpenEvent && m_menus.size() > 1 && target == m_menus.at(1).get())
+		{
+			// A menu that opens shows every part again.
+			if (Rml::Element* input = target->QuerySelector("input.editor-part-search"))
+				input->SetAttribute("value", "");
+			filterPartMenu("");
+			return;
+		}
+		if (event.GetId() == Rml::EventId::Change)
+		{
+			if (target->IsClassSet("editor-part-search"))
+				filterPartMenu(text::asciiLower(target->GetAttribute<Rml::String>("value", "")));
+			return;
+		}
 		const Rml::Element* root = m_root.get();
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		if (event.GetId() == Rml::EventId::Dblclick)

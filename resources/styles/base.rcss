@@ -2275,6 +2275,14 @@ menu input.automation-search
 	margin: 2dp 4dp;
 }
 
+/* The Activate Part for Editing menu's search field (docs/features/midi-editors.md). */
+menu input.editor-part-search
+{
+	display: block;
+	width: 200dp;
+	margin: 2dp 4dp;
+}
+
 menu menuitem.hidden,
 menu menuseparator.hidden
 {

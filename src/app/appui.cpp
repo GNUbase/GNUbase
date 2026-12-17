@@ -3471,7 +3471,32 @@ namespace gnubase::app
 				if (!parts.empty())
 					m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}});
 			}});
+		// Activate Next Part and Activate Previous Part (p. 702): the focused editor's parts, going round at the ends.
+		for (const bool next : {true, false})
+			m_keys.add({next ? "editor.activateNextPart" : "editor.activatePreviousPart",
+				next ? "Activates the next part for editing in the focused editor."
+					 : "Activates the previous part for editing in the focused editor.",
+				[this, next](ui::Window& window, Rml::Element* zone)
+				{
+					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+						editor->activatePart(next);
+				}});
 		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
+	}
+
+	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
+	{
+		if (window.id() == m_editor.window)
+			return editorWindow();
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr)
+			return nullptr;
+		if (const Rml::Element* focus = window.context().GetFocusElement(); focus != nullptr && lower->owns(focus))
+			return lower;
+		for (const Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
+			if (each->GetId() == "lower-zone")
+				return lower;
+		return nullptr;
 	}
 
 	std::vector<uint64_t> AppUi::selected(const char* kind) const
