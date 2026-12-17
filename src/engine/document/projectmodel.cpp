@@ -2899,6 +2899,13 @@ namespace gnubase::engine
 			if (parameters.contains("listen"))
 				require(listens, "a MIDI channel has no listen");
 			changed.listen = parameters.value("listen", changed.listen) && listens;
+			if (parameters.contains("preFaderSlots"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no preFaderSlots");
+				const auto count = parameters.at("preFaderSlots").get<int64_t>();
+				requireRange(count, 0, static_cast<int64_t>(g_maxSlots), "preFaderSlots");
+				changed.preFaderSlots = static_cast<size_t>(count);
+			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
 			{
@@ -6089,12 +6096,13 @@ namespace gnubase::engine
 		add(engine,
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
-				"channel with plugin slots a channelSource node with what plays on the channel and a pluginSlot node "
-				"per slot, which pass the audio on to the channel's node, and while channels listen a listen node per "
-				"listening channel, which receives the channel's node and glides it in and out, and a listenBus node "
-				"that receives the listen nodes) with the nodes they receive audio and events from, the nodes a "
-				"side-chain input receives from, listed apart by input, and the order they are processed in. object is "
-				"the bus, channel or slot id.",
+				"channel with plugin slots a channelSource node with what plays on the channel, a pluginSlot node per "
+				"slot before the fader and, after the channel's node, one per slot after the fader, and while channels "
+				"listen a listen node per listening channel, which receives the channel's output and glides it in and "
+				"out, and a listenBus node that receives the listen nodes) with the nodes they receive audio and "
+				"events "
+				"from, the nodes a side-chain input receives from, listed apart by input, and the order they are "
+				"processed in. object is the bus, channel or slot id.",
 				objectSchema({}), {{"type", "object"}}, true},
 			[this](Project&, CommandContext&) { return graphToJson(graph::describe(m_snapshots.latest())); });
 		Json saveJob = Jobs::schema();
@@ -6795,8 +6803,9 @@ namespace gnubase::engine
 				"strip's sections (audio channels only; "
 				"each object changes only what it has, as project.get shows them) run before the fader: pre "
 				"{gain (dB, -24 to 24), phase (inverts the polarity), lowCut and highCut {on, frequency (Hz, 20 or "
-				"for the high cut 50 to 20000), slope (6, 12, 24, 36 or 48 dB per octave)}} before the plugin slots; "
-				"after them strip {gate {on, threshold (dB, -80 to 0), range (dB, -80 to 0), attack (ms, 0.01 to "
+				"for the high cut 50 to 20000), slope (6, 12, 24, 36 or 48 dB per octave)}} before the pre-fader "
+				"plugin slots; after them strip {gate {on, threshold (dB, -80 to 0), range (dB, -80 to 0), attack (ms, "
+				"0.01 to "
 				"100), release (ms, 1 to 4000)}, compressor {on, threshold (dB, -60 to 0), ratio (1 to 20), attack "
 				"(ms, 0.1 to 100), release (ms, 10 to 2000), makeup (dB, 0 to 24)}}, then eq {bypass, bands: "
 				"[{band (1 to 4), on, type (bell; band 1 also lowShelf or lowCut, band 4 highShelf or highCut, cuts "
@@ -6804,7 +6813,10 @@ namespace gnubase::engine
 				"the strip's limiter {on, threshold (dB, -30 to 0: no sample leaves above it, 1 ms of latency), "
 				"release (ms, 1 to 1000)}. Everything starts off; changes glide, the gate and the compressor "
 				"crossfade with their input over 5 ms when they switch on or off, and turning the limiter on "
-				"changes the channel's latency and starts it with 1 ms of silence. sends (audio channels only) "
+				"changes the channel's latency and starts it with 1 ms of silence. preFaderSlots (audio channels "
+				"only, 0 to 16, 16 by default) is how many of the channel's plugin slots, from the top, are before "
+				"the fader; the slots below it run after the fader (reference manual pp. 477, 544). sends (audio "
+				"channels only) "
 				"changes the channel's eight sends, each by its send number (1 to 8) and only in what it has: "
 				"destination (a group/effect channel or its child bus, 0 for none), on, level (dB, from -144 to the "
 				"project's "
@@ -6867,7 +6879,7 @@ namespace gnubase::engine
 														{"description",
 															"An instrument channel id, a MIDI output port key, or 0 "
 															"for Track Output."}}}}}})}}}}},
-						{"inputTransformer", {{"type", "object"}}},
+						{"inputTransformer", {{"type", "object"}}}, {"preFaderSlots", integerSchema},
 						{"sends",
 							arraySchema(
 								objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},

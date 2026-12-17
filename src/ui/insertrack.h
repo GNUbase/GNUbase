@@ -65,7 +65,9 @@ namespace gnubase::ui
 		void insertMenuClick(Rml::Element& target);
 		void changeInsert(Rml::Element& control, const Rml::Event& event);
 		void assignQuickControl(int slot);
-		void setMenuLabels(bool select, bool remove);
+		void setMenuLabels(bool select, bool remove, bool lastPre);
+		static void showDivider(Rml::Element& container, int gap);
+		void dragDivider(Rml::Element& target, const Rml::Event& event);
 		void showAgain();
 		std::function<void(const engine::Result&)> whenRefused();
 		const engine::Json* projectChannel(uint64_t id) const;
@@ -96,6 +98,9 @@ namespace gnubase::ui
 		uint64_t m_menuChannel = 0;
 		uint64_t m_menuTrack = 0;
 		int m_menuSlot = -1;
+		int m_dragDivider = -1;
+		uint64_t m_dragChannel = 0;
+		Rml::ObserverPtr<Rml::Element> m_dragContainer;
 		engine::Json m_menuParameter;
 		std::string m_menuName;
 		std::set<uint64_t> m_openPanels;

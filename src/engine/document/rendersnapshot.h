@@ -206,6 +206,7 @@ namespace gnubase::engine
 		std::string plugin; // "<format>:<id>"
 		bool bypass = false;
 		bool active = true;
+		bool preFader = true; // before the channel's fader; false: after the fader and the channel's output
 		std::map<uint32_t, double> parameters;             // the values set on top of its state
 		std::shared_ptr<const std::vector<uint8_t>> state; // its state from a file, or none
 		// The parameters the plugin reported when it was made, for plugins that aren't built in; a built-in plugin's
@@ -372,6 +373,14 @@ namespace gnubase::engine
 		// machine's pads; empty for none.
 		std::vector<std::string> samples;
 	};
+
+	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo
+	// destination.
+	inline ChannelFormat channelOutputFormat(const RenderChannel& channel)
+	{
+		const ChannelFormat panned = pannerOutput(channel.panner);
+		return panned == ChannelFormat::None ? channel.format : panned;
+	}
 
 	// A channel volume in dB as a linear gain; the fader's bottom, g_minChannelVolume, is silence.
 	double volumeGain(double decibels);
