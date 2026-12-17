@@ -550,7 +550,7 @@
 	{
 		background-color: #000000;
 	}
-	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
 		event-inset: 0dp;
 	}
@@ -567,6 +567,15 @@
 	.event-display event-names, .event-display part-contents
 	{
 		event-inset: 0dp;
+	}
+	.event-display event-names.muted-events
+	{
+		color: #828282;
+	}
+	.event-display part-contents.muted-events
+	{
+		color: #828282;
+		stroke-color: #828282;
 	}
 	.event-display .overview
 	{
