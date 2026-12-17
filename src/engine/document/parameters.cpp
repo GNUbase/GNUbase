@@ -91,6 +91,47 @@ namespace gnubase::engine
 			bool pluginText = false;        // use the slot plugin's own value and text conversion
 		};
 
+		// A command's value and text conversions through the plugins of its slots. A plugin that got no answer to one
+		// query isn't asked again for the rest of the command, so a hung host stalls the command once, not per
+		// parameter.
+		class SlotTexts
+		{
+		public:
+			explicit SlotTexts(const ProjectModel& model) : m_model(model) {}
+
+			std::optional<std::string> toText(const ChannelParameter& parameter, double value)
+			{
+				if (!parameter.pluginText || m_unanswered.count(parameter.target.slot) != 0)
+					return std::nullopt;
+				const ProjectModel::SlotParameterText& text = m_model.slotParameterText();
+				if (text.valueToText == nullptr)
+					return std::nullopt;
+				ProjectModel::SlotParameterText::ValueText converted =
+					text.valueToText(parameter.target.slot, parameter.target.parameter, value);
+				if (converted.unanswered)
+					m_unanswered.insert(parameter.target.slot);
+				return converted.text;
+			}
+
+			std::optional<double> toValue(const ChannelParameter& parameter, const std::string& text)
+			{
+				if (!parameter.pluginText || m_unanswered.count(parameter.target.slot) != 0)
+					return std::nullopt;
+				const ProjectModel::SlotParameterText& converter = m_model.slotParameterText();
+				if (converter.textToValue == nullptr)
+					return std::nullopt;
+				ProjectModel::SlotParameterText::TextValue converted =
+					converter.textToValue(parameter.target.slot, parameter.target.parameter, text);
+				if (converted.unanswered)
+					m_unanswered.insert(parameter.target.slot);
+				return converted.value;
+			}
+
+		private:
+			const ProjectModel& m_model;
+			std::set<ObjectId> m_unanswered;
+		};
+
 		// A channel's parameters, in the order parameter.list returns them.
 		std::vector<ChannelParameter> channelParameters(const Project& project, const Channel& channel)
 		{
@@ -379,42 +420,34 @@ namespace gnubase::engine
 			}
 		}
 
-		std::string displayText(const ProjectModel& model, const ChannelParameter& parameter, double current)
+		std::string displayText(const ChannelParameter& parameter, double current, SlotTexts& texts)
 		{
-			if (parameter.pluginText)
-				if (const auto& text = model.slotParameterText(); text.valueToText != nullptr)
-					if (const std::optional<std::string> pluginText =
-							text.valueToText(parameter.target.slot, parameter.target.parameter, current);
-						pluginText.has_value())
-						return *pluginText;
+			if (const std::optional<std::string> pluginText = texts.toText(parameter, current); pluginText.has_value())
+				return *pluginText;
 			return processors::valueToText(parameter.info, current);
 		}
 
-		std::optional<double> parseText(
-			const ProjectModel& model, const ChannelParameter& parameter, const std::string& text)
+		std::optional<double> parseText(const ChannelParameter& parameter, const std::string& text, SlotTexts& texts)
 		{
 			const processors::ParameterInfo& info = parameter.info;
 			const auto clamped = [&info](double parsed)
 			{ return dsp::clampParameterStep(parsed, info.minimum, info.maximum, info.stepCount, info.stepped); };
-			if (parameter.pluginText)
-				if (const auto& converter = model.slotParameterText(); converter.textToValue != nullptr)
-					if (const std::optional<double> parsed =
-							converter.textToValue(parameter.target.slot, parameter.target.parameter, text);
-						parsed.has_value() && std::isfinite(*parsed))
-						return clamped(*parsed);
+			if (const std::optional<double> parsed = texts.toValue(parameter, text);
+				parsed.has_value() && std::isfinite(*parsed))
+				return clamped(*parsed);
 			const std::optional<double> parsed = processors::textToValue(info, text);
 			return parsed.has_value() ? std::optional<double>(clamped(*parsed)) : std::nullopt;
 		}
 
-		Json describe(const ProjectModel& model, const Project& project, const Channel& channel,
-			const ChannelParameter& parameter)
+		Json describe(
+			const Project& project, const Channel& channel, const ChannelParameter& parameter, SlotTexts& texts)
 		{
 			const processors::ParameterInfo& info = parameter.info;
 			const double current = value(project, channel, parameter);
 			return {{"target", toJson(parameter.target)}, {"name", info.name}, {"module", parameter.module},
 				{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 				{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
-				{"text", displayText(model, parameter, current)}};
+				{"text", displayText(parameter, current, texts)}};
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:
@@ -557,9 +590,10 @@ namespace gnubase::engine
 		Json listParameters(const ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Channel& channel = findChannel(project, context.parameters());
+			SlotTexts texts(model);
 			Json parameters = Json::array();
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
-				parameters.push_back(describe(model, project, channel, parameter));
+				parameters.push_back(describe(project, channel, parameter, texts));
 			return {{"parameters", std::move(parameters)}};
 		}
 
@@ -585,6 +619,7 @@ namespace gnubase::engine
 				targets.push_back(std::move(description));
 			};
 			const Channel& channel = project.channels.at(track->second.channel);
+			SlotTexts texts(model);
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
 			{
 				std::string group = "Channel";
@@ -614,14 +649,14 @@ namespace gnubase::engine
 						std::to_string((parameter.target.number % midi::g_effectSlots) + 1) + ": " +
 						processors::findMidiEffect(midiEffectSlot(channel, parameter.target.number).effect)->name;
 				}
-				add(parameter.target, describe(model, project, channel, parameter), group);
+				add(parameter.target, describe(project, channel, parameter, texts), group);
 			}
 			// A MIDI track's also those of the instrument it plays (#639), as that instrument's channel has them.
 			if (track->second.type == TrackType::Midi)
 				if (const Channel* played = instrumentChannelOf(project, track->second))
 					for (const ChannelParameter& parameter : channelParameters(project, *played))
 						if (parameter.target.type == AutomationTargetType::Instrument)
-							add(parameter.target, describe(model, project, *played, parameter),
+							add(parameter.target, describe(project, *played, parameter, texts),
 								processors::findBuiltin(played->instrument)->name);
 			if (track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument)
 				return {{"targets", std::move(targets)}};
@@ -649,8 +684,9 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			const Channel& channel = findChannel(project, parameters);
+			SlotTexts texts(model);
 			return {{"parameter",
-				describe(model, project, channel, findParameter(project, channel, target(parameters.at("target"))))}};
+				describe(project, channel, findParameter(project, channel, target(parameters.at("target"))), texts)}};
 		}
 
 		// Takes a value or a text for the parameter, stops at its range, sets it, announces the channel or slot it
@@ -660,6 +696,7 @@ namespace gnubase::engine
 			const ChannelParameter& parameter, const Json& parameters)
 		{
 			const processors::ParameterInfo& info = parameter.info;
+			SlotTexts texts(model);
 			require(parameters.contains("value") != parameters.contains("text"), "give a value or text, not both");
 			for (const ObjectId other : parameters.value("quickLink", std::vector<ObjectId>{}))
 				require(project.channels.count(other) != 0, "no channel " + idText(other) + " in the project");
@@ -673,7 +710,7 @@ namespace gnubase::engine
 			else
 			{
 				const auto text = parameters.at("text").get<std::string>();
-				const std::optional<double> parsed = parseText(model, parameter, text);
+				const std::optional<double> parsed = parseText(parameter, text, texts);
 				if (!parsed.has_value())
 					throw CommandError("text \"" + text + "\" isn't a value of " + info.name);
 				newValue = *parsed;
@@ -685,7 +722,7 @@ namespace gnubase::engine
 			else
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 			passOn(project, model, channel, parameter, before, newValue, parameters, context);
-			return {{"parameter", describe(model, project, channel, parameter)}};
+			return {{"parameter", describe(project, channel, parameter, texts)}};
 		}
 
 		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
@@ -774,7 +811,7 @@ namespace gnubase::engine
 		// parameter, and for an assigned one the parameter's description as parameter.list returns it, with the slot
 		// added. A target that no longer fits the channel, e.g. from a newer build's file or of a track that is gone,
 		// reports no parameter.
-		Json describeQuickControl(const ProjectModel& model, const Project& project, const Track& track, size_t slot)
+		Json describeQuickControl(const Project& project, const Track& track, size_t slot, SlotTexts& texts)
 		{
 			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
 			Json target = assigned ? toJson(assigned.value()) : Json(nullptr);
@@ -789,7 +826,7 @@ namespace gnubase::engine
 				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned.value(); });
 			if (found == parameters.end())
 				return item;
-			Json description = describe(model, project, *channel, *found);
+			Json description = describe(project, *channel, *found, texts);
 			description["slot"] = slot;
 			description["target"] = std::move(target);
 			return description;
@@ -797,9 +834,10 @@ namespace gnubase::engine
 
 		Json quickControlSlots(const ProjectModel& model, const Project& project, const Track& track)
 		{
+			SlotTexts texts(model);
 			Json slots = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-				slots.push_back(describeQuickControl(model, project, track, slot));
+				slots.push_back(describeQuickControl(project, track, slot, texts));
 			return {{"quickControls", std::move(slots)}};
 		}
 
@@ -903,8 +941,8 @@ namespace gnubase::engine
 
 		// What quickControl.globalList reports for one slot, as describeQuickControl does for a track's own. The
 		// values change through parameter.set, with the slot's target.
-		Json describeGlobalQuickControl(const ProjectModel& model, const Project& project, const Channel& channel,
-			const std::vector<AutomationTarget>& targets, size_t slot)
+		Json describeGlobalQuickControl(const Project& project, const Channel& channel,
+			const std::vector<AutomationTarget>& targets, size_t slot, SlotTexts& texts)
 		{
 			if (slot >= targets.size())
 				return {{"slot", slot}, {"target", nullptr}};
@@ -916,7 +954,7 @@ namespace gnubase::engine
 				[&assigned](const ChannelParameter& parameter) { return parameter.target == assigned; });
 			if (found == parameters.end())
 				return item;
-			Json description = describe(model, project, channel, *found);
+			Json description = describe(project, channel, *found, texts);
 			description["slot"] = slot;
 			description["target"] = std::move(target);
 			return description;
@@ -925,9 +963,10 @@ namespace gnubase::engine
 		Json globalQuickControlSlots(const ProjectModel& model, const Project& project, const Channel& channel)
 		{
 			const std::vector<AutomationTarget> targets = globalQuickControlTargets(channel);
+			SlotTexts texts(model);
 			Json slots = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-				slots.push_back(describeGlobalQuickControl(model, project, channel, targets, slot));
+				slots.push_back(describeGlobalQuickControl(project, channel, targets, slot, texts));
 			return {{"quickControls", std::move(slots)}};
 		}
 
@@ -1227,7 +1266,8 @@ namespace gnubase::engine
 					require(released, "give a value or text, or released");
 					const Channel& channel = findChannel(project, parameters);
 					const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
-					result = {{"parameter", describe(*this, project, channel, parameter)}};
+					SlotTexts texts(*this);
+					result = {{"parameter", describe(project, channel, parameter, texts)}};
 				}
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a

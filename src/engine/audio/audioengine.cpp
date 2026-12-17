@@ -1401,16 +1401,15 @@ namespace gnubase::engine
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
-	std::optional<std::string> AudioEngine::slotParameterValueToText(
-		ObjectId slot, uint32_t parameter, double value) const
+	plugins::ParameterText AudioEngine::slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const
 	{
-		return m_slots ? m_slots->parameterValueToText(slot, parameter, value) : std::nullopt;
+		return m_slots ? m_slots->parameterValueToText(slot, parameter, value) : plugins::ParameterText{};
 	}
 
-	std::optional<double> AudioEngine::slotParameterTextToValue(
+	plugins::ParameterNumber AudioEngine::slotParameterTextToValue(
 		ObjectId slot, uint32_t parameter, const std::string& text) const
 	{
-		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : std::nullopt;
+		return m_slots ? m_slots->parameterTextToValue(slot, parameter, text) : plugins::ParameterNumber{};
 	}
 
 	Json AudioEngine::slotLatency(ObjectId slot) const

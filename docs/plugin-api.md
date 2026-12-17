@@ -202,7 +202,9 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 - **The engine keeps a mirror** of every parameter value of a slot, updated from what it sends and from the plugin's
 output events. The UI, MCP and Lua read values from the mirror without a round trip to the host process. Display texts
 are fetched for parameters that are shown with `Params::paramValueToText`, and text input with
-`Params::paramTextToValue`, on the command thread, with the generic number text as fallback.
+`Params::paramTextToValue`, on the command thread, with the generic number text as fallback. A failed slot's plugin
+isn't asked, and after one query goes unanswered the rest of that command uses the generic texts for that plugin, so
+a hung host stalls a command at most once.
 - **In the document** (`src/engine`), a slot's plugin reports its parameters when the engine makes it: the job that
 activates it reads `Params` and the engine sends them to the command thread with `plugin.parameters`, which `document.h`
 keeps as transient `PluginParameter`s (not in the file or in undo). `parameter.list`, `parameter.get`, `parameter.set`,

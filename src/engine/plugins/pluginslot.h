@@ -74,6 +74,20 @@ namespace gnubase::engine::plugins
 	uint32_t convertTransport(const graph::TransportBlock& transport, double sampleRate,
 		std::vector<plugin::TransportSegment>& segments) noexcept;
 
+	// A plugin's text for a parameter value, or the value its text names, and whether its plugin got no answer to the
+	// query (e.g. its host timed out or is gone), so the caller shouldn't ask it again for the rest of the command.
+	struct ParameterText
+	{
+		std::optional<std::string> text;
+		bool unanswered = false;
+	};
+
+	struct ParameterNumber
+	{
+		std::optional<double> value;
+		bool unanswered = false;
+	};
+
 	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): hosts any plugin::Plugin, a built-in one or
 	// a remote plugin::remote::RemotePlugin, so the graph doesn't know the difference (docs/plugin-api.md). The engine
 	// activates the plugin in a job before a graph with the slot is compiled; otherwise compiling the graph does. Per
@@ -102,11 +116,11 @@ namespace gnubase::engine::plugins
 		// copy.
 		std::vector<PluginParameter> parameters() const;
 		// [main] The plugin's own text for a parameter value, or nullopt if it has no text conversion or doesn't
-		// convert this value (Params::paramValueToText).
-		std::optional<std::string> paramValueToText(uint32_t param, double value) const;
+		// convert this value (Params::paramValueToText). A failed plugin is not asked.
+		ParameterText paramValueToText(uint32_t param, double value) const;
 		// [main] The value the plugin's own text names, or nullopt if it has no text conversion or doesn't parse it
-		// (Params::paramTextToValue).
-		std::optional<double> paramTextToValue(uint32_t param, std::string_view text) const;
+		// (Params::paramTextToValue). A failed plugin is not asked.
+		ParameterNumber paramTextToValue(uint32_t param, std::string_view text) const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.

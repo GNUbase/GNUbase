@@ -434,33 +434,33 @@ plugin's reported parameters appear in `parameter.list` and a lane's points reac
 plugin's reported parameters use its own `paramValueToText` and `paramTextToValue` for `parameter.list`,
 `parameter.get`, `parameter.set` and quick controls, carry their module path in `module` and as
 `automationLane.targets`' group (else the plugin's name), and round text input by their step count, in the engine and
-through a host process; the parameter stress plugin's gestures through a plugin host process arrive as `ParameterChange`
-records with their sample offsets and one gesture id per begin, change and end. `tests/plugin_api_tests.cpp`: a built-in
-plugin's state values and the values set are clamped, stepped ones rounded, and NaN, infinite ones and unknown ids
-skipped. - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends its sounding notes at the point's sample and
-`tests/sequencing_tests.cpp`: a MIDI track's mute lane ends its sounding notes at the point's sample and silences new
-ones, with and without the button; its mute releases the pedals that hold notes there; unmuting, by the lane or the
-button, sends the latest controllers, program and pitch bend that the mute dropped from the track's parts and its MIDI
-input, and a controller lane's new value where a mute lane unmutes after them, at block sizes 64, 100 and 333 and from a
-start inside the mute; a locate while the button mutes the track chases into the mute; a project loaded in place of
-another gets nothing of what the old project's MIDI track kept, and the pedal it held down goes up; a track heard again
-after playback stopped while it was muted sends what its mute kept after the channel's values, and forgets a value its
-MIDI input sent into the mute of a kind the chase sends; a stop where playback ended sends nothing again, a cycle jump
-or a start forgets what the mute dropped before it, a track heard again when another track's solo ends or enabled after
-playback moved or ran is chased, a track muted and disabled or soloed out at a move is chased once, a note another
-track's mute button kept ends when a MIDI track leaves its instrument, a track its button unmutes in a locate's or a
-cycle jump's block gets the jump's chase once, a track muted by its button or a mute lane where playback lands is left
-out of the instrument's chase and its strip sends its own chase when heard again, a mute lane at the landing position
-leaves the instrument track's chase alone and keeps its own track's values for unmuting, also after a cycle jump, a
-button-muted track that gets a mute lane is left out of the chase where the lane mutes, and a chase into a track's strip
-that doesn't fit goes on in the next block. A poly pressure lane sends its pitch's pressure on the track's MIDI channel;
-`tests/automation_tests.cpp` checks its targets and saves and loads it. - `tests/automation_tests.cpp`: a MIDI track
-routed to an instrument lists, adds, saves and plays lanes of the instrument's parameters, and has none while routed
-nowhere; `tests/automationtracks_tests.cpp`: its parameter selector follows a new instrument on the instrument track.
-The same file checks that a track's instrument lanes play while it is heard and routed, the instrument track's own lane
-before them and the older of two MIDI tracks' lanes, that a muted, soloed-out or disabled one plays nothing, and that a
-mute lane gates them where it mutes: there the instrument keeps its static value, or the younger track's lane's value,
-and outside the range the lane plays (#2329). - `tests/monitoring_tests.cpp`: a directly monitored track with mute
-automation that mutes is silent. - `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`;
-mute lanes round-trip through the project file and as `BoolPoint`s through `project.xml`; plugin lanes stay out of it
-and come back from GNUbase's entry.
+through a host process; a failed slot's parameters use generic texts without asking its plugin, and a hung host's
+unanswered query stops the rest of a command's queries; the parameter stress plugin's gestures through a plugin host
+process arrive as `ParameterChange` records with their sample offsets and one gesture id per begin, change and end.
+`tests/plugin_api_tests.cpp`: a built-in plugin's state values and the values set are clamped, stepped ones rounded, and
+NaN, infinite ones and unknown ids skipped. - `tests/sequencing_tests.cpp`: a MIDI track's mute lane ends its sounding
+notes at the point's sample and silences new ones, with and without the button; its mute releases the pedals that hold
+notes there; unmuting, by the lane or the button, sends the latest controllers, program and pitch bend that the mute
+dropped from the track's parts and its MIDI input, and a controller lane's new value where a mute lane unmutes after
+them, at block sizes 64, 100 and 333 and from a start inside the mute; a locate while the button mutes the track chases
+into the mute; a project loaded in place of another gets nothing of what the old project's MIDI track kept, and the
+pedal it held down goes up; a track heard again after playback stopped while it was muted sends what its mute kept after
+the channel's values, and forgets a value its MIDI input sent into the mute of a kind the chase sends; a stop where
+playback ended sends nothing again, a cycle jump or a start forgets what the mute dropped before it, a track heard again
+when another track's solo ends or enabled after playback moved or ran is chased, a track muted and disabled or soloed
+out at a move is chased once, a note another track's mute button kept ends when a MIDI track leaves its instrument, a
+track its button unmutes in a locate's or a cycle jump's block gets the jump's chase once, a track muted by its button
+or a mute lane where playback lands is left out of the instrument's chase and its strip sends its own chase when heard
+again, a mute lane at the landing position leaves the instrument track's chase alone and keeps its own track's values
+for unmuting, also after a cycle jump, a button-muted track that gets a mute lane is left out of the chase where the
+lane mutes, and a chase into a track's strip that doesn't fit goes on in the next block. A poly pressure lane sends its
+pitch's pressure on the track's MIDI channel; `tests/automation_tests.cpp` checks its targets and saves and loads it. -
+`tests/automation_tests.cpp`: a MIDI track routed to an instrument lists, adds, saves and plays lanes of the
+instrument's parameters, and has none while routed nowhere; `tests/automationtracks_tests.cpp`: its parameter selector
+follows a new instrument on the instrument track. The same file checks that a track's instrument lanes play while it is
+heard and routed, the instrument track's own lane before them and the older of two MIDI tracks' lanes, that a muted,
+soloed-out or disabled one plays nothing, and that a mute lane gates them where it mutes: there the instrument keeps its
+static value, or the younger track's lane's value, and outside the range the lane plays (#2329). -
+`tests/monitoring_tests.cpp`: a directly monitored track with mute automation that mutes is silent. -
+`tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`; mute lanes round-trip through the
+project file and as `BoolPoint`s through `project.xml`; plugin lanes stay out of it and come back from GNUbase's entry.

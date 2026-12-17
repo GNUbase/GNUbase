@@ -136,7 +136,7 @@ namespace gnubase::testplugins
 		void setParam(uint32_t id, double value);
 
 		// Text for a value, written to text (at most size bytes including the terminating zero).
-		bool valueToText(uint32_t id, double value, char* text, size_t size) const;
+		virtual bool valueToText(uint32_t id, double value, char* text, size_t size) const;
 		bool textToValue(uint32_t id, const char* text, double& value) const;
 
 		// Main thread. activate may allocate; process must not.

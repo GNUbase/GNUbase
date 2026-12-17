@@ -308,9 +308,18 @@ namespace gnubase::engine
 		// plugin: then the generic number texts are used.
 		struct SlotParameterText
 		{
-			std::function<std::optional<std::string>(ObjectId slot, uint32_t parameter, double value)> valueToText;
-			std::function<std::optional<double>(ObjectId slot, uint32_t parameter, const std::string& text)>
-				textToValue;
+			struct ValueText
+			{
+				std::optional<std::string> text;
+				bool unanswered = false;
+			};
+			struct TextValue
+			{
+				std::optional<double> value;
+				bool unanswered = false;
+			};
+			std::function<ValueText(ObjectId slot, uint32_t parameter, double value)> valueToText;
+			std::function<TextValue(ObjectId slot, uint32_t parameter, const std::string& text)> textToValue;
 		};
 		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
 		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }

@@ -198,8 +198,8 @@ namespace gnubase::engine
 		std::string slotStatus(ObjectId slot) const;
 		// Command thread: the slot plugin's own text for a parameter value, or the value a text names; nullopt when
 		// the plugin has no such conversion or no plugin is made for the slot.
-		std::optional<std::string> slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
-		std::optional<double> slotParameterTextToValue(
+		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
+		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.

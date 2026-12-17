@@ -49,30 +49,36 @@ namespace gnubase::engine::plugins
 		return m_parameters;
 	}
 
-	std::optional<std::string> PluginSlot::paramValueToText(uint32_t param, double value) const
+	ParameterText PluginSlot::paramValueToText(uint32_t param, double value) const
 	{
+		if (failed())
+			return {};
 		const std::scoped_lock lock(m_pluginMutex);
 		if (!m_plugin)
-			return std::nullopt;
+			return {};
 		auto* params = plugin::extension<plugin::Params>(*m_plugin);
 		if (params == nullptr)
-			return std::nullopt;
+			return {};
 		std::string text;
 		if (!params->paramValueToText(param, value, text))
-			return std::nullopt;
-		return text;
+			return {std::nullopt, params->paramTextUnanswered()};
+		return {std::move(text), false};
 	}
 
-	std::optional<double> PluginSlot::paramTextToValue(uint32_t param, std::string_view text) const
+	ParameterNumber PluginSlot::paramTextToValue(uint32_t param, std::string_view text) const
 	{
+		if (failed())
+			return {};
 		const std::scoped_lock lock(m_pluginMutex);
 		if (!m_plugin)
-			return std::nullopt;
+			return {};
 		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return {};
 		double value = 0.0;
-		if (params == nullptr || !params->paramTextToValue(param, text, value))
-			return std::nullopt;
-		return value;
+		if (!params->paramTextToValue(param, text, value))
+			return {std::nullopt, params->paramTextUnanswered()};
+		return {value, false};
 	}
 
 	void PluginSlot::captureParameters()

@@ -79,8 +79,8 @@ namespace gnubase::engine::plugins
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
 		// [command thread] The slot plugin's own text for a parameter value, or the value a text names; nullopt for no
 		// slot or plugin, no Params extension, or a plugin that doesn't convert it.
-		std::optional<std::string> parameterValueToText(uint64_t slot, uint32_t parameter, double value) const;
-		std::optional<double> parameterTextToValue(uint64_t slot, uint32_t parameter, std::string_view text) const;
+		ParameterText parameterValueToText(uint64_t slot, uint32_t parameter, double value) const;
+		ParameterNumber parameterTextToValue(uint64_t slot, uint32_t parameter, std::string_view text) const;
 		// What loading a preset or a state into a slot's plugin left its parameters at.
 		struct PresetResult
 		{

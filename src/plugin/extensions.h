@@ -212,6 +212,9 @@ namespace gnubase::plugin
 		virtual bool paramValue(uint32_t param, double& value) const = 0;
 		virtual bool paramValueToText(uint32_t param, double value, std::string& text) const = 0;
 		virtual bool paramTextToValue(uint32_t param, std::string_view text, double& value) const = 0;
+		// [main] Whether the last paramValueToText or paramTextToValue got no answer from the plugin (e.g. its host
+		// timed out or is gone), rather than a value it doesn't convert. Set by each of those calls.
+		virtual bool paramTextUnanswered() const noexcept { return false; }
 
 		// [main while not processing, audio while processing] Applies parameter events without processing audio,
 		// and reports the plugin's own changes and gestures, like process() does.

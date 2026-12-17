@@ -203,9 +203,15 @@ namespace gnubase::engine
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
-			{ return m_audio->slotParameterValueToText(slot, parameter, value); },
+			{
+				plugins::ParameterText text = m_audio->slotParameterValueToText(slot, parameter, value);
+				return ProjectModel::SlotParameterText::ValueText{std::move(text.text), text.unanswered};
+			},
 			[this](ObjectId slot, uint32_t parameter, const std::string& text)
-			{ return m_audio->slotParameterTextToValue(slot, parameter, text); }});
+			{
+				plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
+				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
+			}});
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);

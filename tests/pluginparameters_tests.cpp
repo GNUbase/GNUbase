@@ -202,7 +202,9 @@ namespace
 
 	// A plugin that reports parameters of its own and emits a scripted sequence of parameter events, block by block,
 	// the way an editor's knobs do. It records the parameter changes the engine sends it.
-	class ScriptedPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
+	class ScriptedPlugin final : public gnubase::plugin::Plugin,
+								 public gnubase::plugin::Params,
+								 public gnubase::plugin::AudioPorts
 	{
 	public:
 		static constexpr uint32_t g_reported = 1000;
@@ -227,9 +229,11 @@ namespace
 
 		ScriptedPlugin() { m_descriptor.id = "test:scripted"; }
 		void script(std::vector<Emission> emissions) { m_emissions = std::move(emissions); }
+		void failProcess() { m_failProcess.store(true, std::memory_order_relaxed); }
 
 		std::array<Received, 256> received{};
 		std::atomic<size_t> receivedCount{0};
+		mutable std::atomic<int> textQueries{0};
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -261,11 +265,26 @@ namespace
 					process.eventsOut.push(event);
 				}
 			++m_block;
-			return gnubase::plugin::ProcessStatus::Continue;
+			return m_failProcess.load(std::memory_order_relaxed) ? gnubase::plugin::ProcessStatus::Error
+																 : gnubase::plugin::ProcessStatus::Continue;
 		}
 		void* extension(std::string_view id) override
 		{
-			return gnubase::plugin::provide<gnubase::plugin::Params>(this, id);
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+		}
+
+		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
+		bool audioPortInfo(bool /*input*/, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = gnubase::plugin::AudioPortInfo{};
+			info.id = 1;
+			info.name = "Audio";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
 		}
 
 		uint32_t paramCount() const override { return 4; }
@@ -308,6 +327,7 @@ namespace
 		bool paramValue(uint32_t /*param*/, double& /*value*/) const override { return false; }
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override
 		{
+			textQueries.fetch_add(1, std::memory_order_relaxed);
 			if (param != g_reported)
 				return false;
 			if (std::abs(value) < 1e-9)
@@ -346,6 +366,7 @@ namespace
 	private:
 		gnubase::plugin::Descriptor m_descriptor;
 		std::vector<Emission> m_emissions;
+		std::atomic<bool> m_failProcess{false};
 		size_t m_block = 0; // audio thread
 	};
 }
@@ -1076,6 +1097,29 @@ TEST_CASE("a plugin's reported parameters use its own texts and module group", "
 	CHECK(quick.at("module") == "Oscillators/Osc 1");
 }
 
+TEST_CASE("a failed slot's parameter texts fall back to generic texts without asking its plugin", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ScriptedSetup setup = setUpScripted(engine, client);
+	REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+	CHECK(parameterOf(client, setup.channel, "Reported").at("text") == "Silent");
+	setup.plugin->failProcess();
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const int queries = setup.plugin->textQueries.load();
+	const Json listed = run(client, "parameter.list", {{"channel", setup.channel}});
+	CHECK(setup.plugin->textQueries.load() == queries);
+	bool found = false;
+	for (const Json& each : listed.at("parameters"))
+		if (each.at("name") == "Reported")
+		{
+			found = true;
+			CHECK(each.at("text") == "0.00");
+		}
+	CHECK(found);
+}
+
 TEST_CASE("a plugin's texts reach the engine through a host process", "[integration]")
 {
 	Engine engine;
@@ -1132,6 +1176,86 @@ TEST_CASE("a plugin's texts reach the engine through a host process", "[integrat
 			CHECK(each.at("group") == "GNUbase Test Gain");
 		}
 	CHECK(found);
+}
+
+TEST_CASE("a hung plugin host doesn't stall value texts for each parameter", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& hosts = engine.pluginHosts();
+	hosts.setExecutable(GNUBASE_PLUGINHOST);
+	constexpr std::chrono::milliseconds queryDeadline{300};
+	gnubase::plugin::remote::Deadlines deadlines;
+	deadlines.realtimeMinimum = deadlines.offline;
+	deadlines.realtimeMaximum = deadlines.offline;
+	deadlines.query = queryDeadline;
+	hosts.setDeadlines(deadlines);
+	engine.setRenderPluginFactory(
+		[&engine](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:textstall")
+				return nullptr;
+			return engine.pluginHosts().loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host);
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "textstall.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:textstall");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Parameter 1").is_null(); }));
+	const std::vector<plugins::HostManager::HostStatus> running = hosts.hosts();
+	REQUIRE(running.size() == 1);
+	const uint32_t process = running.front().process;
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 2}};
+	CHECK(parameterOf(client, channel, "Parameter 1").at("text") == "0.000"); // the plugin's own text
+	run(client, "quickControl.assign", {{"track", track}, {"slot", 0}, {"target", target}});
+	// Hang texts On reaches the plugin with a block; its main thread then holds the first value-text query.
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", 1.0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+
+	const auto timed = [&](const char* command, Json parameters)
+	{
+		const auto start = std::chrono::steady_clock::now();
+		Json result = run(client, command, std::move(parameters));
+		const std::chrono::steady_clock::duration elapsed = std::chrono::steady_clock::now() - start;
+		INFO(command << " took " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms");
+		CHECK(elapsed < 2 * queryDeadline);
+		return result;
+	};
+	int described = 0;
+	const Json listed = timed("parameter.list", {{"channel", channel}});
+	for (const Json& each : listed.at("parameters"))
+	{
+		if (each.at("target").at("type") != "plugin" || each.at("target").at("slot") != slot)
+			continue;
+		if (each.at("name") == "Hang texts")
+			continue;
+		CHECK(each.at("text") == "0.00");
+		++described;
+	}
+	CHECK(described == 12);
+	const Json targets = timed("automationLane.targets", {{"track", track}});
+	bool targetListed = false;
+	for (const Json& each : targets.at("targets"))
+		if (each.at("target") == target)
+		{
+			targetListed = true;
+			CHECK(each.at("text") == "0.00");
+		}
+	CHECK(targetListed);
+	const Json quick = timed("quickControl.list", {{"track", track}});
+	CHECK(quick.at("quickControls").at(0).at("text") == "0.00");
+	CHECK(hosts.kill(process));
 }
 
 TEST_CASE("a plugin's reported parameters are grouped by module in automation targets", "[integration]")
