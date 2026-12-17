@@ -85,6 +85,7 @@ namespace gnubase::plugin::remote
 							   public NotePorts,
 							   public NoteNames,
 							   public Params,
+							   public ParamTextQuery,
 							   public State,
 							   public Presets,
 							   public Latency,
@@ -167,6 +168,8 @@ namespace gnubase::plugin::remote
 		bool paramValue(uint32_t param, double& value) const override;
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
 		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override;
+
+		// ParamTextQuery
 		bool paramTextUnanswered() const noexcept override;
 		void flushParams(const EventList& in, EventList& out) noexcept override;
 

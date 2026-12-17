@@ -61,7 +61,10 @@ namespace gnubase::engine::plugins
 			return {};
 		std::string text;
 		if (!params->paramValueToText(param, value, text))
-			return {std::nullopt, params->paramTextUnanswered()};
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
 		return {std::move(text), false};
 	}
 
@@ -77,7 +80,10 @@ namespace gnubase::engine::plugins
 			return {};
 		double value = 0.0;
 		if (!params->paramTextToValue(param, text, value))
-			return {std::nullopt, params->paramTextUnanswered()};
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
 		return {value, false};
 	}
 

@@ -620,6 +620,8 @@ namespace gnubase::plugin::remote
 		// Track info changes always go to the stub, which answers the plugin's HostTrackInfo with them.
 		if (id == TrackInfoListener::extensionId())
 			return static_cast<TrackInfoListener*>(this);
+		if (id == ParamTextQuery::extensionId())
+			return static_cast<ParamTextQuery*>(this);
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
