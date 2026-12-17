@@ -1267,175 +1267,188 @@ namespace gnubase::engine
 	// The track quick controls' remote control (#195, reference manual pp. 1088-1089): the MIDI input port and the
 	// control change (MIDI channel and controller) assigned to each of the 8 slots, saved globally in the settings
 	// folder, with pick-up mode. The focused track is session state, not saved.
-	struct QuickControlRemoteBinding
+	namespace
 	{
-		int channel = 0;    // 0 to 15
-		int controller = 0; // 0 to 127
-		bool operator==(const QuickControlRemoteBinding& other) const
+		struct QuickControlRemoteBinding
 		{
-			return channel == other.channel && controller == other.controller;
-		}
-	};
-
-	Json remoteControlBindingSchema()
-	{
-		return {{"type", {"object", "null"}},
-			{"properties",
-				{{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
-					{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}},
-			{"required", {"channel", "controller"}}, {"additionalProperties", false}};
-	}
-
-	Json remoteControlSchema()
-	{
-		return {{"type", "object"},
-			{"properties",
-				{{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-					{"controls",
-						{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
-							{"items", remoteControlBindingSchema()}}}}},
-			{"required", {"input", "pickup", "controls"}}, {"additionalProperties", false}};
-	}
-
-	Json remoteControlDefault()
-	{
-		Json controls = Json::array();
-		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-			controls.push_back(nullptr);
-		return {{"input", ""}, {"pickup", false}, {"controls", std::move(controls)}};
-	}
-
-	const settings::Format& quickControlRemoteFormat()
-	{
-		static const settings::Format format{"quick-control-remote", 1,
-			{{"quickControl.remote",
-				"The track quick controls' remote control setup (quickControl.setRemote, reference manual pp. "
-				"1088-1089): the MIDI input port, pick-up mode and the control change of each slot.",
-				remoteControlSchema(), remoteControlDefault()}},
-			{}};
-		return format;
-	}
-
-	struct QuickControlRemote
-	{
-		struct SlotState
-		{
-			bool tracking = false;
-			int hardware = -1;
-			double parameterValue = 0.0;
+			int channel = 0;    // 0 to 15
+			int controller = 0; // 0 to 127
+			bool operator==(const QuickControlRemoteBinding& other) const
+			{
+				return channel == other.channel && controller == other.controller;
+			}
 		};
 
-		QuickControlRemote(const std::filesystem::path& directory) : store(quickControlRemoteFormat(), directory)
+		Json remoteControlBindingSchema()
 		{
-			const Json& value = store.value("quickControl.remote");
-			input = value.at("input").get<std::string>();
-			pickup = value.at("pickup").get<bool>();
-			const Json& listed = value.at("controls");
+			return {{"type", {"object", "null"}},
+				{"properties",
+					{{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+						{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}},
+				{"required", {"channel", "controller"}}, {"additionalProperties", false}};
+		}
+
+		Json remoteControlSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+						{"controls",
+							{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
+								{"items", remoteControlBindingSchema()}}}}},
+				{"required", {"input", "pickup", "controls"}}, {"additionalProperties", false}};
+		}
+
+		Json remoteControlDefault()
+		{
+			Json controls = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
-				if (listed.at(slot).is_object())
-					controls.at(slot) = QuickControlRemoteBinding{
-						listed.at(slot).at("channel").get<int>(), listed.at(slot).at("controller").get<int>()};
+				controls.push_back(nullptr);
+			return {{"input", ""}, {"pickup", false}, {"controls", std::move(controls)}};
 		}
 
-		settings::Store store;
-		std::string input;
-		bool pickup = false;
-		std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls> controls{};
-		int learn = -1;     // the slot waiting for a control change, -1 for none
-		ObjectId track = 0; // the focused track, 0 for none
-		std::array<SlotState, g_maxQuickControls> states{};
-	};
-
-	Json remoteControlsJson(const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
-	{
-		Json listed = Json::array();
-		for (const std::optional<QuickControlRemoteBinding>& binding : controls)
-			listed.push_back(
-				binding ? Json{{"channel", binding->channel}, {"controller", binding->controller}} : Json(nullptr));
-		return listed;
-	}
-
-	Json remoteToJson(const QuickControlRemote& remote)
-	{
-		return {{"input", remote.input}, {"pickup", remote.pickup}, {"controls", remoteControlsJson(remote.controls)},
-			{"learn", remote.learn >= 0 ? Json(remote.learn) : Json(nullptr)},
-			{"track", remote.track != 0 ? Json(remote.track) : Json(nullptr)}};
-	}
-
-	void storeRemote(QuickControlRemote& remote, std::string input, bool pickup,
-		const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
-	{
-		remote.store.set(
-			"quickControl.remote", {{"input", input}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
-		remote.input = std::move(input);
-		remote.pickup = pickup;
-		remote.controls = controls;
-	}
-
-	void applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
-		QuickControlRemote& remote, size_t slot, int hardware)
-	{
-		if (remote.track == 0)
-			return;
-		const auto foundTrack = project.trackById.find(remote.track);
-		if (foundTrack == project.trackById.end())
-			return;
-		const Track& track = foundTrack->second;
-		if (track.channel == 0 || project.channels.count(track.channel) == 0)
-			return;
-		if (!track.quickControls.at(slot).has_value())
+		const settings::Format& quickControlRemoteFormat()
 		{
-			remote.states.at(slot) = {};
-			return;
+			static const settings::Format format{"quick-control-remote", 1,
+				{{"quickControl.remote",
+					"The track quick controls' remote control setup (quickControl.setRemote, reference manual pp. "
+					"1088-1089): the MIDI input port, pick-up mode and the control change of each slot.",
+					remoteControlSchema(), remoteControlDefault()}},
+				{}};
+			return format;
 		}
-		const Channel* on = quickControlChannel(project, track, slot);
-		if (on == nullptr)
+
+		struct QuickControlRemote
 		{
-			remote.states.at(slot) = {};
-			return;
-		}
-		Channel& channel = project.channels.at(on->id);
-		ChannelParameter parameter;
-		try
-		{
-			parameter = findParameter(project, channel, *track.quickControls.at(slot));
-		}
-		catch (const CommandError&)
-		{
-			remote.states.at(slot) = {};
-			return; // the assigned parameter is gone
-		}
-		const processors::ParameterInfo& info = parameter.info;
-		if (!(info.maximum > info.minimum))
-			return;
-		const double current = value(project, channel, parameter);
-		QuickControlRemote::SlotState& state = remote.states.at(slot);
-		if (remote.pickup)
-		{
-			const int target =
-				static_cast<int>(std::lround((current - info.minimum) / (info.maximum - info.minimum) * 127.0));
-			const bool tracking = state.tracking && state.parameterValue == current;
-			if (!tracking)
+			struct SlotState
 			{
-				const int previous = state.hardware;
-				const bool crossed = previous < 0 ? hardware == target
-					: previous < target           ? hardware >= target
-					: previous > target           ? hardware <= target
-												  : true;
-				if (!crossed)
+				bool tracking = false;
+				int hardware = -1;
+				double parameterValue = 0.0;
+			};
+
+			QuickControlRemote(const std::filesystem::path& directory) : store(quickControlRemoteFormat(), directory)
+			{
+				const Json& value = store.value("quickControl.remote");
+				input = value.at("input").get<std::string>();
+				pickup = value.at("pickup").get<bool>();
+				const Json& listed = value.at("controls");
+				for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+					if (listed.at(slot).is_object())
+						controls.at(slot) = QuickControlRemoteBinding{
+							listed.at(slot).at("channel").get<int>(), listed.at(slot).at("controller").get<int>()};
+			}
+
+			settings::Store store;
+			std::string input;
+			bool pickup = false;
+			std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls> controls{};
+			int learn = -1;     // the slot waiting for a control change, -1 for none
+			ObjectId track = 0; // the focused track, 0 for none
+			std::array<SlotState, g_maxQuickControls> states{};
+		};
+
+		Json remoteControlsJson(
+			const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
+		{
+			Json listed = Json::array();
+			for (const std::optional<QuickControlRemoteBinding>& binding : controls)
+				listed.push_back(
+					binding ? Json{{"channel", binding->channel}, {"controller", binding->controller}} : Json(nullptr));
+			return listed;
+		}
+
+		Json remoteToJson(const QuickControlRemote& remote)
+		{
+			return {{"input", remote.input}, {"pickup", remote.pickup},
+				{"controls", remoteControlsJson(remote.controls)},
+				{"learn", remote.learn >= 0 ? Json(remote.learn) : Json(nullptr)},
+				{"track", remote.track != 0 ? Json(remote.track) : Json(nullptr)}};
+		}
+
+		void storeRemote(QuickControlRemote& remote, std::string input, bool pickup,
+			const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
+		{
+			remote.store.set("quickControl.remote",
+				{{"input", input}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
+			remote.input = std::move(input);
+			remote.pickup = pickup;
+			remote.controls = controls;
+		}
+
+		void applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
+			QuickControlRemote& remote, size_t slot, int hardware)
+		{
+			if (remote.track == 0)
+				return;
+			const auto foundTrack = project.trackById.find(remote.track);
+			if (foundTrack == project.trackById.end())
+				return;
+			const Track& track = foundTrack->second;
+			if (track.channel == 0 || project.channels.count(track.channel) == 0)
+				return;
+			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
+			if (!assigned.has_value())
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			const Channel* on = quickControlChannel(project, track, slot);
+			if (on == nullptr)
+			{
+				remote.states.at(slot) = {};
+				return;
+			}
+			Channel& channel = project.channels.at(on->id);
+			ChannelParameter parameter;
+			try
+			{
+				parameter = findParameter(project, channel, *assigned);
+			}
+			catch (const CommandError&)
+			{
+				remote.states.at(slot) = {};
+				return; // the assigned parameter is gone
+			}
+			const processors::ParameterInfo& info = parameter.info;
+			if (!(info.maximum > info.minimum))
+				return;
+			const double current = value(project, channel, parameter);
+			QuickControlRemote::SlotState& state = remote.states.at(slot);
+			if (remote.pickup)
+			{
+				const int target =
+					static_cast<int>(std::lround((current - info.minimum) / (info.maximum - info.minimum) * 127.0));
+				const bool tracking = state.tracking && state.parameterValue == current;
+				if (!tracking)
 				{
-					state.hardware = hardware;
-					state.tracking = false;
-					return;
+					const int previous = state.hardware;
+					bool crossed = false;
+					if (previous < 0)
+						crossed = hardware == target;
+					else if (previous < target)
+						crossed = hardware >= target;
+					else if (previous > target)
+						crossed = hardware <= target;
+					else
+						crossed = true;
+					if (!crossed)
+					{
+						state.hardware = hardware;
+						state.tracking = false;
+						return;
+					}
 				}
 			}
+			const double newValue =
+				info.minimum + (static_cast<double>(hardware) / 127.0) * (info.maximum - info.minimum);
+			const Json result =
+				applyParameterValue(project, context, model, channel, parameter, Json{{"value", newValue}});
+			state.tracking = true;
+			state.hardware = hardware;
+			state.parameterValue = result.at("parameter").at("value").get<double>();
+			model.touchParameter(project, channel.id, toJson(parameter.target), context);
 		}
-		const double newValue = info.minimum + static_cast<double>(hardware) / 127.0 * (info.maximum - info.minimum);
-		const Json result = applyParameterValue(project, context, model, channel, parameter, Json{{"value", newValue}});
-		state.tracking = true;
-		state.hardware = hardware;
-		state.parameterValue = result.at("parameter").at("value").get<double>();
-		model.touchParameter(project, channel.id, toJson(parameter.target), context);
 	}
 
 	void ProjectModel::registerQuickControlCommands(Engine& engine)
