@@ -610,10 +610,8 @@ TEST_CASE("the add track dialog offers scanned third-party instruments from the 
 		[&]
 		{
 			const Json plugins = app.call("plugins.get");
-			for (const Json& plugin : plugins.at("plugins"))
-				if (plugin.at("id") == "test:synth")
-					return true;
-			return false;
+			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
+				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
 		}));
 	app.appUi().showProject();
 	const auto options = [&app]

@@ -1279,10 +1279,8 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 		[&]
 		{
 			const Json plugins = app.call("plugins.get");
-			for (const Json& plugin : plugins.at("plugins"))
-				if (plugin.at("id") == "test:synth")
-					return true;
-			return false;
+			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
+				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
 		}));
 	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
 	open(app);
