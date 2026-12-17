@@ -4952,7 +4952,7 @@ TEST_CASE(
 	CHECK(selected() == std::vector<uint64_t>{b.channel});
 }
 
-TEST_CASE("the Direct Routing section picks destinations, switches and sums them", "[ui]")
+TEST_CASE("the Direct Routing section picks destinations, switches and sums them and omits used ones", "[ui]")
 {
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
@@ -4969,6 +4969,14 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	const auto control = [&](const std::string& param) { return strip(guitar.channel) + " [param=\"" + param + "\"]"; };
 	const auto select = [&](const std::string& param)
 	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, control(param))); };
+	const auto options = [&](const std::string& param)
+	{
+		std::vector<std::string> values;
+		if (Rml::ElementFormControlSelect* list = select(param))
+			for (int option = 0; option < list->GetNumOptions(); ++option)
+				values.push_back(list->GetOption(option)->GetAttribute<Rml::String>("value", ""));
+		return values;
+	};
 	const auto route = [&](int slot)
 	{ return channelJson(app, guitar.channel).at("directRouting").at("routes").at(slot - 1); };
 
@@ -4977,10 +4985,22 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	CHECK(select("directRouting.routes.1.destination")->GetValue() == std::to_string(output));
 	CHECK(has(element(app, window, control("directRouting.routes.1.active")), "checked"));
 	CHECK(!has(element(app, window, control("directRouting.routes.2.active")), "checked"));
+	CHECK(options("directRouting.routes.1.destination") ==
+		std::vector<std::string>{"0", std::to_string(output), std::to_string(reverb.channel)});
 
-	// Picking another destination and activating it switches the channel to it.
+	// Picking another destination and activating it switches the channel to it, and the destination lists of the
+	// other slots leave it out.
 	pickRoute(app, window, guitar.channel, "directRouting.routes.2.destination", reverb.channel, {});
 	REQUIRE(app.waitUntil([&] { return route(2).at("destination") == reverb.channel; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return options("directRouting.routes.1.destination") ==
+				std::vector<std::string>{"0", std::to_string(output)};
+		}));
+	CHECK(
+		options("directRouting.routes.2.destination") == std::vector<std::string>{"0", std::to_string(reverb.channel)});
+	CHECK(options("directRouting.routes.3.destination") == std::vector<std::string>{"0"});
 	click(app, window, control("directRouting.routes.2.active"));
 	REQUIRE(app.waitUntil([&] { return route(2).at("active") == true; }));
 	CHECK(route(1).at("active") == false);
@@ -5007,7 +5027,16 @@ TEST_CASE("the Direct Routing section picks destinations, switches and sums them
 	REQUIRE(
 		app.waitUntil([&] { return has(element(app, window, control("directRouting.routes.2.active")), "checked"); }));
 
-	// The first slot's destination is the channel's output, and another client's change shows.
+	// Clearing the second slot's destination makes it available to the first again, whose destination is the
+	// channel's output.
+	pickRoute(app, window, guitar.channel, "directRouting.routes.2.destination", 0, {});
+	REQUIRE(app.waitUntil([&] { return route(2).at("destination") == 0; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return options("directRouting.routes.1.destination") ==
+				std::vector<std::string>{"0", std::to_string(output), std::to_string(reverb.channel)};
+		}));
 	pickRoute(app, window, guitar.channel, "directRouting.routes.1.destination", reverb.channel, {});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("output") == reverb.channel; }));
 	CHECK(route(1).at("destination") == reverb.channel);

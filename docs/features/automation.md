@@ -225,8 +225,85 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
 
 ## Playback
 
-- **Automation** plays in each channel's `ChannelStrip` (`src/engine/audio/automation.h`), which wraps the channel's processor (the sequencer, instrument channel or pass-through) and, on audio channels, a `ChannelFader` for volume, mute and the panner. The command thread publishes the channel's lanes to the strip's `AutomationPlayer`, which turns them into parameter events with sample offsets for every transport segment: a value at each point, a step exactly at its sample, and a ramp as one event whose `ramp` field says over how many frames the value moves in a straight line. The fader glides along it frame by frame, so a gain ramp has no zipper noise and is sample-accurate for any block size; so does the channel strip's pre gain, which plays as a linear gain like volume and whose events go with the fader's to the strip's sections (`StripSections`), which apply all their events at their samples ([channel-strip.md](channel-strip.md)). The fader glides along curves as straight pieces between points of a 64-sample grid counted from the segment's first point. Mute fades out and in over 5 ms from the sample of its point on, so it doesn't click. The mute button is the mute lane's static value, so it fades the same way, and a lane that starts or stops reading while the button is on switches between the two in one change, without letting audio through. On a MIDI track, which has no fader, the strip mutes the track's events from the sample of the mute's point: no notes, controllers or other events go out while it is muted, from its parts or its MIDI input. The notes that sound end there with note-offs, and then the pedals that hold notes and are down, at any value (sustain, CC 64; sostenuto, CC 66; hold 2, CC 69), go up, so no note hangs; in a full block both take the places of other events (`EventBuffer::addEnd`), whose values wait for unmuting as if the mute had dropped them. The strip knows each pedal's value from the events that pass it and from its track's own chase, which a routed MIDI track's sequencer gives its strip alone, while the instrument chases the track by time with the others ([playback.md](playback.md)). A mute lane or the button that unmutes lets new notes through and, at its sample, sends the latest value of each controller, program, pitch bend and channel pressure that the mute dropped, per MIDI channel and in the order of each kind's latest event, as a chase sends them by time (a bank select before the program change that came after it), and sets the pedals that the mute released back to their values, also a continuous pedal's half pedal, so the instrument ends up where the track's events left it (a pitch bend doesn't stay where it was), as a locate's chase would set it (the reference manual, p. 1610, chases when positioning and when soloing). They go out after the values that the automation sends again at that sample (`AutomationPlayer::play` gives the strip a copy of them): the channel's program, MIDI volume, pan and MIDI automation that a start, a locate, a jump, new automation, a new processor or being heard again sends, so the track's later values win over them, as where a mute lane unmutes, also for a kind whose chase setting is off. A MIDI automation lane's new value at that sample (a step, the end of a ramp, a ramp's step, also a point at the first sample of a block that sends the values again, a ramp's step there, or the value there that new points of the lane in that block changed, `PlayedLane::replaced`) is the latest of its kind, as the track's own events are: it goes out after what waits and replaces it; so does a program, MIDI volume or pan that a command sets in that block, and the MIDI volume, pan and MIDI automation that a new program brings along, so that the program still goes first. One the command sets in an earlier block while the mute button mutes the track (which sends nothing then) goes out as a value sent again once it unmutes, so what the mute kept wins over it: the strip doesn't know which of the two came later. Dropping it into the mute when it is set would let the later one win, but then a value set and set back while the track is muted, e.g. by undo, would override what a part played after the value it went back to, which a value changed back while silent keeps ([track-list.md](track-list.md)). The strip gets that copy only on a MIDI track (`ChannelStrip::playsMidiTrack`), the only strip that reads it. The strip finds those values among what its source passes on at their sample, also when the source leaves one out. What doesn't fit into the block next to the block's own events follows at the start of the next block, after the values sent again there and unless an event of its kind came in between. A soloed-out or disabled track sends none of it: the values wait until it is heard again. Heard again after playback moved while it was muted or silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows the channel's values, if the chase settings chase that kind, and the kinds of its track's own chase in that block, and forgets what the mute kept of them before it sends the rest, also a value that the track's MIDI input sent into the mute, as a jump does ([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the track's sequencer finds a jump: its chase sets what is in effect where playback lands. That includes the controllers that the track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before the jump, like the parts' values the mute kept, and the strip can't tell the two apart; no chase brings them back. A mute at the jump's own sample, where playback lands in a muted stretch from an unmuted one, releases the pedals that were down before the jump without keeping them for unmuting: the jump's chase sets the pedals that are down where it lands. The strip keeps these values in `DroppedMidi`, fixed arrays in the channel's state, with a list through the kinds that wait in the order of their latest events, so that a kind dropped again moves to its end in constant time, however often kinds alternate. Channel ids start at 1 in every project, so a channel's state can reach the next project's track with that id: the first strip of another project (`ChannelStrip::playsProject`, `RenderSnapshot::opened`) forgets what the old track's mute kept and releases the pedals that are down at the block's start, before the new track's events, as a mute does, as the next project may play the same instrument (`project.revert`); in a full block the block's last values whose places the releases take wait for unmuting at their place among the block's events, so a later event of their kind replaces them (a pedal's release after its press); the rest of the channel's MIDI state stays, so the notes the old track let through still end with their note-offs or a mute. It only knows its own track's events: if another track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted track's value, where a chase would take the later of the two. Direct monitoring can't follow automation, so a track with mute automation is monitored through the graph instead ([latency-and-monitoring.md](latency-and-monitoring.md)). Processors that don't glide get the value of each grid point at that point: instrument and plugin parameters as parameter events, MIDI effect parameters as parameter events that the track's sequencer hands to the effect in the slot at their sample (`midi::g_effectEvents`), MIDI controller lanes as controller, pitch-bend, channel-pressure or poly-pressure events in the channel's event stream, only where the value changes at MIDI 1.0's resolution (7 bits, 14 for pitch bend). All of it renders the same for any block size, after cycle jumps and from any locate. A ramp's steps fill at most half of a block's events, so notes keep their room; the end of a ramp always arrives. A built-in plugin's static values reach it only through its lanes, not also through `PluginSlot::setParameters` (`SlotInstances` leaves them out), so a static value can't arrive a block before the automation that overrides it. On a channel with plugin slots the source node plays the automation and keeps the plugins' events, keyed by the slot's index, in the channel's state; each slot node's `SlotStrip` adds its slot's events to its plugin's events, since the source node always runs before the slots. After a start, a locate, a cycle jump or a change of the channel's processor or of a slot's plugin (e.g. a new instrument, or a plugin that has become active, whose graph may reach the audio thread after the automation) the player sends every lane's value at the new position at once; while stopped it sends the values at the cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the channel's static value. All of this allocates nothing on the audio thread.
-
+- **Automation** plays in each channel's `ChannelStrip` (`src/engine/audio/automation.h`), which wraps the channel's
+processor (the sequencer, instrument channel or pass-through) and, on audio channels, a `ChannelFader` for volume, mute
+and the panner. The command thread publishes the channel's lanes to the strip's `AutomationPlayer`, which turns them
+into parameter events with sample offsets for every transport segment: a value at each point, a step exactly at its
+sample, and a ramp as one event whose `ramp` field says over how many frames the value moves in a straight line. The
+fader glides along it frame by frame, so a gain ramp has no zipper noise and is sample-accurate for any block size; so
+does the channel strip's pre gain, which plays as a linear gain like volume and whose events go with the fader's to the
+strip's sections (`StripSections`), which apply all their events at their samples
+([channel-strip.md](channel-strip.md)). The fader glides along curves as straight pieces between points of a 64-sample
+grid counted from the segment's first point. Mute fades out and in over 5 ms from the sample of its point on, so it
+doesn't click. The mute button is the mute lane's static value, so it fades the same way, and a lane that starts or
+stops reading while the button is on switches between the two in one change, without letting audio through. On a MIDI
+track, which has no fader, the strip mutes the track's events from the sample of the mute's point: no notes, controllers
+or other events go out while it is muted, from its parts or its MIDI input. The notes that sound end there with
+note-offs, and then the pedals that hold notes and are down, at any value (sustain, CC 64; sostenuto, CC 66; hold 2, CC
+69), go up, so no note hangs; in a full block both take the places of other events (`EventBuffer::addEnd`), whose values
+wait for unmuting as if the mute had dropped them. The strip knows each pedal's value from the events that pass it and
+from its track's own chase, which a routed MIDI track's sequencer gives its strip alone, while the instrument chases the
+track by time with the others ([playback.md](playback.md)). Where the track's mute lane mutes at the landing position,
+the instrument leaves the track out of its chase as one its mute button mutes, and the strip keeps its own chase for
+unmuting. A mute lane or the button that unmutes lets new notes through and, at its sample, sends the latest value of
+each controller, program, pitch bend and channel pressure that the mute dropped, per MIDI channel and in the order of
+each kind's latest event, as a chase sends them by time (a bank select before the program change that came after it),
+and sets the pedals that the mute released back to their values, also a continuous pedal's half pedal, so the instrument
+ends up where the track's events left it (a pitch bend doesn't stay where it was), as a locate's chase would set it (the
+reference manual, p. 1610, chases when positioning and when soloing). They go out after the values that the automation
+sends again at that sample (`AutomationPlayer::play` gives the strip a copy of them): the channel's program, MIDI
+volume, pan and MIDI automation that a start, a locate, a jump, new automation, a new processor or being heard again
+sends, so the track's later values win over them, as where a mute lane unmutes, also for a kind whose chase setting is
+off. A MIDI automation lane's new value at that sample (a step, the end of a ramp, a ramp's step, also a point at the
+first sample of a block that sends the values again, a ramp's step there, or the value there that new points of the lane
+in that block changed, `PlayedLane::replaced`) is the latest of its kind, as the track's own events are: it goes out
+after what waits and replaces it; so does a program, MIDI volume or pan that a command sets in that block, and the MIDI
+volume, pan and MIDI automation that a new program brings along, so that the program still goes first. One the command
+sets in an earlier block while the mute button mutes the track (which sends nothing then) goes out as a value sent again
+once it unmutes, so what the mute kept wins over it: the strip doesn't know which of the two came later. Dropping it
+into the mute when it is set would let the later one win, but then a value set and set back while the track is muted,
+e.g. by undo, would override what a part played after the value it went back to, which a value changed back while silent
+keeps ([track-list.md](track-list.md)). The strip gets that copy only on a MIDI track (`ChannelStrip::playsMidiTrack`),
+the only strip that reads it. The strip finds those values among what its source passes on at their sample, also when
+the source leaves one out. What doesn't fit into the block next to the block's own events follows at the start of the
+next block, after the values sent again there and unless an event of its kind came in between. A soloed-out or disabled
+track sends none of it: the values wait until it is heard again. Heard again after playback moved while it was muted or
+silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows
+the channel's values, if the chase settings chase that kind, and the kinds of its track's own chase in that block, and
+forgets what the mute kept of them before it sends the rest, also a value that the track's MIDI input sent into the
+mute, as a jump does ([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the
+track's sequencer finds a jump: its chase sets what is in effect where playback lands. That includes the controllers
+that the track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before
+the jump, like the parts' values the mute kept, and the strip can't tell the two apart; no chase brings them back. A
+mute at the jump's own sample, where playback lands in a muted stretch from an unmuted one, releases the pedals that
+were down before the jump without keeping them for unmuting: the jump's chase sets the pedals that are down where it
+lands. The strip keeps these values in `DroppedMidi`, fixed arrays in the channel's state, with a list through the kinds
+that wait in the order of their latest events, so that a kind dropped again moves to its end in constant time, however
+often kinds alternate. Channel ids start at 1 in every project, so a channel's state can reach the next project's track
+with that id: the first strip of another project (`ChannelStrip::playsProject`, `RenderSnapshot::opened`) forgets what
+the old track's mute kept and releases the pedals that are down at the block's start, before the new track's events, as
+a mute does, as the next project may play the same instrument (`project.revert`); in a full block the block's last
+values whose places the releases take wait for unmuting at their place among the block's events, so a later event of
+their kind replaces them (a pedal's release after its press); the rest of the channel's MIDI state stays, so the notes
+the old track let through still end with their note-offs or a mute. It only knows its own track's events: if another
+track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted track's value,
+where a chase would take the later of the two. Direct monitoring can't follow automation, so a track with mute
+automation is monitored through the graph instead ([latency-and-monitoring.md](latency-and-monitoring.md)). Processors
+that don't glide get the value of each grid point at that point: instrument and plugin parameters as parameter events,
+MIDI effect parameters as parameter events that the track's sequencer hands to the effect in the slot at their sample
+(`midi::g_effectEvents`), MIDI controller lanes as controller, pitch-bend, channel-pressure or poly-pressure events in
+the channel's event stream, only where the value changes at MIDI 1.0's resolution (7 bits, 14 for pitch bend). All of it
+renders the same for any block size, after cycle jumps and from any locate. A ramp's steps fill at most half of a
+block's events, so notes keep their room; the end of a ramp always arrives. A built-in plugin's static values reach it
+only through its lanes, not also through `PluginSlot::setParameters` (`SlotInstances` leaves them out), so a static
+value can't arrive a block before the automation that overrides it. On a channel with plugin slots the source node plays
+the automation and keeps the plugins' events, keyed by the slot's index, in the channel's state; each slot node's
+`SlotStrip` adds its slot's events to its plugin's events, since the source node always runs before the slots. After a
+start, a locate, a cycle jump or a change of the channel's processor or of a slot's plugin (e.g. a new instrument, or a
+plugin that has become active, whose graph may reach the audio thread after the automation) the player sends every
+lane's value at the new position at once; while stopped it sends the values at the cursor when the cursor or the
+automation changes. A lane that doesn't read leaves its target at the channel's static value. All of this allocates
+nothing on the audio thread.
 - **CC Automation Merge Modes** (#2542, reference manual p. 1185) combine a controller's MIDI part data and its
   automation lane on playback. `compile` (rendersnapshot.cpp, `mergeControllerAutomation`) turns the two into the lane's
   curve before the snapshot is published, so the audio thread only plays the combined lane and stays allocation-free;
@@ -333,23 +410,24 @@ pedal at its value, and what doesn't fit follows in the next block, before a con
 heard again after a move forgets what its mute kept of the kinds chased for it, also of a soloed-out track's whole chase
 and of what an unrouted track's sequencer chases into its events, but not of the channel's values it doesn't chase, and
 another project's track on the channel gets nothing of the old one's and the old one's pedals go up first, also in a
-full block, whose last values wait; the values sent again fill the block with what the mute kept after the track's own
-event, a pedal's release in a full block displaces a value, a pedal press and a value that unmuting sent in the same
-block, which wait for unmuting, and a mute at the start of a block keeps what still waits; a lane's point at the first
-sample of a block that sends the values again, a ramp's step, also at the first sample of such a block, new points that
-change a lane's value there (and not those that don't), and a MIDI volume or program set in the block where a mute lane
-unmutes go out after what the mute kept, a new program before the MIDI volume and the MIDI automation lane it brings
-along, and so does a MIDI volume set with unmuting while the transport stands; a mute where playback jumps into a muted
-stretch, or a locate into it while the transport stands, releases the pedals without keeping them; new points of a MIDI
-lane that the channel didn't have before go out after what the mute kept; another project's full block that presses and
-releases a pedal doesn't press it later; `DroppedMidi`'s list keeps its order through forgetting, dropping again, a send
-that stops halfway and clearing; files' ramps on mute and stepped lanes load as steps; a built-in plugin's state values
-stay across play, locate and cycle jumps. `tests/pluginparameters_tests.cpp`: a plugin's own gesture over its parameter
-writes a point at the sample it processed the change, in a lane that has a curve before it, and playback sends the
-written value at that sample, while a queued change from before a locate is dropped and doesn't erase points at its old
-position, and a gesture's end queued before a locate still releases the lane when it arrives after it, as of now, so the
-next move writes and with Continue Writing on Transport Jump on the curve past the locate comes back; in touch mode its
-end punches out at the end's sample, not at the render's end, and at the right locator when a cycle lap came between; a
+full block, whose last values wait; a jump while only its button mutes it after a soloed-out move is chased as muted,
+not soloed out; the values sent again fill the block with what the mute kept after the track's own event, a pedal's
+release in a full block displaces a value, a pedal press and a value that unmuting sent in the same block, which wait
+for unmuting, and a mute at the start of a block keeps what still waits; a lane's point at the first sample of a block
+that sends the values again, a ramp's step, also at the first sample of such a block, new points that change a lane's
+value there (and not those that don't), and a MIDI volume or program set in the block where a mute lane unmutes go out
+after what the mute kept, a new program before the MIDI volume and the MIDI automation lane it brings along, and so does
+a MIDI volume set with unmuting while the transport stands; a mute where playback jumps into a muted stretch, or a
+locate into it while the transport stands, releases the pedals without keeping them; new points of a MIDI lane that the
+channel didn't have before go out after what the mute kept; another project's full block that presses and releases a
+pedal doesn't press it later; `DroppedMidi`'s list keeps its order through forgetting, dropping again, a send that stops
+halfway and clearing; files' ramps on mute and stepped lanes load as steps; a built-in plugin's state values stay across
+play, locate and cycle jumps. `tests/pluginparameters_tests.cpp`: a plugin's own gesture over its parameter writes a
+point at the sample it processed the change, in a lane that has a curve before it, and playback sends the written value
+at that sample, while a queued change from before a locate is dropped and doesn't erase points at its old position, and
+a gesture's end queued before a locate still releases the lane when it arrives after it, as of now, so the next move
+writes and with Continue Writing on Transport Jump on the curve past the locate comes back; in touch mode its end
+punches out at the end's sample, not at the render's end, and at the right locator when a cycle lap came between; a
 change queued before a stop is judged by its own stamp and still written, and it ends its pass where it played, so later
 playback keeps the points after it; the engine doesn't send a plugin back the value it reported, and a re-posted list
 keeps that value; a change to a read-only or unlisted parameter is skipped, and a removed slot doesn't drop the rest of
@@ -368,16 +446,20 @@ another gets nothing of what the old project's MIDI track kept, and the pedal it
 after playback stopped while it was muted sends what its mute kept after the channel's values, and forgets a value its
 MIDI input sent into the mute of a kind the chase sends; a stop where playback ended sends nothing again, a cycle jump
 or a start forgets what the mute dropped before it, a track heard again when another track's solo ends or enabled after
-playback moved or ran is chased, a track muted and disabled at a move is chased once, a note another track's mute button
-kept ends when a MIDI track leaves its instrument, and a track its button unmutes in a locate's block gets the locate's
-chase once. A poly pressure lane sends its pitch's pressure on the track's MIDI channel; `tests/automation_tests.cpp`
-checks its targets and saves and loads it. - `tests/automation_tests.cpp`: a MIDI track routed to an instrument lists,
-adds, saves and plays lanes of the instrument's parameters, and has none while routed nowhere;
-`tests/automationtracks_tests.cpp`: its parameter selector follows a new instrument on the instrument track. The same
-file checks that a track's instrument lanes play while it is heard and routed, the instrument track's own lane before
-them and the older of two MIDI tracks' lanes, that a muted, soloed-out or disabled one plays nothing, and that a mute
-lane gates them where it mutes: there the instrument keeps its static value, or the younger track's lane's value, and
-outside the range the lane plays (#2329). - `tests/monitoring_tests.cpp`: a directly monitored track with mute
+playback moved or ran is chased, a track muted and disabled or soloed out at a move is chased once, a note another
+track's mute button kept ends when a MIDI track leaves its instrument, a track its button unmutes in a locate's or a
+cycle jump's block gets the jump's chase once, a track muted by its button or a mute lane where playback lands is left
+out of the instrument's chase and its strip sends its own chase when heard again, a mute lane at the landing position
+leaves the instrument track's chase alone and keeps its own track's values for unmuting, also after a cycle jump, a
+button-muted track that gets a mute lane is left out of the chase where the lane mutes, and a chase into a track's strip
+that doesn't fit goes on in the next block. A poly pressure lane sends its pitch's pressure on the track's MIDI channel;
+`tests/automation_tests.cpp` checks its targets and saves and loads it. - `tests/automation_tests.cpp`: a MIDI track
+routed to an instrument lists, adds, saves and plays lanes of the instrument's parameters, and has none while routed
+nowhere; `tests/automationtracks_tests.cpp`: its parameter selector follows a new instrument on the instrument track.
+The same file checks that a track's instrument lanes play while it is heard and routed, the instrument track's own lane
+before them and the older of two MIDI tracks' lanes, that a muted, soloed-out or disabled one plays nothing, and that a
+mute lane gates them where it mutes: there the instrument keeps its static value, or the younger track's lane's value,
+and outside the range the lane plays (#2329). - `tests/monitoring_tests.cpp`: a directly monitored track with mute
 automation that mutes is silent. - `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`;
 mute lanes round-trip through the project file and as `BoolPoint`s through `project.xml`; plugin lanes stay out of it
 and come back from GNUbase's entry.

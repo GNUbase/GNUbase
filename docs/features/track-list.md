@@ -11,58 +11,59 @@ the project (#491).
 ## In the engine
 
 - **Mute and solo** are the channel's switches `mute` and `solo` (`channel.set`, every channel type; solo defeat,
-  exclusive solo and listen are in [solo-mute-listen.md](solo-mute-listen.md)). A muted channel
-  is silent. While any channel is soloed, only the soloed channels are heard, with the channels they play through
-  (their groups and folders' group channels, a MIDI track's instrument) and the channels that play into them (the
-  tracks of a soloed group, the MIDI tracks of a soloed instrument track); a muted channel stays silent, soloed or
-  not. A mute automation lane that reads and has points overrides the mute button while it plays, also in its gaps
-  where the button's state plays ([automation.md](automation.md)). The render snapshot marks the others `silent`
-  (`markSilent` in `src/engine/document/rendersnapshot.cpp`), and each silent channel's strip (`ChannelStrip`) glides
-  its output to silence over one audio block, and back, so switching doesn't click; the mute button mutes through
-  the fader's mute instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A
-  soloed-out or disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so
-  they don't reach its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the
-  events of the MIDI input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a
-  muted audio track doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that
-  hold notes, and unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the
-  channel's values that the automation sends again at that sample, and sets the pedals back to their values, as a
-  locate chases them ([automation.md](automation.md)). On a locate while its button mutes it, its instrument doesn't
-  chase its controller events, and its strip keeps the track's own chase for unmuting. Like a
-  muted audio track's events, a muted MIDI track's notes count for the project's end and where an export starts, and
-  render in place and freeze span those of a routed one (`spanOf` in `src/engine/document/renderinplace.cpp`). A
-  silent MIDI track doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan
-  (CC 7 and CC 10) and its program either: its automation is marked `silent` (`channelAutomation` in
-  `src/engine/audio/automation.cpp`) and `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI
-  track doesn't change the instrument that other tracks play. Once it is heard again, its automation curves send their
-  values at once, but its MIDI volume, pan and program only what changed while it was silent (a new program with the
-  MIDI volume and pan after it), so a program change or CC 7 a part played before it went silent stays; if playback
-  started, located, jumped or stopped somewhere else meanwhile, or ran while it was soloed out or disabled, or the
-  instrument changed, it sends them all, as a jump does. A stop where playback ended moves nothing, as for the
-  sequencer: the values stay as playback left them, also those its parts played. A value changed and changed back
-  while it was silent, e.g. by undo, didn't change: the player compares with the lanes of the automation last heard. A
-  soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so once it is heard again
-  they are chased as the jump would have with the chase settings: in that block its automation raises
-  `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
-  instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event
-  of each kind before the position (stopped: up to and including the cursor) where that is the track's, or where it is
-  of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever track it is on. A later
-  event of another track on the instrument keeps its value: one the channel didn't touch isn't sent again, one it
-  overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest program if that
-  comes after it, or after the earlier of the two when both are chased, whichever track has it, as a jump sends them.
-  After a move while only its mute button muted it, its parts played into the mute: the sequencer chases only the kinds
-  the channel sent, whichever track has the latest, and the strip sends the rest of what the mute dropped. A routed
-  track's own sequencer chases it into its strip in that block too (`MidiSequencer::stripChase`, with the same kinds),
-  so the strip learns the pedals that the instrument's chase presses and, before it sends what waits, forgets what the
-  mute kept of every kind of that chase and of the kinds the channel sent, so each goes out once, with the chased value.
-  A track that isn't routed to an instrument has its own sequencer chase it into its events, after the channel's values:
-  before it sends what waits, its strip forgets what the mute kept of the kinds of its events at the block's start, but
-  for the kinds of the values the channel sent again there, over which what the mute kept wins. A disabled instrument
-  track's parts aren't in the snapshot either: heard again after playback moved or ran while it was soloed out or
-  disabled, its own sequencer chases them the same way (a soloed-out one's played, and their latest values go out
-  again: the reference manual, p. 1610, chases when soloing too). Notes that started while it was silent aren't
-  chased, also with `midi.chaseNotes` on: being heard again isn't a jump, after which the instrument has no notes left,
-  and like a mute lane that unmutes in the middle of a note it plays the notes that start from there on, not those that
-  sound there. Silent channels don't monitor their input directly either.
+  exclusive solo and listen are in [solo-mute-listen.md](solo-mute-listen.md)). A muted channel is silent. While any
+  channel is soloed, only the soloed channels are heard, with the channels they play through (their groups and folders'
+  group channels, a MIDI track's instrument) and the channels that play into them (the tracks of a soloed group, the
+  MIDI tracks of a soloed instrument track); a muted channel stays silent, soloed or not. A mute automation lane that
+  reads and has points overrides the mute button while it plays, also in its gaps where the button's state plays
+  ([automation.md](automation.md)). The render snapshot marks the others `silent` (`markSilent` in
+  `src/engine/document/rendersnapshot.cpp`), and each silent channel's strip (`ChannelStrip`) glides its output to
+  silence over one audio block, and back, so switching doesn't click; the mute button mutes through the fader's mute
+  instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
+  disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
+  its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
+  input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
+  doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that hold notes, and
+  unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the channel's values that
+  the automation sends again at that sample, and sets the pedals back to their values, as a locate chases them
+  ([automation.md](automation.md)). Whenever a start, a locate or a cycle jump lands where its mute button or its mute
+  lane mutes it, its instrument doesn't chase its controller events, and its strip keeps the track's own chase for
+  unmuting; an event of it at the landing position doesn't keep other tracks' kinds from being chased. Like a muted
+  audio track's events, a muted MIDI track's notes count for the project's end and where an export starts, and render in
+  place and freeze span those of a routed one (`spanOf` in `src/engine/document/renderinplace.cpp`). A silent MIDI track
+  doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan (CC 7 and CC 10) and
+  its program either: its automation is marked `silent` (`channelAutomation` in `src/engine/audio/automation.cpp`) and
+  `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI track doesn't change the instrument that
+  other tracks play. Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
+  and program only what changed while it was silent (a new program with the MIDI volume and pan after it), so a program
+  change or CC 7 a part played before it went silent stays; if playback started, located, jumped or stopped somewhere
+  else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
+  does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
+  those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
+  compares with the lanes of the automation last heard. A soloed-out or disabled track's parts weren't in the snapshot
+  when playback moved or ran, so once it is heard again they are chased as the jump would have with the chase settings:
+  in that block its automation raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps
+  (`MidiSequencer`: its instrument's, or its own if it isn't routed to one) sends, after the channel's values, the
+  latest controller event of each kind before the position (stopped: up to and including the cursor) where that is the
+  track's, or where it is of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever
+  track it is on. A later event of another track on the instrument keeps its value: one the channel didn't touch isn't
+  sent again, one it overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
+  program if that comes after it, or after the earlier of the two when both are chased, whichever track has it, as a
+  jump sends them. After a move while only its mute button muted it, its parts played into the mute: the sequencer
+  chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what the mute
+  dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full chase of a
+  soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
+  (`MidiSequencer::stripChase`, with the same kinds), so the strip learns the pedals that the instrument's chase presses
+  and, before it sends what waits, forgets what the mute kept of every kind of that chase and of the kinds the channel
+  sent, so each goes out once, with the chased value. A track that isn't routed to an instrument has its own sequencer
+  chase it into its events, after the channel's values: before it sends what waits, its strip forgets what the mute kept
+  of the kinds of its events at the block's start, but for the kinds of the values the channel sent again there, over
+  which what the mute kept wins. A disabled instrument track's parts aren't in the snapshot either: heard again after
+  playback moved or ran while it was soloed out or disabled, its own sequencer chases them the same way (a soloed-out
+  one's played, and their latest values go out again: the reference manual, p. 1610, chases when soloing too). Notes
+  that started while it was silent aren't chased, also with `midi.chaseNotes` on: being heard again isn't a jump, after
+  which the instrument has no notes left, and like a mute lane that unmutes in the middle of a note it plays the notes
+  that start from there on, not those that sound there. Silent channels don't monitor their input directly either.
 - **Disabled tracks** (p. 219): `track.set` `enabled` false disables an audio, instrument or MIDI track. It keeps its
   events, parts and channel settings, but the snapshot leaves its events and parts out (no disk streaming) and its
   channel is silent. Other track types refuse it.
@@ -229,9 +230,11 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   visibility hides (#1131). Releasing the mouse sends the heights the drag changed with `trackLayout.set`, and nothing
   for a press that changed none or a drag that ends at the heights the engine has (also at the limit of 20 or 400 dp). A
   drag under way keeps the heights it gave its tracks through `trackLayout.changed`, but takes the other tracks'
-  heights, and its release compares with the engine's heights, also those that came during the drag. A press on the list
-  while a drag is still under way (its release never reached the list's document) ends it, and `project.reset` ends it
-  without sending anything. Heights are the project's, saved with it, but not in its undo history.
+  heights, also from a failed set's `trackLayout.get` that arrives during the drag, and its release compares with the
+  engine's heights, also those that came during the drag. A drag whose release never reached the list's document ends
+  when the list learns that the button is up (RmlUi clears `:active`): on the next move, also over the event display, it
+  sends the heights it changed, and a press on the list still ends one whose button up wasn't heard. `project.reset`
+  ends it without sending anything. Heights are the project's, saved with it, but not in its undo history.
 - **Folding** (p. 225): a folder's toggle, or Right and Left on the selected folder, folds and unfolds it; the tracks
   inside a folded folder leave the list and the event display (`EventDisplay::setHiddenTracks`) and still play.
   Project > Track Folding: Toggle Selected Track, Fold Tracks, Unfold Tracks and Flip Fold States
@@ -341,15 +344,19 @@ events refresh the choices, without adding project reads on level changes. The c
   an instrument track enabled after playback moved or ran while it was disabled chasing its parts, a note that another
   track's mute button kept from it ended when a MIDI track leaves its instrument, a cycle jump or a start forgetting
   what the mute dropped before it, a track muted by its button and disabled at a move, enabled first and unmuted later,
-  chased once, and a track that its button unmutes in the block of a locate getting the locate's chase once;
-  `tests/midi_tests.cpp` chases a track heard again in the sequencer, playing, stopped, with its channel's kinds, muted
-  only by its button, with a cycle jump in the same block, without chase settings and after a chase that didn't fit, a
-  bank select with another track's program, also between the select's MSB and LSB, its LSB alone, a program at the
-  select's position on an earlier or a later track and a track muted by its button whose channel has a bank, and a
-  routed track's chase into its strip alone, in that block; `tests/automation_tests.cpp` has the strip forget what the
-  mute kept of the kinds chased for a track heard again, of a soloed-out track's whole chase and of an unrouted track's
-  chase in its events; `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from
-  `project.xml` alone.
+  chased once, a track that its button unmutes in the block of a locate or a cycle jump getting the jump's chase once, a
+  track muted by its button or a mute lane where playback lands left out of the instrument's chase and its strip sending
+  its own when heard again, a mute lane at the landing position leaving the instrument track's chase alone and keeping
+  its own track's values for unmuting, also after a cycle jump, and a button-muted track that gets a mute lane left out
+  of the chase where the lane mutes; `tests/midi_tests.cpp` chases a track heard again in the sequencer, playing,
+  stopped, with its channel's kinds, muted only by its button, with a cycle jump in the same block, without chase
+  settings and after a chase that didn't fit, a bank select with another track's program, also between the select's MSB
+  and LSB, its LSB alone, a program at the select's position on an earlier or a later track and a track muted by its
+  button whose channel has a bank, a routed track's chase into its strip alone, in that block, and beyond a block, each
+  event once, and a track only its mute button muted chased in full after a chase that didn't fit;
+  `tests/automation_tests.cpp` has the strip forget what the mute kept of the kinds chased for a track heard again, of a
+  soloed-out track's whole chase and of an unrouted track's chase in its events; `tests/dawproject_tests.cpp` saves and
+  loads mute, solo and disabled tracks, also from `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
   tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without tracks
   that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing the
@@ -391,17 +398,21 @@ events refresh the choices, without adding project reads on level changes. The c
   at any track list width, and the name giving way deep in folders and in a narrow track list, and an empty controls
   area taking no room in a narrow track list; heights, folded folders and the selection not taken into a new project's
   tracks with the same ids, and heights and folded folders back after saving and loading the project; sending only the
-  changes; Ctrl setting every track's height, also inside folded folders; a drag that ends where it started, also after
-  another client gave the track another height meanwhile, and one that stays at the limit sending nothing; a drag whose
-  release never came ending with the next press; a failed set (a track removed meanwhile, a folded folder removed
-  meanwhile) showing the project's heights and folded folders again; a folded folder that undo brings back being folded
-  in the list, also when the list took the engine's layout meanwhile; Write Automation on a track and its automation
-  tracks enabled, writing, writing only plugin parameters, a click while it writes punching out and keeping write on,
-  enabling it turning reading on for the track's existing lanes, and Write Automation left out of a folder's default
-  controls but addable to a folder with a group channel (#122); and the default theme's rows in their tracks' colors
-  (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the rows below it for
-  the mouse, the strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other themes
-  and the default theme's look again after switching back.
+  changes, checked in `engine.commandLog` (a press that moved only sideways, Unfold Tracks with nothing folded and Fold
+  Tracks with both folded send no `trackLayout.set`); Ctrl setting every track's height, also inside folded folders and
+  one the track visibility hides; a drag that ends where it started, also after another client gave the track another
+  height meanwhile, and one that stays at the limit sending nothing, checked in `engine.commandLog`; a drag whose
+  release never came ending with the next press, and one whose release was lost ending when the list learns the button
+  is up, also with the next press in the event display; a failed set (a track removed meanwhile, a folded folder removed
+  meanwhile) showing the project's heights and folded folders again, and its layout read arriving during the next drag
+  keeping the drag's heights; a folded folder that undo brings back being folded in the list, also when the list took
+  the engine's layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only
+  plugin parameters, a click while it writes punching out and keeping write on, enabling it turning reading on for the
+  track's existing lanes, and Write Automation left out of a folder's default controls but addable to a folder with a
+  group channel (#122); and the default theme's rows in their tracks' colors (the golden image `track-list-rows`), at dp
+  ratios 1 and 2, a row's MIDI Channel list open over the rows below it for the mouse, the strip back to a bar when the
+  selected track's color is removed, and the 4 dp strip in the other themes and the default theme's look again after
+  switching back.
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
   while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
   checks that it is a preference, off by default.

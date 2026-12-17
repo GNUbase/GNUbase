@@ -3607,6 +3607,14 @@ namespace gnubase::ui
 		const double dy = (y - m_dragY) / dpRatio();
 		if (m_drag == Drag::Height)
 		{
+			// The list learns that the button went up, e.g. in another window where no mouseup reaches it, from RmlUi
+			// clearing :active: the drag ends then instead of resizing until the next press (#1258).
+			if (!m_root->IsPseudoClassSet("active"))
+			{
+				m_drag = Drag::None;
+				endHeightDrag();
+				return;
+			}
 			// Only once it moves up or down: a track's height while its in-place editor is open is larger than its
 			// own, which a press alone would make its own.
 			if (dy == 0.0 && m_dragTracks.empty())
