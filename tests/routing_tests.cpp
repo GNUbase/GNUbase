@@ -1275,7 +1275,9 @@ TEST_CASE("channel.set sets direct routing slots, switches and sums them and und
 	CHECK(routes[1].at("active") == true);
 	CHECK(routes[2].at("active") == false);
 
-	// The first slot's destination is the channel's output.
+	// The first slot's destination is the channel's output; another slot can't keep it as well.
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", 0}}}}}}});
 	run(client, "channel.set",
 		{{"channel", audio},
 			{"directRouting", {{"routes", {{{"slot", 1}, {"destination", group}, {"active", true}}}}}}});
@@ -1323,6 +1325,115 @@ TEST_CASE("channel.set sets direct routing slots, switches and sums them and und
 	run(client, "channel.set", {{"channel", audio}, {"directRouting", {{"summing", true}}}});
 	run(client, "history.undo");
 	CHECK(channel(client, audio).at("directRouting").at("summing") == false);
+}
+
+TEST_CASE("direct routing refuses a destination another slot already uses", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const Json project = run(client, "project.get");
+	const ObjectId main = std::find_if(project.at("busses").begin(), project.at("busses").end(),
+		[](const Json& bus) { return bus.at("mainMix") == true; })
+							  ->at("id")
+							  .get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", audio},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", effect}, {"active", true}}}}}}});
+
+	// Another slot can't take the destination slot 2 uses.
+	const std::string repeated = reject(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", effect}}}}}}});
+	CHECK_THAT(repeated, ContainsSubstring("direct routing slot 3"));
+	CHECK_THAT(repeated, ContainsSubstring("already uses"));
+	CHECK(channel(client, audio).at("directRouting").at("routes")[2] == Json({{"destination", 0}, {"active", false}}));
+
+	// Neither can one command give two slots the same destination.
+	CHECK_THAT(
+		reject(client, "channel.set",
+			{{"channel", audio},
+				{"directRouting",
+					{{"routes", {{{"slot", 3}, {"destination", group}}, {{"slot", 4}, {"destination", group}}}}}}}),
+		ContainsSubstring("already uses"));
+	CHECK(channel(client, audio).at("directRouting").at("routes")[2] == Json({{"destination", 0}, {"active", false}}));
+
+	// Slot 1 mirrors the output, so neither another slot's output nor its destination may repeat it.
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", main}}}}}}}),
+		ContainsSubstring("already uses"));
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio}, {"directRouting", {{"routes", {{{"slot", 1}, {"destination", effect}}}}}}}),
+		ContainsSubstring("already uses"));
+	CHECK_THAT(
+		reject(client, "channel.set", {{"channel", audio}, {"output", effect}}), ContainsSubstring("already uses"));
+	CHECK(channel(client, audio).at("output") == main);
+
+	// A change that leaves every slot with its own destination is accepted.
+	run(client, "channel.set",
+		{{"channel", audio}, {"output", effect},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"destination", group}}}}}}});
+	CHECK(channel(client, audio).at("output") == effect);
+	CHECK(channel(client, audio).at("directRouting").at("routes")[1].at("destination") == group);
+}
+
+TEST_CASE("project.load drops direct routing slots that repeat an earlier slot's destination", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "direct-routing-repeat.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const Json project = run(client, "project.get");
+	const ObjectId main = std::find_if(project.at("busses").begin(), project.at("busses").end(),
+		[](const Json& bus) { return bus.at("mainMix") == true; })
+							  ->at("id")
+							  .get<ObjectId>();
+	Json initial = Json::array();
+	initial.push_back({{"slot", 2}, {"destination", effect}, {"active", true}});
+	initial.push_back({{"slot", 3}, {"destination", group}, {"active", true}});
+	run(client, "channel.set",
+		{{"channel", audio}, {"directRouting", {{"summing", true}, {"routes", std::move(initial)}}}});
+	run(client, "project.save", {{"path", path}});
+	auto entries = gnubase::test::readZip(path);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	for (Json& item : extension.at("project").at("channels"))
+		if (item.at("id") == audio)
+		{
+			Json& routes = item.at("directRouting").at("routes");
+			routes[2]["destination"] = effect;                           // slot 3 repeats slot 2
+			routes[3] = Json({{"destination", main}, {"active", true}}); // slot 4 repeats slot 1's output
+		}
+	entries["gnubase.json"] = extension.dump();
+	gnubase::test::writeZip(path, entries);
+
+	run(client, "project.new");
+	const Json loaded = run(client, "project.load", {{"path", path}});
+	const Json& warnings = loaded.at("warnings");
+	REQUIRE(warnings.size() == 2);
+	for (const Json& warning : warnings)
+	{
+		CHECK_THAT(warning.get<std::string>(), ContainsSubstring("direct routing"));
+		CHECK_THAT(warning.get<std::string>(), ContainsSubstring("already uses"));
+	}
+	CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("slot 3"));
+	CHECK_THAT(warnings.at(1).get<std::string>(), ContainsSubstring("slot 4"));
+	const Json repaired = channel(client, audio).at("directRouting").at("routes");
+	CHECK(repaired[0] == Json({{"destination", main}, {"active", true}}));
+	CHECK(repaired[1] == Json({{"destination", effect}, {"active", true}}));
+	CHECK(repaired[2] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(repaired[3] == Json({{"destination", 0}, {"active", false}}));
+	CHECK(channel(client, audio).at("output") == main);
+	CHECK(channel(client, audio).at("directRouting").at("summing") == true);
+
+	// Saving the repaired project keeps it, and opening it again needs no repair.
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	CHECK(run(client, "project.load", {{"path", path}}).at("warnings").empty());
+	CHECK(channel(client, audio).at("directRouting").at("routes") == repaired);
 }
 
 TEST_CASE("direct routing connects a channel after its fader to its active destinations", "[integration]")

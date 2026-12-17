@@ -236,6 +236,13 @@ namespace gnubase::engine
 			return std::to_string(id);
 		}
 
+		std::string directRoutingRepeatText(ObjectId channel, const DirectRoutingRepeat& repeat)
+		{
+			return "direct routing slot " + std::to_string(repeat.slot) + " of channel " + idText(channel) +
+				" would use destination " + idText(repeat.destination) + ", which slot " +
+				std::to_string(repeat.first) + " already uses";
+		}
+
 		template <typename Map> auto& find(Map& objects, ObjectId id, const char* what)
 		{
 			const auto found = objects.find(id);
@@ -2727,6 +2734,8 @@ namespace gnubase::engine
 						{
 							trial.output = parameters.at("output").get<ObjectId>();
 							checkOutput(project, trial, trial.output, &trial);
+							if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
+								throw CommandError(directRoutingRepeatText(other, *repeat));
 							if (trial.output != 0)
 								trial.midiPort.clear();
 						}
@@ -2986,6 +2995,8 @@ namespace gnubase::engine
 					"recording channel " + idText(changed.input) + " into " + idText(changed.id) +
 						" would make a loop");
 			}
+			if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(changed))
+				throw CommandError(directRoutingRepeatText(changed.id, *repeat));
 			// A MIDI slot's automation goes with its effect when the slot gets another one (or none).
 			removeMidiEffectLanes(project, context, channel, changed);
 			const Channel before = channel;
@@ -6845,8 +6856,10 @@ namespace gnubase::engine
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
 				"the channel's output, which its destination sets; the others take an output bus, a group or an "
-				"effect channel or child, 0 for none), active (default false except slot 1; activating a slot "
-				"switches to it unless summing; a slot without a destination can't be active)}]. Unless summing, "
+				"effect channel or child, 0 for none; a non-zero destination can be used by only one slot of the "
+				"channel, so a slot refusing one another already uses fails with an error), active (default false "
+				"except slot 1; activating a slot switches to it unless summing; a slot without a destination can't "
+				"be active)}]. Unless summing, "
 				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
 				"an output, a direct route, a send nor an input may lead back to the channel through other "
 				"outputs, direct routes, sends and inputs, on or off, so routing never makes a loop; removing a "
@@ -6909,10 +6922,16 @@ namespace gnubase::engine
 								{"properties",
 									{{"summing", booleanSchema},
 										{"routes",
-											arraySchema(
-												objectSchema({{"slot", integerSchema}, {"destination", idSchema},
-																 {"active", booleanSchema}},
-													{"slot"}))}}}}}},
+											arraySchema(objectSchema(
+												{{"slot", integerSchema},
+													{"destination",
+														{{"type", "integer"},
+															{"description",
+																"Slot 1 mirrors the channel's output; a non-zero "
+																"destination can be used by only one slot of the "
+																"channel."}}},
+													{"active", booleanSchema}},
+												{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
 			[this, &manager, &hosts](Project& project, CommandContext& context)
