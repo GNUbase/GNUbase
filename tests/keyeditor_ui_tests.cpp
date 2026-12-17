@@ -2095,6 +2095,11 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	};
 	const auto toolbox = [&f] { return f.elements("#key-editor-toolbox").at(0).at("visible").get<bool>(); };
 	const auto tool = [&f] { return f.app.appUi().editorWindow()->keyEditor()->tool(); };
+	const auto checkedTool = [&f]
+	{
+		const Json checked = f.elements("#key-editor-toolbox > menuitem[checked]");
+		return checked.size() == 1 ? checked.at(0).at("attributes").at("key-tool").get<std::string>() : std::string();
+	};
 
 	// Off, as by default: with a modifier key the toolbox, the toolbar's tools at the mouse (reference manual p. 65),
 	// the tool chosen checked; without one nothing yet, as the key editor has no context menu.
@@ -2103,12 +2108,28 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	rightClick(f.at(8, 70), {"shift"});
 	REQUIRE(toolbox());
 	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 11); // with the range, zoom and time warp tools (#679)
-	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
-		"objectSelection");
-	// A tool in it chooses the tool, as the toolbar does, and closes it.
+	CHECK(checkedTool() == "objectSelection");
+	// A tool in it chooses the tool, as the toolbar does, and closes it; the check moves in the toolbar and in the
+	// toolbox.
 	f.click(of("#key-editor-toolbox > menuitem[key-tool=draw]"));
 	CHECK(tool() == ui::KeyTool::Draw);
 	CHECK(f.has(".key-tool[key-tool=draw]", "checked"));
+	CHECK(!f.has(".key-tool[key-tool=objectSelection]", "checked"));
+	CHECK(!toolbox());
+	rightClick(f.at(8, 70), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(checkedTool() == "draw");
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=draw]"));
+	CHECK(!toolbox());
+	// A tool chosen in the toolbar moves the check in the toolbox too.
+	f.click(of(".key-tool[key-tool=line]"));
+	CHECK(tool() == ui::KeyTool::Line);
+	CHECK(f.has(".key-tool[key-tool=line]", "checked"));
+	CHECK(!f.has(".key-tool[key-tool=draw]", "checked"));
+	rightClick(f.at(8, 70), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(checkedTool() == "line");
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=line]"));
 	CHECK(!toolbox());
 
 	// On: a right click without a modifier opens it, also on a note, which it leaves unselected.

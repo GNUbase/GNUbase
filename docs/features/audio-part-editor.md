@@ -121,6 +121,11 @@ it, which may be older than it, leaves that selection as it is.
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
+- **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
+  activates one; its search field narrows them to those whose names contain the text in any case, hiding track
+  headings with no matching part, and each opening shows every part again. Activate Next Part and Activate Previous
+  Part (`editor.activateNextPart` and `editor.activatePreviousPart`) have no default keys; assigned keys cycle the
+  shown parts in the menu's order, going round at the ends, in the editor window and the lower zone.
 - **Toolbox** (p. 65). A right click in the part display opens `#ape-toolbox`, the toolbar's tools at the mouse, by the
   user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click
   without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
@@ -291,3 +296,9 @@ waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.
+
+- `tests/audioparteditor_ui_tests.cpp`: the Activate Part for Editing menu's search field narrows the parts by name in
+  any case, hides track headings with no matching part and shows every part when the menu opens again; choosing a
+  filtered part activates it; `editor.activateNextPart` and `editor.activatePreviousPart` are listed without default
+  keys, and with keys assigned cycle the parts in the menu's order, going round at the ends, in the editor window and
+  the lower zone.

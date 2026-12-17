@@ -28,15 +28,14 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="linkGroup.keepTitle">
 	<dialog id="link-group-automation-dialog">
-		<div class="dialog-titlebar">VCA Fader Automation</div>
-		<div class="row">Do the channels that leave the VCA fader keep the combined automation of the VCA fader and
-			their own, or revert to their original automation?</div>
+		<div class="dialog-titlebar" data-i18n="linkGroup.keepTitle"/>
+		<div class="row" data-i18n="linkGroup.keepQuestion"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button result="revert">Revert</button>
-			<button class="primary" result="keep">Keep Combined Automation</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="revert" data-i18n="linkGroup.revert"/>
+			<button class="primary" result="keep" data-i18n="linkGroup.keep"/>
 		</div>
 	</dialog>
 </body>

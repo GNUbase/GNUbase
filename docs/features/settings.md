@@ -39,7 +39,10 @@ A setting is one or the other, never both: no user setting is saved in a project
 - **Read-only.** If the file belongs to a newer GNUbase, or a backup can't be made before the file is moved or rewritten, or the file can't be locked, the store is read-only until GNUbase quits: changes apply, but nothing is written, so nothing is lost.
 - `settings.list` reports what happened (`missing`, `loaded`, `migrated`, `reset`, `newer`), the problems found, where the backup is and whether the store is read-only; the log has the same.
 
-Adding a setting only needs a definition. Renaming one, or changing what its values mean, raises the format's version and adds a migration; `tests/data/settings` gets an example file of every version, and a test checks that all of them still load.
+Adding a setting only needs a definition. Renaming one, or changing what its values mean, raises the format's version
+and adds a migration; `tests/data/settings` gets an example file of every version, and a test checks that all of them
+still load. A later GNUbase may widen a setting's limits; a definition's `normalize` can hold such a value at this
+version's limits when the file is read instead of rejecting it, as `ui.trackWidths` does.
 
 **Commands.** `settings.get` reads one setting, `settings.set` changes one, or several at once with `values` (all of them or none), `settings.reset` puts one or all back to their defaults, and `settings.list` describes every setting with its schema, default, value and whether it is a preference, the file and how it was loaded. Changes emit `settings.changed` with the changed values, and then the events that follow from them: the engine gets the command and the changed keys (`Engine::settingsChanged`), so a change of `audio.portSettings` or `midi.portSettings` also sends `audio.portsChanged` or `midi.changed` ([studio-setup.md](studio-setup.md)). The keys are an enum in the parameter schemas, and the description of `settings.set` lists every setting, so MCP clients and the [Lua API reference](../api-reference.md) show them all.
 

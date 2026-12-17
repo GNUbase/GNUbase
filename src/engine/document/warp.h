@@ -100,6 +100,10 @@ namespace gnubase::engine
 	// edited beat.
 	std::vector<dsp::WarpPoint> warpMap(const Project& project, const AudioEvent& event);
 
+	// The beat of a clip's definition grid that a clip frame plays at, following its warp markers: beat 0 at its grid
+	// start, whole beats where its definition puts them. For a clip in musical mode (#753).
+	double definitionBeatAt(const Project& project, const Clip& clip, double frame);
+
 	// Where an event that plays by a warp map plays its clip's start and end and the inner ends of the clip's fades,
 	// in frames from the event's start at the clip's sample rate: through the map, and beyond it with the slope of its
 	// end segments. Playback fades the clip in and out there, and flattening renders those fades.

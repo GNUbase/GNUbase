@@ -1,10 +1,9 @@
-# String tables and localization
-
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs and the export and render dialogs are migrated. The rest of the UI follows in later slices of #52.
+bus dialogs, the export and render dialogs and the mixer dialogs are migrated. The rest of the UI follows in later
+slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -73,8 +72,9 @@ bus dialogs and the export and render dialogs are migrated. The rest of the UI f
   acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
   tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
-  their text from the table (`quickControls.*`). Parameter names and values come from the engine and stay as supplied:
-  the name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
+  their text from the table (`quickControls.*`); the instrument panel's parameter quick control menu takes its items
+  from the inserts entries (`inserts.*`). Parameter names and values come from the engine and stay as supplied: the
+  name span and value control are marked `data-i18n-user`, not the whole row. `tests/mixerwindow_tests.cpp` and
   `tests/instrumentrack_ui_tests.cpp` audit the new surfaces in pseudo mode.
 - **Track and bus dialogs.** Add Track on all its pages, Add Input/Output Bus (also Add Child Bus), Add Rack
   Instrument, Track Preset (Save, Load and Add), Import Options for tracks, Split Multi-Channel to Mono, Merge Mono to
@@ -96,6 +96,14 @@ bus dialogs and the export and render dialogs are migrated. The rest of the UI f
   `ui::TrackList` takes the table for the selection title, and `ui::ProjectFiles` uses it for the progress dialog's
   estimated time and Close Gaps text. The engine's job detail and error words stay as the engine words them, and engine
   detail in the progress dialog is marked `data-i18n-user`.
+- **Mixer dialogs.** Link Group Settings, VCA Fader Automation, Mixer Snapshot Recall Settings, the Mixer Snapshot
+  Recall warning and Channel Latency Overview take their titles, labels, buttons, tooltips and drop-down options from
+  the table (`linkGroup.*`, `snapshot.*`, `latency.*`, `common.*`). The Select VCA Fader list keeps the VCA faders'
+  names as user data by marking those `option` elements `data-i18n-user`, so the fixed 'New VCA Fader' entry stays
+  audited; Channel Latency Overview puts its channel's name in a `data-i18n-user` span in its title and each source's
+  name in a `data-i18n-user` cell, while its types and Total Channel Latency come from the table. The snapshot warning
+  and recall settings dialogs are static documents translated by the localization plugin. Engine data such as channel
+  and plugin names stays as supplied.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -108,9 +116,10 @@ bus dialogs and the export and render dialogs are migrated. The rest of the UI f
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  project file, pool, CC Automation Setup, export, render and track dialog in pseudo mode as a user would, at 1024 by
-  640, and audits its document title, text, tooltips and drop-down options with the same checks
-  (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved preset, a recent path, queue
-  details and progress at several stages; the render tests cover Render Tracks and Render Selection. Existing font tests
-  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`.
+  project file, pool, CC Automation Setup, export, render, track, link group, snapshot and channel latency dialog in
+  pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document title, text,
+  tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The export test covers the
+  format options, a saved preset, a recent path, queue details and progress at several stages; the render tests cover
+  Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader Automation question, the
+  snapshot warning and the latency overview's rows and title with the channel's name. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

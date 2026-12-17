@@ -388,9 +388,10 @@ namespace gnubase::engine
 		}
 
 		// The names of the track's drum sounds by pitch (p. 1239), as the editors show them: its drum map's, else by
-		// its name list, General MIDI's with GM Default or with the pads' names (#1838) those of the pads that play
-		// something on the drum machine it plays; null for none.
-		Json soundNames(const Project& project, ObjectId track)
+		// its name list, General MIDI's with GM Default, with the pads' names (#1838) those of the pads that play
+		// something on the drum machine it plays, or with the device's the patch names of the MIDI device it plays
+		// through; null for none.
+		Json soundNames(const Project& project, ObjectId track, CommandContext& context)
 		{
 			static const DrumMap gm = midi::gmDrumMap();
 			const DrumMap* map = midi::drumMapOf(project, track);
@@ -407,6 +408,33 @@ namespace gnubase::engine
 					for (const int pad : playingDrumPads(*drums))
 						if (pad < g_drumSounds)
 							names[static_cast<size_t>(pad)] = drumPadName(project, *drums, pad);
+					return names;
+				}
+				if (list == "device" && found != project.trackById.end())
+				{
+					const auto channel = project.channels.find(found->second.channel);
+					if (channel == project.channels.end() || channel->second.device.empty())
+						return nullptr;
+					const Json devices = context.call("settings.get", {{"key", "midi.devices"}}).at("value");
+					const auto device = devices.find(channel->second.device);
+					if (device == devices.end())
+						return nullptr;
+					const Json& banks = device->at("banks");
+					// Bank Assignment (p. 1109) for the track's MIDI channel, Any as channel 1, else all banks.
+					const Json assignment = device->value("bankAssignment", Json::object());
+					const auto assigned = assignment.find(std::to_string(channel->second.midiChannel.value_or(0) + 1));
+					const int64_t only =
+						assigned != assignment.end() && assigned->is_number_integer() ? assigned->get<int64_t>() : -1;
+					Json names = Json::array();
+					for (int pitch = 0; pitch < g_drumSounds; ++pitch)
+						names.push_back("");
+					for (size_t i = 0; i < banks.size(); ++i)
+						if (only < 0 || static_cast<size_t>(only) == i)
+							for (const Json& patch : banks.at(i).at("patches"))
+								if (const int program = patch.at("program").get<int>(); program >= 0 &&
+									program < g_drumSounds &&
+									names.at(static_cast<size_t>(program)).get<std::string>().empty())
+									names[static_cast<size_t>(program)] = patch.at("name").get<std::string>();
 					return names;
 				}
 				if (list != "gm")
@@ -458,7 +486,8 @@ namespace gnubase::engine
 			return parts;
 		}
 
-		Json viewJson(const Project& project, const std::string& editor, const EditorView& view)
+		Json viewJson(
+			const Project& project, const std::string& editor, const EditorView& view, CommandContext& context)
 		{
 			const ObjectId activeTrack = trackOf(project, view.activePart);
 			const std::vector<ObjectId> editable = editableParts(project, view);
@@ -491,7 +520,7 @@ namespace gnubase::engine
 				{"lengthQuantize", view.lengthQuantize}, {"content", view.content},
 				{"pitchVisibility", view.pitchVisibility}, {"reverseSounds", view.reverseSounds},
 				{"visibleSounds", view.visibleSounds}, {"soundsInUse", soundsInUse(project, activeTrack)},
-				{"soundNames", soundNames(project, activeTrack)}, {"soloInstrument", view.soloInstrument},
+				{"soundNames", soundNames(project, activeTrack, context)}, {"soloInstrument", view.soloInstrument},
 				{"showNoteLength", view.showNoteLength}, {"gridType", view.gridType}, {"lanes", lanes},
 				{"showLanes", view.showLanes}, {"soundSlotsLane", view.soundSlotsLane},
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
@@ -775,7 +804,7 @@ namespace gnubase::engine
 						stored = view; // another project
 					stored.announcedOpen = view.open;
 					stored.announced = view.parts;
-					context.emit("editor.changed", viewJson(model.project(), editor, view));
+					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
 			});
 		// The names, so that MCP clients and Lua see them: lower, window or inPlace:<track> (#131). At most inPlace:
@@ -895,7 +924,9 @@ namespace gnubase::engine
 			"tell; with inUse the selection leaves out the notes of the sounds it hides. soundNames: the names of the "
 			"active track's drum sounds by pitch (p. 1239), its drum map's, else by its name list (track.set "
 			"nameList), General MIDI's with gm, with pads the names of the pads that play something on the drum "
-			"machine it plays and empty strings for the other pitches, else null; the editors show them. "
+			"machine it plays, with device the patch names of the MIDI device the track plays through, by program "
+			"from the bank its MIDI channel is assigned else all banks, empty strings for the other pitches, else "
+			"null; the editors show them. "
 			"soloInstrument (Solo Instrument, "
 			"p. 1223) plays, of the tracks with a drum map "
 			"that its selected notes are on, only the notes of the selected notes' sounds, while it is open with "
@@ -963,7 +994,7 @@ namespace gnubase::engine
 			dropUneditable(model.project(), stored);
 			stored.announcedOpen = stored.open;
 			stored.announced = ordered(model.project(), stored.parts);
-			Json result = viewJson(model.project(), editor, stored);
+			Json result = viewJson(model.project(), editor, stored, context);
 			if (takesInput(stored) && !took)
 				live->editor = editor;
 			listen(*live, !inputEditor(*live, *views, model).empty(), context);
@@ -977,7 +1008,7 @@ namespace gnubase::engine
 			{
 				const std::string editor = context.parameters().at("editor").get<std::string>();
 				requireEditor(model.project(), editor);
-				return viewJson(model.project(), editor, current(*views, model, editor));
+				return viewJson(model.project(), editor, current(*views, model, editor), context);
 			});
 
 		Json openSchema = editorOnly({{"parts", {{"type", "array"}, {"items", idSchema}, {"minItems", 1}}},
