@@ -2375,6 +2375,16 @@ namespace gnubase::engine
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
 
+	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
+	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
+	struct DirectRoutingRepeat
+	{
+		size_t slot = 0;
+		size_t first = 0;
+		ObjectId destination = 0;
+	};
+	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
+
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
 	// would come back to the track is routingLoops's.

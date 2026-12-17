@@ -518,6 +518,21 @@ namespace gnubase::engine
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
 	}
 
+	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
+	{
+		std::map<ObjectId, size_t> seen;
+		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+		{
+			const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+			if (destination == 0)
+				continue;
+			if (const auto earlier = seen.find(destination); earlier != seen.end())
+				return DirectRoutingRepeat{slot + 1, earlier->second, destination};
+			seen[destination] = slot + 1;
+		}
+		return std::nullopt;
+	}
+
 	bool midiEventLoops(
 		const Project& project, ObjectId channel, ObjectId to, const std::set<std::pair<ObjectId, ObjectId>>& ignored)
 	{

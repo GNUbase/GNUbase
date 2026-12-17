@@ -96,12 +96,15 @@ follows `settings.changed`:
 | `editing.useDrumEditor` | on | MIDI parts on tracks with a drum map show their notes as drum symbols, diamonds at their starts, whatever Part Data Mode says (p. 1603), in rows in the drum map's order from the top, as the drum editor has them |
 
 The display keeps the names and contents of each lane in seconds, read with the events from `project.get` (notes and
-controllers at their ticks from the part's start, through the tempo map), and gives the canvases those of the lanes
-high enough for them. Automation lanes show neither. An audio event partly behind another one shows its name at the
-start of each piece of it that shows, as the lane shows those pieces. Event Opacity applies to the bodies of every
-event the display draws: selected and muted ones and folders' data blocks too. A display that opens starts with the
-preferences stored then. Open: the part data mode Scores, which waits for a score editor's notation (#1313); names and
-notes of dragged, muted and pattern events (#1830).
+controllers at their ticks from the part's start, through the tempo map), and gives the canvases those of the lanes high
+enough for them. Automation lanes show neither. A pattern event shows the notes of the pattern it plays
+(`engine::midi::patternNotes`, #181), not those the part holds itself. An audio event partly behind another one shows
+its name at the start of each piece of it that shows, as the lane shows those pieces. While events are dragged, their
+names and notes follow the selection overlay, and a repeat drag shows them on each copy too. Muted events' names and
+notes draw in `.muted-events` layers (`<event-names class="muted-events">` and `<part-contents class="muted-events">`),
+which the themes dim. Event Opacity applies to the bodies of every event the display draws: selected and muted ones and
+folders' data blocks too. A display that opens starts with the preferences stored then. Open: the part data mode Scores,
+which waits for a score editor's notation (#1313).
 
 ## Ruler and time formats
 
@@ -198,14 +201,17 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
   brightness and smallest height, an audio event's own name with and without its clip's, and drum symbols on a track
-  with a drum map in the map's order (#1313).
+  with a drum map in the map's order; names and notes following a drag, muted ones in the theme's muted layer, pattern
+  events' pattern notes, names and contents on a track's lanes while shown, the name at the start of each piece of an
+  audio event partly behind another, and a preference changed before the display's settings.get answers (#1313, #1830).
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.
-- `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut, hidden when truncated and only near the
-  view; `<part-contents>` over the part's pitch range, clipped to the part, with controllers as bars; a drum part's
-  notes as diamonds, inside its box and part at a monitor scale of 2 too; brightness, controller brightness and body
-  opacity.
+- `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut to fit, also cutting multi-byte UTF-8 between
+  characters, hidden when truncated and only near the view; `<part-contents>` over the part's pitch range, clipped to
+  the part, with controllers as bars; a drum part's notes as diamonds, inside its box and part at a monitor scale of 2
+  too; brightness, controller brightness and body opacity; the default theme's Highlight Borders outline of selected
+  events; `event-inset` on `<fade-lines>`' lines, handles and volume controls (#1830, #1332).
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp from
   the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), drum symbols on tracks
