@@ -31,12 +31,12 @@ pass it after the fader. `channel.set` `preFaderSlots` changes it in one undo st
 `index` decides its side, so a slot inserted or moved across the divider changes side with its position; `plugin.get`,
 `plugin.list` and the other `plugin.*` results report each slot's `preFader`. Post-fader slots run after the channel's
 strip sections, fader, panner and mute, in the channel's output format (stereo for a mono channel's panner onto a stereo
-destination), before its output, post-fader sends and side-chain sources, its listen bus, its VCA meter and the tracks
-that record from it; pre-fader sends and side-chain sources still tap the channel before the fader. The processing graph
-puts a channel's source node and pre-fader slot nodes before its channel node, and its post-fader slot nodes after it
-(`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and leaves its own
-channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep `preFaderSlots` with the
-inserts.
+destination), before its output and direct routes, post-fader sends and side-chain sources, its listen bus, its VCA
+meter and the tracks that record from it; pre-fader sends and side-chain sources still tap the channel before the fader.
+The processing graph puts a channel's source node and pre-fader slot nodes before its channel node, and its post-fader
+slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
+leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
+`preFaderSlots` with the inserts.
 
 ## Instrument slots (#73)
 
