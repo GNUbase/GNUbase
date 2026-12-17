@@ -140,9 +140,9 @@ namespace gnubase::engine
 			}
 		}
 
-		Json regionResult(const Clip& clip, ObjectId region, CommandContext& context)
+		Json regionResult(const Project& project, const Clip& clip, ObjectId region, CommandContext& context)
 		{
-			context.emit("clip.changed", {{"clip", toJson(clip)}});
+			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 			for (const ClipRegion& each : clip.regions)
 				if (each.id == region)
 					return {{"clip", clip.id}, {"region", toJson(each)}};
@@ -436,7 +436,7 @@ namespace gnubase::engine
 			clip.fadeIn.length = range.move(clip.fadeIn.length);
 			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
 			project.clips[clip.id] = clip;
-			context.emit(all ? "clip.changed" : "clip.added", {{"clip", toJson(clip)}});
+			context.emit(all ? "clip.changed" : "clip.added", {{"clip", toJson(project, clip)}});
 			std::vector<ObjectId> removed;
 			forEveryEventAndPart(
 				project,
@@ -856,7 +856,7 @@ namespace gnubase::engine
 					parameters.at("start").get<time::Samples>(), parameters.at("end").get<time::Samples>()};
 				clip.regions.push_back(region);
 				settle(project, clip, region);
-				return regionResult(clip, region.id, context);
+				return regionResult(project, clip, region.id, context);
 			});
 
 		model.addEdit(engine,
@@ -878,7 +878,7 @@ namespace gnubase::engine
 				region.end = parameters.value("end", region.end);
 				const ClipRegion changed = region;
 				settle(project, clip, changed);
-				return regionResult(clip, changed.id, context);
+				return regionResult(project, clip, changed.id, context);
 			});
 
 		model.addEdit(engine,
@@ -895,7 +895,7 @@ namespace gnubase::engine
 				clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
 									   [id](const ClipRegion& region) { return region.id == id; }),
 					clip.regions.end());
-				return regionResult(clip, id, context);
+				return regionResult(project, clip, id, context);
 			});
 	}
 }

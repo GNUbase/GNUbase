@@ -55,11 +55,13 @@ function mixdown.applyFormat(document, settings)
 	select:RemoveAll()
 	local found = false
 	for index, rate in ipairs(mixdown.sampleRates) do
-		select:Add(mixdown.numberText(rate) .. " Hz", mixdown.numberText(rate))
+		local value = mixdown.numberText(rate)
+		select:Add(escape(gnubase.ui.translate{id="mixdown.hz", arguments={value=value}}), value)
 		if rate == settings.sampleRate then select.selection = index; found = true end
 	end
 	if not found then
-		select:Add(mixdown.numberText(settings.sampleRate) .. " Hz", mixdown.numberText(settings.sampleRate))
+		local value = mixdown.numberText(settings.sampleRate)
+		select:Add(escape(gnubase.ui.translate{id="mixdown.hz", arguments={value=value}}), value)
 		select.selection = #mixdown.sampleRates + 1
 	end
 	check(document, "mixdown-no-extensible", settings.waveExtensible == false)
@@ -83,10 +85,11 @@ function mixdown.refreshFormatPresets(document, selected)
 	st.formatPresets, st.formatFilling, st.formatReadOnly = report.presets, true, report.readOnly
 	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-format-preset"))
 	select:RemoveAll()
-	select:Add("Custom Settings", "")
+	select:Add(escape(gnubase.ui.translate{id="mixdown.customSettings"}), "")
 	local found = false
 	for index, preset in ipairs(st.formatPresets) do
-		select:Add(escape(preset.name), preset.name)
+		local option = select:Add(escape(preset.name), preset.name)
+		select.options[option + 1].element:SetAttribute("data-i18n-user", "")
 		if preset.name == selected then select.selection = index + 1; found = true end
 	end
 	if not found then select.selection = 1; st.formatPreset = nil end

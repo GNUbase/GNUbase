@@ -45,7 +45,6 @@ namespace gnubase::ui
 
 		constexpr double g_edge = 4.0;          // dp above a row's lower edge that size its track
 		constexpr double g_dragThreshold = 4.0; // dp a press moves before it drags
-		constexpr double g_width = 120.0;       // dp where neither ui.trackWidths nor its default has a width
 		constexpr double g_toggleSize = 16.0;   // dp of Show/Hide Automation, in a row's lower left corner
 		constexpr double g_toggleGap = 2.0;     // dp at least between it and the row's top and lower edges (#1773)
 
@@ -401,8 +400,8 @@ namespace gnubase::ui
 				{"channelConfiguration", {"Channel Configuration", "2"}},
 				{"editInPlace", {"Edit In-Place", R"(<svg class="icon" src="../icons/tool-draw.svg"/>)"}}};
 			const auto& [title, content] = looks.at(control);
-			// A click on one leaves the track selection as it is (#1852): selecting the track on a click on its Solo is
-			// a preference (reference manual p. 1600, not yet), and its other buttons never select it.
+			// A click on one leaves the track selection as it is (#1852); showState takes keepselection off Solo while
+			// ui.selectOnSolo is on (reference manual p. 1600).
 			return R"(<button class="toggle )" + control + R"(" control=")" + control +
 				R"(" keepselection="" title=")" + title + R"(">)" + content + "</button>";
 		}
@@ -436,21 +435,22 @@ namespace gnubase::ui
 				element->SetProperty(Rml::PropertyId::Width, value);
 		}
 
-		// A width of ui.trackWidths, under key in widths, or the default where it has none.
-		double widthOf(const Json& widths, const std::string& key, double fallback = g_width)
+		// A width of ui.trackWidths, under key in widths, where it has one.
+		std::optional<double> widthOf(const Json& widths, const std::string& key)
 		{
 			const auto found = widths.find(key);
-			return found != widths.end() && found->is_number() ? found->get<double>() : fallback;
+			return found != widths.end() && found->is_number() ? std::optional<double>(found->get<double>())
+															   : std::nullopt;
 		}
 	}
 
-	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_userFrames(binding,
-													  [this](int)
-													  {
-														  if (alive())
-															  showState();
-													  }),
+	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
+																		  [this](int)
+																		  {
+																			  if (alive())
+																				  showState();
+																		  }),
 		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
 		  m_document(root.GetOwnerDocument())
 	{
@@ -903,6 +903,11 @@ namespace gnubase::ui
 				if (const auto only = values.find("ui.upDownSelectsTracksOnly");
 					only != values.end() && only->is_boolean())
 					m_upDownTracksOnly = only->get<bool>();
+				if (const auto solo = values.find("ui.selectOnSolo"); solo != values.end() && solo->is_boolean())
+				{
+					m_selectOnSolo = solo->get<bool>();
+					showState();
+				}
 				if (const auto name = values.find("ui.showVersionName"); name != values.end() && name->is_boolean())
 				{
 					m_showVersionName = name->get<bool>();
@@ -921,6 +926,15 @@ namespace gnubase::ui
 					if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
 						*value = result.value.at("value").get<bool>();
 				});
+		m_binding.send("settings.get", {{"key", "ui.selectOnSolo"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
+				{
+					m_selectOnSolo = result.value.at("value").get<bool>();
+					showState();
+				}
+			});
 		// The arranger track's controls follow arranger.changed: arranger.setMode isn't an undo step, so no project
 		// read follows it. Turning arranger mode off or switching to an empty chain announces no transport.changed,
 		// so Current Item and Current Repeat read the transport again, as the arranger editor does.
@@ -1397,7 +1411,9 @@ namespace gnubase::ui
 		time.userFramesPerSecond = m_userFrames.framesPerSecond();
 		const ProjectMarkers markers = readMarkers(project, time.userFramesPerSecond);
 		const Json& arranger = this->arranger();
-		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name"));
+		std::optional<double> nameWidth = widthOf(m_widths, "name");
+		if (!nameWidth)
+			nameWidth = widthOf(m_defaultWidths, "name");
 		const Json controlsWidths = m_widths.value("controls", Json::object());
 		const Json defaultControls = m_defaultWidths.value("controls", Json::object());
 		m_tempoFields.clear(); // the rows' fields as they are now, for showTempo's frames (#1406)
@@ -1469,14 +1485,29 @@ namespace gnubase::ui
 				if (label->GetInnerRML() != text)
 					label->SetInnerRML(text);
 			}
-			// The widths of the name and the controls area (reference manual p. 191), which are user data.
-			setWidth(label, nameWidth);
-			setWidth(element->QuerySelector(".track-name-field"), nameWidth);
+			// The widths of the name and the controls area (reference manual p. 191), which are user data. The name
+			// and controls widths fall back to the engine's defaults; before they arrive neither width is set.
+			if (nameWidth)
+			{
+				setWidth(label, *nameWidth);
+				setWidth(element->QuerySelector(".track-name-field"), *nameWidth);
+			}
 			Rml::Element* controls = element->QuerySelector(".track-controls");
 			if (controls == nullptr)
 				continue;
-			setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type)));
 			const std::vector<std::string> shown = controlsOf(row);
+			if (shown.empty())
+			{
+				setWidth(controls, 0.0); // an empty controls area takes no room
+			}
+			else
+			{
+				std::optional<double> width = widthOf(controlsWidths, row.type);
+				if (!width)
+					width = widthOf(defaultControls, row.type);
+				if (width)
+					setWidth(controls, *width);
+			}
 			std::string rml;
 			for (const std::string& control : shown)
 				rml += buttonRml(control);
@@ -1685,7 +1716,17 @@ namespace gnubase::ui
 				}
 				setClass(*button, "checked", on);
 				if (name == "solo")
+				{
+					const bool keepSelection = !m_selectOnSolo;
+					if (keepSelection != button->HasAttribute("keepselection"))
+					{
+						if (keepSelection)
+							button->SetAttribute("keepselection", "");
+						else
+							button->RemoveAttribute("keepselection");
+					}
 					setClass(*button, "defeated", defeated);
+				}
 				if (name == "write")
 				{
 					// Writing while a pass runs on one of the track's lanes, inverted while all of them are plugin
@@ -3131,7 +3172,7 @@ namespace gnubase::ui
 			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
-				title->SetInnerRML("Render Selection");
+				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.selectionTitle")));
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
 					std::make_pair("render-source-events-row", !selection)})

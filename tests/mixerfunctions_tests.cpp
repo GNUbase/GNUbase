@@ -156,7 +156,7 @@ TEST_CASE("mixer.saveChannels and mixer.loadChannels keep the channels' settings
 	const ObjectId third = f.channel("audio");
 	const ObjectId effect = f.channel("effect");
 	f.call("channel.set",
-		{{"channel", first}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}},
+		{{"channel", first}, {"volume", -6.0}, {"pan", -0.5}, {"preFaderSlots", 1}, {"pre", {{"gain", 3.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:eq"}});
@@ -179,7 +179,7 @@ TEST_CASE("mixer.saveChannels and mixer.loadChannels keep the channels' settings
 
 	// Everything changes, then the load gives it back, in one undo step.
 	f.call("channel.set",
-		{{"channel", first}, {"volume", 0.0}, {"pan", 0.0}, {"pre", {{"gain", 0.0}}},
+		{{"channel", first}, {"volume", 0.0}, {"pan", 0.0}, {"preFaderSlots", 0}, {"pre", {{"gain", 0.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"gain", 0.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", 0}, {"on", false}, {"level", 0.0}}}}});
 	f.call("plugin.remove", {{"slot", f.call("plugin.list", {{"channel", first}}).at("slots").at(0).at("id")}});
@@ -189,6 +189,7 @@ TEST_CASE("mixer.saveChannels and mixer.loadChannels keep the channels' settings
 	const Json loaded = f.find("channels", first);
 	CHECK(loaded.at("volume") == -6.0);
 	CHECK(loaded.at("pan") == -0.5);
+	CHECK(loaded.at("preFaderSlots") == 1);
 	CHECK(loaded.at("pre").at("gain") == 3.0);
 	CHECK(loaded.at("eq").at("bands").at(0).at("gain") == 4.0);
 	CHECK(loaded.at("sends").at(0).at("destination") == effect);

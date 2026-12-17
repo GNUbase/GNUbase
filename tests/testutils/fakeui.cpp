@@ -58,7 +58,15 @@ namespace gnubase::test
 		m_windows.erase(window);
 		m_stack.erase(std::remove(m_stack.begin(), m_stack.end(), window), m_stack.end());
 		if (m_focused == window)
-			m_focused = 0;
+			focusFrontmost();
+	}
+
+	void FakeWindowSystem::focusFrontmost()
+	{
+		m_focused = 0;
+		for (auto it = m_stack.rbegin(); it != m_stack.rend() && m_focused == 0; ++it)
+			if (!m_windows.at(*it).minimized)
+				m_focused = *it;
 	}
 
 	void FakeWindowSystem::raise(ui::WindowId window)
@@ -78,12 +86,8 @@ namespace gnubase::test
 	void FakeWindowSystem::minimize(ui::WindowId window)
 	{
 		m_windows.at(window).minimized = true;
-		if (m_focused != window)
-			return;
-		m_focused = 0;
-		for (auto it = m_stack.rbegin(); it != m_stack.rend() && m_focused == 0; ++it)
-			if (!m_windows.at(*it).minimized)
-				m_focused = *it;
+		if (m_focused == window)
+			focusFrontmost();
 	}
 
 	void FakeWindowSystem::setMaximized(ui::WindowId window, bool maximized)

@@ -123,7 +123,7 @@ namespace gnubase::engine
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
 	Json toJson(const ClipRegion& region);
-	Json toJson(const Clip& clip);
+	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);
 	ClipWarp clipWarpFromJson(const Json& json); // as saved: values out of range clamped, edits out of order left out
 	Json toJson(const PoolFolder& folder);

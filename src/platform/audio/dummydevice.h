@@ -135,6 +135,7 @@ namespace gnubase::audio
 	{
 	public:
 		std::string name() const override { return "dummy"; }
+		std::string defaultDevice() override { return "dummy"; }
 		std::vector<DeviceInfo> devices() override;
 		std::unique_ptr<Device> open(const DeviceConfig& config) override;
 	};

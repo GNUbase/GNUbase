@@ -575,6 +575,18 @@ namespace gnubase::ui
 				Rml::Element* titled = closestWith(element, "title");
 				if (titled == m_titled.get())
 					return;
+				// The element whose tooltip shows was rendered anew under the mouse with the same title: the tooltip
+				// stays as it is, without hiding and showing again (#1121).
+				const Rml::Element* old = m_titled.get();
+				if (titled != nullptr && IsClassSet("shown") &&
+					(old == nullptr || old->GetOwnerDocument() == nullptr) &&
+					titled->GetAttribute<Rml::String>("title", "") == m_shownTitle)
+				{
+					m_titled = titled->GetObserverPtr();
+					m_tracking = true;
+					m_looking = false;
+					return;
+				}
 				hide();
 				if (titled == nullptr)
 					return;
@@ -592,6 +604,7 @@ namespace gnubase::ui
 				m_titled.reset();
 				m_tracking = false;
 				m_looking = false;
+				m_shownTitle.clear();
 				SetClass("shown", false);
 			}
 
@@ -625,15 +638,20 @@ namespace gnubase::ui
 					{
 						// The element may have gone from under the mouse, when a list is rendered anew. The one that
 						// replaces it is under the mouse only once it's laid out, which this update did: one more
-						// update looks.
+						// update looks. A shown tooltip waits for that look: the element in its place may have the
+						// same title, and then the tooltip stays as it is (#1121).
 						m_tracking = false;
 						m_looking = true;
 						GetContext()->RequestNextUpdate(0.0);
+						return;
 					}
 					if (titled == nullptr)
 					{
 						if (IsClassSet("shown"))
+						{
+							m_shownTitle.clear();
 							SetClass("shown", false);
+						}
 						return;
 					}
 				}
@@ -644,7 +662,8 @@ namespace gnubase::ui
 					GetContext()->RequestNextUpdate(wait);
 					return;
 				}
-				SetInnerRML(Rml::StringUtilities::EncodeRml(titled->GetAttribute<Rml::String>("title", "")));
+				m_shownTitle = titled->GetAttribute<Rml::String>("title", "");
+				SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownTitle));
 				SetClass("shown", true);
 				// Under the mouse where it rests now, not where it entered the element.
 				m_at = m_mouse + Rml::Vector2f(0.0F, g_tooltipOffset * GetContext()->GetDensityIndependentPixelRatio());
@@ -683,6 +702,7 @@ namespace gnubase::ui
 			}
 
 			Rml::ObserverPtr<Rml::Element> m_titled; // whose title is shown, or waits to be
+			Rml::String m_shownTitle;                // the title shown, while the tooltip shows
 			// hover() set m_titled and hide() hasn't cleared it: if m_titled is empty, its element is gone or not
 			// hovered
 			bool m_tracking = false;
