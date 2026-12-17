@@ -845,25 +845,30 @@ TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased
 		std::vector<Heard>{cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 4), cc(0, 0, 38, 0)});
 }
 
-TEST_CASE(
-	"a parameter chase still to send when the sequence changes doesn't go out under the new sequence's slot", "[unit]")
+TEST_CASE("a chase still to send when the sequence changes goes on, holding the parameter entries back", "[unit]")
 {
-	// The chase found in the old sequence holds its parameter's slot, which in the new sequence names another
-	// parameter; sendChased sees the sequence's serial differs and doesn't send it.
-	auto sequencer = chasing(chaseAll(), {}, {parameter(10, true, 0, 256)});
+	// #2331: a pending chase of control changes, programs and pitch bends is chased again in the new sequence,
+	// while the parameter entries are held back, as its slots could name other parameters there.
+	const std::vector<RenderController> before = {parameter(10, true, 0, 256), control(12, 7, 50),
+		controller(14, ControllerType::Program, 5, 0), controller(16, ControllerType::PitchBend, 0, 1000)};
+	auto sequencer = chasing(chaseAll(), {}, before);
 	Player player(sequencer, 16);
 	fillInputBut(player, 2); // room for two of the parameter's four control changes in the first block
 	player.locate(100);
 	player.play(16);
 	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	player.heard.clear();
 	auto sequence = std::make_unique<MidiSequence>();
-	sequence->chase.push_back(makeChaseTrack({parameter(20, false, 7, 100, 3)}, {}, *sequence));
+	const std::vector<RenderController> after = {control(12, 7, 50), controller(14, ControllerType::Program, 5, 0),
+		controller(16, ControllerType::PitchBend, 0, 1000), parameter(20, false, 7, 100, 3)};
+	sequence->chase.push_back(makeChaseTrack(after, {}, *sequence));
 	sequencer->setSequence(std::move(sequence));
 	player.play(16);
-	// The rest of the old chase isn't sent, neither under the old parameter nor under the new sequence's slot 0.
-	CHECK(ofType(player.heard, Type::Controller).size() == 2);
-	CHECK(std::none_of(player.heard.begin(), player.heard.end(),
-		[](const Heard& h) { return h.type == Type::Controller && h.channel == 3; }));
+	// The pending control change, program and pitch bend go out; neither the rest of the old parameter's four
+	// control changes nor the new sequence's parameter does.
+	const std::vector<Heard> expected = {
+		{16, Type::Controller, 0, 7, 50, {}}, {16, Type::Program, 0, 5, 0, {}}, {16, Type::PitchBend, 0, 0, 1000, {}}};
+	CHECK(player.heard == expected);
 }
 
 TEST_CASE("only the chosen event types are chased", "[unit]")

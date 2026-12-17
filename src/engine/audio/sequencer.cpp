@@ -786,6 +786,7 @@ namespace gnubase::engine
 		m_inputGo = false;
 		m_chaseNotes = false;
 		sequence.chaseScratch.sent = sequence.chaseScratch.count;
+		m_chasePending = false;
 		m_resetChase = true;
 		m_insertsHeld.fill(false);
 		for (auto& held : m_sendHeld)
@@ -802,6 +803,7 @@ namespace gnubase::engine
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
 		const MidiSequence& sequence = m_sequence.acquire();
+		const bool sequenceChanged = sequence.serial != m_serial;
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())
 			m_effectEvents.clear();
@@ -820,13 +822,13 @@ namespace gnubase::engine
 		if (sequence.sendBuffers)
 			for (graph::EventBuffer& buffer : m_sendOut)
 				buffer.clear();
-		if (sequence.serial != m_serial)
+		if (sequenceChanged)
 			takeEffects(sequence, context.eventsOut);
 		remember(sequence, context.eventsIn);
 		assignExpression(sequence);
 		if (sequence.effects.empty())
 		{
-			playOwn(sequence, context, context.eventsOut);
+			playOwn(sequence, context, context.eventsOut, sequenceChanged);
 			holdRoutedNotes(context.eventsOut, m_routedEffectHeld[0]);
 			return;
 		}
@@ -848,7 +850,7 @@ namespace gnubase::engine
 			sequence.pre->process({nullptr, 0, context.frames, m_none, m_preOut, context.transport});
 		}
 		m_own.clear();
-		playOwn(sequence, context, m_own);
+		playOwn(sequence, context, m_own, sequenceChanged);
 		runEffects(sequence, context, context.eventsOut);
 	}
 
@@ -1232,8 +1234,8 @@ namespace gnubase::engine
 		}
 	}
 
-	void MidiSequencer::playOwn(
-		const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept
+	void MidiSequencer::playOwn(const MidiSequence& sequence, const graph::ProcessContext& context,
+		graph::EventBuffer& out, bool sequenceChanged) noexcept
 	{
 		const graph::TransportBlock& transport = context.transport;
 		const bool resetChase = std::exchange(m_resetChase, false);
@@ -1327,6 +1329,8 @@ namespace gnubase::engine
 		out.nextSource();
 
 		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
+		// A chase still to send in the old sequence is found again in the new one, its parameters left out (#2331).
+		const bool rechase = sequenceChanged && m_chasePending;
 		// A routed MIDI track's chase goes to its strip alone (MidiSequence::chaseIntoStrip), at the jump's offset,
 		// or the rest of it that didn't fit at the start of the next block.
 		m_stripChase->clear();
@@ -1343,11 +1347,14 @@ namespace gnubase::engine
 			{
 				if (m_cursor >= 0 && transport.position != m_cursor) // a locate while stopped
 					findChased(sequence, transport.position, chase, true);
+				else if (rechase)
+					findChased(sequence, transport.position, chase, true, false, true);
 				else
 					chaseHeardAgain(sequence, transport.position, chase, true);
 			}
 			m_cursor = transport.position;
 			sendChased(sequence, 0, intoStrip ? *m_stripChase : out);
+			m_chasePending = sequence.chaseScratch.sent < sequence.chaseScratch.count;
 			return;
 		}
 		if (intoStrip)
@@ -1366,13 +1373,17 @@ namespace gnubase::engine
 			}
 			else if (s == 0)
 			{
-				chaseHeardAgain(sequence, segment.position, chase, false);
+				if (rechase)
+					findChased(sequence, segment.position, chase, false, false, true);
+				else
+					chaseHeardAgain(sequence, segment.position, chase, false);
 				if (intoStrip)
 					sendChased(sequence, segment.offset, *m_stripChase);
 			}
 			play(sequence, segment, out);
 			m_next = segment.position + segment.frames;
 		}
+		m_chasePending = sequence.chaseScratch.sent < sequence.chaseScratch.count;
 	}
 
 	void MidiSequencer::play(
@@ -1470,11 +1481,10 @@ namespace gnubase::engine
 			findChased(sequence, position, chase, stopped, sequence.chaseScratch.sent == sequence.chaseScratch.count);
 	}
 
-	void MidiSequencer::findChased(
-		const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped, bool heardAgain) noexcept
+	void MidiSequencer::findChased(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped,
+		bool heardAgain, bool skipParameters) noexcept
 	{
 		ChaseScratch& scratch = sequence.chaseScratch;
-		scratch.serial = sequence.serial; // the chase below holds this sequence's kinds (sendChased checks it)
 		for (size_t i = 0; i < scratch.touched; ++i) // what the last chase left, sent or not: chased again whole
 			scratch.chased[scratch.order[i]] = ChasedController();
 		scratch.touched = 0;
@@ -1499,7 +1509,7 @@ namespace gnubase::engine
 			const auto index = static_cast<uint16_t>(t);
 			if ((chase & g_chaseBeyondParts) != 0)
 			{
-				consider(scratch, track.all, index, position, chase, stopped);
+				consider(scratch, track.all, index, position, chase, stopped, skipParameters);
 				continue;
 			}
 			for (const ChasePart& part : track.parts) // those under the position
@@ -1507,11 +1517,11 @@ namespace gnubase::engine
 				if (part.range.start > position)
 					break;
 				if (part.range.end > position)
-					consider(scratch, part.index, index, position, chase, stopped);
+					consider(scratch, part.index, index, position, chase, stopped, skipParameters);
 			}
 			// The sound slot the track sent last, wherever the part that sent it is (#1521); after the parts' events,
 			// as it plays after them at one position.
-			consider(scratch, track.slots, index, position, chase, stopped);
+			consider(scratch, track.slots, index, position, chase, stopped, skipParameters);
 		}
 
 		// The kinds found, in time order; at one position by track, then kind, so a bank select precedes its program.
@@ -1559,10 +1569,12 @@ namespace gnubase::engine
 	}
 
 	void MidiSequencer::consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
-		uint8_t chase, bool stopped) noexcept
+		uint8_t chase, bool stopped, bool skipParameters) noexcept
 	{
 		for (const ChaseLane& lane : index.lanes)
 		{
+			if (skipParameters && lane.kind >= g_notes + 32)
+				continue;
 			if (!chases(lane.kind, chase))
 				continue;
 			if (lane.kind >= scratch.chased.size())
@@ -1608,13 +1620,6 @@ namespace gnubase::engine
 			if (kind >= slots) // a registered or assignable parameter: its four control changes (#2331)
 			{
 				const size_t slot = kind - slots;
-				// A chase found in another sequence: its parameter slots could name another parameter here, so they
-				// are not sent (the other kinds tell their channel and number themselves).
-				if (sequence.serial != scratch.serial || slot >= sequence.parameters.size())
-				{
-					scratch.chased[kind] = ChasedController();
-					continue;
-				}
 				const ChaseParameter& parameter = sequence.parameters[slot];
 				for (const auto& [control, byte] :
 					midi::parameterControls(parameter.registered, parameter.number, chased.value))

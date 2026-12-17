@@ -74,7 +74,6 @@ namespace gnubase::engine
 		size_t count = 0;                     // order's first count kinds were found, by time
 		size_t sent = 0;                      // order's first sent were sent
 		size_t touched = 0;                   // while finding, order's first touched kinds are those chased holds
-		size_t serial = 0;                    // the sequence's serial findChased set
 	};
 
 	// Controller events that can be chased (control changes, program changes and pitch bends), sorted by kind, then
@@ -312,7 +311,9 @@ namespace gnubase::engine
 	//
 	// When the block's event buffer is full, the sequencer skips the rest of the segment: notes that should have
 	// ended in it end at the start of the next block that has room, notes that should have started don't play, and
-	// the rest of a chase follows in the next blocks, the notes that sound at their position.
+	// the rest of a chase follows in the next blocks, the notes that sound at their position. When a new sequence
+	// arrives while a chase is still to send, the chase is found again in the new one, without its parameter
+	// entries (#2331).
 	class MidiSequencer : public graph::Processor
 	{
 	public:
@@ -419,8 +420,8 @@ namespace gnubase::engine
 
 	private:
 		// The track's own events: its input's and, by the transport, its parts'.
-		void playOwn(
-			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
+		void playOwn(const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out,
+			bool sequenceChanged) noexcept;
 		// Runs an effect on in, with the parameter events of its automation (m_effectEvents), into to. Logs the events
 		// its event lists drop as it starts to drop them. In a block the effect fails, an insert passes in on as it is,
 		// as a third-party effect that fails would otherwise swallow the block's note-offs, and a send plays nothing,
@@ -506,14 +507,15 @@ namespace gnubase::engine
 		// Finds the controller events to chase at a position; sendChased sends them, false if the buffer filled first.
 		// Stopped, it takes the events at the position too. heardAgain: only those of the tracks heard again in this
 		// block, of a soloed-out or disabled one's every kind, of one muted by its button only the kinds its channel
-		// sent (ChaseTrack::channelKinds), and the latest of those kinds whichever track has it.
+		// sent (ChaseTrack::channelKinds), and the latest of those kinds whichever track has it. skipParameters: leave
+		// out the registered and assignable parameters (a pending chase carried over by a new sequence, #2331).
 		static void findChased(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped,
-			bool heardAgain = false) noexcept;
+			bool heardAgain = false, bool skipParameters = false) noexcept;
 		// A chase of the tracks heard again in this block, unless a jump chases there anyway.
 		static void chaseHeardAgain(
 			const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
 		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
-			uint8_t chase, bool stopped) noexcept;
+			uint8_t chase, bool stopped, bool skipParameters) noexcept;
 		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
@@ -545,6 +547,7 @@ namespace gnubase::engine
 		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
 		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
 		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block
+		bool m_chasePending = false; // the last block left a chase still to send (ChaseScratch::sent < count)
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		graph::EventBuffer m_input;
 		graph::EventBuffer m_direct;                      // see direct

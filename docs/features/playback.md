@@ -49,9 +49,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   however long the track. The engine hands the settings to every sequencer (`AudioEngine::setChase`) when it starts and
   whenever `settings.set` or `settings.reset` changes one; the audio thread reads them as one atomic byte. A chase that
   doesn't fit into the sequencer's event buffer goes on in the next blocks, each controller event once; the notes are
-  those that sound at the position where they fit. Not chased yet: an instrument that a running track gets anew (a new
-  instrument, a MIDI track routed to another one) waits for the next jump; a new sequencer (a loaded project, a new
-  track, an undo) chases once the cursor moves or playback starts, and editing a controller event before the cursor
-  while stopped doesn't chase again. The index is rebuilt with every graph rebuild; caching it per channel can come when
-  large projects need it.
+  those that sound at the position where they fit. If a new sequence arrives while a chase is still to send, the
+  sequencer chases the control changes, programs and pitch bends again there, holding the parameter entries back
+  (#2331). Not chased yet: an instrument that a running track gets anew (a new instrument, a MIDI track routed to
+  another one) waits for the next jump; a new sequencer (a loaded project, a new track, an undo) chases once the cursor
+  moves or playback starts, and editing a controller event before the cursor while stopped doesn't chase again. The
+  index is rebuilt with every graph rebuild; caching it per channel can come when large projects need it.
 - Processors that follow the tempo read it from the transport block: the audio engine sets `TransportBlock::tempo` from the project's tempo map, which the render snapshot carries, at each block's position.
