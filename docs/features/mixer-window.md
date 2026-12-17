@@ -434,8 +434,8 @@ workspaces ([workspaces.md](workspaces.md)).
 - `tests/mixerwindow_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects the channel on a click on Solo
   only while the preference is on, and off leaves the selection, also a multi-selection, as it is.
 - `tests/mixerwindow_tests.cpp`: the Direct Routing section shows with Set up Window Layout, slot 1 mirrors and is the
-  channel's output, picking and activating a destination switches slots, Summing Mode in its context menu lets
-  several play, slot 1's destination changes the output, and another client's change shows (see
-  [routing.md](routing.md)).
+  channel's output, picking and activating a destination switches slots, Summing Mode in its context menu lets several
+  play, the destination lists leave out destinations other slots of the channel use and offer them again when cleared,
+  slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
 - `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
   panel is in a window of its own, and its description says so.
