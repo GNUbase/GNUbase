@@ -312,6 +312,82 @@ TEST_CASE("plugin presets are saved as state files in the settings folder and lo
 	CHECK(!noPreset.ok());
 }
 
+TEST_CASE("plugin user presets keep the attributes they were saved with", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json attributes = {
+		{"category", "Channel Strip"}, {"style", "Clean"}, {"author", "Me & <you>"}, {"comment", "Bright"}};
+	const auto savePreset = [](Client& client, ObjectId slot, const std::string& name, const Json& attributes)
+	{
+		Json parameters = {{"slot", slot}, {"name", name}};
+		if (!attributes.is_null())
+			parameters["attributes"] = attributes;
+		const Json started = run(client, "plugin.savePreset", parameters);
+		const auto changed = gnubase::test::waitForEvent(client, "plugin.presetsChanged",
+			[slot, &name](const Json& data)
+			{ return data.contains("slot") && data.at("slot") == slot && data.value("name", std::string()) == name; });
+		CHECK(changed.has_value());
+		const Json finished = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		REQUIRE(finished.at("state") == "done");
+	};
+	const auto attributesOf = [](Client& client, ObjectId slot, const std::string& name)
+	{
+		Json found;
+		const Json listed = run(client, "plugin.presets", {{"slot", slot}});
+		for (const Json& preset : listed.at("presets"))
+			if (preset.at("source") == "user" && preset.at("name") == name)
+				found = preset.at("attributes");
+		return found;
+	};
+	ObjectId slotId = 0;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+		Client client(engine);
+		run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+		const Json added = run(client, "track.add", {{"type", "audio"}});
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		slotId = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+					 .at("slot")
+					 .at("id")
+					 .get<ObjectId>();
+		gnubase::test::waitForPlugin(client, slotId);
+		savePreset(client, slotId, "Warm", attributes);
+		CHECK(attributesOf(client, slotId, "Warm") == attributes);
+		savePreset(client, slotId, "Plain", Json());
+		CHECK(attributesOf(client, slotId, "Plain") == Json::object());
+		// Empty values are left out; an attribute the presets don't have, or a value that isn't text, is refused.
+		savePreset(client, slotId, "Plain", {{"category", "Pad"}, {"style", ""}});
+		CHECK(attributesOf(client, slotId, "Plain") == Json{{"category", "Pad"}});
+		const Result colour = client.call(
+			"plugin.savePreset", {{"slot", slotId}, {"name", "Plain"}, {"attributes", {{"colour", "Red"}}}});
+		CHECK(!colour.ok());
+		const Result rating =
+			client.call("plugin.savePreset", {{"slot", slotId}, {"name", "Plain"}, {"attributes", {{"rating", 3}}}});
+		CHECK(!rating.ok());
+		CHECK(attributesOf(client, slotId, "Plain") == Json{{"category", "Pad"}});
+		// Saving again replaces the attributes.
+		savePreset(client, slotId, "Plain", Json());
+		CHECK(attributesOf(client, slotId, "Plain") == Json::object());
+	}
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+		Client client(engine);
+		run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+		const Json added = run(client, "track.add", {{"type", "audio"}});
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		slotId = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+					 .at("slot")
+					 .at("id")
+					 .get<ObjectId>();
+		gnubase::test::waitForPlugin(client, slotId);
+		CHECK(attributesOf(client, slotId, "Warm") == attributes);
+		// Removing a preset drops its attributes, so saving another one of that name starts without them.
+		run(client, "plugin.removePreset", {{"slot", slotId}, {"name", "Warm"}});
+		savePreset(client, slotId, "Warm", Json());
+		CHECK(attributesOf(client, slotId, "Warm") == Json::object());
+	}
+}
+
 TEST_CASE("plugin preset discovery is cached by the plugin file's modification time and size", "[integration]")
 {
 	const gnubase::test::TempDir dir;

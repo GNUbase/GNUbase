@@ -113,15 +113,20 @@ of processing threads.
 factory programs and format-native preset files, such as CLAP preset discovery providers and VST3 program lists) and
 GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
 settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
-`.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
-plugin, so a plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size:
-the first `plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it
-knows already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin
-instance or loading a state into it never starts a discovery.
+`.state`). Each has its name, location, key, category, its factory, user and favorite flags, and the attributes it was
+saved with (empty for plugin presets and for user presets saved without any). Presets belong to the plugin, so a
+plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size: the first
+`plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it knows
+already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
+or loading a state into it never starts a discovery.
 
-`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
-command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
-`name` and `file`. `plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged` with the slot and name.
+`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
+`attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
+and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
+name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
+Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
+slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
+attributes and emits `plugin.presetsChanged` with the slot and name.
 `plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
 as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
@@ -289,7 +294,8 @@ the divider is after every slot.
   creating them nor loading a state discovers presets, a scanned plugin's discovery is cached by its file's modification
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
-  refused.
+  refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
+  unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -313,8 +319,8 @@ the divider is after every slot.
   third-party effect has no parameter controls in its panel yet.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
-  preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+- FX chain presets, default effect presets, copying and pasting presets between effects and the preset browser UI are
+  not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
