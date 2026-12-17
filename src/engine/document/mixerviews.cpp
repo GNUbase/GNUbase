@@ -222,6 +222,8 @@ namespace gnubase::engine
 			for (const auto& [id, channel] : project.channels)
 			{
 				edge(id, channel.output);
+				for (const ObjectId destination : channel.directRouting.destinations)
+					edge(id, destination);
 				edge(channel.input, id);
 				for (const Send& send : channel.sends)
 					edge(id, send.destination);

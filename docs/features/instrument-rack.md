@@ -194,6 +194,11 @@ sends its `parameter.set` commands in one undoable transaction; subsequent sourc
 It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
 clipboard lasts for the application session and can be used after the source panel closes.
 
+A right click on a parameter in the panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x"
+to Quick Controls Slot (reference manual p. 1009); they send `quickControl.assign` with the parameter's instrument
+target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md) describes. Elsewhere the
+right click opens the Functions menu.
+
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
 Channel level changes update its cached channel without reading the full project. Closing a panel removes its event
@@ -361,7 +366,10 @@ The global quick-control tests cover the instrument's own slots, value edits thr
 without project reads, values following an external `parameter.set` and a changed instrument, Show All/Hide All,
 per-instrument and Previous/Next focus with wrapping, Show global quick controls for One Slot Only, the focus following
 the track selection for an instrument track, a rack return and a MIDI track routed to one, disabled controls on
-unloaded returns, and pseudo-mode translation of the new toolbar, entry and settings menu text.
+unloaded returns, and pseudo-mode translation of the new toolbar, entry and settings menu text. The instrument panel's
+parameter context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track
+and a rack return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are
+taken, and its menu text is translated in pseudo mode.
 
 The replacement tests check both instrument types: a different loaded instrument reactivates, same-instrument and
 program edits preserve deactivation, invalid replacements are atomic, undo/redo restore the old state and loading after

@@ -47,19 +47,20 @@ The driver selected in Studio Setup is the one the program uses from then on, al
 - **Tests:** `tests/app_tests.cpp` starts the windowed app's engine with a fake backend and a settings folder: the
   device runs at the project's sample rate and the driver's block size and the transport moves after `transport.play`;
   the device chosen with `remember` opens on the next start; a saved device that fails once opens on the retry, and one
-  that keeps failing is tried only twice and announces `audio.fallback`; the sample rate and block size remembered by
-  `audio.set` open the device on the next start unless the command line overrides them; a saved device that doesn't
-  open, a saved backend this build lacks and an `--audio` backend it lacks start on the dummy device with `failed`,
-  keeping the user's choice, and on the backend's default device with the fallback device `default`; `--audio`,
-  `--sample-rate` and `--block-size` win; without the dummy backend, set-up fails; headless set-up stays on the stopped
-  dummy device. `tests/audio_tests.cpp` covers `start`, keeping a running or lost device running, also across a failing
-  `audio.start`, the fallbacks for open and start failures, `audio.setDevice` trying a failing device once more before
-  falling back and `audio.fallback`, `audio.reset` trying the failed device again and keeping the fallback's settings,
-  `audio.set` remembering `audio.sampleRate` and `audio.blockSize`, the platform's default backend and `remember`, and
-  `tests/settings_tests.cpp` writing several settings at once and their 0 defaults. `tests/studiosetup_tests.cpp` checks
-  that Apply on another driver remembers it and keeps it running, that the dialog shows `failed` and the device that
-  plays instead, that a fallback outside it shows as a notice, and that Apply adopts the fallback only once the driver
-  list was touched.
+  that keeps failing is tried only twice and announces `audio.fallback`, also when it is the backend's default device
+  and the fallback device is `default`; the sample rate and block size remembered by `audio.set` open the device on the
+  next start unless the command line overrides them; a saved device that doesn't open, a saved backend this build lacks
+  and an `--audio` backend it lacks start on the dummy device with `failed`, keeping the user's choice, and on the
+  backend's default device with the fallback device `default`; `--audio`, `--sample-rate` and `--block-size` win;
+  without the dummy backend, set-up fails; headless set-up stays on the stopped dummy device. `tests/audio_tests.cpp`
+  covers `start`, keeping a running or lost device running, also across a failing `audio.start`, the fallbacks for open
+  and start failures, `audio.setDevice` trying a failing device once more before falling back and `audio.fallback`, a
+  saved id that is the backend's default device not being tried again as the default fallback, `audio.reset` trying the
+  failed device again and keeping the fallback's settings, `audio.set` remembering `audio.sampleRate` and
+  `audio.blockSize`, the platform's default backend and `remember`, and `tests/settings_tests.cpp` writing several
+  settings at once and their 0 defaults. `tests/studiosetup_tests.cpp` checks that Apply on another driver remembers it
+  and keeps it running, that the dialog shows `failed` and the device that plays instead, that a fallback outside it
+  shows as a notice, and that Apply adopts the fallback only once the driver list was touched.
 
 ## Device loss and sample rates
 
