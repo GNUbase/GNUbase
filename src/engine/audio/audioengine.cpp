@@ -605,8 +605,7 @@ namespace gnubase::engine
 		Json events;
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
-			events.push_back(
-				{{"channel", event.channel}, {"controller", event.controller}, {"value", event.value}});
+			events.push_back({{"channel", event.channel}, {"controller", event.controller}, {"value", event.value}});
 		return events;
 	}
 

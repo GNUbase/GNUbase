@@ -960,22 +960,24 @@ TEST_CASE("quickControl.remote saves a remote control setup globally, learns con
 		// The configuration is saved globally with the user settings folder.
 		const Json controls = Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
 			nullptr, nullptr, Json{{"channel", 15}, {"controller", 64}}});
-		const Json saved = run(client, "quickControl.setRemote",
-			{{"input", "dummy/in/Keys"}, {"pickup", true}, {"controls", controls}});
+		const Json saved = run(
+			client, "quickControl.setRemote", {{"input", "dummy/in/Keys"}, {"pickup", true}, {"controls", controls}});
 		CHECK(saved.at("input") == "dummy/in/Keys");
 		CHECK(saved.at("pickup") == true);
 		CHECK(saved.at("controls") == controls);
 		// Refusals: wrong controller or channel, wrong number of slots.
 		CHECK(!client
-				   .call("quickControl.setRemote",
-					   {{"controls", Json::array({Json{{"channel", 0}, {"controller", 128}}, nullptr, nullptr, nullptr,
-									   nullptr, nullptr, nullptr, nullptr})}})
-				   .ok());
+				.call("quickControl.setRemote",
+					{{"controls",
+						Json::array({Json{{"channel", 0}, {"controller", 128}}, nullptr, nullptr, nullptr, nullptr,
+							nullptr, nullptr, nullptr})}})
+				.ok());
 		CHECK(!client
-				   .call("quickControl.setRemote",
-					   {{"controls", Json::array({Json{{"channel", 16}, {"controller", 7}}, nullptr, nullptr, nullptr,
-									   nullptr, nullptr, nullptr, nullptr})}})
-				   .ok());
+				.call("quickControl.setRemote",
+					{{"controls",
+						Json::array({Json{{"channel", 16}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
+							nullptr, nullptr, nullptr})}})
+				.ok());
 		CHECK(!client.call("quickControl.setRemote", {{"controls", Json::array({nullptr})}}).ok());
 
 		// Focus is session state, not saved; an unknown track is refused.
@@ -1025,8 +1027,8 @@ TEST_CASE("quickControl.remote saves a remote control setup globally, learns con
 	CHECK(restored.at("track").is_null());
 }
 
-TEST_CASE("remote control changes the focused track's quick control, with pick-up mode and one undo step",
-	"[integration]")
+TEST_CASE(
+	"remote control changes the focused track's quick control, with pick-up mode and one undo step", "[integration]")
 {
 	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
 	gnubase::midi::DummyBackend& backend = *dummy;
@@ -1061,8 +1063,9 @@ TEST_CASE("remote control changes the focused track's quick control, with pick-u
 	assign(client, second.track, 0, Json{{"type", "pan"}});
 	run(client, "quickControl.setRemote",
 		{{"input", "dummy/in/Keys"},
-			{"controls", Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr,
-										 nullptr, nullptr, nullptr})}});
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr})}});
 	run(client, "quickControl.remoteFocus", {{"track", first.track}});
 
 	// CC 7 on channel 0 changes the focused track's pan, not the other track's; another controller or channel does
@@ -1078,7 +1081,8 @@ TEST_CASE("remote control changes the focused track's quick control, with pick-u
 	const size_t before = run(client, "history.get").at("position").get<size_t>();
 	run(client, "quickControl.remoteInput",
 		{{"events",
-			{{{"channel", 0}, {"controller", 7}, {"value", 64}}, {{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+			{{{"channel", 0}, {"controller", 7}, {"value", 64}},
+				{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
 	CHECK(panOf(first.track) == 1.0);
 	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
 	run(client, "history.undo");

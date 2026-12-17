@@ -348,8 +348,8 @@ namespace gnubase::engine
 		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
 		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
 		std::atomic<size_t> m_monitorDropped{0};
-		std::string m_remoteControlKey;            // command thread: setRemoteControlInput's key
-		std::atomic<uint64_t> m_remoteControlPort{0}; // audio thread: its chordPadPortHash, 0 for none
+		std::string m_remoteControlKey;                           // command thread: setRemoteControlInput's key
+		std::atomic<uint64_t> m_remoteControlPort{0};             // audio thread: its chordPadPortHash, 0 for none
 		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // control changes on it, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.

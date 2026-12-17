@@ -66,6 +66,23 @@
 			vertical-align: middle;
 		}
 
+		/* The Track Quick Controls remote page: the MIDI input, pick-up mode, learn and the 8 slots. */
+		.remote-controls
+		{
+			margin-top: 8dp;
+		}
+
+		.remote-controls td
+		{
+			padding: 2dp 6dp 2dp 0;
+			vertical-align: middle;
+		}
+
+		.remote-control.selected
+		{
+			font-weight: bold;
+		}
+
 		/* I/O, Port System Name, Show As, Visible, State and, for MIDI, In 'All MIDI Inputs' */
 		.ports td:nth-child(1)
 		{
@@ -428,6 +445,47 @@
 				"element:GetAttribute('value'))\">" .. table.concat(inputs) .. "</select>") .. table.concat(fields)
 		end
 
+		-- The Track Quick Controls remote page (reference manual pp. 1088-1089): the MIDI input its control changes come
+		-- from, pick-up mode, Learn and the 8 slots, each showing the control change learned for it.
+		local function remoteControlRows(remote)
+			local rows = {}
+			for slot = 0, 7 do
+				local binding = (remote.controls or {})[slot + 1]
+				local selected = remote.learn == slot
+				rows[#rows + 1] = '<tr class="remote-control' .. (selected and " selected" or "") .. '" slot="' .. slot ..
+					'" onclick="StudioSetup.remoteSelect(document, ' .. slot .. ')"><td class="remote-name">QuickControl ' ..
+					(slot + 1) .. '</td><td class="remote-status">' ..
+					(binding ~= nil and "Control Change" or "") .. '</td><td class="remote-channel">' ..
+					(binding ~= nil and ("Ch " .. (binding.channel + 1)) or "") ..
+					'</td><td class="remote-controller">' ..
+					(binding ~= nil and ("CC " .. binding.controller) or "") .. "</td></tr>"
+			end
+			return table.concat(rows)
+		end
+
+		local function remotePage(remote, ports)
+			local options = {option("", "None", remote.input == "")}
+			local found = remote.input == ""
+			for _, port in ipairs(ports) do
+				if port.input then
+					local key = port.backend .. "/in/" .. port.id
+					local selected = key == remote.input
+					found = found or selected
+					options[#options + 1] = option(key, port.backend .. " - " .. port.showAs, selected)
+				end
+			end
+			if not found then
+				options[#options + 1] = option(remote.input, remote.input, true)
+			end
+			return field("MIDI Input", '<select id="remote-input">' .. table.concat(options) .. "</select>") ..
+				field("Pick-up Mode", checkbox('id="remote-pickup"', remote.pickup)) ..
+				field("Learn", checkbox('id="remote-learn" onchange="StudioSetup.remoteLearnChanged(document, element)"',
+					remote.learn ~= nil)) ..
+				'<table class="remote-controls"><thead><tr><td>Control Name</td><td>MIDI Status</td>' ..
+				"<td>Channel</td><td>Address</td></tr></thead><tbody id=\"remote-controls\">" ..
+				remoteControlRows(remote) .. "</tbody></table>"
+		end
+
 		-- Why the device chosen last can't be used while a fallback plays instead (failed in audio.get), or nil: the
 		-- dummy device, or the backend's default device with the fallback device default.
 		local function failure(status)
@@ -466,12 +524,15 @@
 			setup.status = gnubase.audio.get()
 			setup.audioPorts = gnubase.audio.ports()
 			setup.midiPorts = gnubase.midi.ports().ports
+			setup.remote = gnubase.quickControl.remote()
+			setup.learnOn = setup.remote.learn ~= nil
 			local device = setup.status.device
 			document:GetElementById("devices-device").inner_rml = escape(device and device.name or "Audio Device")
 			document:GetElementById("page-system").inner_rml = audioSystemPage(devices, setup.status)
 			document:GetElementById("page-device").inner_rml = audioDevicePage(setup.status, setup.audioPorts)
 			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts)
 			document:GetElementById("page-mpe").inner_rml = mpePage(setup.midiPorts)
+			document:GetElementById("page-remote").inner_rml = remotePage(setup.remote, setup.midiPorts)
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
 			for _, item in ipairs(document:QuerySelectorAll(".devices-mpe-device")) do
@@ -490,8 +551,64 @@
 				setup.subscribed = true
 				gnubase.on("midi.activity", setup.activityArrived)
 				gnubase.midi.activityListen({on = true, listener = "studioSetup"})
+				gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
 			end
 			report(document, {})
+		end
+
+		-- The remote setup changed, e.g. a control was learned or another client changed it: the rows and Learn follow
+		-- what the engine has, while the MIDI Input and Pick-up Mode fields keep what the user changed in them.
+		function setup.remoteChanged(event)
+			setup.remote = event.data
+			setup.learnOn = setup.remote.learn ~= nil
+			local document = setup.document
+			if document == nil then
+				return
+			end
+			local body = document:GetElementById("remote-controls")
+			if body ~= nil then
+				body.inner_rml = remoteControlRows(setup.remote)
+			end
+			local learn = document:GetElementById("remote-learn")
+			if learn ~= nil then
+				if setup.learnOn then
+					learn:SetAttribute("checked", "")
+				else
+					learn:RemoveAttribute("checked")
+				end
+			end
+		end
+
+		-- Learn on: clicking a slot selects it and the next control change on the remote input assigns it there.
+		function setup.remoteSelect(document, slot)
+			local learn = document:GetElementById("remote-learn")
+			if learn == nil or not checked(learn) then
+				return
+			end
+			setup.learnOn = true
+			local ok, result = pcall(gnubase.quickControl.learnRemote, {slot = slot})
+			if ok then
+				setup.remote = result
+				setup.remoteChanged({data = result})
+			else
+				report(document, {tostring(result)})
+			end
+		end
+
+		-- Learn on or off: off stops waiting for a control change.
+		function setup.remoteLearnChanged(document, element)
+			if checked(element) then
+				setup.learnOn = true
+				return
+			end
+			setup.learnOn = false
+			local ok, result = pcall(gnubase.quickControl.learnRemote, {})
+			if ok then
+				setup.remote = result
+				setup.remoteChanged({data = result})
+			else
+				report(document, {tostring(result)})
+			end
 		end
 
 		-- The MIDI Activity display: the inputs' messages (the event midi.activity), each input's last ones.
@@ -523,8 +640,13 @@
 		-- The handler goes with the document: the next one that opens loads this script again.
 		function setup.close()
 			setup.document = nil
+			if setup.learnOn then
+				pcall(gnubase.quickControl.learnRemote, {})
+				setup.learnOn = false
+			end
 			if setup.subscribed then
 				gnubase.off("midi.activity", setup.activityArrived)
+				gnubase.off("quickControl.remoteChanged", setup.remoteChanged)
 				gnubase.midi.activityListen({on = false, listener = "studioSetup"})
 				setup.subscribed = false
 			end
@@ -596,7 +718,7 @@
 				document:GetElementById("mpe-input"):SetAttribute("value", tostring(device))
 				setup.showMpeInput(document, device)
 			end
-			for _, name in ipairs{"system", "device", "midi", "mpe"} do
+			for _, name in ipairs{"system", "device", "midi", "mpe", "remote"} do
 				document:GetElementById("page-" .. name):SetClass("shown", name == page)
 			end
 		end
@@ -744,6 +866,12 @@
 					end
 				end
 			end
+			local remoteInput = valueOf(document:GetElementById("remote-input")) or ""
+			local remotePickup = checked(document:GetElementById("remote-pickup"))
+			if setup.remote ~= nil and
+				(remoteInput ~= setup.remote.input or remotePickup ~= setup.remote.pickup) then
+				call(errors, gnubase.quickControl.setRemote, {input = remoteInput, pickup = remotePickup})
+			end
 			return errors
 		end
 
@@ -796,11 +924,13 @@
 				<listitem id="devices-device" value="device">Audio Device</listitem>
 				<listitem id="devices-midi" value="midi">MIDI Port Setup</listitem>
 				<listitem id="devices-mpe" value="mpe">Note Expression Input</listitem>
+				<listitem id="devices-remote" value="remote">Track Quick Controls</listitem>
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
 			<div class="page" id="page-midi"/>
 			<div class="page" id="page-mpe"/>
+			<div class="page" id="page-remote"/>
 		</div>
 		<div class="row">
 			<div id="studio-setup-message"/>

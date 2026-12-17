@@ -1333,21 +1333,20 @@ namespace gnubase::engine
 			const Json& listed = value.at("controls");
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 				if (listed.at(slot).is_object())
-					controls.at(slot) = QuickControlRemoteBinding{listed.at(slot).at("channel").get<int>(),
-						listed.at(slot).at("controller").get<int>()};
+					controls.at(slot) = QuickControlRemoteBinding{
+						listed.at(slot).at("channel").get<int>(), listed.at(slot).at("controller").get<int>()};
 		}
 
 		settings::Store store;
 		std::string input;
 		bool pickup = false;
 		std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls> controls{};
-		int learn = -1; // the slot waiting for a control change, -1 for none
+		int learn = -1;     // the slot waiting for a control change, -1 for none
 		ObjectId track = 0; // the focused track, 0 for none
 		std::array<SlotState, g_maxQuickControls> states{};
 	};
 
-	Json remoteControlsJson(
-		const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
+	Json remoteControlsJson(const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
 	{
 		Json listed = Json::array();
 		for (const std::optional<QuickControlRemoteBinding>& binding : controls)
@@ -1420,9 +1419,9 @@ namespace gnubase::engine
 			{
 				const int previous = state.hardware;
 				const bool crossed = previous < 0 ? hardware == target
-					: previous < target                ? hardware >= target
-					: previous > target                ? hardware <= target
-													   : true;
+					: previous < target           ? hardware >= target
+					: previous > target           ? hardware <= target
+												  : true;
 				if (!crossed)
 				{
 					state.hardware = hardware;
@@ -1626,13 +1625,13 @@ namespace gnubase::engine
 		// The track quick controls' remote control (reference manual pp. 1088-1089).
 		const auto remote = std::make_shared<QuickControlRemote>(engine.settingsDirectory());
 		setQuickControlRemoteInputKey(remote->input);
-		const Json remoteResult = objectSchema(
-			{{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-				{"controls",
-					{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
-						{"items", remoteControlBindingSchema()}}},
-				{"learn", {{"type", {"integer", "null"}}}}, {"track", {{"type", {"integer", "null"}}}}},
-			{"input", "pickup", "controls", "learn", "track"});
+		const Json remoteResult =
+			objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+							 {"controls",
+								 {{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
+									 {"items", remoteControlBindingSchema()}}},
+							 {"learn", {{"type", {"integer", "null"}}}}, {"track", {{"type", {"integer", "null"}}}}},
+				{"input", "pickup", "controls", "learn", "track"});
 		engine.registerCommand(
 			{"quickControl.remote", 1,
 				"The track quick controls' remote control setup (reference manual pp. 1088-1089): input, the MIDI "
@@ -1653,11 +1652,10 @@ namespace gnubase::engine
 				"quickControl.remoteChanged and returns the setup. One control change drives one quick control slot: "
 				"the focused track's slot takes the control's value over its parameter's range, in one undo step per "
 				"quickControl.remoteInput call.",
-				objectSchema(
-					{{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-						{"controls",
-							{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
-								{"items", remoteControlBindingSchema()}}}},
+				objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+								 {"controls",
+									 {{"type", "array"}, {"minItems", g_maxQuickControls},
+										 {"maxItems", g_maxQuickControls}, {"items", remoteControlBindingSchema()}}}},
 					{}),
 				remoteResult, false},
 			[this, remote](CommandContext& context)
@@ -1674,10 +1672,10 @@ namespace gnubase::engine
 					for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 					{
 						const Json& item = parameters.at("controls").at(slot);
-						controls.at(slot) = item.is_null() ? std::nullopt
-															: std::optional<QuickControlRemoteBinding>(
-																  QuickControlRemoteBinding{item.at("channel").get<int>(),
-																	  item.at("controller").get<int>()});
+						controls.at(slot) = item.is_null()
+							? std::nullopt
+							: std::optional<QuickControlRemoteBinding>(QuickControlRemoteBinding{
+								  item.at("channel").get<int>(), item.at("controller").get<int>()});
 					}
 				storeRemote(*remote, std::move(input), pickup, controls);
 				remote->states = {};
@@ -1719,8 +1717,8 @@ namespace gnubase::engine
 				"assigns, or stops learning with slot null or left out. A control already assigned to another slot "
 				"moves to this one. Emits quickControl.remoteChanged and returns the setup as quickControl.remote "
 				"does.",
-				objectSchema({{"slot",
-								  {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}}},
+				objectSchema(
+					{{"slot", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}}},
 					{}),
 				remoteResult, false},
 			[remote](CommandContext& context)
@@ -1746,11 +1744,12 @@ namespace gnubase::engine
 				objectSchema(
 					{{"events",
 						{{"type", "array"},
-							{"items", objectSchema({{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
-													  {"controller",
-														  {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-													  {"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
-								{"channel", "controller", "value"})}}}},
+							{"items",
+								objectSchema(
+									{{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+										{"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										{"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}},
+									{"channel", "controller", "value"})}}}},
 					{"events"}),
 				objectSchema(Json::object()), false},
 			"Remote control",
