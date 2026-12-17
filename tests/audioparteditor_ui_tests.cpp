@@ -1421,6 +1421,24 @@ TEST_CASE("the audio part editor's info line reads edits in its ruler format", "
 	REQUIRE(f.app.waitUntil([&] { return f.value("length") == "24000"; }));
 }
 
+TEST_CASE("the audio part editor's info line and ruler use the user frame rate setting", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=userFrames]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=userFrames]").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:15"; }));
+	CHECK(f.value("length") == "00:00:00:15");
+
+	// At 24 fps the half second is twelve frames.
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "00:00:00:12"; }));
+	CHECK(f.value("length") == "00:00:00:12");
+}
+
 TEST_CASE("the audio part editor's ruler context menu can set the primary time format", "[ui]")
 {
 	Fixture f;
@@ -3150,4 +3168,163 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.5); }));
 	f.app.call("event.resize", {{"events", {f.part}}, {"edge", "end"}, {"delta", g_second / 2}});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+}
+
+TEST_CASE("a right click in the audio part editor's display opens the toolbox, by the setting and modifiers", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto toolbox = [&f] { return f.elements("#ape-toolbox").at(0).at("visible").get<bool>(); };
+	const auto rightClick = [&f](const ui::Target& target, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Off, as by default: plain right click opens nothing; with a modifier the toolbox opens at the mouse, the current
+	// tool checked.
+	rightClick(f.at(0.25, 0), {});
+	CHECK(!toolbox());
+	rightClick(f.at(0.25, 0), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 8);
+	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
+	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
+	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
+	CHECK(f.has(".ape-tool[ape-tool=erase]", "checked"));
+	CHECK(!toolbox());
+
+	// On: a right click without a modifier opens it, also on an event, which it leaves unselected; with one it opens
+	// nothing.
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
+	REQUIRE(f.app.waitUntil(
+		[&f] { return !f.elements(".ape-display").at(0).at("attributes").value("contextmenu", "").empty(); }));
+	rightClick(of(eventSelector(f.first)), {});
+	REQUIRE(toolbox());
+	CHECK(f.selection().empty());
+	f.click(of("#ape-toolbox > menuitem[ape-tool=split]"));
+	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Split);
+	CHECK(f.has(".ape-tool[ape-tool=split]", "checked"));
+	CHECK(f.events().size() == 2);
+	rightClick(f.at(0.25, 0), {"ctrl"});
+	CHECK(!toolbox());
+	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
+}
+
+TEST_CASE("the audio part editor's Activate Part menu searches parts and key commands cycle them", "[ui]")
+{
+	Fixture f;
+	f.addOtherPart();
+	const uint64_t guitar =
+		f.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("track.set", {{"track", f.track}, {"name", "Vocals"}});
+	f.app.call("track.set", {{"track", guitar}, {"name", "Guitar"}});
+	const uint64_t bridgeEvent =
+		f.app
+			.call("audioEvent.add",
+				{{"track", guitar}, {"clip", f.clip}, {"position", 0}, {"offset", 0}, {"length", g_second / 2}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t bridge = f.app.call("event.toPart", {{"events", {bridgeEvent}}}).at("events").at(0).get<uint64_t>();
+	f.app.call("event.set", {{"events", {f.part}}, {"name", "Verse"}});
+	f.app.call("event.set", {{"events", {f.other}}, {"name", "Chorus"}});
+	f.app.call("event.set", {{"events", {bridge}}, {"name", "Bridge"}});
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("audioParts").size() == 3; }));
+	f.openParts({f.part, f.other, bridge});
+	const std::vector<uint64_t> order = {f.part, f.other, bridge};
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			return view.at("open") == true && view.at("parts") == order && view.at("activePart") == f.part;
+		}));
+	const std::string menu = "#editor-active-part-menu";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(menu + " menuitem[active-part]").size() == 3; }));
+	const auto item = [&](uint64_t id)
+	{ return f.elements(menu + " menuitem[active-part=\"" + std::to_string(id) + "\"]").at(0); };
+	const auto hidden = [](const Json& element)
+	{
+		const Json classes = element.value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") != classes.end();
+	};
+	const auto headers = [&] { return f.elements(menu + " menuitem.editor-menu-track"); };
+
+	// The Activate Part for Editing menu's search field narrows the parts by name, in any case (pp. 701, 1143), and
+	// hides track headings with no matching part.
+	f.click(of("#editor-active-part"));
+	REQUIRE(f.elements(menu + " input.editor-part-search").size() == 1);
+	f.click(of(menu + " input.editor-part-search"));
+	f.app.ui().text(f.window, "CHOR");
+	REQUIRE(f.app.waitUntil([&] { return hidden(item(f.part)) && !hidden(item(f.other)) && hidden(item(bridge)); }));
+	REQUIRE(headers().size() == 2);
+	CHECK(!hidden(headers().at(0)));
+	CHECK(hidden(headers().at(1)));
+	// Choosing a filtered part activates it; opening the menu again shows every part.
+	f.click(of(menu + " menuitem[active-part=\"" + std::to_string(f.other) + "\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("activePart") == f.other; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#editor-active-part").at(0).at("text") == "Chorus"; }));
+	f.click(of("#editor-active-part"));
+	REQUIRE(f.app.waitUntil([&] { return !hidden(item(f.part)) && !hidden(item(f.other)) && !hidden(item(bridge)); }));
+	CHECK(!hidden(headers().at(0)));
+	CHECK(!hidden(headers().at(1)));
+	f.app.ui().key(f.window, "Escape");
+
+	// Activate Next Part and Activate Previous Part (p. 702) come without default keys; the user gives them keys.
+	CHECK(f.app.keys().keysFor("editor.activateNextPart").empty());
+	CHECK(f.app.keys().keysFor("editor.activatePreviousPart").empty());
+	const Json commands = f.app.keys().commands();
+	const auto listed = [&](const std::string& id)
+	{
+		return std::any_of(
+			commands.begin(), commands.end(), [&](const Json& entry) { return entry.at("command") == id; });
+	};
+	CHECK(listed("editor.activateNextPart"));
+	CHECK(listed("editor.activatePreviousPart"));
+	f.app.call("settings.set",
+		{{"key", "ui.keyCommands"},
+			{"value",
+				{{{"command", "editor.activateNextPart"}, {"keys", {"Alt+F11"}}},
+					{{"command", "editor.activatePreviousPart"}, {"keys", {"Alt+F12"}}}}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.keys().keysFor("editor.activateNextPart") == std::vector<std::string>{"Alt+F11"} &&
+				f.app.keys().keysFor("editor.activatePreviousPart") == std::vector<std::string>{"Alt+F12"};
+		}));
+	// Chorus is active; the parts follow in the menu's order and go round at the ends.
+	const auto activate = [&](const std::string& keys, uint64_t expected)
+	{
+		std::string name = "Bridge";
+		if (expected == f.part)
+			name = "Verse";
+		else if (expected == f.other)
+			name = "Chorus";
+		f.app.ui().key(f.window, keys);
+		REQUIRE(f.app.waitUntil([&] { return f.view().at("activePart") == expected; }));
+		REQUIRE(f.app.waitUntil([&] { return f.elements("#editor-active-part").at(0).at("text") == name; }));
+	};
+	activate("Alt+F11", bridge);
+	activate("Alt+F11", f.part);
+	activate("Alt+F12", bridge);
+	activate("Alt+F12", f.other);
+
+	// The lower zone's audio part editor cycles its parts the same way.
+	f.click(of("#editor-move"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().lowerZoneEditor() != nullptr; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json lower = f.app.call("editor.get", {{"editor", "lower"}});
+			return lower.at("open") == true && lower.at("activePart") == f.other;
+		}));
+	REQUIRE(f.app.appUi().docking().focus("project", "lower"));
+	f.app.ui().key(std::nullopt, "Alt+F11");
+	REQUIRE(
+		f.app.waitUntil([&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("activePart") == bridge; }));
+	// Two presses before the view answers go on from the part the first asked for.
+	f.app.ui().key(std::nullopt, "Alt+F11");
+	f.app.ui().key(std::nullopt, "Alt+F11");
+	REQUIRE(
+		f.app.waitUntil([&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("activePart") == f.other; }));
 }

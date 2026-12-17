@@ -105,13 +105,13 @@
 			local options = {}
 			for _, preset in ipairs(gnubase.track.presets().presets) do
 				if dialog.mode == "add" or table.concat(preset.tracks, ",") == table.concat(types, ",") then
-					options[#options + 1] = '<option value="' .. escape(preset.name) .. '">' .. escape(preset.name) ..
-						escape(keeps[preset.keeps] or "") .. "</option>"
+					options[#options + 1] = '<option value="' .. escape(preset.name) .. '" data-i18n-user="">' ..
+						escape(preset.name) .. escape(keeps[preset.keeps] or "") .. "</option>"
 				end
 			end
 			document:GetElementById("preset-row").inner_rml =
 				'<label for="preset-list">' .. escape(gnubase.ui.translate{id="preset.preset"}) ..
-				'</label><select id="preset-list" data-i18n-user="">' .. table.concat(options) .. "</select>"
+				'</label><select id="preset-list">' .. table.concat(options) .. "</select>"
 		end
 
 		function dialog.confirm(document)

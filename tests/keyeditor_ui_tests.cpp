@@ -2095,6 +2095,11 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	};
 	const auto toolbox = [&f] { return f.elements("#key-editor-toolbox").at(0).at("visible").get<bool>(); };
 	const auto tool = [&f] { return f.app.appUi().editorWindow()->keyEditor()->tool(); };
+	const auto checkedTool = [&f]
+	{
+		const Json checked = f.elements("#key-editor-toolbox > menuitem[checked]");
+		return checked.size() == 1 ? checked.at(0).at("attributes").at("key-tool").get<std::string>() : std::string();
+	};
 
 	// Off, as by default: with a modifier key the toolbox, the toolbar's tools at the mouse (reference manual p. 65),
 	// the tool chosen checked; without one nothing yet, as the key editor has no context menu.
@@ -2103,12 +2108,28 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	rightClick(f.at(8, 70), {"shift"});
 	REQUIRE(toolbox());
 	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 11); // with the range, zoom and time warp tools (#679)
-	CHECK(f.elements("#key-editor-toolbox > menuitem[checked]").at(0).at("attributes").at("key-tool") ==
-		"objectSelection");
-	// A tool in it chooses the tool, as the toolbar does, and closes it.
+	CHECK(checkedTool() == "objectSelection");
+	// A tool in it chooses the tool, as the toolbar does, and closes it; the check moves in the toolbar and in the
+	// toolbox.
 	f.click(of("#key-editor-toolbox > menuitem[key-tool=draw]"));
 	CHECK(tool() == ui::KeyTool::Draw);
 	CHECK(f.has(".key-tool[key-tool=draw]", "checked"));
+	CHECK(!f.has(".key-tool[key-tool=objectSelection]", "checked"));
+	CHECK(!toolbox());
+	rightClick(f.at(8, 70), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(checkedTool() == "draw");
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=draw]"));
+	CHECK(!toolbox());
+	// A tool chosen in the toolbar moves the check in the toolbox too.
+	f.click(of(".key-tool[key-tool=line]"));
+	CHECK(tool() == ui::KeyTool::Line);
+	CHECK(f.has(".key-tool[key-tool=line]", "checked"));
+	CHECK(!f.has(".key-tool[key-tool=draw]", "checked"));
+	rightClick(f.at(8, 70), {"shift"});
+	REQUIRE(toolbox());
+	CHECK(checkedTool() == "line");
+	f.click(of("#key-editor-toolbox > menuitem[key-tool=line]"));
 	CHECK(!toolbox());
 
 	// On: a right click without a modifier opens it, also on a note, which it leaves unselected.
@@ -2218,6 +2239,12 @@ TEST_CASE("the key editor's info line shows and takes the times in the editor's 
 	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	REQUIRE(f.app.waitUntil([&] { return info("start") == "72000"; }));
 	CHECK(info("length") == "24000"); // half a second
+
+	// User frames use the user frame rate setting: 1.5 seconds is 45 frames at 30 fps, 36 at 24.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "userFrames"}});
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "00:00:01:15"; }));
+	f.app.call("settings.set", {{"key", "transport.userFramesPerSecond"}, {"value", 24}});
+	REQUIRE(f.app.waitUntil([&] { return info("start") == "00:00:01:12"; }));
 }
 
 TEST_CASE("Up and Down transpose the selected notes, Delete and Backspace delete them", "[ui]")

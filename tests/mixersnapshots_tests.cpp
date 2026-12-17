@@ -75,7 +75,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
 	REQUIRE(f.find("busses", output).at("direction") == "output");
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}},
+		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"preFaderSlots", 1}, {"pre", {{"gain", 3.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
@@ -105,7 +105,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	// Everything changes after the save.
 	const ObjectId audioSlot = f.call("plugin.list", {{"channel", audio}}).at("slots").at(0).at("id").get<ObjectId>();
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}},
+		{{"channel", audio}, {"volume", 0.0}, {"pan", 0.5}, {"preFaderSlots", 0}, {"pre", {{"gain", 0.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"gain", -4.0}}}}}}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:limiter"}});
 	f.call("plugin.insert", {{"channel", effect}, {"plugin", "builtin:gainPan"}});
@@ -117,6 +117,7 @@ TEST_CASE("a mixer snapshot recalls the channels' and busses' settings in one un
 	Json channel = f.find("channels", audio);
 	CHECK(channel.at("volume") == -6.0);
 	CHECK(channel.at("pan") == -0.5);
+	CHECK(channel.at("preFaderSlots") == 1);
 	CHECK(channel.at("pre").at("gain") == 3.0);
 	CHECK(channel.at("eq").at("bands").at(0).at("gain") == 4.0);
 	CHECK(channel.at("sends").at(0).at("level") == -10.0);
@@ -394,4 +395,48 @@ TEST_CASE("the recall settings are the user setting mixer.snapshotRecall, kept a
 	REQUIRE(result.ok());
 	CHECK(result.value.at("value") ==
 		Json{{"volume", false}, {"selectedOnly", true}, {"warnBeforeDeletingPluginAutomation", false}});
+}
+
+// #1258: updating or renaming a snapshot to what it has changes nothing: no event, no revision, no history.
+TEST_CASE("updating or renaming a snapshot to what it has changes nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "mixer.snapshots.changed")
+				++changes;
+		});
+	const ObjectId audio = f.channel("audio");
+	f.call("channel.set", {{"channel", audio}, {"volume", -6.0}});
+	f.call("mixer.saveSnapshot", {{"name", "Verse"}, {"notes", "drier"}});
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int count = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		count = changes;
+	}
+
+	CHECK(f.call("mixer.setSnapshot", {{"snapshot", 1}, {"name", "Verse"}, {"notes", "drier"}}) ==
+		Json{{"snapshot", 1}, {"name", "Verse"}, {"notes", "drier"}});
+	CHECK(f.call("mixer.updateSnapshot", {{"snapshot", 1}}).at("notes") == "drier");
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// A change still advances the revision and announces it.
+	f.call("mixer.setSnapshot", {{"snapshot", 1}, {"notes", "wetter"}});
+	CHECK(revision() == first + 1);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count + 1);
+	}
 }

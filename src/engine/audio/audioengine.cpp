@@ -1354,6 +1354,34 @@ namespace gnubase::engine
 		return m_slots->saveState(slot, context);
 	}
 
+	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->openEditor(slot, floating, scale);
+	}
+
+	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->closeEditor(slot);
+	}
+
 	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
 	{
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
@@ -1407,9 +1435,14 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
-				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+			{
+				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
+				// (#638), so its plugin is made for that many channels.
+				const ChannelFormat base = slot.preFader ? channel.format : output;
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
@@ -2315,8 +2348,12 @@ namespace gnubase::engine
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
 		bool monitoredDirectly(const RenderChannel& channel)
 		{
+			const bool mainOnly = channel.outputs.empty()
+				? channel.output.kind == RenderTarget::Kind::Bus
+				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
+					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
@@ -2810,7 +2847,8 @@ namespace gnubase::engine
 		m_waitingForDevice = false;
 	}
 
-	void AudioEngine::replaceDevice(CommandContext& context, Json parameters, const Json& dummy)
+	void AudioEngine::replaceDevice(
+		CommandContext& context, Json parameters, const Json& dummy, bool retry, bool announceFallback)
 	{
 		const bool remember = parameters.value("remember", false);
 		const bool fallBack = parameters.value("fallBackToDummy", false);
@@ -2842,67 +2880,98 @@ namespace gnubase::engine
 				m_failedParameters = nullptr;
 			}
 		};
-		try
+		const auto open = [this, &parameters, start]
 		{
 			setDevice(parameters);
 			if (start)
 				startDevice();
+		};
+		std::exception_ptr failure;
+		std::string failureReason;
+		try
+		{
+			open();
 		}
 		catch (const std::exception& error)
 		{
-			if (!fallBack || backend == "dummy")
-			{
-				failing();
-				throw;
-			}
-			const std::exception_ptr failure = std::current_exception();
-			Json failed = {{"backend", backend}, {"device", device}, {"reason", error.what()}};
-			closeDevice(); // one that opened but didn't start
-			// With the fallback device default, the backend's default device first, as for a lost device, unless it
-			// is the one that failed. Then the dummy device without capture memory. Both at the sample rate and block
-			// size asked for, unless the dummy device's parameters are given.
-			std::vector<Json> fallbacks;
-			const bool known = std::any_of(m_backends.begin(), m_backends.end(),
-				[&backend](const std::unique_ptr<audio::Backend>& candidate) { return candidate->name() == backend; });
-			if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() && known)
-				fallbacks.push_back({{"backend", backend}});
-			fallbacks.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
-			for (Json& fallback : fallbacks)
-			{
-				if (parameters.contains("sampleRate"))
-					fallback["sampleRate"] = parameters.at("sampleRate");
-				if (parameters.value("blockSize", int64_t{0}) > 0)
-					fallback["blockSize"] = parameters.at("blockSize");
-			}
-			if (dummy.is_object())
-				fallbacks.back() = dummy;
-			for (const Json& fallback : fallbacks)
+			failure = std::current_exception();
+			failureReason = error.what();
+			if (fallBack && backend != "dummy" && retry && dynamic_cast<const audio::DeviceError*>(&error) != nullptr)
 			{
 				try
 				{
-					setDevice(fallback);
-					if (start)
-						startDevice();
+					open();
+					failure = nullptr;
 				}
-				catch (const std::exception& fallbackError)
+				catch (const std::exception& retryError)
 				{
-					logging::warning("Cannot play on the fallback device ({}) either: {}",
-						fallback.at("backend").get<std::string>(), fallbackError.what());
-					closeDevice();
-					continue;
+					failure = std::current_exception();
+					failureReason = retryError.what();
 				}
-				const std::string instead =
-					m_backend == "dummy" ? std::string("the dummy device") : m_backend + " " + m_device->info().id;
-				logging::warning("Cannot use the audio device ({} {}), playing on {} instead: {}", backend, device,
-					instead, error.what());
-				m_failed = std::move(failed);
-				m_failedParameters = std::move(parameters);
-				m_startAfterFailure = false;
-				return;
 			}
-			logging::warning("Cannot use the audio device ({} {}): {}", backend, device, error.what());
-			failing();
-			std::rethrow_exception(failure);
+			if (failure)
+			{
+				if (!fallBack || backend == "dummy")
+				{
+					failing();
+					std::rethrow_exception(failure);
+				}
+				Json failed = {{"backend", backend}, {"device", device}, {"reason", failureReason}};
+				closeDevice(); // one that opened but didn't start
+				// With the fallback device default, the backend's default device first, as for a lost device, unless
+				// it is the one that failed. Then the dummy device without capture memory. Both at the sample rate
+				// and block size asked for, unless the dummy device's parameters are given.
+				std::vector<Json> fallbacks;
+				const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
+					[&backend](const std::unique_ptr<audio::Backend>& candidate)
+					{ return candidate->name() == backend; });
+				if (m_settings.get(settings::g_audioFallbackDevice) == "default" && !device.empty() &&
+					configured != m_backends.end() && (*configured)->defaultDevice() != device)
+					fallbacks.push_back({{"backend", backend}});
+				fallbacks.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
+				for (Json& fallback : fallbacks)
+				{
+					if (parameters.contains("sampleRate"))
+						fallback["sampleRate"] = parameters.at("sampleRate");
+					if (parameters.value("blockSize", int64_t{0}) > 0)
+						fallback["blockSize"] = parameters.at("blockSize");
+				}
+				if (dummy.is_object())
+					fallbacks.back() = dummy;
+				for (const Json& fallback : fallbacks)
+				{
+					try
+					{
+						setDevice(fallback);
+						if (start)
+							startDevice();
+					}
+					catch (const std::exception& fallbackError)
+					{
+						logging::warning("Cannot play on the fallback device ({}) either: {}",
+							fallback.at("backend").get<std::string>(), fallbackError.what());
+						closeDevice();
+						continue;
+					}
+					const std::string instead =
+						m_backend == "dummy" ? std::string("the dummy device") : m_backend + " " + m_device->info().id;
+					logging::warning("Cannot use the audio device ({} {}), playing on {} instead: {}", backend, device,
+						instead, failureReason);
+					if (announceFallback)
+					{
+						Json playing = {
+							{"backend", m_backend}, {"id", m_device->info().id}, {"name", m_device->info().name}};
+						context.emit("audio.fallback", {{"failed", failed}, {"device", std::move(playing)}});
+					}
+					m_failed = std::move(failed);
+					m_failedParameters = std::move(parameters);
+					m_startAfterFailure = false;
+					return;
+				}
+				logging::warning("Cannot use the audio device ({} {}): {}", backend, device, failureReason);
+				failing();
+				std::rethrow_exception(failure);
+			}
 		}
 		m_failed = nullptr;
 		m_failedParameters = nullptr;
@@ -3142,7 +3211,13 @@ namespace gnubase::engine
 		// The dummy device without capture memory, which it would only fill with what can't be heard.
 		std::vector<Json> candidates;
 		if (fallback == "default" && lost.backend != "dummy")
-			candidates.push_back({{"backend", lost.backend}});
+		{
+			const auto configured = std::find_if(m_backends.begin(), m_backends.end(),
+				[&lost](const std::unique_ptr<audio::Backend>& candidate)
+				{ return candidate->name() == lost.backend; });
+			if (configured != m_backends.end() && (*configured)->defaultDevice() != lost.device)
+				candidates.push_back({{"backend", lost.backend}});
+		}
 		candidates.push_back({{"backend", "dummy"}, {"captureSeconds", 0}});
 		for (const Json& parameters : candidates)
 		{
@@ -3748,12 +3823,14 @@ namespace gnubase::engine
 				"start again), or if the last audio.setDevice failed to run one it was to start. Another backend's "
 				"device is closed before the new one opens, since drivers often allow only one; if opening fails, "
 				"there is no device, and if starting fails, the device stays open and stopped. With fallBackToDummy, "
-				"a device that can't be opened or started is replaced by a fallback: with the user setting "
-				"audio.fallbackDevice default, the backend's default device unless that is the one that failed, "
-				"otherwise or if that fails too the dummy device without capture memory; at the sampleRate and "
-				"blockSize asked for, started if start says so. failed in audio.get says what failed and why, until "
-				"another audio.setDevice replaces that fallback; while the dummy device is the fallback, audio.reset "
-				"tries the device that failed again. The "
+				"a device that can't be opened or started is tried once more and then replaced by a fallback: with "
+				"the user setting audio.fallbackDevice default, the backend's default device unless that is the one "
+				"that failed, otherwise or if that fails too the dummy device without capture memory; at the "
+				"sampleRate and blockSize asked for, started if start says so. audio.fallback says what failed and "
+				"which device plays instead (failed and device in its data), and failed in audio.get says what failed "
+				"and why, until another audio.setDevice replaces that fallback; while the dummy device is the "
+				"fallback, "
+				"audio.reset tries the device that failed again. The "
 				"windowed app opens its device like that. remember: "
 				"once the device runs as asked (not the fallback), saves backend and device as given as the user "
 				"settings audio.backend and audio.device, which the windowed app opens when it starts, and sends "
@@ -3783,7 +3860,8 @@ namespace gnubase::engine
 				deviceSchema, statusSchema(), false},
 			[this, announcingFailure](CommandContext& context)
 			{
-				announcingFailure([this, &context] { replaceDevice(context, context.parameters()); });
+				announcingFailure(
+					[this, &context] { replaceDevice(context, context.parameters(), nullptr, true, true); });
 				Json result = status();
 				context.emit("audio.changed", result);
 				announceSlots(&context);
@@ -3799,6 +3877,8 @@ namespace gnubase::engine
 				"recordShift or directMonitoring. The device opens again with them, as for audio.reset, and runs on if "
 				"it ran. If it can't open with them, "
 				"it opens again with the settings it had and the command fails; if those fail too, there is no device. "
+				"sampleRate and blockSize are saved as the user settings audio.sampleRate and audio.blockSize, which "
+				"the windowed app opens its device with when it starts. "
 				"Fails while a fallback plays for a lost device (see audio.reset). "
 				"Sends audio.changed, and plugin.changed for the slots whose plugin's status changed, also when it "
 				"fails "
@@ -3807,7 +3887,19 @@ namespace gnubase::engine
 				settingsSchema, statusSchema(), false},
 			[this, announcingFailure](CommandContext& context)
 			{
-				announcingFailure([this, &context] { set(context.parameters()); });
+				announcingFailure(
+					[this, &context]
+					{
+						set(context.parameters());
+						Json values = Json::object();
+						const Json& parameters = context.parameters();
+						if (parameters.contains("sampleRate"))
+							values["audio.sampleRate"] = m_device->format().sampleRate;
+						if (parameters.contains("blockSize"))
+							values["audio.blockSize"] = m_device->format().blockSize;
+						if (!values.empty())
+							m_engine->setSettings(context, values);
+					});
 				Json result = status();
 				context.emit("audio.changed", result);
 				announceSlots(&context);
@@ -3967,7 +4059,7 @@ namespace gnubase::engine
 					parameters["start"] = m_device->running();
 					const Json dummy = m_parameters;
 					announcingFailure([this, &context, &parameters, &dummy]
-						{ replaceDevice(context, std::move(parameters), dummy); });
+						{ replaceDevice(context, std::move(parameters), dummy, false, false); });
 					changed = true;
 				}
 				else
@@ -4660,7 +4752,7 @@ namespace gnubase::engine
 			sequencer->setChase(chase);
 	}
 
-	PreviewAudio AudioEngine::renderPreview(double seconds)
+	PreviewAudio AudioEngine::renderPreview(double seconds, std::optional<time::Samples> start)
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -4682,7 +4774,11 @@ namespace gnubase::engine
 		preview.samples.resize(static_cast<size_t>(total) * static_cast<size_t>(preview.channels));
 		const auto length = static_cast<time::Samples>(total);
 		const time::Samples end = projectEnd();
-		const time::Samples start = end > length ? (end - length) / 2 : 0;
+		time::Samples from = 0;
+		if (start)
+			from = std::clamp(*start, time::Samples{0}, end);
+		else if (end > length)
+			from = (end - length) / 2;
 
 		const bool running = m_device->running();
 		if (running)
@@ -4718,8 +4814,8 @@ namespace gnubase::engine
 			sent(m_transport.set(plain));
 			if (playing)
 				sent(m_transport.stop());
-			cue(start, false, format.blockSize, true);
-			sent(m_transport.locate(start));
+			cue(from, false, format.blockSize, true);
+			sent(m_transport.locate(from));
 			play();
 			const graph::CompiledGraph& graph = m_programs->latest().graph;
 			const int node = graph.find(bus->id);

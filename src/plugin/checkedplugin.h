@@ -14,8 +14,8 @@
 // wrap plugins in it in debug builds: the engine around every plugin of a slot, the plugin host process around every
 // adapter (docs/plugin-api.md, "Threading rules"). A call on the wrong thread or in the wrong state is reported and
 // not passed on: it returns false, ProcessStatus::Error or nullptr instead. The extensions NotePorts, NoteNames,
-// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu and TrackInfoListener are checked the same
-// way and returned from extension() in place of the plugin's own.
+// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu, RemoteControls, Gui and TrackInfoListener
+// are checked the same way and returned from extension() in place of the plugin's own.
 namespace gnubase::plugin
 {
 	class CheckedPlugin final : public Plugin,
@@ -26,6 +26,8 @@ namespace gnubase::plugin
 								public AudioPortsActivation,
 								public Voices,
 								public ContextMenu,
+								public RemoteControls,
+								public Gui,
 								public TrackInfoListener
 	{
 	public:
@@ -161,7 +163,7 @@ namespace gnubase::plugin
 			if (wrapped == nullptr)
 				return nullptr;
 			if (void* checked = provide<NotePorts, NoteNames, Render, ConfigurableAudioPorts, AudioPortsActivation,
-					Voices, ContextMenu, TrackInfoListener>(this, id))
+					Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(this, id))
 				return checked;
 			return wrapped;
 		}
@@ -251,6 +253,88 @@ namespace gnubase::plugin
 			auto* menu =
 				checked<ContextMenu>("ContextMenu::performContextMenuAction: not on the main thread or before init");
 			return menu != nullptr && menu->performContextMenuAction(param, action);
+		}
+
+		// RemoteControls
+		std::vector<RemoteControlsPage> remoteControlsPages() override
+		{
+			auto* controls =
+				checked<RemoteControls>("RemoteControls::remoteControlsPages: not on the main thread or before init");
+			return controls != nullptr ? controls->remoteControlsPages() : std::vector<RemoteControlsPage>{};
+		}
+
+		// Gui
+		bool guiIsApiSupported(WindowApi api, bool floating) const override
+		{
+			const auto* gui = checked<Gui>("Gui::guiIsApiSupported: not on the main thread or before init");
+			return gui != nullptr && gui->guiIsApiSupported(api, floating);
+		}
+
+		bool guiCreate(WindowApi api, bool floating) override
+		{
+			auto* gui = checked<Gui>("Gui::guiCreate: not on the main thread or before init");
+			return gui != nullptr && gui->guiCreate(api, floating);
+		}
+
+		void guiDestroy() override
+		{
+			auto* gui = checked<Gui>("Gui::guiDestroy: not on the main thread or before init");
+			if (gui != nullptr)
+				gui->guiDestroy();
+		}
+
+		bool guiSetScale(double scale) override
+		{
+			auto* gui = checked<Gui>("Gui::guiSetScale: not on the main thread or before init");
+			return gui != nullptr && gui->guiSetScale(scale);
+		}
+
+		bool guiSize(uint32_t& width, uint32_t& height) const override
+		{
+			const auto* gui = checked<Gui>("Gui::guiSize: not on the main thread or before init");
+			return gui != nullptr && gui->guiSize(width, height);
+		}
+
+		bool guiCanResize() const override
+		{
+			const auto* gui = checked<Gui>("Gui::guiCanResize: not on the main thread or before init");
+			return gui != nullptr && gui->guiCanResize();
+		}
+
+		bool guiAdjustSize(uint32_t& width, uint32_t& height) const override
+		{
+			const auto* gui = checked<Gui>("Gui::guiAdjustSize: not on the main thread or before init");
+			return gui != nullptr && gui->guiAdjustSize(width, height);
+		}
+
+		bool guiSetSize(uint32_t width, uint32_t height) override
+		{
+			auto* gui = checked<Gui>("Gui::guiSetSize: not on the main thread or before init");
+			return gui != nullptr && gui->guiSetSize(width, height);
+		}
+
+		bool guiSetParent(const WindowHandle& parent) override
+		{
+			auto* gui = checked<Gui>("Gui::guiSetParent: not on the main thread or before init");
+			return gui != nullptr && gui->guiSetParent(parent);
+		}
+
+		bool guiSetTransient(const WindowHandle& owner) override
+		{
+			auto* gui = checked<Gui>("Gui::guiSetTransient: not on the main thread or before init");
+			return gui != nullptr && gui->guiSetTransient(owner);
+		}
+
+		bool guiShow() override
+		{
+			auto* gui = checked<Gui>("Gui::guiShow: not on the main thread or before init");
+			return gui != nullptr && gui->guiShow();
+		}
+
+		bool guiHide() override
+		{
+			auto* gui = checked<Gui>("Gui::guiHide: not on the main thread or before init");
+			return gui != nullptr && gui->guiHide();
 		}
 
 		// TrackInfoListener

@@ -426,6 +426,34 @@ TEST_CASE("marker.list lists a track's markers in timeline order with their samp
 	CHECK_THAT(reject(client, "marker.list", {{"track", second + 100}}), ContainsSubstring("no track"));
 }
 
+TEST_CASE("project.get gives each marker its position and end in project samples", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	addMarkerTrack(client);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", g_ticksPerQuarter}, {"bpm", 60.0}, {"ramp", false}});
+	const Json position = addPosition(client, 6, "Position");
+	const Json cycle = addCycle(client, 6, 8, "Cycle");
+	const Json markers = run(client, "project.get").at("markers");
+	REQUIRE(markers.size() == 2);
+	for (const Json& marker : markers)
+	{
+		// 6 quarters: the first at 120 BPM (0.5 s), the other five at 60 BPM (5 s): 264000 samples; 8 quarters: 360000.
+		if (idOf(marker) == idOf(position))
+		{
+			CHECK(marker.at("positionSamples") == 264000);
+			CHECK(marker.at("endSamples").is_null());
+		}
+		else
+		{
+			CHECK(idOf(marker) == idOf(cycle));
+			CHECK(marker.at("positionSamples") == 264000);
+			CHECK(marker.at("endSamples") == 360000);
+		}
+	}
+}
+
 TEST_CASE("locating to the next and previous marker and to marker N", "[unit]")
 {
 	Engine engine;

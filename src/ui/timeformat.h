@@ -8,8 +8,11 @@
 #include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 #include "ui/canvas.h"
+#include "ui/enginebinding.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -39,18 +42,46 @@ namespace gnubase::ui
 		time::SignatureMap signatures;
 		double sampleRate = 48000.0;
 		time::FrameRate frameRate = time::g_fps25;
-		double startTime = 0.0;   // what seconds, timecode and user frames show at the project start
-		double sampleStart = 0.0; // what samples show at the project start, in seconds: ruler tracks' time offset
-		int barOffset = 0;        // added to the bars shown
-		time::Ticks barShift = 0; // how much later than the signatures' the bars shown start: ruler tracks' offset
-		int userFramesPerSecond = time::g_userFramesPerSecond;
+		double startTime = 0.0;       // what seconds, timecode and user frames show at the project start
+		double sampleStart = 0.0;     // what samples show at the project start, in seconds: ruler tracks' time offset
+		int barOffset = 0;            // added to the bars shown
+		time::Ticks barShift = 0;     // how much later than the signatures' the bars shown start: ruler tracks' offset
+		int userFramesPerSecond = 30; // the user setting transport.userFramesPerSecond, until read
+	};
+
+	// The user setting transport.userFramesPerSecond, the frame rate of the user frames time format.
+	inline constexpr const char* g_userFramesPerSecondKey = "transport.userFramesPerSecond";
+
+	// Follows the user setting transport.userFramesPerSecond: reads it when made and follows settings.changed,
+	// calling changed with each new rate (at least 1). Use it on the UI thread; the binding must outlive it.
+	class UserFramesSetting
+	{
+	public:
+		UserFramesSetting(EngineBinding& binding, std::function<void(int)> changed);
+		~UserFramesSetting();
+		UserFramesSetting(const UserFramesSetting&) = delete;
+		UserFramesSetting& operator=(const UserFramesSetting&) = delete;
+		UserFramesSetting(UserFramesSetting&&) = delete;
+		UserFramesSetting& operator=(UserFramesSetting&&) = delete;
+
+		int framesPerSecond() const { return m_framesPerSecond; }
+
+	private:
+		void apply(const engine::Json& value, bool fromChange);
+
+		std::function<void(int)> m_notify;
+		int m_framesPerSecond = 30;
+		bool m_known = false; // settings.changed came before settings.get's answer
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the answer after it went
+		std::optional<Subscription> m_changed;
 	};
 
 	// The tempo, signatures, sample rate, frame rate, start time and bar offset of a project as project.get returns
-	// it. Keeps the defaults, with a warning in the log, for a tempo or signature map it can't read. Views that show
-	// time every frame keep a context and read it again per project answer instead (EventDisplay::time,
-	// readTimeContext); building one walks the project's JSON and costs what its tempo and signature maps do.
-	TimeContext projectTime(const engine::Json& project);
+	// it, with userFramesPerSecond for the user frames format (30 by default). Keeps the defaults, with a warning in
+	// the log, for a tempo or signature map it can't read. Views that show time every frame keep a context and read
+	// it again per project answer instead (EventDisplay::time, readTimeContext); building one walks the project's JSON
+	// and costs what its tempo and signature maps do.
+	TimeContext projectTime(const engine::Json& project, int userFramesPerSecond = 30);
 
 	// The time format an editor view shows its ruler's and its times in (reference manual pp. 1132, 69): the view's
 	// timeFormat (editor.set), or the project's primary time format (project.get's timeFormat) while it is "project".

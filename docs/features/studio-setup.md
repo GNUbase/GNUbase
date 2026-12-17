@@ -55,9 +55,10 @@ MCP and Lua scripts can do all it does.
   opens the dummy device again with its own settings if it still can't be used. The Reset above a ports table
   restores the system names and makes every port visible, sent with Apply or OK.
 - **`audio.set`** changes some of the device's settings and keeps the others, including the dummy device's own
-  (channels, latencies, loopback, input): the dialog changes the sample rate without losing what a test set up. The
-  device opens again, runs on if it ran, and if it can't open with the new settings it opens with the old ones and
-  the command fails.
+  (channels, latencies, loopback, input): the dialog changes the sample rate without losing what a test set up.
+  `sampleRate` and `blockSize` are also saved as the user settings `audio.sampleRate` and `audio.blockSize`, which the
+  windowed app opens its device with when it starts. The device opens again, runs on if it ran, and if it can't open
+  with the new settings it opens with the old ones and the command fails.
 - **Audio ports.** `audio.setPort` gives a port of the device a name to show (`showAs`; empty for the system name) and
   hides or shows it (`visible`), for routing menus and the audio connections window to use. `audio.ports`
   lists both with every port and `audio.portsChanged` sends them when they change. Busses keep using ports by their
@@ -101,14 +102,14 @@ MCP and Lua scripts can do all it does.
   MIDI backends), Apply switches to its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device
   without a current clock source until the user picks one. The message line says why the device chosen last can't be
   used and names the fallback that plays instead, the dummy device or the backend's default device; Apply and OK leave
-  the fallback alone until the driver list is touched, and then Apply saves it as the user's choice at the block size
-  it plays with. Running the command again keeps the one open dialog.
-  `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with
-  the same settings folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`;
-  that two engines on one settings folder each change a port and the file keeps both; that a later GNUbase's members of
-  an entry stay, and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`,
-  `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
-  `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
-  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy
-  MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a port plugged
-  in before a settings change reaches the clients with the `midi.refresh` after it.
+  the fallback alone until the driver list is touched, and then Apply saves it as the user's choice at the block size it
+  plays with. Outside the open dialog a fallback shows as an Audio Device notice. Running the command again keeps the
+  one open dialog. `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an
+  engine restart with the same settings folder, wait for an unplugged MIDI port and a device that is not open, and
+  follow `settings.reset`; that two engines on one settings folder each change a port and the file keeps both; that a
+  later GNUbase's members of an entry stay, and an entry that doesn't fit stays in the file while the others count; that
+  an `audio.setPort`, `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no
+  `settings.changed`, `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port
+  settings send `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted
+  with a dummy MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a
+  port plugged in before a settings change reaches the clients with the `midi.refresh` after it.

@@ -7,6 +7,7 @@
 #include "ui/canvas.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/toolbox.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -39,6 +40,8 @@ namespace gnubase::ui
 			{SampleTool::Scrub, "scrub"},
 		}};
 		constexpr std::array<const char*, 5> g_toolTitles = {"Range Selection", "Draw", "Zoom", "Play", "Scrub"};
+		constexpr std::array<const char*, 5> g_toolIcons = {
+			"tool-range", "tool-draw", "tool-zoom", "tool-audition", ""};
 
 		// Set up Window Layout's parts (p. 614): the class the root gets while one is hidden.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_layout = {{
@@ -54,6 +57,28 @@ namespace gnubase::ui
 			{"loop", "Select in Loop"},
 			{"event", "Select Event"},
 		}};
+
+		// The Beats filter's beat values (p. 638, #753), with the labels the pop-up shows.
+		constexpr std::array<std::pair<const char*, const char*>, 10> g_beats = {{
+			{"off", "Off"},
+			{"1/1", "1/1"},
+			{"1/2", "1/2"},
+			{"1/4", "1/4"},
+			{"1/8", "1/8"},
+			{"1/16", "1/16"},
+			{"1/32", "1/32"},
+			{"1/4T", "1/4 Triplet"},
+			{"1/8T", "1/8 Triplet"},
+			{"1/16T", "1/16 Triplet"},
+		}};
+
+		std::string beatLabel(const std::string& beats)
+		{
+			for (const auto& [value, label] : g_beats)
+				if (beats == value)
+					return label;
+			return beats;
+		}
 
 		// The Hitpoints section's Create section (p. 638), as event.fromHitpoints names them.
 		constexpr std::array<std::pair<const char*, const char*>, 7> g_creates = {{
@@ -170,7 +195,14 @@ namespace gnubase::ui
 	}
 
 	SampleEditor::SampleEditor(EngineBinding& binding, Rml::Element& root)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_closeEvent(g_dialogCloseEvent)
+		: m_binding(binding), m_userFrames(binding,
+								  [this](int rate)
+								  {
+									  m_time.userFramesPerSecond = rate;
+									  if (m_project.contains("audioEvents"))
+										  render();
+								  }),
+		  m_root(root.GetObserverPtr()), m_closeEvent(g_dialogCloseEvent)
 	{
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
@@ -200,12 +232,20 @@ namespace gnubase::ui
 			return std::string(R"(<div class="se-filter"><span class="se-filter-label">)") + label +
 				R"(</span><slider id=")" + id + R"(" )" + range + "/></div>";
 		};
+		std::string beatsMenu;
+		for (const auto& [value, label] : g_beats)
+			beatsMenu += std::string(R"(<menuitem type="toggle" beats=")") + value + '"' +
+				(std::string(value) == "off" ? " checked" : "") + ">" + label + "</menuitem>";
 		// The Hitpoints section (pp. 637-647), with the options of Convert Hitpoints to MIDI Notes (pp. 646-647).
 		const std::string hitpoints = R"(<div class="section-header">Hitpoints</div>)"
 									  R"(<button id="se-edit-hitpoints">Edit Hitpoints</button>)" +
 			filter("se-threshold", "Threshold", R"(min="-60" max="0" default="-60" step="0.5")") +
 			filter("se-intensity", "Intensity", R"(min="0" max="1" default="0" step="0.01")") +
 			filter("se-minimum-length", "Minimum Length", R"(min="0" max="1000" default="0" step="1")") +
+			R"(<div class="se-filter"><span class="se-filter-label">Beats</span>)" +
+			R"(<button id="se-beats" menu="se-beats-menu">Off</button></div>)" +
+			R"(<div class="se-filter off" id="se-beats-tolerance-row"><span class="se-filter-label">Tolerance</span>)" +
+			R"(<slider id="se-beats-tolerance" min="1" max="50" default="25" step="1"/></div>)" +
 			R"(<button id="se-remove-hitpoints">Remove All</button><div class="section-header">Create</div>)" +
 			creates +
 			R"(<div class="se-midi-options off"><div class="section-header">Convert Hitpoints to MIDI Notes</div>)"
@@ -280,7 +320,21 @@ namespace gnubase::ui
 			R"(<menuitem zoom="outVertical">Zoom Out Vertically</menuitem>)"
 			R"(<menuitem zoom="inWaveform">Zoom In On Waveform Vertically</menuitem>)"
 			R"(<menuitem zoom="outWaveform">Zoom Out Of Waveform Vertically</menuitem>)"
-			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu></div>)");
+			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu>)" +
+			R"(<menu id="se-beats-menu">)" + beatsMenu + R"(</menu></div>)");
+		std::vector<ToolboxItem> toolboxItems;
+		toolboxItems.reserve(g_tools.size());
+		for (size_t i = 0; i < g_tools.size(); ++i)
+			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
+				std::string(g_toolIcons[i]).empty() ? std::string(g_toolTitles[i]) : std::string()});
+		if (Rml::Element* display = root.QuerySelector(".se-display"))
+			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "se-toolbox", "se-tool", toolboxItems,
+				[this](const std::string& name)
+				{
+					for (const auto& [tool, each] : g_tools)
+						if (name == each)
+							setTool(tool);
+				});
 		for (const Rml::EventId event : g_rootEvents)
 			root.AddEventListener(event, this);
 		for (const Rml::EventId event : g_documentEvents)
@@ -463,6 +517,8 @@ namespace gnubase::ui
 			setClass(button, "checked", attribute(*button, "se-tool") == name);
 		if (Rml::Element* editor = root->QuerySelector(".sample-editor"))
 			editor->SetAttribute("tool", name);
+		if (m_toolbox)
+			m_toolbox->check(name);
 	}
 
 	// ponytail: reads the whole project after every change, as the MIDI editors do.
@@ -483,7 +539,7 @@ namespace gnubase::ui
 				if (result.ok())
 				{
 					m_project = result.value;
-					m_time = projectTime(m_project);
+					m_time = projectTime(m_project, m_userFrames.framesPerSecond());
 					requestView(); // the view has the event's new section, or that it is gone
 				}
 				if (std::exchange(m_stale, false))
@@ -763,6 +819,20 @@ namespace gnubase::ui
 			setValue(root->QuerySelector("#se-intensity"), filter.at("intensity").get<double>());
 			setValue(root->QuerySelector("#se-minimum-length"),
 				std::round(filter.at("minimumLength").get<double>() * 1000.0 / sampleRate()));
+			const std::string beats = filter.value("beats", "off");
+			setInner(root->QuerySelector("#se-beats"), Rml::StringUtilities::EncodeRml(beatLabel(beats)));
+			setClass(root->QuerySelector("#se-beats-tolerance-row"), "off", beats == "off");
+			setValue(root->QuerySelector("#se-beats-tolerance"), filter.value("beatsTolerance", 25.0));
+			Rml::ElementList beatItems;
+			root->QuerySelectorAll(beatItems, "#se-beats-menu menuitem");
+			for (Rml::Element* menuItem : beatItems)
+			{
+				const bool checked = attribute(*menuItem, "beats") == beats;
+				if (!checked && menuItem->HasAttribute("checked"))
+					menuItem->RemoveAttribute("checked");
+				else if (checked && !menuItem->HasAttribute("checked"))
+					menuItem->SetAttribute("checked", "");
+			}
 		}
 
 		// The info line (p. 614): the clip's format and length, the selection range and the zoom, in sample frames.
@@ -1322,6 +1392,13 @@ namespace gnubase::ui
 			process(attribute(*item, "process"));
 			return;
 		}
+		if (const Rml::Element* item = withAttribute(&target, "beats", root))
+		{
+			if (hasEvent())
+				m_binding.send(
+					"clip.setHitpointFilter", {{"clip", m_view.at("clip")}, {"beats", attribute(*item, "beats")}});
+			return;
+		}
 		if (const Rml::Element* button = withAttribute(&target, "se-tool", root))
 		{
 			for (const auto& [tool, name] : g_tools)
@@ -1616,7 +1693,8 @@ namespace gnubase::ui
 				"clip.setWarp", {{"clip", m_view.at("clip")}, {"tempo", event.GetParameter<float>("value", 120.0F)}});
 			return;
 		}
-		if (!hasEvent() || (id != "se-threshold" && id != "se-intensity" && id != "se-minimum-length"))
+		if (!hasEvent() ||
+			(id != "se-threshold" && id != "se-intensity" && id != "se-minimum-length" && id != "se-beats-tolerance"))
 			return;
 		const double value = event.GetParameter<float>("value", 0.0F);
 		Json parameters = {{"clip", m_view.at("clip")}};
@@ -1624,8 +1702,10 @@ namespace gnubase::ui
 			parameters["threshold"] = value;
 		else if (id == "se-intensity")
 			parameters["intensity"] = value;
-		else
+		else if (id == "se-minimum-length")
 			parameters["minimumLength"] = std::llround(value * sampleRate() / 1000.0);
+		else
+			parameters["beatsTolerance"] = value;
 		m_binding.sendStep(event.GetParameter<int>("gesture", 0), "hitpoint filter " + id, "Filter hitpoints",
 			Json::array({{{"command", "clip.setHitpointFilter"}, {"parameters", parameters}}}));
 	}

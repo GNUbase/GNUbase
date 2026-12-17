@@ -113,9 +113,10 @@
 
 		local settings = {} -- the setting as the dialog edits it, by type
 		local defaults = {}
-		-- ui.trackWidths as the dialog edits it, with what it doesn't know, e.g. from a later GNUbase
+		-- ui.trackWidths as the dialog edits it, with what it doesn't know, e.g. from a later GNUbase; the defaults
+		-- come from settings.list, so they can't drift from the engine.
 		local widths = {controls = {}}
-		local defaultWidths = {name = 0, controls = {}}
+		local defaultWidths = {}
 		local shownType = "audio" -- the type whose controls area width the field shows
 
 		local function copy(list)
@@ -159,7 +160,7 @@
 			return shown
 		end
 
-		-- A type's controls area width in from, a value of ui.trackWidths.
+		-- A type's controls area width in from, a value of ui.trackWidths, or its default.
 		local function areaWidth(from, type)
 			return (from.controls or {})[type] or (defaultWidths.controls or {})[type] or defaultWidths.name
 		end
@@ -184,9 +185,9 @@
 				controls[key] = value
 			end
 			widths.controls = controls
-			local name = document:GetElementById("track-name-width")
-			name:SetAttribute("value", string.format("%g", widths.name))
-			name:SetAttribute("default", string.format("%g", defaultWidths.name))
+			local nameField = document:GetElementById("track-name-width")
+			nameField:SetAttribute("default", string.format("%g", defaultWidths.name))
+			nameField:SetAttribute("value", string.format("%g", widths.name))
 			dialog.show(document)
 		end
 
@@ -222,9 +223,9 @@
 			hiddenList:SetAttribute("value", contains(hidden, selected) and selected or "")
 			visibleList:SetAttribute("value", contains(shown, selected) and selected or "")
 			shownType = type
-			local controls = document:GetElementById("controls-area-width")
-			controls:SetAttribute("value", string.format("%g", areaWidth(widths, type)))
-			controls:SetAttribute("default", string.format("%g", areaWidth(defaultWidths, type)))
+			local widthField = document:GetElementById("controls-area-width")
+			widthField:SetAttribute("default", string.format("%g", areaWidth(defaultWidths, type)))
+			widthField:SetAttribute("value", string.format("%g", areaWidth(widths, type)))
 		end
 
 		function dialog.add(document)

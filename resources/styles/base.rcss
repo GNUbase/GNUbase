@@ -2275,6 +2275,14 @@ menu input.automation-search
 	margin: 2dp 4dp;
 }
 
+/* The Activate Part for Editing menu's search field (docs/features/midi-editors.md). */
+menu input.editor-part-search
+{
+	display: block;
+	width: 200dp;
+	margin: 2dp 4dp;
+}
+
 menu menuitem.hidden,
 menu menuseparator.hidden
 {
@@ -2600,13 +2608,13 @@ th
 	padding: 3dp 10dp;
 	white-space: nowrap;
 	font-weight: bold;
-	border-bottom: 1px solid;
+	border-bottom-width: 1px;
 }
 
 tfoot td
 {
 	font-weight: bold;
-	border-top: 1px solid;
+	border-top-width: 1px;
 }
 
 /* Splitters between the elements of a flex row or column; the grip shows which way they move, and so does the pointer:
@@ -2931,7 +2939,7 @@ splitter.column .splitter-grip-horizontal
 }
 
 .inspector-empty, .inspector.empty .inspector-header, .inspector.empty .inspector-sections,
-.inspector .unavailable, .inspector-section.collapsed .section-body
+.inspector .unavailable, .insert .unavailable, .inspector-section.collapsed .section-body
 {
 	display: none;
 }
@@ -3075,6 +3083,31 @@ splitter.column .splitter-grip-horizontal
 	margin-right: 4dp;
 }
 
+/* The divider between a channel's pre-fader and post-fader insert slots (#113, docs/features/plugin-slots.md): a
+   line in a grip only at the place it is at, which is dragged to another. */
+.insert-divider
+{
+	display: block;
+	height: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
+.insert-divider.at
+{
+	height: 2dp;
+	padding: 1dp 0;
+	cursor: ns-resize;
+	drag: drag;
+	focus: none;
+}
+
+.insert-divider-line
+{
+	display: block;
+	height: 2dp;
+}
+
 /* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the
    themes color it. */
 .event-indicator
@@ -3187,16 +3220,35 @@ menuitem svg.effect-favorite
 	height: 22dp;
 }
 
+.inspector .signature-event-bar, .inspector .signature-event-name
+{
+	height: 20dp;
+	min-width: 0;
+	padding: 2dp 4dp;
+}
+
 .inspector .signature-event-bar
 {
 	width: 32dp;
-	flex-shrink: 0;
+	flex: 0 0 32dp;
+	text-align: right;
+}
+
+.inspector .signature-event-bar input.text
+{
+	text-align: right;
 }
 
 .inspector .signature-event-name
 {
 	width: 40dp;
-	flex-shrink: 0;
+	flex: 0 0 40dp;
+	text-align: left;
+}
+
+.inspector .signature-event-name input.text
+{
+	text-align: left;
 }
 
 .inspector .signature-event-pattern

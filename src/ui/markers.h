@@ -69,7 +69,7 @@ namespace gnubase::ui
 		int64_t position(const Track& track, double seconds) const;
 	};
 
-	ProjectMarkers readMarkers(const engine::Json& project);
+	ProjectMarkers readMarkers(const engine::Json& project, int userFramesPerSecond = 30);
 
 	// Which markers the event display shows as lines across every track: the user setting ui.markerLines.
 	enum class MarkerLineMode : uint8_t
@@ -307,6 +307,7 @@ namespace gnubase::ui
 		Rml::Element* m_tracks = nullptr;
 		Rml::Element* m_functions = nullptr;
 		ProjectMarkers m_markers;
+		UserFramesSetting m_userFrames;
 		std::vector<MarkerItem> m_listed;
 		int64_t m_cursorSample = 0; // showCursor converts it at the project's current sample rate
 		uint64_t m_arrow = 0;       // the marker at the cursor

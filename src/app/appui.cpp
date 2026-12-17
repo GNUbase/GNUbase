@@ -603,8 +603,8 @@ namespace gnubase::app
 			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
-				return std::make_shared<ui::InstrumentRack>(
-					m_binding, m_meters, m_projectReads, element,
+				auto rack = std::make_shared<ui::InstrumentRack>(
+					m_binding, m_meters, m_projectReads, m_strings, element,
 					[this]
 					{
 						ui::Window* window = m_docking.windowOf("instruments");
@@ -644,6 +644,8 @@ namespace gnubase::app
 								presets(window != nullptr ? *window : m_main, channel);
 							});
 					});
+				m_instrumentRack = rack;
+				return rack;
 			}});
 		// Moving a panel destroys its old view, so do it after the key or menu event has finished.
 		for (const bool floating : {false, true})
@@ -782,6 +784,8 @@ namespace gnubase::app
 			  "plugin.recovered", [this](const engine::Event& event) { pluginReloaded(event.data, true); })),
 		  m_pluginReloadFailedEvent(m_binding.on(
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
+		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
+			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
@@ -879,6 +883,8 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
+					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -1854,6 +1860,38 @@ namespace gnubase::app
 		addScripts();
 		addKeyCommandsDialog();
 		addWorkspaces();
+		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
+		// event for the binding to hear: show what audio.get says failed, if anything.
+		m_binding.send("audio.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.at("failed").is_object())
+					showAudioFallback(result.value.at("failed"), result.value.at("device"));
+			});
+	}
+
+	void AppUi::showAudioFallback(const engine::Json& failure, const engine::Json& device)
+	{
+		if (!failure.is_object())
+			return;
+		// Studio Setup's message line already says which device couldn't be used and what plays instead.
+		if (auto* setup = dynamic_cast<Rml::ElementDocument*>(m_studioSetup.get());
+			setup != nullptr && setup->GetParentNode() != nullptr)
+			return;
+		const std::string backend = failure.value("backend", std::string());
+		const std::string id = failure.value("device", std::string());
+		const std::string reason = failure.value("reason", std::string());
+		std::string instead = "the dummy device";
+		if (device.is_object() && device.value("backend", std::string()) != "dummy")
+		{
+			std::string name = device.value("name", std::string());
+			if (name.empty())
+				name = device.value("id", std::string());
+			instead = device.value("backend", std::string()) + " - " + name;
+		}
+		const std::string message = "Cannot use " + backend + (id.empty() ? "" : " - " + id) + ": " + reason + "; " +
+			instead + " plays instead";
+		m_files.showNotice(m_main.id(), "Audio Device", message);
 	}
 
 	void AppUi::showKeyCommandsError(ui::WindowId window, const std::string& title, const std::string& error)
@@ -2619,7 +2657,7 @@ namespace gnubase::app
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document->GetElementById("track-list"))
-			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, *tracks);
+			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_strings, *tracks);
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
@@ -2984,14 +3022,14 @@ namespace gnubase::app
 		// The mixer in the lower zone (reference manual pp. 434-436), with a view of its own.
 		m_docking.add({"mixer", "Mixer", "project", "lower", [this](Rml::Element& element)
 			{
-				auto mixer = std::make_shared<ui::Mixer>(
-					m_binding, m_meters, m_docking, element, "lower", ui::MixerKind::LowerZone, mixerActions());
+				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
+					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
 			"Shows the mixer in the project window's lower zone, or hides the zone while it shows the mixer; while the "
-			"mixer is in a window of its own, brings that window to the front with the focus.",
+			"panel is in a window of its own, it brings that window to the front with the focus.",
 			[this](ui::Window&, Rml::Element*)
 			{
 				if (m_docking.showing("mixer") && m_docking.windowOf("mixer") == nullptr)
@@ -3235,8 +3273,8 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the channel settings window from " + file.u8string());
 			}
 			document->Show();
-			shown->mixer = std::make_unique<ui::Mixer>(
-				m_binding, m_meters, m_docking, *root, std::string(), ui::MixerKind::ChannelSettings, mixerActions());
+			shown->mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root, std::string(),
+				ui::MixerKind::ChannelSettings, mixerActions());
 			m_docking.attach(name, *document);
 		}
 		shown->mixer->showTrack(track);
@@ -3426,7 +3464,32 @@ namespace gnubase::app
 				if (!parts.empty())
 					m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}});
 			}});
+		// Activate Next Part and Activate Previous Part (p. 702): the focused editor's parts, going round at the ends.
+		for (const bool next : {true, false})
+			m_keys.add({next ? "editor.activateNextPart" : "editor.activatePreviousPart",
+				next ? "Activates the next part for editing in the focused editor."
+					 : "Activates the previous part for editing in the focused editor.",
+				[this, next](ui::Window& window, Rml::Element* zone)
+				{
+					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+						editor->activatePart(next);
+				}});
 		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
+	}
+
+	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
+	{
+		if (window.id() == m_editor.window)
+			return editorWindow();
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr)
+			return nullptr;
+		if (const Rml::Element* focus = window.context().GetFocusElement(); focus != nullptr && lower->owns(focus))
+			return lower;
+		for (const Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
+			if (each->GetId() == "lower-zone")
+				return lower;
+		return nullptr;
 	}
 
 	std::vector<uint64_t> AppUi::selected(const char* kind) const
@@ -3703,7 +3766,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the mixer window from " + file.u8string());
 		}
 		document->Show();
-		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_meters, m_docking, *root,
+		shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *root,
 			"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
 		m_docking.attach("mixer" + std::to_string(number), *document);
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
@@ -3962,7 +4025,8 @@ namespace gnubase::app
 	std::shared_ptr<void> AppUi::createInspector(Rml::Element& element)
 	{
 		auto inspector = std::make_shared<ui::Inspector>(
-			m_binding, element, [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
+			m_binding, m_strings, element,
+			[this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); },
 			[this](uint64_t track) { m_shell.post([this, track] { openArticulationMaps(m_main, track); }); },
 			[this](uint64_t track, bool project)
 			{

@@ -86,8 +86,11 @@ namespace gnubase::engine
 		{
 			Json json = toJson(slot);
 			json.erase("state"); // only files need it
-			const std::vector<ObjectId>& slots = project.channels.at(slot.channel).slots;
-			json["index"] = std::distance(slots.begin(), std::find(slots.begin(), slots.end(), slot.id));
+			const Channel& channel = project.channels.at(slot.channel);
+			const auto index = static_cast<size_t>(
+				std::distance(channel.slots.begin(), std::find(channel.slots.begin(), channel.slots.end(), slot.id)));
+			json["index"] = index;
+			json["preFader"] = index < channel.preFaderSlots;
 			json["status"] = status ? status(slot.id) : "noDevice";
 			return json;
 		}
@@ -451,10 +454,12 @@ namespace gnubase::engine
 		const Json slotResult = {
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
 		const std::string slotText =
-			"A slot has its id, channel, index (0 is the top), plugin, name, bypass, active, the parameters set on its "
-			"plugin (see parameter.list), its split (the mono channels its stereo output is routed to, left and right, "
-			"absent when off), its sideChain (the sources of its side-chain inputs: each input, channel, level and "
-			"preFader, absent when off) and the status of its plugin in the audio engine: \"loading\" (being made or "
+			"A slot has its id, channel, index (0 is the top), preFader (whether the channel's preFaderSlots divider "
+			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
+			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
+			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
+			"channel, level and preFader, absent when off) and the status of its plugin in the audio engine: "
+			"\"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
 			"open). A command reports the status as of the command; plugin.changed announces it when it changes.";
@@ -471,7 +476,8 @@ namespace gnubase::engine
 			{"plugin.insert", 1,
 				"Puts a plugin into a slot of a channel with audio (not a MIDI channel), at index or else below the "
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
-				"audio passes through the slots from top to bottom before the fader. plugin is a built-in effect, "
+				"audio passes through the slots from top to bottom, those before the channel's preFaderSlots divider "
+				"before the fader and the others after it. plugin is a built-in effect, "
 				"\"builtin:<id>\" with an id from processor.list that isn't an instrument, or an effect of another "
 				"format the plugin scan knows (\"<format>:<id>\", see plugins.get). The plugin must be one the "
 				"selectors offer: not hidden (plugins.setHidden) and in its kind's active collection "
@@ -786,6 +792,121 @@ namespace gnubase::engine
 				Json described = describe(project, slot, m_slotStatus);
 				context.emit("plugin.changed", {{"slot", described}});
 				return Json{{"slot", std::move(described)}};
+			});
+		const Json editorSchema = objectSchema(
+			{{"slot", idSchema}, {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},
+				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}}},
+			{"slot", "floating", "width", "height", "canResize"});
+		const Json editorSlotSchema = objectSchema({{"slot", idSchema}}, {"slot"});
+		addControl(engine,
+			{"plugin.openEditor", 1,
+				"Opens a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
+				"creates "
+				"and shows the editor in its host process; floating asks for a floating window, and scale is the UI "
+				"scale "
+				"(1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, its "
+				"size "
+				"and whether it can be resized, and the job's result is the same editor. The job fails if the plugin "
+				"has "
+				"no editor or cannot open it.",
+				objectSchema({{"slot", idSchema}, {"floating", {{"type", "boolean"}}},
+								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
+					{"slot"}),
+				jobResult, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Slot& slot = findSlot(m_project, parameters);
+				const bool floating = parameters.value("floating", false);
+				const double scale = parameters.value("scale", 1.0);
+				require(std::isfinite(scale) && scale > 0.0, "scale must be positive");
+				const ObjectId slotId = slot.id;
+				const std::string plugin = slot.plugin;
+				const auto open = m_slotEditors.open;
+				require(static_cast<bool>(open), "plugin editors are not available");
+				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
+				return engine.startJob("plugin.openEditor",
+					[slotId, plugin, generation = pending.generation, result](JobContext& job)
+					{
+						const plugins::SlotInstances::EditorResult opened = result->get();
+						if (!opened.ok)
+							throw std::runtime_error(
+								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
+						return job.command("plugin.finishOpenEditor",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+								{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
+								{"canResize", opened.canResize}});
+					});
+			});
+		addControl(engine,
+			{"plugin.finishOpenEditor", 1,
+				"Internal open-editor job completion: announces plugin.editorOpened with the slot and editor if the "
+				"slot "
+				"still hosts the same plugin instance (by plugin id and generation); otherwise refuses it. Returns the "
+				"editor. Engine-posted work only.",
+				objectSchema(
+					{{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+						{"generation", {{"type", "integer"}, {"minimum", 0}}}, {"floating", {{"type", "boolean"}}},
+						{"width", {{"type", "integer"}, {"minimum", 1}}},
+						{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}}},
+					{"slot", "plugin", "generation", "floating", "width", "height", "canResize"}),
+				editorSchema, false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only an editor open job can finish it");
+				const Json& parameters = context.parameters();
+				const Slot& slot = findSlot(m_project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while the editor opened");
+				require(m_slotEditors.generation &&
+						m_slotEditors.generation(slot.id) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while the editor opened");
+				Json editor = {{"slot", slot.id}, {"floating", parameters.at("floating")},
+					{"width", parameters.at("width")}, {"height", parameters.at("height")},
+					{"canResize", parameters.at("canResize")}};
+				context.emit("plugin.editorOpened", editor);
+				return editor;
+			});
+		addControl(engine,
+			{"plugin.closeEditor", 1,
+				"Closes a slot's plugin editor as a background job and returns its job. On success "
+				"plugin.editorClosed follows with the slot, and the job's result has the slot. The job fails if the "
+				"slot has no plugin with an editor.",
+				editorSlotSchema, jobResult, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Slot& slot = findSlot(m_project, parameters);
+				const ObjectId slotId = slot.id;
+				const auto close = m_slotEditors.close;
+				require(static_cast<bool>(close), "plugin editors are not available");
+				plugins::SlotInstances::PendingEditor pending = close(slotId);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
+				return engine.startJob("plugin.closeEditor",
+					[slotId, result](JobContext& job)
+					{
+						const plugins::SlotInstances::EditorResult closed = result->get();
+						if (!closed.ok)
+							throw std::runtime_error(
+								closed.error.empty() ? "the plugin cannot close its editor" : closed.error);
+						return job.command("plugin.finishCloseEditor", {{"slot", slotId}});
+					});
+			});
+		addControl(engine,
+			{"plugin.finishCloseEditor", 1,
+				"Internal close-editor job completion: announces plugin.editorClosed with the slot and returns the "
+				"slot. "
+				"Engine-posted work only.",
+				editorSlotSchema, editorSlotSchema, false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only an editor close job can finish it");
+				const Slot& slot = findSlot(m_project, context.parameters());
+				context.emit("plugin.editorClosed", {{"slot", slot.id}});
+				return Json{{"slot", slot.id}};
 			});
 	}
 }

@@ -126,7 +126,7 @@ namespace gnubase::engine
 			checkFades(in, out, clip.fadeIn, clip.fadeOut, project.media.at(clip.media).length, "clip");
 			clip.fadeIn = in;
 			clip.fadeOut = out;
-			Json result = {{"clip", toJson(clip)}};
+			Json result = {{"clip", toJson(project, clip)}};
 			context.emit("clip.changed", result);
 			return result;
 		}

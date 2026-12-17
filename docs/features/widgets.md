@@ -165,13 +165,14 @@ moves to an element without a title or leaves the window, and on a click, a key 
 element: no tooltip comes when the element is removed while the mouse rests on it, and a shown one goes when its element
 is removed, as when a list under the mouse is rendered anew, or kept elsewhere instead of destroyed. A new element with
 a title in the removed one's place, under the resting mouse, gets its tooltip after the usual rest, without another
-mouse move. When the mouse moves from the element onto a part of an ancestor that no other element covers (the gap
-between a toolbar's buttons), the tooltip goes and, if that ancestor has a title, its tooltip comes after the rest,
-though RmlUi sends no Mouseover there; the same happens when the element under the resting mouse is removed or kept
-elsewhere. The tooltip looks at the element under the mouse itself, and treats an element that has lost its `:hover`
-like one that is gone. An element whose Mouseover a listener stops gets no `:hover` from RmlUi, so no tooltip either,
-and costs no updates while the mouse rests on it; nothing in the app stops it. Every document gets its tooltip element
-when it loads, and the plugin keeps it for the mouse moves, which don't search the document; it lets the mouse through.
+mouse move; if it has the same title as a shown tooltip, the tooltip stays as it is, without hiding and showing again
+(#1121). When the mouse moves from the element onto a part of an ancestor that no other element covers (the gap between
+a toolbar's buttons), the tooltip goes and, if that ancestor has a title, its tooltip comes after the rest, though RmlUi
+sends no Mouseover there; the same happens when the element under the resting mouse is removed or kept elsewhere. The
+tooltip looks at the element under the mouse itself, and treats an element that has lost its `:hover` like one that is
+gone. An element whose Mouseover a listener stops gets no `:hover` from RmlUi, so no tooltip either, and costs no
+updates while the mouse rests on it; nothing in the app stops it. Every document gets its tooltip element when it loads,
+and the plugin keeps it for the mouse moves, which don't search the document; it lets the mouse through.
 
 ## Notifications
 
@@ -285,44 +286,40 @@ makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and t
 
 `tests/widgets_tests.cpp` drives each widget in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)) through
 `ui::Automation`: buttons clicked with the mouse and the keyboard, disabled buttons that ignore clicks, and toggle
-buttons that turn on and off, look different when on, and follow a data model. Knobs, faders, sliders and value
-fields are dragged (also with Shift), turned with the wheel, stepped with the arrow keys and reset with Ctrl-click,
-their parts placed where the value says; data-value binds them both ways; the wheel turns them instead of scrolling
-the page; value fields take typed numbers, also the number they show, and leave bad ones and values with more
-decimals than they show when nothing was typed. Text displays send the text typed with Enter, also the text they
-started with, and nothing with Escape or when nothing was typed. Meters show their level and peak at the right heights.
-Menus open under their button and at the mouse, inside the window, show submenus on hover, close on an item, a click
-elsewhere and Escape, skip disabled items, and work with the keys; items with a submenu show an arrow, and Right and
-Left go into and out of the submenu, but not into one with nothing to focus; Tab and Shift+Tab, also with Ctrl or Alt,
-step through a menu's and a submenu's items and round their ends without leaving the open menu, also in the project
-window's menu bar (`tests/docking_tests.cpp`), and with Down and Up skip a hidden item, also those that the parameter
-selector's search hides, where Tab reaches its search field too (`tests/automationtracks_tests.cpp`). In a menu bar the
-mouse and Right and Left move between the open menus, also from a submenu, skipping a disabled title, and Alt alone
-opens the first menu,
-closing a context menu, and closes it, leaving the focus out of the closed menu (not on macOS, nor with another key,
-a click, a mouse button going up or the wheel, nor when SDL releases Alt as the window loses the keyboard or
+buttons that turn on and off, look different when on, and follow a data model. Knobs, faders, sliders and value fields
+are dragged (also with Shift), turned with the wheel, stepped with the arrow keys and reset with Ctrl-click, their parts
+placed where the value says; data-value binds them both ways; the wheel turns them instead of scrolling the page; value
+fields take typed numbers, also the number they show, and leave bad ones and values with more decimals than they show
+when nothing was typed. Text displays send the text typed with Enter, also the text they started with, and nothing with
+Escape or when nothing was typed. Meters show their level and peak at the right heights. Menus open under their button
+and at the mouse, inside the window, show submenus on hover, close on an item, a click elsewhere and Escape, skip
+disabled items, and work with the keys; items with a submenu show an arrow, and Right and Left go into and out of the
+submenu, but not into one with nothing to focus; Tab and Shift+Tab, also with Ctrl or Alt, step through a menu's and a
+submenu's items and round their ends without leaving the open menu, also in the project window's menu bar
+(`tests/docking_tests.cpp`), and with Down and Up skip a hidden item, also those that the parameter selector's search
+hides, where Tab reaches its search field too (`tests/automationtracks_tests.cpp`). In a menu bar the mouse and Right
+and Left move between the open menus, also from a submenu, skipping a disabled title, and Alt alone opens the first
+menu, closing a context menu, and closes it, leaving the focus out of the closed menu (not on macOS, nor with another
+key, a click, a mouse button going up or the wheel, nor when SDL releases Alt as the window loses the keyboard or
 presses it as the window gets it, nor behind a modal dialog). A right click with each modifier key opens the
-`modifiercontextmenu`, and the `contextmenu` where an element has no other.
-Tooltips show after a rest and go with the mouse. Notifications show for their duration, again when set again.
-Dialogs open in the middle, move by their title bar, and close with Enter, Escape and their buttons, with the result,
-and with `ui::closeDialog`, once, also when closed again from its own close event; a value field with autofocus is
-edited as its dialog opens, even by keys typed before the next update, and Enter there clicks OK, while another value
-field keeps Enter.
-Tabs show their panels. List views select with clicks, Ctrl, Shift and the keys, and follow their data; trees expand and
-collapse by click and keys, with indents by level; tables select body rows only, and the keys go through several tables
-in the document's order. Rows rebuilt by code keep the selection given by the view's `value`: all rows rebuilt twice
-between two updates, a single row replaced, and rows rebuilt or a `value` set just before a key or a click, after which
-Down skips a collapsed parent's children, Right and Left expand and collapse, and Shift+Down, Shift-click and
-Ctrl-click extend the rebuilt selection; Shift-click with `shiftdeselects` deselects a selected row. When code replaces
-a row that isn't selected, Shift+Up goes on from the keys' row and the anchor; rows that keep their elements but get
-other values are selected by value; and in a collapsed parent, Down and Shift+Down go from the nearest shown row above
-a selected row, also one that was clicked before the collapse, and the range deselects the hidden row. A drag held past
-a view's edge scrolls it with `dragscroll` only, and it stops when the view loses the focus, when the dragged element
-is removed (also a focusable one, which passes the focus to the view) and when that element is no longer `:active`
-without a dragend; splitters move the boundary in a row and in a column, never below nothing. The color picker picks
-from its field, its hue strip and its numbers, draws the old and the new color, and follows its data.
-`widgets::fill` drops a fill of a drop-down list from the change that its own fill sends, also with a fill of another
-list in between, so the list keeps the options of the fill that sent it (#1719), and also from the change of another
-list that its change fills, at any depth (#1748). The splitters test also checks room taken from a flexible element
-that isn't next to the splitter, and the fallback to the element beside the splitter when no element of the row is
-flexible.
+`modifiercontextmenu`, and the `contextmenu` where an element has no other. Tooltips show after a rest, a shown one
+stays when its element is rendered anew with the same title, and they go with the mouse. Notifications show for their
+duration, again when set again. Dialogs open in the middle, move by their title bar, and close with Enter, Escape and
+their buttons, with the result, and with `ui::closeDialog`, once, also when closed again from its own close event; a
+value field with autofocus is edited as its dialog opens, even by keys typed before the next update, and Enter there
+clicks OK, while another value field keeps Enter. Tabs show their panels. List views select with clicks, Ctrl, Shift and
+the keys, and follow their data; trees expand and collapse by click and keys, with indents by level; tables select body
+rows only, and the keys go through several tables in the document's order. Rows rebuilt by code keep the selection given
+by the view's `value`: all rows rebuilt twice between two updates, a single row replaced, and rows rebuilt or a `value`
+set just before a key or a click, after which Down skips a collapsed parent's children, Right and Left expand and
+collapse, and Shift+Down, Shift-click and Ctrl-click extend the rebuilt selection; Shift-click with `shiftdeselects`
+deselects a selected row. When code replaces a row that isn't selected, Shift+Up goes on from the keys' row and the
+anchor; rows that keep their elements but get other values are selected by value; and in a collapsed parent, Down and
+Shift+Down go from the nearest shown row above a selected row, also one that was clicked before the collapse, and the
+range deselects the hidden row. A drag held past a view's edge scrolls it with `dragscroll` only, and it stops when the
+view loses the focus, when the dragged element is removed (also a focusable one, which passes the focus to the view) and
+when that element is no longer `:active` without a dragend; splitters move the boundary in a row and in a column, never
+below nothing. The color picker picks from its field, its hue strip and its numbers, draws the old and the new color,
+and follows its data. `widgets::fill` drops a fill of a drop-down list from the change that its own fill sends, also
+with a fill of another list in between, so the list keeps the options of the fill that sent it (#1719), and also from
+the change of another list that its change fills, at any depth (#1748). The splitters test also checks room taken from a flexible element that isn't next to the splitter, and the fallback to the element beside the splitter when no element of the row is flexible.

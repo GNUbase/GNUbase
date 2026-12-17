@@ -68,8 +68,9 @@ namespace gnubase::ui
 
 		// {"elements": [...]}: the window's documents, or the elements the CSS selector matches in them, as trees of
 		// elements with tag, id, classes, the other attributes, a form control's value, a drop-down list's options
-		// (each its value, text and whether it's selected), pseudo-classes such as hover or checked, whether they're
-		// visible, their border box and their children, depth levels deep (all if it's negative). Text is a child
+		// (each its value, text, whether it's selected and userData when it's marked data-i18n-user), pseudo-classes
+		// such as hover or checked, whether they're visible, their border box and their children, depth levels deep
+		// (all if it's negative). Text is a child
 		// {"text": ...}; an element whose children are left out has its text instead.
 		engine::Json dom(std::optional<WindowId> window, const std::string& selector, int depth);
 
@@ -89,8 +90,8 @@ namespace gnubase::ui
 
 		// Presses the left button at from, moves to to in steps and releases it there, holding the modifiers. RmlUi's
 		// clock (ui/rmlui.h) moves on by a second between the press and the first step, as if the button were held
-		// that long, so that presses that become drags only after a delay do. Returns the element under the mouse at
-		// the end.
+		// that long, so that presses that become drags only after a delay do; the clock stays there, so it never goes
+		// back and a click or drag right after is no double click. Returns the element under the mouse at the end.
 		engine::Json drag(std::optional<WindowId> window, const Target& from, const Target& to,
 			const std::vector<std::string>& modifiers = {});
 

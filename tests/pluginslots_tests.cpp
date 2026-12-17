@@ -286,6 +286,42 @@ TEST_CASE("the audio passes the slots from top to bottom", "[integration]")
 	CHECK_THAT(peakDb(client), WithinAbs(-32.0, 0.5)); // limited to -20 dB, then 12 dB less
 }
 
+TEST_CASE("a post-fader slot processes the channel after its fader, and the graph puts it after the channel node",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId channel = monitorSine(client, 1000.0, -6.0);
+	const Json gain = insert(client, channel, "builtin:gainPan");
+	const Json limiter = insert(client, channel, "builtin:limiter");
+	waitForPlugin(client, gain, "active");
+	waitForPlugin(client, limiter, "active");
+	setParameter(client, channel, gain, g_gain, -12.0);
+	setParameter(client, channel, limiter, g_limiterCeiling, -20.0);
+	run(client, "channel.set", {{"channel", channel}, {"volume", -6.0}});
+	// Both slots before the fader: gain to -18 dB, limited to -20 dB, then the fader to -26 dB.
+	CHECK_THAT(peakDb(client), WithinAbs(-26.0, 0.5));
+	// With the limiter after the fader: gain to -18 dB, the fader to -24 dB, below the ceiling.
+	run(client, "channel.set", {{"channel", channel}, {"preFaderSlots", 1}});
+	CHECK_THAT(peakDb(client), WithinAbs(-24.0, 0.5));
+
+	const Json nodes = run(client, "graph.get").at("nodes");
+	const auto nodeAt = [&nodes](const char* kind, const Json& object)
+	{
+		const auto found = std::find_if(nodes.begin(), nodes.end(),
+			[kind, &object](const Json& node) { return node.at("kind") == kind && node.at("object") == object; });
+		REQUIRE(found != nodes.end());
+		return static_cast<size_t>(std::distance(nodes.begin(), found));
+	};
+	const size_t sourceNode = nodeAt("channelSource", channel);
+	const size_t gainNode = nodeAt("pluginSlot", gain);
+	const size_t channelNode = nodeAt("channel", channel);
+	const size_t limiterNode = nodeAt("pluginSlot", limiter);
+	CHECK(nodes.at(gainNode).at("audioInputs") == Json::array({static_cast<int64_t>(sourceNode)}));
+	CHECK(nodes.at(channelNode).at("audioInputs") == Json::array({static_cast<int64_t>(gainNode)}));
+	CHECK(nodes.at(limiterNode).at("audioInputs") == Json::array({static_cast<int64_t>(channelNode)}));
+}
+
 TEST_CASE("a plugin moves with its slot to another channel, and a mono channel's plugin is mono", "[integration]")
 {
 	Engine engine;
@@ -1382,5 +1418,69 @@ TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactl
 		check(renderVst3Latency(true, mode, 1));
 	}
 	check(renderVst3Latency(true, "perVendor", 8));
+}
+
+TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and passes its audio through unchanged",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	setPatientDeadlines(engine);
+	const std::string path =
+		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-analyzer.clap").u8string();
+	const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+	CHECK(started.at("started") == true);
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+
+	const std::string id = "clap:org.gnubase.test.analyzer";
+	const Json state = run(client, "plugins.get");
+	Json plugin = nullptr;
+	for (const Json& each : state.at("plugins"))
+		if (each.at("id") == id)
+			plugin = each;
+	REQUIRE(!plugin.is_null());
+	CHECK(plugin.at("kind") == "effect");
+	CHECK(plugin.at("features") == Json::array({"analyzer"}));
+	CHECK(std::find(plugin.at("collections").begin(), plugin.at("collections").end(), "Default") !=
+		plugin.at("collections").end());
+	const Json defaultCollection = state.at("collections").at("effect").at("collections").at(0);
+	REQUIRE(defaultCollection.at("name") == "Default");
+	bool listed = false;
+	for (const Json& entry : defaultCollection.at("entries"))
+		if (entry.at("type") == "plugin" && entry.at("id") == id)
+			listed = true;
+	CHECK(listed);
+
+	const auto setUpDevice = [](Client& renderClient)
+	{
+		run(renderClient, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+		const ObjectId channel =
+			run(renderClient, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(renderClient, "channel.set", {{"channel", channel}, {"monitor", true}});
+		return channel;
+	};
+	Engine dryEngine;
+	Client dryClient(dryEngine);
+	setUpDevice(dryClient);
+	run(dryClient, "audio.render", {{"frames", g_vst3RenderFrames}});
+	const std::vector<float> dry =
+		run(dryClient, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_vst3RenderFrames}})
+			.at("samples")
+			.get<std::vector<float>>();
+
+	const ObjectId channel = setUpDevice(client);
+	const Json slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id");
+	waitForPlugin(client, slot, "active");
+	run(client, "audio.render", {{"frames", g_vst3RenderFrames}});
+	const std::vector<float> wet =
+		run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", g_vst3RenderFrames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	REQUIRE(wet.size() == dry.size());
+	CHECK(wet == dry);
 }
 #endif

@@ -780,6 +780,50 @@ TEST_CASE("the chord generator and the transformer give note-offs room in a full
 	}
 }
 
+TEST_CASE("a pedal release the rules pass or make takes the place of another event in a full output", "[unit]")
+{
+	EventBuffer out(1);
+	out.add(noteAt(ProcessEvent::Type::Controller, 0, 1));
+	REQUIRE(out.size() == 1);
+	SECTION("rules that don't find it")
+	{
+		// Rules that see the notes only, as the transformer's do: the sustain pedal passes them.
+		const std::array<midi::FilterLine, 1> filters = {{{0, midi::LogicalTarget::Type, midi::LogicalCondition::Equal,
+			static_cast<double>(midi::LogicalType::Note), 0.0, 0, midi::LogicalBool::And}}};
+		const processors::LogicalRulesView rules{
+			filters.data(), filters.size(), midi::LogicalFunction::Transform, nullptr, 0};
+		processors::LogicalStage stage;
+		ProcessEvent release = noteAt(ProcessEvent::Type::Controller, 1, 64);
+		release.value = 0;
+		stage.handle(release, rules, out);
+		REQUIRE(out.size() == 1);
+		CHECK(out[0].offset == 1);
+		CHECK(out[0].type == ProcessEvent::Type::Controller);
+		CHECK(out[0].key == 64);
+		CHECK(out[0].value == 0);
+	}
+	SECTION("rules that make it of another controller")
+	{
+		const std::array<midi::FilterLine, 1> filters = {{{0, midi::LogicalTarget::Type, midi::LogicalCondition::Equal,
+			static_cast<double>(midi::LogicalType::Controller), 0.0, 0, midi::LogicalBool::And}}};
+		const std::array<midi::ActionLine, 2> actions = {{
+			{midi::LogicalTarget::Subtype, midi::LogicalOperation::SetFixed, 64.0, 0.0},
+			{midi::LogicalTarget::MainValue, midi::LogicalOperation::SetFixed, 0.0, 0.0},
+		}};
+		const processors::LogicalRulesView rules{
+			filters.data(), filters.size(), midi::LogicalFunction::Transform, actions.data(), actions.size()};
+		processors::LogicalStage stage;
+		ProcessEvent controller = noteAt(ProcessEvent::Type::Controller, 2, 1);
+		controller.value = 0xFFFFFFFFU;
+		stage.handle(controller, rules, out);
+		REQUIRE(out.size() == 1);
+		CHECK(out[0].offset == 2);
+		CHECK(out[0].type == ProcessEvent::Type::Controller);
+		CHECK(out[0].key == 64);
+		CHECK(out[0].value == 0);
+	}
+}
+
 TEST_CASE("the transformer ends a note two notes share when the last of them ends", "[integration]")
 {
 	// Set channel: C4 on channels 1 and 2 both play on channel 3, once, until both are released.

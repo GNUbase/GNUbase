@@ -26,28 +26,29 @@ presets to preferences and clients can tell them from the settings that have a p
 - **Opening it.** The UI command `window.preferences` opens `resources/ui/preferences.rml`, modal, in the window it
   runs in (`app::AppUi::openPreferences`): Edit > Preferences... runs it. The manual names no key for it, so it has
   none. Running it while the dialog is open brings it to the front.
-- **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page
-  whose own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a
-  check box, a drop-down list or a number field, from its setting's schema, labelled as in the manual:
+- **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
+  own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
+  drop-down list or a number field, from its setting's schema, labelled as in the manual:
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
     (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
-    Commands for Selecting Tracks only
-    (`ui.upDownSelectsTracksOnly`). Audio: Treat Muted Audio Events like Deleted (`editing.treatMutedAudioLikeDeleted`,
-    [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades (`editing.wheelEventVolumeAndFades`,
-    [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection (`editing.automaticHitpointDetection`,
-    [hitpoints.md](hitpoints.md)), On Import Audio Files (`editing.onImportAudio`) and its settings, Copy Files
-    to Project Folder, Convert to Project Sample Rate, Split Channels and Name Format (`editing.importAudio*`,
-    [file-import.md](file-import.md)). MIDI: Legato Overlap (`editing.legatoOverlap`), Legato Mode: Between Selected
-    Notes Only (`editing.legatoBetweenSelected`). Tool Modifiers: each action's modifier keys (`ui.toolModifiers`, over
-    the defaults that `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only those that differ), chosen
-    from a list or, as in the reference (p. 1574), by holding the keys and clicking the action's Assign (Ctrl or Cmd,
-    Alt, Shift). Either way, when another action of the same tool already has those keys, the dialog asks first (p.
-    1602), naming the tool, that action and the keys; Replace gives them to the action and leaves the other without
-    any, and Cancel changes nothing (a list puts itself back). Tools: Show Toolbox on Right-Click
-    (`ui.toolboxOnRightClick`), Show Notification when Switching Tool Mode with Key Command
-    (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal Zooming Only (`ui.zoomToolHorizontalOnly`,
-    [tools.md](tools.md)).
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Select Channel/Track on Solo (`ui.selectOnSolo`,
+    off by default, [solo-mute-listen.md](solo-mute-listen.md)), Drag Delay (`editing.dragDelay`,
+    [parts-and-events.md](parts-and-events.md)). Audio: Treat Muted Audio Events like Deleted
+    (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades
+    (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection
+    (`editing.automaticHitpointDetection`, [hitpoints.md](hitpoints.md)), On Import Audio Files
+    (`editing.onImportAudio`) and its settings, Copy Files to Project Folder, Convert to Project Sample Rate, Split
+    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)). MIDI: Legato Overlap
+    (`editing.legatoOverlap`), Legato Mode: Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool
+    Modifiers: each action's modifier keys (`ui.toolModifiers`, over the defaults that
+    `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only those that differ), chosen from a list or, as in
+    the reference (p. 1574), by holding the keys and clicking the action's Assign (Ctrl or Cmd, Alt, Shift). Either way,
+    when another action of the same tool already has those keys, the dialog asks first (p. 1602), naming the tool, that
+    action and the keys; Replace gives them to the action and leaves the other without any, and Cancel changes nothing
+    (a list puts itself back). Tools: Show Toolbox on Right-Click (`ui.toolboxOnRightClick`), Show Notification when
+    Switching Tool Mode with Key Command (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal
+    Zooming Only (`ui.zoomToolHorizontalOnly`, [tools.md](tools.md)).
   - Editors: Use Drum Editor when Drum Map is assigned (`editing.useDrumEditor`, [drum-editor.md](drum-editor.md)),
     Double-click opens Editor in a Window/in Lower Zone (`editing.doubleClickOpensEditorIn`,
     [midi-editors.md](midi-editors.md)).
@@ -70,11 +71,14 @@ presets to preferences and clients can tell them from the settings that have a p
     edits as the meters draw them: a Scale list, Add and Remove, and a handle's level and colors
     ([metering.md](metering.md), pp. 467-468 and 1614). The colors new handles take (`meter.colorHandleColors`) are no
     preference: nothing in the dialog edits them.
-  - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback
-    goes on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the
-    Broadcast Wave strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI
-    Parts to Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
+  - Record: Stop after Automatic Punch Out (`audio.stopAfterPunchOut`; switched off during the post-roll, playback goes
+    on; `tests/recording_tests.cpp`). Audio: Audio Pre-Record Seconds (`audio.preRecordSeconds`), and the Broadcast Wave
+    strings, Description, Author and Reference (`audio.broadcast*`, p. 1615, text fields). MIDI: Snap MIDI Parts to
+    Bars, MIDI Record Catch Range in ms, Retrospective Record Buffer Size in Events (`midi.snapPartsToBars`,
     `midi.recordCatchRange`, `midi.retrospectiveEvents`).
+  - Transport: User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the
+    event display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
+    default ([snap.md](snap.md)).
   - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
     the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
     (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer

@@ -170,18 +170,19 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
-    [section=inserts]              audio tracks: .insert[slot=0..15] (.empty, .bypassed, .inactive, .open with its
-                                   control panel, .split with its split output on) with
+    [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
+                                   .inactive, .open with its control panel, .split with its split output on),
+                                   .insert-divider[gap=0..16] (.at at the divider's place), with
                                    button[control=inserts-0-bypass], button.insert-name,
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
                                    while the split is off), and .insert-panel with [control=inserts-0-parameter-0]
                                    etc.; a slot's context menu
-                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-remove), and the
-                                   effect selector #inspector-effect-menu with input.insert-search,
-                                   menuitem.no-effect (on a loaded slot) and menuitem[effect=builtin:eq]
-                                   (.favorite, with svg.effect-favorite)
+                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
+                                   .insert-menu-remove), and the effect selector #inspector-effect-menu with
+                                   input.insert-search, menuitem.no-effect (on a loaded slot) and
+                                   menuitem[effect=builtin:eq] (.favorite, with svg.effect-favorite)
     [section=notepad]              textarea.notepad
 ```
 
@@ -292,29 +293,33 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
-- **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row
-  per slot, top to bottom. A click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its
-  search field narrows the list to the effects whose name has the text, in any case, a star on an item marks the effect
-  as a favorite (the user setting `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above
-  all the others. Only the effects `processor.list` marks `offered` show: not hidden ones, nor ones outside their kind's
-  active collection ([plugin-manager.md](plugin-manager.md)), and `plugins.changed` takes them out of the open selector
-  and brings them back. A click on an effect goes to the slot the selector opened for: an empty row past the last plugin
-  takes it at the end of the packed slot list (`plugin.insert` without an index, which the engine refuses past the last
-  slot), and a loaded slot's effect is replaced as one undo step (`plugin.remove` and `plugin.insert` in one
-  `history.transaction`); the selector of a loaded slot offers No Effect at its top, which removes the slot's effect
-  (`plugin.remove`). The new effect's control panel opens (p. 563). A loaded slot's name or its edit button opens and
-  closes its control panel below it: a drop-down list for each parameter with options, a value field for the others,
-  sent with `parameter.set` (a drag, wheel turns or a held arrow key on a value are one undo step). Bypass and
-  Activate per slot are `plugin.set` `bypass` and `active`; bypassed and deactivated slots are dimmed. A slot's
-  context menu selects an effect for the slot (the same selector, with No Effect when it is loaded) or removes it
-  (`plugin.remove`); on a parameter of the control panel it also adds that parameter to the track's quick controls
-  (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row
-  (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and
-  the L and R destination lists: the switch sends `plugin.set` `split` with the two mono tracks the lists show (the
-  first two of the offered ones while the split was off) or `split: null` to turn it off, and a list sends
-  `plugin.set` `split` for its side, keeping the other; the lists are disabled while the split is off and offer the
-  project's mono tracks except the slot's own channel and the ones whose audio comes back to it, which would close
-  a loop.
+- **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
+  slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
+  click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
+  the effects whose name has the text, in any case, a star on an item marks the effect as a favorite (the user setting
+  `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only offered
+  effects show: the built-in ones `processor.list` marks `offered` and the third-party ones `plugins.get` lists as
+  effects that are not hidden and are in the active effect collection ([plugin-manager.md](plugin-manager.md));
+  `plugins.changed` takes them out of the open selector and brings them back. A click on an effect goes to the slot the
+  selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
+  without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
+  step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No
+  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
+  loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
+  with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
+  value are one undo step). Bypass and Activate per slot are `plugin.set` `bypass` and `active`; bypassed and
+  deactivated slots are dimmed. A slot's context menu `#inspector-insert-menu` selects an effect for the slot (the same
+  selector, with No Effect when it is loaded) or removes it (`plugin.remove`); on a parameter of the control panel it
+  also adds that parameter to the track's quick controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded
+  slot's split row (#638, [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists:
+  the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
+  the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
+  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
+  and the ones whose audio comes back to it, which would close a loop.
+- **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
+  slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
+  pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends
+  `channel.set` `preFaderSlots`, one undo step; rows above the divider are `.pre-fader`, those below it `.post-fader`.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project
@@ -324,9 +329,12 @@ no editor is displayed in the lower zone.
   [mixer-window.md](mixer-window.md)) shows the same notes.
 - **Signature Track** (pp. 163, 183, 321, [signature-track.md](signature-track.md)): on the signature track, a
   section that lists every time signature event with its bar, its signature and the click pattern it clicks, its own
-  or else the project's for its signature, else the default one. A double click on a pattern opens the Click Pattern
-  Editor on that event, whose edits give it a pattern of its own, one undo step each. The section is unavailable on
-  the other tracks.
+  or else the project's for its signature, else the default one. A double click on a bar moves the event
+  (`signature.set` `to`, bar numbers from 1; the first event's bar field is disabled) and on a signature changes it
+  (`signature.set` `numerator` and `denominator`), one undo step each and keeping the event's click pattern; invalid
+  text and edits the engine refuses show the event's values again. A double click on a pattern opens the Click
+  Pattern Editor on that event, whose edits give it a pattern of its own, one undo step each. The section is
+  unavailable on the other tracks.
 - **Set up Sections** (p. 167): a right click on an empty area of the inspector (not on a control, the inserts or the
   notepad, which have an empty `contextmenu`) opens the setup pane `#inspector-setup`, which the
   docking system fills with a toggle per section: it shows and hides sections, and dragging one onto another reorders
@@ -344,18 +352,18 @@ The info line's other fields (offset, fades, snap point; audio events' global tr
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
 sections (chords, articulations, equalizer, fader, cue sends, remote controls), send panners and their link to the
 channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track inspector's list of the
-tracks inside, the editor tab and the tempo and marker track inspectors, the signature inspector's Bar and Sign
-editing, Expand Sections Exclusively, and the Channel zone's channel strip (#107). Record and monitor on instrument and
-MIDI tracks (pp. 173–176) wait for #97. Set up Sections for the inspector in a window of its own, where
-`#inspector-setup`, which is in the project window's document, doesn't open, waits for #517.
+tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the
+Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks (pp. 173–176) wait for #97. Set
+up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project window's
+document, doesn't open, waits for #517.
 
 ## Checks
 
 - `tests/document_tests.cpp`: notes on audio and MIDI channels, with undo, and a value that isn't text refused.
 - `tests/dawproject_tests.cpp`: notes saved and loaded, also from `project.xml` alone.
-- `tests/signaturetrack_ui_tests.cpp` covers the Signature Track section's rows and patterns and the info line's
-  Sign., Bar and Pattern fields, each opening the Click Pattern Editor on the event's own pattern in one undo step
-  and closing on deselecting the event.
+- `tests/signaturetrack_ui_tests.cpp` covers the Signature Track section's rows, patterns, bar and signature editing
+  and the info line's Sign., Bar and Pattern fields, each opening the Click Pattern Editor on the event's own pattern
+  in one undo step and closing on deselecting the event.
 - `tests/inspector_tests.cpp` drives the app's project window with `ui::Automation`: the info line of one and of two
   selected parts, start, length (relative and with Ctrl+Enter absolute, also with the first part's own value, after
   which an edit taken by leaving the field is relative again) and end edits with undo, name, mute and lock for every

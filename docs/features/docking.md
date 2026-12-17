@@ -196,7 +196,9 @@ a splitter collapses its zone; showing the zone again restores its size.
 A splitter also sizes a resizable element inside a zone, which isn't a zone itself: the project window's track list,
 whose divider sits between it and the event display in the main zone ([track-list.md](track-list.md)). Its size goes
 into `sizes` in the layout, and a double click leaves it alone. Sizes from the layout are held at 100,000 dp, so that a
-hand-edited or foreign value can't reach the layout as infinity.
+hand-edited or foreign value can't reach the layout as infinity. A size set through `Docking::setSize` before a window
+is attached is refused and logged unless the window was attached before and had that name, since it can't be told from
+the DOM then.
 
 ## Moving strips (#1322)
 
@@ -339,66 +341,69 @@ again. Of the movable strips (#1322): dragging a strip out of its window to floa
 
 ## Checks
 
-`tests/docking_tests.cpp` drives the project window in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)):
-every zone and strip shown and hidden with the toolbar buttons, the key commands, the Set up Window Layout menu and
+`tests/docking_tests.cpp` drives the project window in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
+zone and strip shown and hidden with the toolbar buttons, the key commands, the Set up Window Layout menu and
 `ui.layout` from the engine, and reset to the defaults; the Channel zone left of the left zone, shown and hidden with
 Show/Hide Channel, Mod+Alt+C, the menu and `ui.layout`, sized with its splitter and from `ui.layout`, and a focus zone;
 the lower zone's tabs below its panels at its bottom, the right zone's at its top, and Close Lower Zone left of the
-tabs, hiding the zone; splitters dragged in a row and a column, for zones before and
-after them, held at the zones' minimums, and a double click that collapses a zone whose size comes back; tabs dragged
-into a new order, hidden through the tab menu, stepped through with the keys in the zone with the focus, which gets
-the focus frame, and the active tab remembered; whether a panel shows, behind another tab, in a hidden zone or in a
-window of its own; Tab and Shift+Tab through the shown zones in the reference's order, the Channel zone right after the
-project zone, around the ends and past hidden zones, with a zone's keys working in the zone they reach (and no longer
-after Tab leaves it), the control last focused in a zone or the track list taking the focus back, Focus Next and
-Previous bound to other keys, and Tab in a text field or a select box, Ctrl+Tab, Alt+Tab, Meta+Tab and Tab in an open
-menu left alone, and Tab and Shift+Tab moving between the controls of a panel in a window of its own; the lower zone
-taking the focus when its key command shows it or opens its editor; a panel moved into a window of its own through the
-tab menu, with its contents made there and gone from the zone, docked with the Dock button and by closing its window,
-which reopens where it was; `open` on a panel in a window of its own that is behind the project window, minimized, or
-both, which brings its window to the front, restored and with the focus, and leaves the layout alone (on the fake window
-system, which knows the windows' order, minimized state and focus); the project window's and a panel window's documents
-loaded
-again by live reload, from a copy of the resources, with the panels' contents released before the old elements and
-made once in the new documents, an event naming something other than a document of the window ignored, a panel window
-without `#panel-content` left empty until its panel docks, and the zone toggles, keys, splitters, tabs, tab menu and
-Dock button working there; and the complete layout, with zone sizes, tab orders, hidden
-and active tabs, strips and a panel's window, back exactly after a restart. `tests/tracklist_tests.cpp` drags the track list's divider, a resizable element's
-splitter. On a test window with sections, the setup pane shows and hides sections in every
-channel and stays open, reorders them by drag and drop between the channel's other elements, and shows and hides a
-strip and a zone; `ui.layout` from the engine reorders and hides them too, ignores names that aren't sections, is
-refused in the wrong shape and resets to the defaults; and the order and visibility come back after a restart. A
-channel added or rebuilt after `attach` takes the user's order and hidden sections at once and follows later changes,
-and a window that starts without channels fills its setup pane from the first one that comes, with the user's layout,
-or from a channel in a docked panel's content; a setup pane added later gets its buttons in the user's order.
-`tests/docking_tests.cpp` also moves a strip of a test window on the fake window system with two monitors (#1322):
-docked at the top and at the bottom through `Docking::setStripPlace` and through `ui.layout` from the engine, floating
-in a window of its own with its content made there and its docked element hidden, the window's bounds and monitor kept
-in `ui.layout` and restored by a workspace, moved onto a connected monitor when its monitor is gone, docked back by
-closing its window, a strip that isn't registered not floating, and a place the schema refuses; a movable strip's grip,
-`.movable`, its context menu's dock items without Float in Window when it can't float, the drop indicator at the edge
-the pointer is nearer while its grip is dragged, the strip docked there once dropped, and the grip back after its
-content is made again; and in the app's project window, every strip but the menu bar with a grip, the status line
-dragged by it to the top with the indicator there, the toolbar docked at the bottom from its setup pane, which offers
-Float in Window, and its buttons working there, the toolbar floated in a window of its own, where a tool button, the
-snap type and a zone toggle work and the quantize panel, the color menu and the track visibility configurations open,
-with both toolbars showing what they chose, and docked back, and the transport bar docked at the top, floated in a window of its own and docked back through its context menus,
-its sections centred in the strip, its Start, Stop and time display working wherever it is, and its floating window back
-where it was after a restart.
-`tests/transportbar_tests.cpp` saves a setup pane preset through the Save Preset dialog into `ui.setupPresets`, resets
-the pane with Reset All, also the order after a reorder, recalls the preset and follows another client's presets;
-`tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` do the same for the inspector's, the toolbar's, the info
-line's and the mixer's setup panes, with the dialog's OK disabled until a name is typed. `tests/inspector_tests.cpp`
-also checks the toolbar's room in windows from 700 to 1024 pixels at dp ratios of 1.25 and 1, and in the 1024 pixel
-window at 0.9316, 0.8 and 0.7 (about 560 to 1463 dp, with 1099.2 dp between whole dp), in three orders:
-the shown sections come first and the next one wouldn't fit, no button covers the next, the gaps stay the same, the
-last section ends as far from the right edge as the first button starts from the left one (within 2 px of rounding),
-and a wider window shows the sections again; with the snap and grid types' longest names fewer sections show, and
-sections hidden in the setup pane make room for the next one. As the window narrows, Warp Quantize On/Off goes before
-any section, and it stays gone while the quantize section shows; narrowing on in steps smaller than the toggle until the
-section before the quantize section goes too, the room checks hold at every step, so the room the toggle frees goes to
-the quantize section only (#1382). `tests/shell_tests.cpp` checks that the shell lays a window out again before drawing
-it when the fit changed it, and fits only windows it draws.
+tabs, hiding the zone; splitters dragged in a row and a column, for zones before and after them, held at the zones'
+minimums, and a double click that collapses a zone whose size comes back; tabs dragged into a new order, hidden through
+the tab menu, stepped through with the keys in the zone with the focus, which gets the focus frame, and the active tab
+remembered; whether a panel shows, behind another tab, in a hidden zone or in a window of its own; Tab and Shift+Tab
+through the shown zones in the reference's order, the Channel zone right after the project zone, around the ends and
+past hidden zones, with a zone's keys working in the zone they reach (and no longer after Tab leaves it), the control
+last focused in a zone or the track list taking the focus back, Focus Next and Previous bound to other keys, and Tab in
+a text field or a select box, Ctrl+Tab, Alt+Tab, Meta+Tab and Tab in an open menu left alone, and Tab and Shift+Tab
+moving between the controls of a panel in a window of its own; the lower zone taking the focus when its key command
+shows it or opens its editor; a panel moved into a window of its own through the tab menu, with its contents made there
+and gone from the zone, docked with the Dock button and by closing its window, which reopens where it was; `open` on a
+panel in a window of its own that is behind the project window, minimized, or both, which brings its window to the
+front, restored and with the focus, and leaves the layout alone (on the fake window system, which knows the windows'
+order, minimized state and focus); the project window's and a panel window's documents loaded again by live reload, from
+a copy of the resources, with the panels' contents released before the old elements and made once in the new documents,
+an event naming something other than a document of the window ignored without running the panels' creation, the layout
+as it was kept across the reloads (a zone's size, a tab hidden through the tab menu, and the inspector's section order
+and hidden sections), a panel window without `#panel-content` left empty until a later reload with one fills it again or
+the window's Dock button makes the panel again in its zone, and the zone toggles, keys, splitters, tabs, tab menu and
+Dock button working there; and the complete layout, with zone sizes, tab orders, hidden and active tabs, strips and a
+panel's window, back exactly after a restart. `tests/tracklist_tests.cpp` drags the track list's divider, a resizable
+element's splitter. On a test window with sections, the setup pane shows and hides sections in every channel and stays
+open, reorders them by drag and drop between the channel's other elements, and shows and hides a strip and a zone;
+`ui.layout` from the engine reorders and hides them too, ignores names that aren't sections, is refused in the wrong
+shape and resets to the defaults; and the order and visibility come back after a restart. A channel added or rebuilt
+after `attach` takes the user's order and hidden sections at once and follows later changes, and a window that starts
+without channels fills its setup pane from the first one that comes, with the user's layout, or from a channel in a
+docked panel's content; a setup pane added later gets its buttons in the user's order. `tests/docking_tests.cpp` also
+moves a strip of a test window on the fake window system with two monitors (#1322): docked at the top and at the bottom
+through `Docking::setStripPlace` and through `ui.layout` from the engine, floating in a window of its own with its
+content made there and its docked element hidden, the window's bounds and monitor kept in `ui.layout` and restored by a
+workspace, moved onto a connected monitor when its monitor is gone, docked back by closing its window, a strip that
+isn't registered not floating, and a place the schema refuses; a movable strip's grip, `.movable`, its context menu's
+dock items without Float in Window when it can't float, the drop indicator at the edge the pointer is nearer while its
+grip is dragged, the strip docked there once dropped, and the grip back after its content is made again; and in the
+app's project window, every strip but the menu bar with a grip, the status line dragged by it to the top with the
+indicator there, the toolbar docked at the bottom from its setup pane, which offers Float in Window, and its buttons
+working there, the toolbar floated in a window of its own, where a tool button, the snap type and a zone toggle work and
+the quantize panel, the color menu and the track visibility configurations open, with both toolbars showing what they
+chose, and docked back, and the transport bar docked at the top, floated in a window of its own and docked back through
+its context menus, its sections centred in the strip, its Start, Stop and time display working wherever it is, and its
+floating window back where it was after a restart. `tests/transportbar_tests.cpp` saves a setup pane preset through the
+Save Preset dialog into `ui.setupPresets`, resets the pane with Reset All, also the order after a reorder, recalls the
+preset and follows another client's presets; `tests/inspector_tests.cpp` and `tests/mixerwindow_tests.cpp` do the same
+for the inspector's, the toolbar's, the info line's and the mixer's setup panes, with the dialog's OK disabled until a
+name is typed. `tests/inspector_tests.cpp` also checks the toolbar's room in windows from 700 to 1024 pixels at dp
+ratios of 1.25 and 1, and in the 1024 pixel window at 0.9316, 0.8 and 0.7 (about 560 to 1463 dp, with 1099.2 dp between
+whole dp), in three orders: the shown sections come first and the next one wouldn't fit, no button covers the next, the
+gaps stay the same, the last section ends as far from the right edge as the first button starts from the left one
+(within 2 px of rounding), and a wider window shows the sections again; with the snap and grid types' longest names
+fewer sections show, and sections hidden in the setup pane make room for the next one. As the window narrows, Warp
+Quantize On/Off goes before any section, and it stays gone while the quantize section shows; narrowing on in steps
+smaller than the toggle until the section before the quantize section goes too, the room checks hold at every step, so
+the room the toggle frees goes to the quantize section only (#1382). `tests/shell_tests.cpp` checks that the shell lays
+a window out again before drawing it when the fit changed it, and fits only windows it draws.
+
+`tests/tracklist_tests.cpp` also checks that a size set before its window is attached is refused rather than stored as a
+zone's.
 
 `tests/docking_tests.cpp` checks that a menu opened in a floating strip's window of one row grows the window down,
 or up at its monitor's bottom, shows whole where it opened, also on a window system that sizes windows later, and gives
@@ -417,3 +422,8 @@ documents discover definitions once before applying the shared layout; the apply
 their buttons in the user's order and checked, a container or setup pane with an empty set name being ignored, a Close
 button in a zone with tabs at the top sitting in its tab row, side zones shrinking toward their minimums in a narrow
 window, and the app's panel commands and pool command results raising a floating panel's window.
+`tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
+frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
+`tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
+`window.pool` and the results of `pool.removeUnused`, `media.locate`, `media.removeMissing` and `media.conform` bring a
+floating panel's window to the front, through `Shell::onRaise`.

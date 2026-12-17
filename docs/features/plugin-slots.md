@@ -23,6 +23,21 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+## Pre- and post-fader slots (#113)
+
+An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
+of its slots, from the top, that pass the audio before the fader (reference manual pp. 477, 544); the slots below it
+pass it after the fader. `channel.set` `preFaderSlots` changes it in one undo step and emits `channel.changed`. A slot's
+`index` decides its side, so a slot inserted or moved across the divider changes side with its position; `plugin.get`,
+`plugin.list` and the other `plugin.*` results report each slot's `preFader`. Post-fader slots run after the channel's
+strip sections, fader, panner and mute, in the channel's output format (stereo for a mono channel's panner onto a stereo
+destination), before its output and direct routes, post-fader sends and side-chain sources, its listen bus, its VCA
+meter and the tracks that record from it; pre-fader sends and side-chain sources still tap the channel before the fader.
+The processing graph puts a channel's source node and pre-fader slot nodes before its channel node, and its post-fader
+slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
+leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
+`preFaderSlots` with the inserts.
+
 ## Instrument slots (#73)
 
 An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
@@ -114,6 +129,19 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
 (generation). The slot's plugin instance keeps the state, so it is not made again.
 
+## Editors (#69)
+
+`plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
+its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
+host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`.
+`plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
+`plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
+internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
+plugin fails as usual, GNUbase keeps running and closing the editor still completes. Real OS windows, editor frames
+and embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
+without a window.
+
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
@@ -134,20 +162,37 @@ which `channel.changed` carries.
 
 ## In the UI
 
-The inspector's Inserts section (docs/features/inspector.md) shows a channel's slots, one row each: a click on an empty
-slot's name opens the effect selector, which lists the effects of `processor.list` (not the instruments) with a search
-field and favorites (the user setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of
-the packed slot list when the row is empty past the last plugin, while a loaded slot's selector replaces its effect in
-one undo step (`plugin.remove` and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a
-loaded slot's name or its edit button opens its control panel, whose parameter controls send `parameter.set`. Bypass
-and Activate per slot send `plugin.set`, and a slot's context menu selects an effect for the slot or removes it.
+`ui::InsertRack` (`src/ui/insertrack.h`) is the Inserts rack shared by the inspector's Inserts section, the mixer strips
+and the channel settings window: a channel's slots, one row each. Each view has menus of its own in its document, named
+after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the inspector, `#mixer-effect-menu` and
+`#mixer-insert-menu` in the mixer and the channel settings window. The mixer hides the Inserts section unless Set up
+Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
+channels and VCA faders have no section.
+
+A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
+built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
+hidden and are in the active effect collection (not the instruments) — with a search field and favorites (the user
+setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
+row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
+and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name or its edit
+button opens its control panel, whose parameter controls send `parameter.set`. Bypass and Activate per slot send
+`plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
+text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
+([localization.md](localization.md)).
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
 then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
 tracks, except the slot's own channel and the ones whose audio comes back to it (`routesTo` in `src/ui/mixer.cpp`),
-which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is
-hidden while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
+which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is hidden
+while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
+
+The rack divides a channel's slots at `preFaderSlots` (reference manual pp. 477, 544): `.insert-divider` elements at
+each gap between the rows (0 to 16) show the line at the divider's place, the rows above it have `.pre-fader` and those
+below `.post-fader`. Dragging the divider sends `channel.set` `preFaderSlots` for the nearest gap, and a loaded
+pre-fader slot's context menu has Set as Last Pre-Fader Slot (`.insert-menu-last-pre`), which sets the divider below it;
+both are one undo step. The effect selector still inserts at the end of the packed slot list, below the divider unless
+the divider is after every slot.
 
 ## Checks
 
@@ -167,6 +212,28 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   the split off gives the normal stereo back, and in `graph.get` the slot node feeds the two mono channels' nodes by
   mapped connections and no longer its own channel's; on a mono channel the split slot's node runs in stereo, its
   plugin is made again for two channels, and both sides of its output reach their tracks.
+- `tests/inserts_ui_tests.cpp` drives the rack in the mixer window and the channel settings window: the Inserts section
+  hidden in the mixer until Set up Window Layout shows it, the sixteen rows, the effect selector with its favorites and
+  search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
+  split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
+  loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector and
+  its slot context menu. It also scans test plugins and checks that the effect selector lists the scanned
+  third-party effect and not the scanned instrument, searches it, marks it as a favorite, inserts it, leaves it out
+  while hidden or outside the active effect collection, and lists it again.
+- `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
+  `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
+  by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
+  are refused, it is saved and loaded with the project, and files without it have every slot before the fader.
+-  `tests/pluginslots_tests.cpp` (`a post-fader slot processes the channel after its fader, and the graph puts it after
+  the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
+  the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
+  and the post-fader slot after it.
+-  `tests/inserts_ui_tests.cpp` (`the insert rack divides pre-fader and post-fader slots, and its divider moves from a
+  slot's menu and by drag`): the rack starts with the divider after slot 16, a pre-fader slot's context menu sets it as
+  the last pre-fader slot (disabled on post-fader slots), the divider moves by drag in one undo step, and the rows
+  change between `.pre-fader` and `.post-fader`.
+- `tests/channelsettings_tests.cpp`, `tests/mixersnapshots_tests.cpp` and `tests/mixerfunctions_tests.cpp` check that
+  copying and pasting channel settings, mixer snapshots and mixer channel files keep `preFaderSlots`.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
@@ -193,6 +260,9 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   hosting mode`): the scanned VST3 latency test plugin inserted on a track delays its path by its reported latency,
   the graph compensates the other path, and the render matches the plain render delayed by that latency sample for
   sample in every hosting mode and at 8 processing threads.
+- `tests/pluginslots_tests.cpp` (`a scanned CLAP analyzer plugin is an effect that can be inserted and passes its
+  audio through unchanged`): a scanned CLAP analyzer with only the `analyzer` feature is listed as an effect, can be
+  inserted, and passes its audio through unchanged.
 - `tests/plugincommands_tests.cpp` (`plugin.set routes side-chain sources from other channels`): a side-chain source
   is set and announced, and `graph.get` shows its send coming from the source channel with the side-chain input listed
   apart from the audio inputs; it is undone and redone, saved in the project and in a DAWproject file and loaded
@@ -220,15 +290,29 @@ hidden while the slot is empty, and follows the slot: a removed destination turn
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused.
+- `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
+  in process and through a host process in every hosting mode, including window handles and a host crash with the
+  editor open.
+- `tests/pluginhost_tests.cpp` (`plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode`):
+  opens and closes the test format's fake editor through both commands in every hosting mode, checks the job results
+  and the `plugin.editorOpened` and `plugin.editorClosed` events, and checks that a host crash while the editor is
+  open leaves GNUbase running and able to close the editor.
+- `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
+  main thread after `init` and refuses and reports every call on the audio thread.
 
 ## Not yet
 
-- Editor windows of plugins (open and close), screenshots of them and their input are #69's; the MCP UI tools reach
-  them then.
+- Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor` and
+  `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no OS window yet, and the
+  MCP UI tools reach them later.
+- `plugin.openEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor headers and closing an
+  editor when its slot is removed or moved are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
-- The inspector's effect selector lists the built-in effects of `processor.list`; third-party effects that the scan
-  knows can be inserted through the engine API and MCP, but the selector does not offer them yet.
+- The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
+  third-party effect has no parameter controls in its panel yet.
+- Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
+  before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
   preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
@@ -247,3 +331,7 @@ saving the project again doesn't lose it (#72). An external state that another a
 project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
 save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
 project container.
+
+The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
+DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
+fader.

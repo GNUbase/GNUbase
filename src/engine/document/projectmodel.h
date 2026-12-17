@@ -324,7 +324,7 @@ namespace gnubase::engine
 			std::function<bool()> playing;
 			std::function<std::string()> file;
 		};
-		void setPreviewRenderer(std::function<PreviewAudio(double seconds)> render)
+		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
 		{
 			m_renderPreview = std::move(render);
 		}
@@ -351,6 +351,15 @@ namespace gnubase::engine
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
+		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor and
+		// closeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		struct SlotEditors
+		{
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
+			std::function<uint64_t(ObjectId slot)> generation;
+		};
+		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
 		// channel that a different built-in instrument was loaded into, after the command's own changes and in its
 		// undo step: the default sound preset (instrument.setDefaultPreset, reference manual p. 988). Not when another
@@ -501,7 +510,7 @@ namespace gnubase::engine
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
-		std::function<PreviewAudio(double seconds)> m_renderPreview;
+		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
 		PreviewPlayback m_previewPlayback;
 		History m_history;
 		std::map<std::string, Edit> m_edits; // the commands a transaction can run
@@ -638,6 +647,7 @@ namespace gnubase::engine
 		std::function<std::string(ObjectId)> m_slotStatus;
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
+		SlotEditors m_slotEditors;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

@@ -12,7 +12,7 @@ plugin fails twice in its host process (#65, [plugin-recovery.md](plugin-recover
 
 `plugins.get` returns the window's whole state: `formats`, the formats of the known plugins, and `plugins`, each with
 its `id` (`<format>:<format id>`), `format`, `formatId`, `name`, `vendor`, `version`, `path` (empty for a built-in),
-`kind` (`effect`, `instrument`, `note-effect` or `other`, from the descriptor's features), `features`, `hidden`,
+`kind` (`effect`, `instrument`, `note-effect` or `other`; `analyzer` counts as an effect), `features`, `hidden`,
 `blocklisted` and the `collections` of its kind it is in, sorted by format, then name. `plugins.info` takes one
 `plugin` id and returns the same, plus `instances`, how many of it run in plugin host processes. An unknown id fails
 with `no plugin <id>`.
@@ -69,12 +69,13 @@ emits `plugins.changed`; the plugin host manager calls it when a plugin fails tw
 
 ## What the selectors offer
 
-`plugin.insert` refuses a plugin that is hidden or outside its kind's active collection
-(`PluginManager::offered`). `processor.list` stays complete — the drum machine and sampler panels, the instruments'
-Programs and the control panels read parameters from it, also for plugins the selectors don't offer — but each
-processor has an `offered` flag saying whether the selectors offer it. The pickers that insert plugins list only the
-offered ones: the inspector's insert effect selector and the add track dialog's instrument choice. A slot or track
-that already holds a plugin the manager no longer offers still shows its name and control panel.
+`plugin.insert` refuses a plugin that is hidden or outside its kind's active collection (`PluginManager::offered`).
+`processor.list` stays complete — the drum machine and sampler panels, the instruments' Programs and the control panels
+read parameters from it, also for plugins the selectors don't offer — but each processor has an `offered` flag saying
+whether the selectors offer it. The pickers that insert plugins list only the offered ones: the insert effect selector,
+which lists the offered built-in effects of `processor.list` and the offered third-party effects of `plugins.get`, and
+the add track dialog's instrument choice. A slot or track that already holds a plugin the manager no longer offers still
+shows its name and control panel.
 
 ## Collections
 

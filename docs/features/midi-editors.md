@@ -40,8 +40,9 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Ruler time format** (pp. 1132, 69, #2345): `timeFormat` is the editor's ruler time format: `project`, which follows
   the project's primary time format (`project.setTimeFormat`), or one of `barsBeats`, `seconds`, `timecode`, `samples`
   and `userFrames`. Each editor has its own, and closing it keeps it. The editor's ruler and the times it shows and
-  takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's
-  info line ([key-editor.md](key-editor.md)), are in it.
+  takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's info
+  line ([key-editor.md](key-editor.md)), are in it. Fps (User) uses `transport.userFramesPerSecond`, which the editors
+  and info lines follow as it changes.
 
 ## In the UI
 
@@ -55,6 +56,7 @@ sends `editor.*` commands.
     #editor-keep-contents           Keep Editor Contents; .checked while on
     #editor-editing-mode            Part Editing Mode, menu #editor-editing-mode-menu
     #editor-active-part             Activate Part for Editing: the active part's name, menu #editor-active-part-menu
+                                    with its search field input.editor-part-search
     #editor-move                    Open in Separate Window, or in the window Open in Lower Zone (p. 1196)
   .editor-global-tracks             the window's: an .editor-global-track[track] per global track shown
   .key-editor                       the key editor (key-editor.md), with an .editor-part[part] per part: .active,
@@ -83,7 +85,10 @@ sends `editor.*` commands.
 ```
 
 - **Activate Part for Editing** lists the parts under their tracks' names (disabled items `.editor-menu-track`), the
-  active one checked.
+  active one checked, with a search field (`input.editor-part-search`) that narrows the parts to those whose names
+  contain the text in any case and hides track headings with no matching part (pp. 701, 1143). Activate Next Part and
+  Activate Previous Part (`editor.activateNextPart` and `editor.activatePreviousPart`) cycle the shown parts, going
+  round at the ends, in the focused editor; they have no default keys (p. 702).
 - **Visibility tab**: a click on the check shows or hides the track's parts, with Shift exclusively; on a rectangle it
   shows them all (p. 1151). The tracks in a folder are indented under it, and a click on the folder's name or its
   triangle collapses or expands it, in this tab only, without rebuilding the rows, so a double click on its name still

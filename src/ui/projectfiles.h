@@ -274,12 +274,16 @@ namespace gnubase::ui
 		Subscription m_autoSaveFailed;
 		Subscription m_autoSaved;
 		Subscription m_previewChanged;
-		bool m_previewPlaying = false;           // a project preview plays (project.previewChanged)
-		bool m_previewRequested = false;         // the start screen asked for one, whose answer may still be out
-		bool m_autoSaveFailureShown = false;     // since the last auto save that failed for a new reason
-		bool m_autoSaveErrorOpen = false;        // the open dialog is a failed auto save's error
-		std::map<uint64_t, Backup> m_backups;    // the running backups it started, by job
-		Rml::ObserverPtr<Rml::Element> m_dialog; // the open dialog's document
+		Subscription m_settingsChanged;
+		bool m_previewPlaying = false;                // a project preview plays (project.previewChanged)
+		bool m_previewRequested = false;              // the start screen asked for one, whose answer may still be out
+		bool m_previewAvailable = false;              // the open project has a preview (project.preview)
+		bool m_createPreviewWhenClosing = false;      // the user setting project.createPreviewWhenClosing
+		bool m_createPreviewWhenClosingKnown = false; // settings.changed gave it, which an older answer doesn't undo
+		bool m_autoSaveFailureShown = false;          // since the last auto save that failed for a new reason
+		bool m_autoSaveErrorOpen = false;             // the open dialog is a failed auto save's error
+		std::map<uint64_t, Backup> m_backups;         // the running backups it started, by job
+		Rml::ObserverPtr<Rml::Element> m_dialog;      // the open dialog's document
 		Closed m_closed;
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came

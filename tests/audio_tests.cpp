@@ -149,6 +149,7 @@ namespace
 		std::atomic<bool> failedOpen{false};
 		std::atomic<bool> unnamed{false}; // fake-1 has no name, as with a driver that reports none
 		std::atomic<bool> silent{false};  // fake-1 plays silence, as a driver whose clock another client holds
+		std::atomic<int> failOpens{0};    // the next opens that fail, as a transient driver error
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -210,6 +211,7 @@ namespace
 
 		std::string name() const override { return "fake"; }
 		bool listsPresence() const override { return !m_driver->asioLike; }
+		std::string defaultDevice() override { return "fake-1"; }
 
 		std::vector<DeviceInfo> devices() override
 		{
@@ -228,6 +230,11 @@ namespace
 			const DeviceInfo info = fakeInfo(*m_driver);
 			if (!config.device.empty() && config.device != info.id)
 				throw DeviceError("no device " + config.device);
+			if (m_driver->failOpens > 0)
+			{
+				--m_driver->failOpens;
+				throw DeviceError("fake-1 is temporarily unavailable");
+			}
 			if (!m_driver->connected)
 			{
 				m_driver->failedOpen = true;
@@ -1415,6 +1422,45 @@ TEST_CASE(
 	run(client, "audio.simulateDeviceLoss", {{"connected", true}});
 }
 
+TEST_CASE(
+	"audio.setDevice with fallBackToDummy tries opening the device once more before falling back", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+
+	// A device that fails once opens on the second try, without a fallback or a failure notice.
+	driver->failOpens = 1;
+	Json status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-1"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("id") == "fake-1");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("failed").is_null());
+	CHECK(driver->failOpens == 0);
+	run(client, "audio.stop");
+
+	// A device that fails twice falls back to the dummy device, is tried only twice, and announces the failure.
+	driver->failOpens = 3;
+	while (client.wait(std::chrono::milliseconds(0)))
+		;
+	status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-1"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("backend") == "dummy");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("failed") ==
+		Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
+	CHECK(driver->failOpens == 1);
+	const std::optional<Json> notice = waitForEvent(client, "audio.fallback",
+		[](const Json& data)
+		{
+			return data.at("failed") ==
+				Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}} &&
+				data.at("device") == Json{{"backend", "dummy"}, {"id", "dummy"}, {"name", "Dummy device"}};
+		});
+	CHECK(notice.has_value());
+	run(client, "audio.stop");
+}
+
 TEST_CASE("audio.setDevice falls back to the dummy device if asked to, and audio.get says what failed", "[integration]")
 {
 	const gnubase::test::TempDir dir;
@@ -1532,6 +1578,34 @@ TEST_CASE("audio.setDevice falls back to the backend's default device first with
 	run(client, "audio.stop");
 }
 
+TEST_CASE(
+	"a saved device id that is the backend's default device isn't tried again as the default fallback", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+
+	// fake-1 is the fake backend's default device: as a saved id it is tried twice (the try and the retry) and then
+	// the dummy device plays, rather than the default fallback trying fake-1 once more.
+	driver->failOpens = 3;
+	Json status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-1"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("backend") == "dummy");
+	CHECK(status.at("running") == true);
+	CHECK(driver->failOpens == 1);
+	CHECK(status.at("failed") ==
+		Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
+
+	// Another device that fails still falls back to the backend's default device.
+	driver->failOpens = 0;
+	status = run(client, "audio.setDevice",
+		{{"backend", "fake"}, {"device", "fake-2"}, {"fallBackToDummy", true}, {"start", true}});
+	CHECK(status.at("device").at("id") == "fake-1");
+	CHECK(status.at("failed").at("device") == "fake-2");
+	run(client, "audio.stop");
+}
+
 TEST_CASE("audio.reset tries the device that failed again while a fallback plays for it", "[integration]")
 {
 	const auto driver = std::make_shared<FakeDriver>();
@@ -1599,6 +1673,34 @@ TEST_CASE("an empty backend is the platform's default backend, or the preferred 
 	const std::string platformDefault = "dummy";
 #endif
 	CHECK(defaultBackend() == platformDefault);
+}
+
+TEST_CASE("audio.set remembers its sample rate and block size as user settings", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(fakeBackends(std::make_shared<FakeDriver>()), dir.path());
+		Client client(engine);
+		run(client, "audio.setDevice", {{"backend", "fake"}});
+		while (client.wait(std::chrono::milliseconds(0)))
+			;
+		CHECK(
+			run(client, "audio.set", {{"sampleRate", 44100}, {"blockSize", 128}}).at("device").at("blockSize") == 128);
+		CHECK(run(client, "settings.get", {{"key", "audio.sampleRate"}}).at("value") == 44100.0);
+		CHECK(run(client, "settings.get", {{"key", "audio.blockSize"}}).at("value") == 128);
+		CHECK(waitForEvent(client, "settings.changed", [](const Json& data)
+			{ return data.at("values") == Json{{"audio.sampleRate", 44100}, {"audio.blockSize", 128}}; }));
+
+		// A rejected change leaves the settings as they were, and another setting doesn't touch them.
+		reject(client, "audio.set", {{"sampleRate", 96000}});
+		run(client, "audio.set", {{"recordShift", 5}});
+		CHECK(run(client, "settings.get", {{"key", "audio.sampleRate"}}).at("value") == 44100.0);
+		CHECK(run(client, "settings.get", {{"key", "audio.blockSize"}}).at("value") == 128);
+	}
+	Engine engine(fakeBackends(std::make_shared<FakeDriver>()), dir.path());
+	Client client(engine);
+	CHECK(run(client, "settings.get", {{"key", "audio.sampleRate"}}).at("value") == 44100.0);
+	CHECK(run(client, "settings.get", {{"key", "audio.blockSize"}}).at("value") == 128);
 }
 
 TEST_CASE("audio.setDevice with remember saves the device for the next start as user settings", "[integration]")

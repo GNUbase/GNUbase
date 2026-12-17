@@ -400,8 +400,8 @@ namespace gnubase::ui
 				{"channelConfiguration", {"Channel Configuration", "2"}},
 				{"editInPlace", {"Edit In-Place", R"(<svg class="icon" src="../icons/tool-draw.svg"/>)"}}};
 			const auto& [title, content] = looks.at(control);
-			// A click on one leaves the track selection as it is (#1852): selecting the track on a click on its Solo is
-			// a preference (reference manual p. 1600, not yet), and its other buttons never select it.
+			// A click on one leaves the track selection as it is (#1852); showState takes keepselection off Solo while
+			// ui.selectOnSolo is on (reference manual p. 1600).
 			return R"(<button class="toggle )" + control + R"(" control=")" + control +
 				R"(" keepselection="" title=")" + title + R"(">)" + content + "</button>";
 		}
@@ -435,17 +435,24 @@ namespace gnubase::ui
 				element->SetProperty(Rml::PropertyId::Width, value);
 		}
 
-		// A width of ui.trackWidths, under key in widths, or the default where it has none.
-		double widthOf(const Json& widths, const std::string& key, double fallback)
+		// A width of ui.trackWidths, under key in widths, where it has one.
+		std::optional<double> widthOf(const Json& widths, const std::string& key)
 		{
 			const auto found = widths.find(key);
-			return found != widths.end() && found->is_number() ? found->get<double>() : fallback;
+			return found != widths.end() && found->is_number() ? std::optional<double>(found->get<double>())
+															   : std::nullopt;
 		}
 	}
 
-	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_outputStep(binding.stepOwner("track list output")),
-		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
+																		  [this](int)
+																		  {
+																			  if (alive())
+																				  showState();
+																		  }),
+		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
+		  m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -896,6 +903,11 @@ namespace gnubase::ui
 				if (const auto only = values.find("ui.upDownSelectsTracksOnly");
 					only != values.end() && only->is_boolean())
 					m_upDownTracksOnly = only->get<bool>();
+				if (const auto solo = values.find("ui.selectOnSolo"); solo != values.end() && solo->is_boolean())
+				{
+					m_selectOnSolo = solo->get<bool>();
+					showState();
+				}
 				if (const auto name = values.find("ui.showVersionName"); name != values.end() && name->is_boolean())
 				{
 					m_showVersionName = name->get<bool>();
@@ -914,6 +926,15 @@ namespace gnubase::ui
 					if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
 						*value = result.value.at("value").get<bool>();
 				});
+		m_binding.send("settings.get", {{"key", "ui.selectOnSolo"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && result.value.at("value").is_boolean())
+				{
+					m_selectOnSolo = result.value.at("value").get<bool>();
+					showState();
+				}
+			});
 		// The arranger track's controls follow arranger.changed: arranger.setMode isn't an undo step, so no project
 		// read follows it. Turning arranger mode off or switching to an empty chain announces no transport.changed,
 		// so Current Item and Current Repeat read the transport again, as the arranger editor does.
@@ -993,7 +1014,6 @@ namespace gnubase::ui
 					if (setting.at("key") == "ui.trackWidths")
 					{
 						m_defaultWidths = setting.at("default");
-						m_defaultWidthsKnown = true;
 						loadWidths(setting.at("value"));
 						break;
 					}
@@ -1038,8 +1058,8 @@ namespace gnubase::ui
 				select({});
 				m_selectedLanes.clear();
 				m_automationCopied = false; // the engine's automation clipboard is empty again
-				m_clicked.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
-				m_writing.clear(); // and the lanes its write passes ran on
+				m_pendingClicks.clear(); // the old project's tracks' clicks, whose ids the new one's may have (#1852)
+				m_writing.clear();       // and the lanes its write passes ran on
 				// A height drag under way was the old project's: its release sends nothing to the new one.
 				if (m_drag == Drag::Height)
 					m_drag = Drag::None;
@@ -1378,9 +1398,9 @@ namespace gnubase::ui
 		if (!alive() || !project.is_object())
 			return;
 		// The clicks this project has caught up with, also those of tracks that went (#1852).
-		for (auto clicked = m_clicked.begin(); clicked != m_clicked.end();)
-			clicked = click(clicked->first.first, clicked->first.second) == nullptr ? m_clicked.erase(clicked)
-																					: std::next(clicked);
+		for (auto click = m_pendingClicks.begin(); click != m_pendingClicks.end();)
+			click = pendingClick(click->first.first, click->first.second) == nullptr ? m_pendingClicks.erase(click)
+																					 : std::next(click);
 		showVersions();
 		std::map<uint64_t, std::vector<bool>> reading; // each track's automation lanes, whether they read
 		for (const Json& lane : project.at("automation"))
@@ -1388,9 +1408,12 @@ namespace gnubase::ui
 		const Json& tracks = project.at("tracks");
 		TimeContext time;
 		readTimeContext(project, time);
-		const ProjectMarkers markers = readMarkers(project);
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
+		const ProjectMarkers markers = readMarkers(project, time.userFramesPerSecond);
 		const Json& arranger = this->arranger();
-		const double nameWidth = widthOf(m_widths, "name", widthOf(m_defaultWidths, "name", 0.0));
+		std::optional<double> nameWidth = widthOf(m_widths, "name");
+		if (!nameWidth)
+			nameWidth = widthOf(m_defaultWidths, "name");
 		const Json controlsWidths = m_widths.value("controls", Json::object());
 		const Json defaultControls = m_defaultWidths.value("controls", Json::object());
 		m_tempoFields.clear(); // the rows' fields as they are now, for showTempo's frames (#1406)
@@ -1462,18 +1485,29 @@ namespace gnubase::ui
 				if (label->GetInnerRML() != text)
 					label->SetInnerRML(text);
 			}
-			// The widths of the name and the controls area (reference manual p. 191), which are user data.
-			if (m_defaultWidthsKnown)
+			// The widths of the name and the controls area (reference manual p. 191), which are user data. The name
+			// and controls widths fall back to the engine's defaults; before they arrive neither width is set.
+			if (nameWidth)
 			{
-				setWidth(label, nameWidth);
-				setWidth(element->QuerySelector(".track-name-field"), nameWidth);
+				setWidth(label, *nameWidth);
+				setWidth(element->QuerySelector(".track-name-field"), *nameWidth);
 			}
 			Rml::Element* controls = element->QuerySelector(".track-controls");
 			if (controls == nullptr)
 				continue;
-			if (m_defaultWidthsKnown)
-				setWidth(controls, widthOf(controlsWidths, row.type, widthOf(defaultControls, row.type, 0.0)));
 			const std::vector<std::string> shown = controlsOf(row);
+			if (shown.empty())
+			{
+				setWidth(controls, 0.0); // an empty controls area takes no room
+			}
+			else
+			{
+				std::optional<double> width = widthOf(controlsWidths, row.type);
+				if (!width)
+					width = widthOf(defaultControls, row.type);
+				if (width)
+					setWidth(controls, *width);
+			}
 			std::string rml;
 			for (const std::string& control : shown)
 				rml += buttonRml(control);
@@ -1675,14 +1709,24 @@ namespace gnubase::ui
 					on = channel != nullptr && channel->value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
 				// A click whose command is out shows what it sent: this read may be from before it (#1852).
-				if (const Clicked* clicked = click(row.id, name))
+				if (const PendingClick* pending = pendingClick(row.id, name))
 				{
-					on = clicked->checked;
-					defeated = clicked->defeated;
+					on = pending->checked;
+					defeated = pending->defeated;
 				}
 				setClass(*button, "checked", on);
 				if (name == "solo")
+				{
+					const bool keepSelection = !m_selectOnSolo;
+					if (keepSelection != button->HasAttribute("keepselection"))
+					{
+						if (keepSelection)
+							button->SetAttribute("keepselection", "");
+						else
+							button->RemoveAttribute("keepselection");
+					}
 					setClass(*button, "defeated", defeated);
+				}
 				if (name == "write")
 				{
 					// Writing while a pass runs on one of the track's lanes, inverted while all of them are plugin
@@ -1969,13 +2013,13 @@ namespace gnubase::ui
 			const Json* json = laneOf(automation[at]);
 			if (Rml::Element* read = element->QuerySelector(".automation-read"); read != nullptr && json != nullptr)
 			{
-				const Clicked* clicked = click(automation[at], "laneRead"); // #1852
-				setClass(*read, "checked", clicked != nullptr ? clicked->checked : json->at("read").get<bool>());
+				const PendingClick* pending = pendingClick(automation[at], "laneRead"); // #1852
+				setClass(*read, "checked", pending != nullptr ? pending->checked : json->at("read").get<bool>());
 			}
 			if (Rml::Element* write = element->QuerySelector(".automation-write"); write != nullptr && json != nullptr)
 			{
-				const Clicked* clicked = click(automation[at], "laneWrite");
-				setClass(*write, "checked", clicked != nullptr ? clicked->checked : json->value("write", false));
+				const PendingClick* pending = pendingClick(automation[at], "laneWrite");
+				setClass(*write, "checked", pending != nullptr ? pending->checked : json->value("write", false));
 				setClass(*write, "writing", m_writing.count(automation[at]) != 0);
 			}
 		}
@@ -2317,7 +2361,7 @@ namespace gnubase::ui
 					const bool read = !button->IsClassSet("checked");
 					const auto id = lane->at("id").get<uint64_t>();
 					m_binding.send(
-						"automationLane.set", {{"lane", id}, {"read", read}}, clicked(*button, id, "laneRead", read));
+						"automationLane.set", {{"lane", id}, {"read", read}}, showClick(*button, id, "laneRead", read));
 				}
 				return;
 			}
@@ -2336,7 +2380,7 @@ namespace gnubase::ui
 					}
 					const bool write = !button->IsClassSet("checked");
 					m_binding.send("automationLane.set", {{"lane", id}, {"write", write}},
-						clicked(*button, id, "laneWrite", write));
+						showClick(*button, id, "laneWrite", write));
 				}
 				return;
 			}
@@ -2486,7 +2530,7 @@ namespace gnubase::ui
 			return;
 		char* end = nullptr;
 		const double bpm = std::strtod(value.c_str(), &end);
-		const TimeContext context = projectTime(project);
+		const TimeContext context = projectTime(project, m_userFrames.framesPerSecond());
 		const auto cursor = static_cast<int64_t>(std::llround(m_display.cursor() * context.sampleRate));
 		if (end != value.c_str() && bpm >= time::g_minBpm && bpm <= time::g_maxBpm)
 		{
@@ -2560,7 +2604,7 @@ namespace gnubase::ui
 		const bool on = button.IsClassSet("checked");
 		if (name == "activateMarkerTrack")
 		{
-			m_binding.send("marker.activateTrack", {{"track", row.id}}, clicked(button, row.id, name, true));
+			m_binding.send("marker.activateTrack", {{"track", row.id}}, showClick(button, row.id, name, true));
 			return;
 		}
 		const Json& project = m_display.project();
@@ -2573,7 +2617,7 @@ namespace gnubase::ui
 					commands.push_back(
 						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.at("id")}, {"read", !on}}}});
 			if (!commands.empty())
-				transaction("Read Automation", std::move(commands), clicked(button, row.id, name, !on));
+				transaction("Read Automation", std::move(commands), showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "write")
@@ -2586,40 +2630,40 @@ namespace gnubase::ui
 				return;
 			}
 			m_binding.send(
-				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, clicked(button, row.id, name, !on));
+				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "tempoTrack")
 		{
-			m_binding.send("project.set", {{"tempoTrackActive", !on}}, clicked(button, row.id, name, !on));
+			m_binding.send("project.set", {{"tempoTrackActive", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (transposeControl(name))
 		{
-			m_binding.send("transpose.setTrack", {{transposeKey(name), !on}}, clicked(button, row.id, name, !on));
+			m_binding.send("transpose.setTrack", {{transposeKey(name), !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (chordControl(name))
 		{
-			m_binding.send("chord.setTrack", {{chordKey(name), !on}}, clicked(button, row.id, name, !on));
+			m_binding.send("chord.setTrack", {{chordKey(name), !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "arrangerMode")
 		{
-			m_binding.send("arranger.setMode", {{"mode", !on}}, clicked(button, row.id, name, !on));
+			m_binding.send("arranger.setMode", {{"mode", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock")
 		{
 			const std::string key = name == "signatureLock" ? "lock" : name;
-			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, clicked(button, row.id, name, !on));
+			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "timeBase")
 		{
 			// Checked when linear.
 			m_binding.send("track.set", {{"track", row.id}, {"timeBase", on ? "musical" : "linear"}},
-				clicked(button, row.id, name, !on));
+				showClick(button, row.id, name, !on));
 			return;
 		}
 		if (channelOf(row) == nullptr)
@@ -2631,33 +2675,33 @@ namespace gnubase::ui
 			const bool solo = parameters.value("solo", on);
 			const bool soloDefeat = parameters.value("soloDefeat", defeated);
 			parameters["channel"] = row.channel;
-			m_binding.send("channel.set", std::move(parameters), clicked(button, row.id, name, solo, soloDefeat));
+			m_binding.send("channel.set", std::move(parameters), showClick(button, row.id, name, solo, soloDefeat));
 			return;
 		}
 		const std::string key = name == "record" ? "recordEnable" : name;
-		m_binding.send("channel.set", {{"channel", row.channel}, {key, !on}}, clicked(button, row.id, name, !on));
+		m_binding.send("channel.set", {{"channel", row.channel}, {key, !on}}, showClick(button, row.id, name, !on));
 	}
 
-	std::function<void(const engine::Result&)> TrackList::clicked(
+	std::function<void(const engine::Result&)> TrackList::showClick(
 		Rml::Element& button, uint64_t track, const std::string& name, bool checked, bool defeated)
 	{
 		setClass(button, "checked", checked);
 		if (name == "solo")
 			setClass(button, "defeated", defeated);
-		Clicked& click = m_clicked[{track, name}];
-		++click.out;
-		click.checked = checked;
-		click.defeated = defeated;
+		PendingClick& pending = m_pendingClicks[{track, name}];
+		++pending.out;
+		pending.checked = checked;
+		pending.defeated = defeated;
 		return [this, alive = std::weak_ptr<bool>(m_alive), key = std::make_pair(track, name)](
 				   const engine::Result& result)
 		{
 			if (alive.expired())
 				return;
-			const auto found = m_clicked.find(key); // gone if another project came meanwhile
-			if (found != m_clicked.end())
+			const auto found = m_pendingClicks.find(key); // gone if another project came meanwhile
+			if (found != m_pendingClicks.end())
 			{
 				// The engine answers in the order the commands came, so a project read handed on after this answer
-				// has what the engine made of the click (click()).
+				// has what the engine made of the click (pendingClick()).
 				--found->second.out;
 				found->second.answered = m_binding.handed();
 			}
@@ -2666,17 +2710,17 @@ namespace gnubase::ui
 			logging::warning("The track list's {} on {} failed: {}", key.second, key.first, result.error);
 			// A refused command changed nothing, so no read follows it: the engine's state again, or what a later click
 			// of the same switch sent.
-			if (found != m_clicked.end() && found->second.out <= 0)
-				m_clicked.erase(found);
+			if (found != m_pendingClicks.end() && found->second.out <= 0)
+				m_pendingClicks.erase(found);
 			showState();
 			place(); // the automation lanes' Read
 		};
 	}
 
-	const TrackList::Clicked* TrackList::click(uint64_t track, const std::string& name) const
+	const TrackList::PendingClick* TrackList::pendingClick(uint64_t track, const std::string& name) const
 	{
-		const auto found = m_clicked.find({track, name});
-		if (found == m_clicked.end())
+		const auto found = m_pendingClicks.find({track, name});
+		if (found == m_pendingClicks.end())
 			return nullptr;
 		// Activate Arranger Mode's arranger.setMode brings no project read, but an arranger.changed after its answer.
 		const uint64_t answered = found->second.answered;
@@ -2707,7 +2751,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			for (const MarkerItem& item : readMarkers(m_display.project()).markers)
+			for (const MarkerItem& item : readMarkers(m_display.project(), m_userFrames.framesPerSecond()).markers)
 				if (item.id == marker)
 					m_display.zoomTo(item.start, item.end);
 		}
@@ -2874,7 +2918,8 @@ namespace gnubase::ui
 			return;
 		// A position typed in the track's time format; the display shows the offset again for anything else, and for
 		// the offset it has, which no undo step changes to itself (#814).
-		const TimeContext& time = m_display.time();
+		TimeContext time = m_display.time();
+		time.userFramesPerSecond = m_userFrames.framesPerSecond();
 		const std::optional<TimeFormat> format = timeFormatFromName(track.value("timeFormat", std::string()));
 		const std::optional<double> seconds = format ? parseTime(*format, value, time) : std::nullopt;
 		if (seconds && inTimeBase(track, *seconds, time) != track.value("timeOffset", int64_t{0}))
@@ -3127,7 +3172,7 @@ namespace gnubase::ui
 			// Tracks, and Source Events, which mutes the selection's events and parts (pp. 1473, 1476), only there.
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
-				title->SetInnerRML("Render Selection");
+				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.selectionTitle")));
 			for (const auto& [row, removed] :
 				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
 					std::make_pair("render-source-events-row", !selection)})

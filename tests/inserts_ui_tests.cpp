@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Inserts rack in the mixer strips and the channel settings window (#113, docs/features/plugin-slots.md): the same
+// rack as the inspector's, driven with ui::Automation as MCP's UI tools drive it, including a pseudo-localization
+// audit.
+#include "engine/plugins/hostmanager.h"
+#include "testutils/pseudoaudit.h"
+#include "ui/automation.h"
+#include "ui/enginebinding.h"
+#include "uiapp.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
+using namespace gnubase;
+using engine::Json;
+
+namespace
+{
+	using Window = std::optional<ui::WindowId>;
+
+	Json elements(test::UiApp& app, Window window, const std::string& selector)
+	{
+		return app.ui().dom(window, selector, 0).at("elements");
+	}
+
+	Json element(test::UiApp& app, Window window, const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		REQUIRE(found.size() == 1);
+		return found.at(0);
+	}
+
+	void click(
+		test::UiApp& app, Window window, const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, button, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
+	bool has(const Json& element, const std::string& name)
+	{
+		const Json names = element.value("classes", Json::array());
+		return std::find(names.begin(), names.end(), name) != names.end();
+	}
+
+	struct Added
+	{
+		uint64_t track = 0;
+		uint64_t channel = 0;
+	};
+
+	Added addTrack(test::UiApp& app, const std::string& type, const std::string& name, const std::string& format = "")
+	{
+		Json parameters = {{"type", type}, {"name", name}};
+		if (!format.empty())
+			parameters["format"] = format;
+		const Json added = app.call("track.add", parameters);
+		return {added.at("track").at("id").get<uint64_t>(), added.at("channel").at("id").get<uint64_t>()};
+	}
+
+	Json slotsOf(test::UiApp& app, uint64_t channel)
+	{
+		return app.call("plugin.list", {{"channel", channel}}).at("slots");
+	}
+
+	std::string strip(uint64_t channel)
+	{
+		return ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	}
+
+	void type(test::UiApp& app, Window window, const std::string& selector, const std::string& text)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.ui().key(window, "Mod+A");
+		app.ui().text(window, text);
+		app.ui().key(window, "Enter");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+}
+
+TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a channel's slots", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added vox = addTrack(app, "audio", "Vox");
+	const Added left = addTrack(app, "group", "Left", "mono");
+	const Added right = addTrack(app, "audio", "Right", "mono");
+
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const Window window = app.appUi().mixerWindow(1);
+	const std::string rack = strip(vox.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+
+	// The mixer hides the Inserts section unless Set up Window Layout shows it (reference manual p. 477).
+	CHECK(has(element(app, window, rack), "hidden"));
+	click(app, window, "#mixer-layout");
+	REQUIRE(elements(app, window, "#mixer-layout-pane [setup-section=inserts]").size() == 1);
+	click(app, window, "#mixer-layout-pane [setup-section=inserts]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, rack), "hidden"); }));
+	app.ui().key(window, "Escape");
+
+	// The same sixteen-slot rack as the inspector's: its empty first row opens the effect selector.
+	CHECK(elements(app, window, rack + " .insert").size() == 16);
+	const std::string first = rack + " .insert[slot=0]";
+	CHECK(has(element(app, window, first), "empty"));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "1");
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	CHECK(elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:testSynth\"]").empty());
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
+	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "builtin:gainPan");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "Gain and pan");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, gain).size() == 1; }));
+	type(app, window, gain, "-6");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters =
+				app.call("plugin.get", {{"slot", slotsOf(app, vox.channel)[0].at("id")}}).at("slot").at("parameters");
+			return std::any_of(parameters.begin(), parameters.end(),
+				[](const Json& each) { return each.at("parameter") == 0 && each.at("value") == -6.0; });
+		}));
+
+	// Bypass, deactivate and the split row are the inspector rack's controls.
+	click(app, window, first + " button[control=inserts-0-bypass]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].at("bypass") == true; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "bypassed"); }));
+	click(app, window, first + " button[control=inserts-0-active]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].at("active") == false; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "inactive"); }));
+	click(app, window, first + " button[control=inserts-0-split]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].contains("split"); }));
+	CHECK(slotsOf(app, vox.channel)[0].at("split") == Json{{"left", left.channel}, {"right", right.channel}});
+
+	// The slot's context menu removes it.
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	click(app, window, "#mixer-insert-menu .insert-menu-remove");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).empty(); }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "empty"); }));
+}
+
+TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+
+	// The channel settings window shows every channel section, the inserts too.
+	CHECK(!has(element(app, window, rack), "hidden"));
+	CHECK(elements(app, window, rack + " .insert").size() == 16);
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "Gain and pan");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, first + " valuefield[control=inserts-0-parameter-0]").size() == 1; }));
+
+	// A loaded slot's context menu selects another effect in place, in one undo step.
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	click(app, window, "#mixer-insert-menu .insert-menu-select");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Parametric EQ"; }));
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return slotsOf(app, guitar.channel).size() == 1 &&
+				slotsOf(app, guitar.channel)[0].at("plugin") == "builtin:gainPan";
+		}));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position - 1);
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the insert effect selector offers scanned third-party effects from the active collection", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const auto writePlugin = [&dir](const std::string& name)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		return file.u8string();
+	};
+	app.call("plugins.scan",
+		{{"paths", Json::array({writePlugin("gain.test"), writePlugin("synth.test")})}, {"timeout", 30000}});
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+	// A scanned instrument stays out of the effect selector, and the built-in effects stay listed.
+	CHECK(elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:synth\"]").empty());
+	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+
+	// The search matches the third-party effect's name.
+	click(app, window, "#mixer-effect-menu input.insert-search");
+	app.ui().text(window, "GNUbase");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "hidden"));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]"), "hidden"));
+	app.ui().key(window, "Mod+A");
+	app.ui().key(window, "Backspace");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A star keeps it under Favorites, like a built-in effect.
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"] .effect-favorite");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("settings.get", {{"key", "ui.effectFavorites"}}).at("value") == Json::array({"test:gain"});
+		}));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu .effect-header").empty(); }));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "favorite"));
+
+	// Choosing it inserts the plugin into the slot and opens its control panel.
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
+	CHECK(slotsOf(app, guitar.channel)[0].at("plugin") == "test:gain");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+
+	// Hidden through the plugin manager, it leaves the open selector; the loaded slot keeps its name.
+	const std::string second = rack + " .insert[slot=1]";
+	click(app, window, second + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", true}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").empty(); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+
+	// Only the active collection's effects show: another collection leaves it out until Default is active again.
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Few"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Few"}, {"entries", Json::array({{{"type", "plugin"}, {"id", "builtin:eq"}}})}});
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Few"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").empty(); }));
+	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+}
+#endif
+
+TEST_CASE(
+	"the insert rack divides pre-fader and post-fader slots, and its divider moves from a slot's menu and by drag",
+	"[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:eq"}});
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const auto preFaderSlots = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id").get<uint64_t>() == guitar.channel)
+				return channel.at("preFaderSlots").get<int>();
+		return -1;
+	};
+	const std::string first = rack + " .insert[slot=0]";
+	const std::string second = rack + " .insert[slot=1]";
+	const auto divider = [&rack](int gap) { return rack + " .insert-divider[gap=\"" + std::to_string(gap) + "\"]"; };
+
+	// All sixteen slots start before the fader, with the divider after the last one.
+	CHECK(preFaderSlots() == 16);
+	CHECK(elements(app, window, rack + " .insert-divider").size() == 17);
+	CHECK(has(element(app, window, divider(16)), "at"));
+	CHECK(has(element(app, window, first), "pre-fader"));
+	CHECK(has(element(app, window, second), "pre-fader"));
+	CHECK(!has(element(app, window, second), "post-fader"));
+
+	// A pre-fader slot's context menu makes it the last pre-fader slot (reference manual p. 477).
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	CHECK(!element(app, window, "#mixer-insert-menu .insert-menu-last-pre")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	click(app, window, "#mixer-insert-menu .insert-menu-last-pre");
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
+	CHECK(!has(element(app, window, divider(16)), "at"));
+	CHECK(has(element(app, window, first), "pre-fader"));
+	CHECK(has(element(app, window, second), "post-fader"));
+	CHECK(!has(element(app, window, second), "pre-fader"));
+
+	// A post-fader slot isn't offered as the last pre-fader slot.
+	click(app, window, second + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	CHECK(element(app, window, "#mixer-insert-menu .insert-menu-last-pre")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").empty(); }));
+
+	// Dragging the divider below the third slot moves the first three before the fader, in one undo step.
+	const Json row = element(app, window, rack + " .insert[slot=3]");
+	const int x = row.at("box").at("x").get<int>() + (row.at("box").at("width").get<int>() / 2);
+	const int y = row.at("box").at("y").get<int>() + 1;
+	app.ui().drag(window, {divider(1), 0, std::nullopt}, ui::Target{"", 0, ui::Point{x, y}});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 3; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(3)), "at"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return has(element(app, window, rack + " .insert[slot=2]"), "pre-fader") &&
+				has(element(app, window, rack + " .insert[slot=3]"), "post-fader");
+		}));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
+}
+
+TEST_CASE("the insert rack in the mixer and channel settings window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+
+	audit(rack);
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	audit("#mixer-effect-menu");
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, first + " valuefield[control=inserts-0-parameter-0]").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit(rack);
+	click(app, window, first + " valuefield[control=inserts-0-parameter-0]", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	audit("#mixer-insert-menu");
+}

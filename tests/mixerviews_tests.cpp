@@ -364,7 +364,7 @@ TEST_CASE("each mixer undoes and redoes its last ten visibility changes", "[unit
 	CHECK(hidden("lower") == Json{channels[1]});
 	{
 		const std::scoped_lock lock(mutex);
-		REQUIRE(changes.size() == 6);
+		REQUIRE(changes.size() == 5); // the repeated set changes nothing and announces nothing
 		CHECK(changes.back() == f.view("window1"));
 	}
 
@@ -644,4 +644,67 @@ TEST_CASE("undo and redo act on linked mixer windows as one chain", "[unit]")
 	// And undo in the window that joined takes the chain's last change back too, not its join.
 	CHECK(f.call("mixer.undoVisibility", {{"mixer", "window2"}}).at("hidden").empty());
 	CHECK(f.view("window1").at("hidden").empty());
+}
+
+// #1258: a set that gives a mixer the view it has changes nothing: no event, no revision, no history.
+TEST_CASE("mixer.set and the visibility commands with the view the project has change nothing", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int mixerChanges = 0;
+	int visibilityChanges = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "mixer.changed")
+				++mixerChanges;
+			if (event.name == "trackVisibility.changed")
+				++visibilityChanges;
+		});
+	const uint64_t channel = f.track("audio").second;
+	const Json set = {{"mixer", "window1"}, {"hidden", {channel}}, {"hiddenTypes", {"midi"}}, {"channelWidth", 4},
+		{"sectionHeight", 3}, {"lockedLeft", {channel}}};
+	const Json result = f.call("mixer.set", set);
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t first = revision();
+	const Json history = f.call("history.get");
+	int mixers = 0;
+	int visibility = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		mixers = mixerChanges;
+		visibility = visibilityChanges;
+	}
+
+	// The same set, its parts, a mixer's name alone and a mixer without a view yet change nothing.
+	CHECK(f.call("mixer.set", set) == result);
+	CHECK(f.call("mixer.set", {{"mixer", "window1"}, {"hidden", {channel}}}) == result);
+	CHECK(f.call("mixer.set", {{"mixer", "window2"}}).at("channelWidth") == 2);
+	CHECK(!f.call("project.get").at("mixers").contains("window2")); // the no-op set left the project as it was
+	CHECK(revision() == first);
+	CHECK(f.call("history.get").at("position") == history.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(mixerChanges == mixers);
+		CHECK(visibilityChanges == visibility);
+	}
+
+	// The visibility agents and Undo and Redo Visibility Change with nothing to do change nothing either.
+	const Json hidden = f.call("mixer.showTracksWithData", {{"mixer", "window1"}, {"range", "all"}}).at("hidden");
+	const uint64_t afterShow = revision();
+	CHECK(f.call("mixer.showTracksWithData", {{"mixer", "window1"}, {"range", "all"}}).at("hidden") == hidden);
+	CHECK(revision() == afterShow);
+	const Json connected = f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", channel}}).at("hidden");
+	const uint64_t afterConnected = revision();
+	CHECK(f.call("mixer.showConnected", {{"mixer", "window2"}, {"channel", channel}}).at("hidden") == connected);
+	CHECK(revision() == afterConnected);
+	const uint64_t afterSteps = revision();
+	f.call("mixer.undoVisibility", {{"mixer", "window3"}});
+	f.call("mixer.redoVisibility", {{"mixer", "window3"}});
+	CHECK(revision() == afterSteps);
+
+	// A change still advances the revision and announces it.
+	f.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 5}});
+	CHECK(revision() == afterSteps + 1);
 }

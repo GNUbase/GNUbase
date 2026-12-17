@@ -281,8 +281,58 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
-/* A quick control's slot (reference manual p. 495): the parameter it is assigned, and below it the parameter's
-   value, since the strip is narrow. The assignment list takes the strip's width. */
+/* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
+   parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
+   combined view puts destination and value side by side on one row. */
+.mixer-quick-controls-header
+{
+	flex: none;
+	padding: 1dp 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* The Inserts section in a mixer strip (docs/features/plugin-slots.md): the inspector's rack, compacted into the
+   strip's width. */
+.mixer-inserts .insert
+{
+	padding: 1dp 0;
+}
+
+.mixer-inserts .insert .insert-bypass, .mixer-inserts .insert .insert-active, .mixer-inserts .insert .insert-edit
+{
+	width: 14dp;
+	min-width: 0;
+	padding: 0;
+}
+
+.mixer-inserts .insert .insert-edit
+{
+	margin-left: 1dp;
+}
+
+.mixer-inserts .insert .insert-split .inspector-row, .mixer-inserts .insert-panel .inspector-row
+{
+	flex-wrap: wrap;
+}
+
+.mixer-inserts .insert .insert-split .insert-split-on
+{
+	width: auto;
+	margin-right: 2dp;
+}
+
+.mixer-inserts .insert-panel
+{
+	padding-left: 4dp;
+}
+
+.mixer-inserts .insert-panel .inspector-label
+{
+	width: 100%;
+}
+
 .mixer-quick-control
 {
 	display: flex;
@@ -301,6 +351,35 @@ menu input.mixer-find-search
 	flex: none;
 	width: 100%;
 	height: 18dp;
+}
+
+.mixer-quick-controls.combined .mixer-quick-control
+{
+	flex-direction: row;
+	align-items: center;
+	gap: 2dp;
+}
+
+.mixer-quick-controls.combined .mixer-quick-control > select
+{
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
+}
+
+.mixer-quick-controls.combined .quick-control-value
+{
+	display: flex;
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.mixer-quick-controls.combined .quick-control-value select,
+.mixer-quick-controls.combined .quick-control-value valuefield
+{
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
 }
 
 /* Pan bypass and the pan control, or on a .combined strip the combined panner's left and right controls. */
@@ -600,6 +679,12 @@ menu input.mixer-find-search
 {
 	width: 180dp;
 	margin-right: 8dp;
+}
+
+/* The Inserts section is a little narrower, so that it and the other sections still fit beside the fader. */
+.channel-settings .mixer-inserts
+{
+	width: 120dp;
 }
 
 .channel-settings .mixer-fader

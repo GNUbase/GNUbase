@@ -13,6 +13,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -319,10 +320,21 @@ namespace
 		}
 	};
 
+	struct FakeState
+	{
+		std::atomic<int> failOpens{0}; // the next opens that fail, as a transient driver error
+	};
+
 	class FakeBackend : public gnubase::audio::Backend
 	{
 	public:
+		explicit FakeBackend(std::shared_ptr<FakeState> state = std::make_shared<FakeState>())
+			: m_state(std::move(state))
+		{
+		}
+
 		std::string name() const override { return "fake"; }
+		std::string defaultDevice() override { return "fake-1"; }
 
 		std::vector<gnubase::audio::DeviceInfo> devices() override
 		{
@@ -333,19 +345,28 @@ namespace
 		{
 			if (!config.device.empty() && config.device != "fake-1")
 				throw gnubase::audio::DeviceError("no device " + config.device);
+			if (m_state->failOpens > 0)
+			{
+				--m_state->failOpens;
+				throw gnubase::audio::DeviceError("fake-1 is temporarily unavailable");
+			}
 			// Unlike the dummy device, the driver runs at 44100 Hz and blocks of 512 frames unless asked otherwise.
 			gnubase::audio::DeviceFormat format;
 			format.sampleRate = config.sampleRate == 0.0 ? 44100.0 : config.sampleRate;
 			format.blockSize = config.blockSize == 0 ? 512 : config.blockSize;
 			return std::make_unique<FakeDevice>(format);
 		}
+
+	private:
+		std::shared_ptr<FakeState> m_state;
 	};
 
 	// The fake interface's backend, the preferred one, and the dummy device's unless told otherwise.
-	std::vector<std::unique_ptr<gnubase::audio::Backend>> fakeBackends(bool dummy = true)
+	std::vector<std::unique_ptr<gnubase::audio::Backend>> fakeBackends(
+		bool dummy = true, std::shared_ptr<FakeState> state = std::make_shared<FakeState>())
 	{
 		std::vector<std::unique_ptr<gnubase::audio::Backend>> backends;
-		backends.push_back(std::make_unique<FakeBackend>());
+		backends.push_back(std::make_unique<FakeBackend>(std::move(state)));
 		if (dummy)
 			backends.push_back(std::make_unique<gnubase::audio::DummyBackend>());
 		return backends;
@@ -422,6 +443,112 @@ TEST_CASE("the windowed app starts the device the user chose last, so Play moves
 	CHECK(device.at("id") == "fake-1");
 	CHECK(device.at("sampleRate") == 44100.0);
 	CHECK(device.at("blockSize") == 128);
+}
+
+TEST_CASE("the windowed app retries the saved audio device once, and announces the fallback when it still fails",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const auto state = std::make_shared<FakeState>();
+	{
+		gnubase::engine::Engine engine(fakeBackends(true, state), dir.path());
+		gnubase::engine::Client client(engine);
+		call(client, "settings.set", {{"key", "audio.backend"}, {"value", "fake"}});
+		call(client, "settings.set", {{"key", "audio.device"}, {"value", "fake-1"}});
+	}
+
+	// The device fails once, then opens on the second try: no fallback and nothing to announce.
+	state->failOpens = 1;
+	{
+		gnubase::engine::Engine engine(fakeBackends(true, state), dir.path());
+		gnubase::engine::Client watcher(engine);
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, Options{}, err));
+		CHECK(err.str().empty());
+		gnubase::engine::Client client(engine);
+		CHECK(call(client, "audio.get").at("device").at("id") == "fake-1");
+		CHECK(state->failOpens == 0);
+		while (const std::optional<gnubase::engine::Message> message = watcher.poll())
+		{
+			if (const auto* event = std::get_if<gnubase::engine::Event>(&*message))
+				CHECK(event->name != "audio.fallback");
+		}
+	}
+
+	// It fails twice: the dummy device plays, it was tried only twice, and audio.fallback says what failed and
+	// which device plays instead.
+	state->failOpens = 3;
+	{
+		gnubase::engine::Engine engine(fakeBackends(true, state), dir.path());
+		gnubase::engine::Client watcher(engine);
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, Options{}, err));
+		CHECK(state->failOpens == 1);
+		CHECK_THAT(err.str(), ContainsSubstring("cannot use the audio device (fake fake-1)"));
+		CHECK_THAT(err.str(), ContainsSubstring("playing on the dummy device instead"));
+		gnubase::engine::Client client(engine);
+		const Json status = call(client, "audio.get");
+		CHECK(status.at("device").at("backend") == "dummy");
+		CHECK(status.at("failed").at("device") == "fake-1");
+		const std::optional<Json> notice = gnubase::test::waitForEvent(watcher, "audio.fallback");
+		REQUIRE(notice.has_value());
+		const Json data = notice.value_or(Json::object());
+		CHECK(data.at("failed") ==
+			Json{{"backend", "fake"}, {"device", "fake-1"}, {"reason", "fake-1 is temporarily unavailable"}});
+		CHECK(data.at("device") == Json{{"backend", "dummy"}, {"id", "dummy"}, {"name", "Dummy device"}});
+	}
+
+	// With the fallback device default, the saved id is the fake backend's default device, so it isn't tried again as
+	// the default fallback: still only twice, and the dummy device plays.
+	{
+		gnubase::engine::Engine settings(fakeBackends(true, state), dir.path());
+		gnubase::engine::Client client(settings);
+		call(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	}
+	state->failOpens = 3;
+	{
+		gnubase::engine::Engine engine(fakeBackends(true, state), dir.path());
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, Options{}, err));
+		CHECK(state->failOpens == 1);
+		CHECK_THAT(err.str(), ContainsSubstring("playing on the dummy device instead"));
+	}
+}
+
+TEST_CASE(
+	"the windowed app opens the audio device at the sample rate and block size audio.set remembered", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		gnubase::engine::Engine engine(fakeBackends(), dir.path());
+		gnubase::engine::Client client(engine);
+		call(client, "audio.setDevice", {{"backend", "fake"}});
+		call(client, "audio.set", {{"sampleRate", 44100.0}, {"blockSize", 128}});
+		call(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"remember", true}});
+	}
+	{
+		gnubase::engine::Engine engine(fakeBackends(), dir.path());
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, Options{}, err));
+		gnubase::engine::Client client(engine);
+		const Json device = call(client, "audio.get").at("device");
+		CHECK(device.at("id") == "fake-1");
+		CHECK(device.at("sampleRate") == 44100.0);
+		CHECK(device.at("blockSize") == 128);
+	}
+	{
+		// The command line still wins over the remembered settings.
+		gnubase::engine::Engine engine(fakeBackends(), dir.path());
+		Options options;
+		options.sampleRate = 48000.0;
+		options.blockSize = 256;
+		std::ostringstream err;
+		REQUIRE(setUpWindowedEngine(engine, options, err));
+		gnubase::engine::Client client(engine);
+		const Json device = call(client, "audio.get").at("device");
+		CHECK(device.at("sampleRate") == 48000.0);
+		CHECK(device.at("blockSize") == 256);
+	}
 }
 
 TEST_CASE("the windowed app starts on the dummy device if the device chosen last can't be opened", "[integration]")

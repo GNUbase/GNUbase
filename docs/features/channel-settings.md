@@ -7,11 +7,11 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
 
 ## In the engine
 
-- **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
-  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state). Not
-  the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own, outside the project and
-  its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI and VCA channels have
-  no settings to copy.
+-  **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
+  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state, and
+  `preFaderSlots`). Not the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own,
+  outside the project and its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI
+  and VCA channels have no settings to copy.
 - **`channel.pasteSettings`** `{channels}` gives each channel what was copied, in one undo step (Paste Channel
   Settings): the copy as it was when it was copied, whatever the source does since. A channel's inserts are replaced by
   copies of the copied ones, and the automation of the plugins it had goes with them, as with `plugin.remove`. A send
@@ -37,8 +37,9 @@ onto its own parent.
 
 The channel settings window (`resources/ui/channel-settings.rml`) is a docking window, `channelSettings`, whose main
 zone has a `ui::Mixer` of the kind `MixerKind::ChannelSettings`: the mixer's strip for one track's channel, with its
-sections side by side and the pre section, the equalizer, the strip, the sends and the fader shown by default (the
-pictures and the notepad too with Set up Window Layout, which keeps the window's own layout in `ui.layout`).
+sections side by side and the pre section, the Inserts section (the shared `ui::InsertRack` rack,
+[plugin-slots.md](plugin-slots.md)), the equalizer, the strip, the sends and the fader shown by default (the pictures
+and the notepad too with Set up Window Layout, which keeps the window's own layout in `ui.layout`).
 
 ```
 .mixer.channel-settings
@@ -50,6 +51,8 @@ pictures and the notepad too with Set up Window Layout, which keeps the window's
     #mixer-layout                        Set up Window Layout
   .mixer-channels
     .mixer-channel[sections=channel][channel=<id>][type=<type>]   the strip, as in the mixer
+      .mixer-inserts[section=inserts]   Inserts: the shared insert rack, with #mixer-effect-menu and
+                                        #mixer-insert-menu in the document
 #settings-functions-menu
   menuitem[function=copy]     Copy Channel Settings: channel.copySettings; disabled for a MIDI or VCA channel
   menuitem[function=paste]    Paste Channel Settings: channel.pasteSettings onto the channel shown; disabled likewise
@@ -66,6 +69,10 @@ pictures and the notepad too with Set up Window Layout, which keeps the window's
   going to another channel in the window (previous, next, Go to Output) selects its track in the track list, so that
   the other windows that follow show it too. With Follow off, the window and the track list's selection go their own
   ways; turning Follow on shows the selected track's channel again.
+- **Inserts** (pp. 503, 541-548). The audio channels' Inserts section is the shared `ui::InsertRack` rack the inspector
+  and the mixer strips use, shown by default: the effect selector, control panels, bypass, deactivate, split row, slot
+  context menu and pre-/post-fader divider send the same commands, and the window's own menus are `#mixer-effect-menu`
+  and `#mixer-insert-menu`.
 - **Add Effect Track to Send** (p. 554). The destination list of every send, in the mixers and in the window, ends with
   Add Effect Track to Send: it opens the add track dialog on the effect page in that window, with the track and the
   send (the document's `tracks`, `send` and `below` attributes), and the dialog's Add Track passes them to
@@ -82,13 +89,13 @@ cancels a stale menu's actions. See [routing.md](routing.md).
 
 ## Not yet
 
-The channel settings window's left and right zones and their layout as in the reference; the inserts section with the
-strip's pre- or post-insert position (#113), the cue sends and direct routing sections and the output chain; Go to Last
-and Next Edited Channel, Search Channels, Go to Input, Edit Instrument, track presets and the window's other functions;
-the equalizer's curve display, its settings panel and channel comparison (pp. 509-511); the details views of the strip's
-modules (pp. 505-508); the places of the channel settings windows after the first in workspaces; the track list's own
-Edit Channel Settings button; the channels of input and output busses; copying the first selected channel's settings
-from the mixer's Functions menu, which needs channel selection in the mixer.
+The channel settings window's left and right zones and their layout as in the reference; the strip's pre- or post-insert
+position (#113), the cue sends and direct routing sections and the output chain; Go to Last and Next Edited Channel,
+Search Channels, Go to Input, Edit Instrument, track presets and the window's other functions; the equalizer's curve
+display, its settings panel and channel comparison (pp. 509-511); the details views of the strip's modules (pp.
+505-508); the places of the channel settings windows after the first in workspaces; the track list's own Edit Channel
+Settings button; the channels of input and output busses; copying the first selected channel's settings from the mixer's
+Functions menu, which needs channel selection in the mixer.
 
 ## Checks
 
@@ -111,4 +118,7 @@ from the mixer's Functions menu, which needs channel selection in the mixer.
   `e`; the fader, an EQ gain, a dynamics threshold and a send level dragged while the engine answers late, which follow
   the mouse and take one undo step each (#716); and a send knob's Ctrl-click value, which follows the default send level
   also while the knob is ahead of the engine.
+- `tests/inserts_ui_tests.cpp` checks the Inserts section in the channel settings window: shown by default, its sixteen
+  rows, the effect selector and control panel, a loaded slot's effect replaced in one undo step, the mixer's rack
+  matching it, and the pseudo-localization audit of the rack and its menus.
 - `tests/linkgroups_tests.cpp`: the link group's JSON with `eq`, `dynamics` and `sends`.

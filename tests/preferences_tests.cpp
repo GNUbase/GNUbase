@@ -197,6 +197,35 @@ TEST_CASE("settings.set changes several settings at once, all of them or none", 
 		Json({{"key", "ui.scale"}, {"value", 1.5}}));
 }
 
+TEST_CASE("the drag delay and Constraint Direction are preferences", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	CHECK(entryOf(list, "editing.dragDelay").at("preference") == true);
+	CHECK(setting(client, "editing.dragDelay") == 200);
+	CHECK_THAT(reject(client, "settings.set", {{"key", "editing.dragDelay"}, {"value", -1}}),
+		ContainsSubstring("editing.dragDelay"));
+	CHECK_THAT(reject(client, "settings.set", {{"key", "editing.dragDelay"}, {"value", 1001}}),
+		ContainsSubstring("editing.dragDelay"));
+	CHECK(entryOf(list, "ui.toolModifiers").at("schema").at("properties").contains("dragDrop.constraintDirection"));
+	CHECK(entryOf(list, "ui.toolModifiers").at("preference") == true);
+}
+
+TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	CHECK(entryOf(list, "ui.selectOnSolo").at("preference") == true);
+	CHECK(entryOf(list, "ui.selectOnSolo").at("schema").at("type") == "boolean");
+	CHECK(setting(client, "ui.selectOnSolo") == false);
+	CHECK(run(client, "settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}}).at("value") == true);
+	CHECK(setting(client, "ui.selectOnSolo") == true);
+}
+
 TEST_CASE("the event display's preferences are user settings with their defaults and limits", "[unit]")
 {
 	// Reference manual pp. 1603-1604, 1607 (#1313): what the event display shows of events and parts.
@@ -358,9 +387,15 @@ TEST_CASE("the preferences dialog shows each preference and changes it through t
 			else if (tag == "select")
 			{
 				const Json was = control.at("value");
-				choose(app, selector, 1);
+				const auto chooseAndConfirm = [&](int down)
+				{
+					choose(app, selector, down);
+					if (!elements(app, "#confirm-dialog").empty())
+						confirm(app, "#confirm-ok"); // another action of the tool had the keys
+				};
+				chooseAndConfirm(1);
 				if (element(app, selector).at("value") == was)
-					choose(app, selector, -1); // it was the last choice
+					chooseAndConfirm(-1); // it was the last choice
 				CHECK(element(app, selector).at("value") != was);
 			}
 			else if (schema.at("type") == "string")
@@ -459,14 +494,25 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	CHECK(closed(app));
 	CHECK(app.call("track.add", {{"type", "audio"}}).at("track").at("timeBase") == "linear");
 
+	// Drag Delay (p. 256): the setting takes the value typed.
+	openDialog(app);
+	CHECK(element(app, "#pref-editing-dragDelay").at("value") == "200");
+	type(app, "#pref-editing-dragDelay", "350");
+	click(app, "#preferences-ok");
+	CHECK(closed(app));
+	CHECK(app.call("settings.get", {{"key", "editing.dragDelay"}}).at("value") == 350);
+
 	// The tool modifiers (p. 1601): the event display reads them.
 	openDialog(app);
 	page(app, "editing-tool-modifiers");
 	CHECK(element(app, "#pref-tool-dragDrop-copy").at("value") == "alt");
-	choose(app, "#pref-tool-dragDrop-copy", -1); // ctrl, before alt
+	CHECK(element(app, "#pref-tool-dragDrop-constraintDirection").at("value") == "ctrl");
+	choose(app, "#pref-tool-dragDrop-copy", -1); // ctrl, which Constraint Direction has
+	confirm(app, "#confirm-ok");
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
-	CHECK(app.call("settings.get", {{"key", "ui.toolModifiers"}}).at("value") == Json({{"dragDrop.copy", "ctrl"}}));
+	CHECK(app.call("settings.get", {{"key", "ui.toolModifiers"}}).at("value") ==
+		Json({{"dragDrop.copy", "ctrl"}, {"dragDrop.constraintDirection", ""}}));
 
 	// The MIDI filter's Record section (p. 1613): recording leaves out what it filters.
 	openDialog(app);
@@ -658,7 +704,9 @@ TEST_CASE("a settings change while the tool modifiers question is open keeps the
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#confirm-dialog").empty(); }));
 
 	// A script changes the setting the page shows, so the page renders again while the question is up.
-	app.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", Json{{"dragDrop.sharedCopy", "ctrl"}}}});
+	app.call("settings.set",
+		{{"key", "ui.toolModifiers"},
+			{"value", Json{{"dragDrop.sharedCopy", "ctrl"}, {"dragDrop.constraintDirection", ""}}}});
 	REQUIRE(app.waitUntil([&] { return shown(app, sharedCopy) == "ctrl"; }));
 	REQUIRE(!elements(app, "#confirm-dialog").empty()); // the question is still there
 
@@ -677,7 +725,7 @@ TEST_CASE("a settings change while the tool modifiers question is open keeps the
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "ui.toolModifiers"}}).at("value") ==
-		Json({{"dragDrop.copy", "ctrl"}, {"dragDrop.sharedCopy", ""}}));
+		Json({{"dragDrop.copy", "ctrl"}, {"dragDrop.sharedCopy", ""}, {"dragDrop.constraintDirection", ""}}));
 }
 
 TEST_CASE("the theme list carries the names the UI shows for the themes", "[ui]")

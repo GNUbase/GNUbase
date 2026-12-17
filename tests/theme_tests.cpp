@@ -838,12 +838,7 @@ namespace
 
 TEST_CASE("the shared style sheets leave font sizes to the themes", "[unit]")
 {
-	// Shared sheets that set the size of a small label to fit its row (8 to 10 dp, in the key editor and the controller
-	// lanes) and still name one. They belong in the themes, which own every font size (docs/features/themes.md); the
-	// list holds them until they move there (#594), and may only shrink: a sheet that no longer names a font size
-	// has to leave it, a new one never joins it.
-	const std::set<std::string> sheetsWithFontSizes{"controllerlanes.rcss", "keyeditor.rcss"};
-	std::set<std::string> found;
+	// Every shared sheet lays out only; the themes own every font size (docs/features/themes.md).
 	std::set<std::string> checked;
 	const std::filesystem::path styles = std::filesystem::path(GNUBASE_RESOURCES_DIR) / "styles";
 	for (const auto& entry : std::filesystem::recursive_directory_iterator(styles))
@@ -853,17 +848,67 @@ TEST_CASE("the shared style sheets leave font sizes to the themes", "[unit]")
 		const std::string name = entry.path().lexically_relative(styles).generic_string();
 		checked.insert(name);
 		const std::string text = withoutComments(gnubase::test::readText(entry.path()));
-		INFO(name << (sheetsWithFontSizes.count(name) != 0 ? " is on the list of sheets with font sizes (#594)" : ""));
-		if (text.find("font-size") != std::string::npos)
-		{
-			found.insert(name);
-			CHECK(sheetsWithFontSizes.count(name) != 0);
-		}
+		INFO(name);
+		CHECK(text.find("font-size") == std::string::npos);
 	}
-	// Both the base sheet and the mixer's, which started this check (#560, #535), are among those read.
+	// Both the base sheet and the mixer's, which started this check (#560, #535), and the two that named small labels'
+	// sizes until they moved to the themes (#594), are among those read.
 	CHECK(checked.count("base.rcss") != 0);
 	CHECK(checked.count("mixer.rcss") != 0);
-	CHECK(found == sheetsWithFontSizes);
+	CHECK(checked.count("keyeditor.rcss") != 0);
+	CHECK(checked.count("controllerlanes.rcss") != 0);
+}
+
+TEST_CASE("every theme sizes the key editor's and controller lanes' small labels from its tokens", "[unit]")
+{
+	// #594: the shared sheets that lay out the key editor, the drum editor and the controller lanes leave the labels
+	// that fit 14 to 16 dp rows to the themes, whose tokens name the size each row needs.
+	const std::vector<std::pair<std::string, std::string>> labels{
+		{".controller-lane-type", "micro"},
+		{".controller-lane-value", "micro"},
+		{".semitone-label", "micro"},
+		{".poly-pressure-pitch", "micro"},
+		{".pitchbend-control", "micro"},
+		{".articulation-name", "micro"},
+		{".sound-slot", "micro"},
+		{".articulation-row.collapsed .articulation-item", "micro"},
+		{".key-editor-key", "micro"},
+		{".key-editor-velocity", "micro"},
+		{".key-expression-type", "tiny"},
+		{".key-editor-key.drum-sound", "extraSmall"},
+		{".drum-sound-mute", "tiny"},
+		{"select.drum-sound-field", "tiny"},
+	};
+	const auto value = [](const std::string& declarations, const std::string& property)
+	{
+		const size_t at = declarations.find("\t" + property + ": ");
+		if (at == std::string::npos)
+			return std::string();
+		const size_t from = at + property.size() + 3;
+		return declarations.substr(from, declarations.find(';', from) - from);
+	};
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const nlohmann::json tokens = readJson(themesDir() / theme / "tokens.json");
+		const nlohmann::json& sizes = tokens.at("fontSizes");
+		REQUIRE(sizes.contains("micro"));
+		REQUIRE(sizes.contains("tiny"));
+		REQUIRE(sizes.contains("extraSmall"));
+		std::map<std::string, std::string> found;
+		for (const auto& [selector, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
+		{
+			const size_t first = selector.find_first_not_of(" \t");
+			const std::string name = selector.substr(first, selector.find_last_not_of(" \t\r") + 1 - first);
+			found[name] = declarations;
+		}
+		for (const auto& [selector, token] : labels)
+		{
+			INFO(selector << " = " << token);
+			REQUIRE(found.count(selector) == 1);
+			CHECK(value(found.at(selector), "font-size") == std::to_string(sizes.at(token).get<int>()) + "dp");
+		}
+	}
 }
 
 TEST_CASE("rendering track appearance belongs to each theme", "[unit]")

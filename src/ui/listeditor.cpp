@@ -361,8 +361,14 @@ namespace gnubase::ui
 
 	ListEditor::ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
 		std::function<int64_t()> playbackPosition, std::function<void(const std::string&, Rml::Element*)> runCommand)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
-		  m_playbackPosition(std::move(playbackPosition)), m_runCommand(std::move(runCommand))
+		: m_binding(binding), m_userFrames(binding,
+								  [this](int)
+								  {
+									  if (!m_project.empty())
+										  show(m_project, m_view);
+								  }),
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_playbackPosition(std::move(playbackPosition)),
+		  m_runCommand(std::move(runCommand))
 	{
 		std::string tools;
 		for (const auto& [tool, title] : g_tools)
@@ -662,7 +668,7 @@ namespace gnubase::ui
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
 		// Once per show: every cell's time and every typed one use it, and building it reads the tempo map.
-		m_time = projectTime(m_project);
+		m_time = projectTime(m_project, m_userFrames.framesPerSecond());
 		// The project's snap and nudge settings too, which the toolbar shows (snap.changed and nudge.changed bring
 		// changes that make no project update). A view can come with a project read before the last of those events,
 		// e.g. a selection's, and that project's settings are older then.

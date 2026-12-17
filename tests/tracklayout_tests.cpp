@@ -274,3 +274,151 @@ TEST_CASE("trackLayoutFromJson leaves out heights that are not finite and brings
 	CHECK(layout.heights == std::map<uint64_t, double>{{4, 90.0}, {5, 400.0}});
 	CHECK(layout.folded == std::vector<uint64_t>{3, 7});
 }
+
+// #1258: the fold states of removed folders stay for undo through a folded set, which replaces the folded folders
+// among the tracks that are there.
+TEST_CASE("a folded set keeps the fold states of removed folders for undo", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "trackLayout.changed")
+				++changes;
+		});
+	const uint64_t folder = f.track("folder");
+	const uint64_t other = f.track("folder");
+	f.call("trackLayout.set", {{"folded", {folder}}});
+	f.call("track.remove", {{"track", folder}});
+	const Json without = f.layout();
+	REQUIRE(without.at("folded").empty());
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const uint64_t before = revision();
+	const int count = changes;
+
+	// The folded list that trackLayout.get returns changes nothing and keeps the removed folder's fold state.
+	CHECK(f.call("trackLayout.set", {{"folded", without.at("folded")}}) == without);
+	CHECK(revision() == before);
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == count);
+	}
+
+	// Another folded set replaces the folded folders among the folders there, keeping the removed one's state.
+	CHECK(f.call("trackLayout.set", {{"folded", {other}}}).at("folded") == Json{other});
+	CHECK(revision() == before + 1);
+	f.call("history.undo");
+	CHECK(f.layout().at("folded") == Json{folder, other});
+}
+
+// #1258: a no-op set in a transaction doesn't decide the transaction, and a transaction of only a no-op set changes
+// nothing.
+TEST_CASE("a no-op settings set in a transaction leaves its undo step and revision to the other commands", "[unit]")
+{
+	Fixture f;
+	const uint64_t audio = f.track("audio");
+	f.call("trackLayout.set", {{"heights", {height(audio, 80.0)}}});
+	const Json layout = f.layout();
+	const Json set = {{"heights", layout.at("heights")}, {"folded", layout.at("folded")}};
+	const auto revision = [&f] { return f.call("project.revision").at("revision").get<uint64_t>(); };
+	const auto trackName = [&f, audio]
+	{
+		const Json project = f.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == audio)
+				return track.at("name").get<std::string>();
+		return std::string();
+	};
+	const std::string name = trackName();
+	const uint64_t before = revision();
+	const Json history = f.call("history.get");
+
+	// The track command records its step and advances the revision; the no-op set doesn't take either away.
+	f.call("history.transaction",
+		{{"description", "Rename and set layout"},
+			{"commands",
+				{{{"command", "track.set"}, {"parameters", {{"track", audio}, {"name", "Renamed"}}}},
+					{{"command", "trackLayout.set"}, {"parameters", set}}}}});
+	CHECK(revision() == before + 1);
+	CHECK(f.call("history.get").at("position").get<uint64_t>() == history.at("position").get<uint64_t>() + 1);
+	CHECK(trackName() == "Renamed");
+	CHECK(f.layout() == layout);
+	f.call("history.undo");
+	CHECK(trackName() == name);
+	CHECK(f.layout() == layout);
+
+	// A transaction of only a no-op set changes neither the revision nor the history, and announces nothing.
+	std::mutex mutex;
+	int changes = 0;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "trackLayout.changed")
+				++changes;
+		});
+	const uint64_t afterUndo = revision();
+	const size_t steps = f.call("history.get").at("steps").size();
+	const Json stepsBefore = f.call("history.get");
+	f.call("history.transaction",
+		{{"description", "Set layout"}, {"commands", {{{"command", "trackLayout.set"}, {"parameters", set}}}}});
+	CHECK(revision() == afterUndo);
+	CHECK(f.call("history.get").at("steps").size() == steps);
+	CHECK(f.call("history.get").at("position") == stepsBefore.at("position"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(changes == 0);
+	}
+}
+
+// #1258: removing a track with a height or fold state changes what trackLayout.get returns, which is announced as
+// undo and redo announce it.
+TEST_CASE("track.remove announces the track layout when a removed track has a height or fold state", "[unit]")
+{
+	Fixture f;
+	std::mutex mutex;
+	std::vector<Json> changes;
+	const engine::Listener listener(f.engine,
+		[&](const engine::Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "trackLayout.changed")
+				changes.push_back(event.data);
+		});
+	const auto announced = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return changes;
+	};
+	const auto forget = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		changes.clear();
+	};
+	const uint64_t folder = f.track("folder");
+	const uint64_t audio = f.track("audio");
+	const uint64_t plain = f.track("audio");
+	f.call("trackLayout.set", {{"heights", {height(audio, 80.0)}}, {"folded", {folder}}});
+	forget();
+
+	// A removed track with a height announces the layout without it.
+	f.call("track.remove", {{"track", audio}});
+	REQUIRE(announced().size() == 1);
+	CHECK(announced()[0] == f.layout());
+
+	// A removed track without a height or fold state changes nothing in the layout.
+	forget();
+	f.call("track.remove", {{"track", plain}});
+	CHECK(announced().empty());
+
+	// In a transaction the layout is announced once, with what it left.
+	forget();
+	f.call("history.transaction",
+		{{"description", "Remove folder"},
+			{"commands", {{{"command", "track.remove"}, {"parameters", {{"track", folder}}}}}}});
+	REQUIRE(announced().size() == 1);
+	CHECK(announced()[0] == Json{{"heights", Json::array()}, {"folded", Json::array()}});
+}

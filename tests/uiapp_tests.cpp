@@ -882,6 +882,64 @@ TEST_CASE("the zoom presets menu adds, applies and organizes presets, and zooms 
 	CHECK(element(app, "#zoom-presets-menu > menuitem[preset]").at("text") == "Close-up");
 }
 
+TEST_CASE("the zoom presets organize dialog applies changes together and shows a refusal", "[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	ui::EventDisplay& display = window.display;
+	const auto presets = [&app] { return app.call("settings.get", {{"key", "ui.zoomPresets"}}).at("value"); };
+	const auto menuNames = [&app]
+	{
+		std::vector<std::string> names;
+		const Json items = app.ui().dom(std::nullopt, "#zoom-presets-menu > menuitem[preset]", 0).at("elements");
+		for (const Json& item : items)
+			names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	const auto openOrganize = [&app]
+	{
+		choose(app, "#zoom-presets", "#zoom-presets-menu", "Organize...");
+		REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-dialog") == 1; }));
+		REQUIRE(count(app, "#zoom-presets-dialog .preset") == 2);
+	};
+	const auto renameRow = [&app](int row, const char* name)
+	{
+		click(app, {"#zoom-presets-dialog .preset input", row, std::nullopt});
+		app.ui().key(std::nullopt, "Mod+A");
+		app.ui().text(std::nullopt, name);
+	};
+	const auto closeOrganize = [&app]
+	{
+		click(app, selector("#zoom-presets-dialog button.primary"));
+		REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-dialog") == 0; }));
+	};
+	const Json a = {{"name", "A"}, {"seconds", 1.0}};
+	const Json b = {{"name", "B"}, {"seconds", 2.0}};
+	app.call("settings.set", {{"key", "ui.zoomPresets"}, {"value", Json::array({a, b})}});
+	REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-presets-menu > menuitem[preset]") == 2; }));
+
+	// Swapping the names goes to the engine as one command and succeeds.
+	openOrganize();
+	renameRow(0, "B");
+	renameRow(1, "A");
+	closeOrganize();
+	const Json swapped = Json::array({{{"name", "B"}, {"seconds", 1.0}}, {{"name", "A"}, {"seconds", 2.0}}});
+	REQUIRE(app.waitUntil([&] { return presets() == swapped; }));
+	REQUIRE(app.waitUntil([&display, &swapped] { return display.zoomPresets() == swapped; }));
+	REQUIRE(app.waitUntil([&] { return menuNames() == std::vector<std::string>{"B", "A"}; }));
+
+	// A rename onto a preset that stays is refused: the error shows, and the presets stay as the engine has them.
+	openOrganize();
+	renameRow(0, "A");
+	closeOrganize();
+	REQUIRE(app.waitUntil([&app] { return visible(app, "#edit-refused"); }));
+	CHECK(
+		element(app, "#edit-refused").value("text", std::string()).find("a zoom preset A exists") != std::string::npos);
+	REQUIRE(app.waitUntil([&] { return presets() == swapped; }));
+	REQUIRE(app.waitUntil([&display, &swapped] { return display.zoomPresets() == swapped; }));
+	REQUIRE(app.waitUntil([&] { return menuNames() == std::vector<std::string>{"B", "A"}; }));
+}
+
 TEST_CASE("the auto-scroll button switches auto-scroll, its menu sets the mode, and it shows suspension", "[ui]")
 {
 	ProjectWindow window;
@@ -1166,6 +1224,45 @@ TEST_CASE(
 		[&app] { return element(app, ".event-area").at("attributes").at("contextmenu") == "event-display-menu"; }));
 }
 
+TEST_CASE("a modifier held while a toolbox tool is chosen stays on the pointer over the lanes", "[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	const ui::EventDisplay& display = window.display;
+	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
+	app.call("midiPart.add", {{"track", track.at("id")}, {"position", 0}, {"length", 20 * time::g_ticksPerQuarter}});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			auto* lanes =
+				dynamic_cast<ui::EventLanes*>(app.main().context().GetDocument(0)->QuerySelector("event-lanes.events"));
+			return lanes != nullptr && !lanes->lanes().empty() && !lanes->lanes()[0].events.empty();
+		}));
+	// Alt is Split Event alone (Copy is moved away), and a right click opens the toolbox.
+	app.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"dragDrop.copy", ""}}}});
+	app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
+	REQUIRE(
+		app.waitUntil([&app] { return element(app, ".event-area").at("attributes").at("contextmenu") == "toolbox"; }));
+	app.ui().key(std::nullopt, "8"); // Draw
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(display.tool() == ui::Tool::Draw);
+	const Json lanes = element(app, "event-lanes.events").at("box");
+	const ui::Point at{lanes.at("x").get<int>() + 200, lanes.at("y").get<int>() + 20};
+	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(visible(app, "#toolbox"));
+	// Alt held while the toolbox closes: the pointer over the event keeps being Split Event's, the modifier not
+	// dropped by the mouseover that RmlUi sends without key state.
+	app.ui().key(std::nullopt, "Alt", ui::KeyAction::Down);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(std::nullopt, selector("#toolbox > menuitem[tool=objectSelection]"), ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(display.tool() == ui::Tool::ObjectSelection);
+	CHECK(element(app, ".event-area").at("attributes").at("pointer") == "split");
+	CHECK(app.waitUntil([&app] { return app.ui().windows().at("cursor") == "tool-split"; }));
+	app.ui().key(std::nullopt, "Alt", ui::KeyAction::Up);
+}
+
 TEST_CASE("a right click on an event selects it for the context menu, unless it's selected already", "[ui]")
 {
 	ProjectWindow window;
@@ -1317,6 +1414,85 @@ TEST_CASE("the context menu's range commands wait for a selection range, which a
 	app.ui().key(std::nullopt, "Escape");
 }
 
+TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a range with a length", "[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	ui::EventDisplay& display = window.display;
+	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
+	const uint64_t trackId = track.at("id").get<uint64_t>();
+	const int64_t q = time::g_ticksPerQuarter;
+	app.call("midiPart.add", {{"track", trackId}, {"position", 2 * q}, {"length", 4 * q}});
+	const auto parts = [&app]
+	{
+		const Json list = app.call("project.get").at("midiParts");
+		std::vector<std::pair<int64_t, int64_t>> spans;
+		for (const Json& part : list)
+			spans.emplace_back(part.at("position").get<int64_t>(), part.at("length").get<int64_t>());
+		std::sort(spans.begin(), spans.end());
+		return spans;
+	};
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			auto* lanes =
+				dynamic_cast<ui::EventLanes*>(app.main().context().GetDocument(0)->QuerySelector("event-lanes.events"));
+			return lanes != nullptr && !lanes->lanes().empty() && !lanes->lanes()[0].events.empty();
+		}));
+	const auto selectorOf = [](const char* id)
+	{ return std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]"; };
+	const auto disabled = [&app, &selectorOf](const char* id)
+	{ return element(app, selectorOf(id)).at("attributes").contains("disabled"); };
+	const auto run = [&app](const char* id)
+	{
+		click(app, selector("#menu-bar button[menu=edit-menu]"));
+		REQUIRE(visible(app, "#edit-menu"));
+		app.ui().move(std::nullopt, {"#range-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		click(app, {std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	// Without a range the three commands are disabled, as Split Range is.
+	for (const char* id : {"cutTime", "deleteTime", "insertSilence", "splitRange"})
+	{
+		INFO(id);
+		CHECK(disabled(id));
+	}
+	// A range of no length enables Split Range only.
+	display.setRange(ui::RangeSelection{96000, 96000, {trackId}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!disabled("splitRange"));
+	for (const char* id : {"cutTime", "deleteTime", "insertSilence"})
+	{
+		INFO(id);
+		CHECK(disabled(id));
+	}
+	// A range with a length enables them all.
+	display.setRange(ui::RangeSelection{72000, 108000, {trackId}});
+	app.shell().step(std::chrono::milliseconds(0));
+	for (const char* id : {"cutTime", "deleteTime", "insertSilence"})
+	{
+		INFO(id);
+		CHECK(!disabled(id));
+	}
+	const std::vector<std::pair<int64_t, int64_t>> cut{{2 * q, q}, {3 * q, (3 * q) / 2}};
+	const std::vector<std::pair<int64_t, int64_t>> restored{{2 * q, 4 * q}};
+	// Cut Time removes the range and closes the gap.
+	run("cutTime");
+	REQUIRE(app.waitUntil([&parts, &cut] { return parts() == cut; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&parts, &restored] { return parts() == restored; }));
+	// Delete Time does the same without copying.
+	run("deleteTime");
+	REQUIRE(app.waitUntil([&parts, &cut] { return parts() == cut; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&parts, &restored] { return parts() == restored; }));
+	// Insert Silence makes room at the range's start, moving what follows later.
+	run("insertSilence");
+	const std::vector<std::pair<int64_t, int64_t>> inserted{{2 * q, q}, {(9 * q) / 2, 3 * q}};
+	REQUIRE(app.waitUntil([&parts, &inserted] { return parts() == inserted; }));
+}
+
 TEST_CASE("a tool chosen with a key command shows its name for a moment, unless the setting is off", "[ui]")
 {
 	ProjectWindow window;
@@ -1355,7 +1531,8 @@ TEST_CASE("a tool chosen with a key command shows its name for a moment, unless 
 	CHECK(!visible(app, "#tool-notification"));
 }
 
-TEST_CASE("the mouse pointer over the event display shows the tool, and the resize pointer at an event's edge", "[ui]")
+TEST_CASE("the mouse pointer over the event display shows the tool, and the resize pointer at an event's lower corner",
+	"[ui]")
 {
 	ProjectWindow window;
 	test::UiApp& app = window.app;
@@ -1379,9 +1556,10 @@ TEST_CASE("the mouse pointer over the event display shows the tool, and the resi
 	};
 
 	// As MCP's ui_windows reports it: the OS's arrow for the object selection tool, the resize pointer at the
-	// part's edge, the tool's own pointer for the others.
+	// part's lower corner, the tool's own pointer for the others.
 	CHECK(cursorAt(500, 20).empty());
-	CHECK(cursorAt(101, 20) == "resize");
+	CHECK(cursorAt(101, 10).empty());
+	CHECK(cursorAt(101, 35) == "resize");
 	app.ui().key(std::nullopt, "8");
 	CHECK(cursorAt(500, 20) == "tool-draw");
 	app.ui().key(std::nullopt, "3");
@@ -1578,7 +1756,8 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	};
 	const uint64_t first = addPart(upper, 0);
 	const uint64_t second = addPart(upper, int64_t{4} * 1720320);
-	addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
+	const uint64_t lowerLater =
+		addPart(lower, int64_t{4} * 1720320); // under the second part's start, not the first on its track
 	const uint64_t lowerFirst = addPart(lower, 0);
 	REQUIRE(app.waitUntil(
 		[&app, &display]
@@ -1619,8 +1798,25 @@ TEST_CASE("the arrow keys select events along a track, and Up and Down step the 
 	CHECK(tracks.selection() == track(upper));
 	CHECK(display.selection() == Ids{first});
 
+	// At the first or last track, Up and Down change nothing: the track and the selected part stay.
+	display.select({second});
+	tracks.select(track(upper));
+	press("Up");
+	CHECK(tracks.selection() == track(upper));
+	CHECK(display.selection() == Ids{second});
+	display.select({lowerLater});
+	tracks.select(track(lower));
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection() == Ids{lowerLater});
+	display.select({});
+	press("Down");
+	CHECK(tracks.selection() == track(lower));
+	CHECK(display.selection().empty());
+
 	// With no part selected, they select only the track.
 	display.select({});
+	tracks.select(track(upper));
 	press("Down");
 	CHECK(tracks.selection() == track(empty));
 	CHECK(display.selection().empty());

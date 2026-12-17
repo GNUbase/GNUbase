@@ -596,7 +596,7 @@ namespace gnubase::engine::plugins
 		{
 			if (feature == "instrument")
 				return "instrument";
-			if (feature == "audio-effect")
+			if (feature == "audio-effect" || feature == "analyzer")
 				return "effect";
 			if (feature == "note-effect")
 				return "note-effect";

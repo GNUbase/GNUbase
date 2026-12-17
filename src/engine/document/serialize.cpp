@@ -5,6 +5,7 @@
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/hitpoints.h"
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
@@ -230,6 +231,14 @@ namespace gnubase::engine
 			Json array = Json::array();
 			for (const auto& entry : objects)
 				array.push_back(toJson(entry.second));
+			return array;
+		}
+
+		Json clipsJson(const Project& project)
+		{
+			Json array = Json::array();
+			for (const auto& [id, clip] : project.clips)
+				array.push_back(toJson(project, clip));
 			return array;
 		}
 
@@ -753,6 +762,8 @@ namespace gnubase::engine
 				const auto number = item.at("controller").get<int>();
 				if (number < 0 || number > 127)
 					throw std::invalid_argument("controller " + std::to_string(number) + " is not from 0 to 127");
+				if (settings.controllers.count(static_cast<uint8_t>(number)) != 0)
+					throw std::invalid_argument("controller " + std::to_string(number) + " is listed more than once");
 				CcAutomationController controller;
 				if (const auto value = item.find("recordDestination"); value != item.end() && value->is_string())
 				{
@@ -936,8 +947,9 @@ namespace gnubase::engine
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
 			{"recordEnable", channel.recordEnable}, {"midiInput", channel.midiInput}, {"mute", channel.mute},
 			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
-			{"slots", channel.slots}, {"notes", channel.notes}, {"modifiers", toJson(channel.modifiers)},
-			{"midiInserts", toJson(channel.midiInserts, false)}, {"midiSends", toJson(channel.midiSends, true)},
+			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
+			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
 			{"noteExpression", toJson(channel.noteExpression)}};
 		json.update(toJson(channel.sections));
@@ -947,6 +959,16 @@ namespace gnubase::engine
 				sends.push_back({{"destination", send.destination}, {"on", send.on}, {"level", send.level},
 					{"preFader", send.preFader}});
 		json["sends"] = std::move(sends);
+		Json routes = Json::array();
+		if (channel.format != ChannelFormat::None)
+		{
+			routes.push_back({{"destination", channel.output}, {"active", (channel.directRouting.actives & 1) != 0}});
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+				routes.push_back({{"destination", channel.directRouting.destinations[slot - 1]},
+					{"active", ((channel.directRouting.actives >> slot) & 1) != 0}});
+		}
+		json["directRouting"] = {
+			{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing}, {"routes", routes}};
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -988,14 +1010,14 @@ namespace gnubase::engine
 		return {{"id", region.id}, {"name", region.name}, {"start", region.start}, {"end", region.end}};
 	}
 
-	Json toJson(const Clip& clip)
+	Json toJson(const Project& project, const Clip& clip)
 	{
 		Json regions = Json::array();
 		for (const ClipRegion& region : clip.regions)
 			regions.push_back(toJson(region));
 		// Whether each hitpoint counts is for clients; loading works it out again.
 		Json hitpoints = Json::array();
-		const std::vector<bool> active = activeHitpoints(clip);
+		const std::vector<bool> active = activeHitpoints(project, clip);
 		for (size_t i = 0; i < clip.hitpoints.size(); ++i)
 		{
 			const Hitpoint& hitpoint = clip.hitpoints[i];
@@ -1009,7 +1031,8 @@ namespace gnubase::engine
 			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
-					{"minimumLength", filter.minimumLength}}},
+					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
+					{"beatsTolerance", filter.beatsTolerance}}},
 			{"warp", toJson(clip.warp)}};
 	}
 
@@ -1676,7 +1699,8 @@ namespace gnubase::engine
 					Json channel = {{"id", saved.id}, {"volume", saved.volume}, {"pan", saved.pan},
 						{"panner", saved.panner == StereoPanner::Combined ? "combined" : "balance"},
 						{"panLeft", saved.panLeft}, {"panRight", saved.panRight}, {"panBypass", saved.panBypass},
-						{"sends", std::move(sends)}, {"slots", std::move(slots)}};
+						{"sends", std::move(sends)}, {"slots", std::move(slots)},
+						{"preFaderSlots", saved.preFaderSlots}};
 					channel.update(toJson(saved.sections));
 					channels.push_back(std::move(channel));
 				}
@@ -1725,7 +1749,7 @@ namespace gnubase::engine
 			{"panLaw", panLawName(project.panLaw)}, {"maxVolume", project.maxVolume},
 			{"colors", toJson(project.colors)}, {"busses", busses}, {"tracks", tracks},
 			{"channels", toJsonArray(project.channels)}, {"slots", toJsonArray(project.slots)},
-			{"media", toJsonArray(project.media)}, {"clips", toJsonArray(project.clips)},
+			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
 			{"audioParts", toJsonArray(project.audioParts)}, {"midiParts", toJsonArray(project.midiParts)},
 			{"markers", toJsonArray(project.markers)}, {"automation", toJsonArray(project.automation)},
@@ -1744,6 +1768,8 @@ namespace gnubase::engine
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
+		if (project.previewStart)
+			json["previewStart"] = *project.previewStart;
 		if (!project.presetKeeps.empty())
 			json["presetKeeps"] = project.presetKeeps;
 		// What the inactive track versions hold (#165).
@@ -2004,6 +2030,9 @@ namespace gnubase::engine
 					saved.panRight = checkedNumber(entry.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 					saved.panBypass = entry.value("panBypass", false);
 					saved.sections = sectionsFromJson(entry);
+					if (entry.contains("preFaderSlots"))
+						saved.preFaderSlots = static_cast<size_t>(
+							checkedInteger(entry, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
 					const Json sends = entry.value("sends", Json::array());
 					for (size_t s = 0; s < std::min(sends.size(), g_maxSends); ++s)
 						saved.sends[s] = {sends[s].value("destination", ObjectId{0}), sends[s].value("on", false),
@@ -2910,7 +2939,8 @@ namespace gnubase::engine
 			track.articulationMap = item.value("articulationMap", ObjectId{0}); // and before #175 none
 			// Before #1838 the name list was gmNames, before #1493 No Names.
 			track.nameList = item.value("nameList", std::string(item.value("gmNames", false) ? "gm" : "none"));
-			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads")
+			if (track.nameList != "none" && track.nameList != "gm" && track.nameList != "pads" &&
+				track.nameList != "device")
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
@@ -3141,8 +3171,12 @@ namespace gnubase::engine
 				(channel.format != ChannelFormat::None || type == TrackType::Vca) && item.value("listen", false);
 			if (type != TrackType::Vca)
 				channel.slots = item.value("slots", std::vector<ObjectId>()); // files from before #282 have none
-			channel.notes = item.value("notes", std::string());               // files from before #89 have none
-			channel.sections = sectionsFromJson(item);                        // files from before #107 have them off
+			// Files from before the pre-/post-fader divider have every slot before the fader.
+			if (item.contains("preFaderSlots"))
+				channel.preFaderSlots =
+					static_cast<size_t>(checkedInteger(item, "preFaderSlots", static_cast<int64_t>(g_maxSlots), name));
+			channel.notes = item.value("notes", std::string()); // files from before #89 have none
+			channel.sections = sectionsFromJson(item);          // files from before #107 have them off
 			// Files from before #134 have no modifiers, nor do tracks other than MIDI and instrument tracks.
 			if (midi && item.contains("modifiers"))
 				channel.modifiers = modifiersFromJson(item.at("modifiers"));
@@ -3176,6 +3210,30 @@ namespace gnubase::engine
 					checkedNumber(
 						send.value("level", Json(0.0)), g_minChannelVolume, project.maxVolume, name + " send level"),
 					send.value("preFader", false)};
+			}
+			// Files from before direct routing have the main output alone.
+			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
+				item.at("directRouting").is_object())
+			{
+				const Json& routing = item.at("directRouting");
+				channel.directRouting = {};
+				channel.directRouting.actives = 0;
+				channel.directRouting.summing = routing.value("summing", false);
+				const Json routes = routing.value("routes", Json::array());
+				if (routes.is_array())
+					for (size_t slot = 0; slot < std::min(routes.size(), g_maxDirectRoutes); ++slot)
+					{
+						const Json& route = routes[slot];
+						if (!route.is_object())
+							continue;
+						if (slot > 0)
+							channel.directRouting.destinations[slot - 1] = route.value("destination", ObjectId{0});
+						const ObjectId destination =
+							slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+						if (route.value("active", false) && destination != 0)
+							channel.directRouting.actives |= static_cast<uint8_t>(1u << slot);
+					}
+				normalizeDirectRouting(channel.directRouting);
 			}
 			project.channels[id] = std::move(channel);
 		}
@@ -3226,6 +3284,25 @@ namespace gnubase::engine
 				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
+		// Direct routes to channels that aren't there or can't take them, and those that would close a loop, lose their
+		// destination and go off; unless summing, the first slot plays again.
+		for (auto& [id, channel] : project.channels)
+		{
+			if (channel.format == ChannelFormat::None)
+				continue;
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			{
+				ObjectId& destination = channel.directRouting.destinations[slot - 1];
+				if (destination != 0 && !isOutputDestination(project, destination))
+					destination = 0;
+				if (destination == 0 || routingLoops(project, id, destination))
+				{
+					destination = 0;
+					channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				}
+			}
+			normalizeDirectRouting(channel.directRouting);
+		}
 		// So does an audio track's input, which a hand-edited entry may point anywhere (reference manual pp. 472-473),
 		// once the sends are as they stay: an input whose audio would come back would close a loop in the graph.
 		for (auto& [id, channel] : project.channels)
@@ -3301,10 +3378,15 @@ namespace gnubase::engine
 								[](const Hitpoint& a, const Hitpoint& b) { return a.position == b.position; }),
 				hitpoints.end());
 			const Json filter = item.value("hitpointFilter", Json::object());
+			std::optional<midi::NoteValue> beats;
+			if (!filter.contains("beats") || !filter.at("beats").is_string() ||
+				!parseHitpointBeats(filter.at("beats").get<std::string>(), beats))
+				beats.reset();
 			const HitpointFilter hitpointFilter{
 				std::clamp(filter.value("threshold", g_minHitpointThreshold), g_minHitpointThreshold, 0.0),
 				std::clamp(filter.value("intensity", 0.0), 0.0, 1.0),
-				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0}))};
+				std::max<time::Samples>(0, filter.value("minimumLength", time::Samples{0})), beats,
+				std::clamp(filter.value("beatsTolerance", 25.0), 1.0, 50.0)};
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), std::move(regions), std::move(hitpoints), hitpointFilter,
@@ -3627,6 +3709,9 @@ namespace gnubase::engine
 		project.snap = snapSettingsFrom(json.value("snap", Json::object()), SnapSettings(), true); // before #87: none
 		project.nudge =
 			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
+		// Files from before project previews' start have none, and start from a middle section.
+		if (const auto start = json.find("previewStart"); start != json.end() && start->is_number_integer())
+			project.previewStart = std::clamp(start->get<time::Samples>(), time::Samples{0}, time::g_maxPosition);
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
 		const auto zoom = [](const Json& view, const char* key)   // before #542: none
 		{ return std::clamp(view.value(key, g_mixerZoomDefault), 1, g_mixerZoomSteps); };

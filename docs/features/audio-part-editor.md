@@ -60,6 +60,8 @@ hands them on and sends `event.*`, `audioEvent.set`, `audition.*` and `editor.se
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
+#ape-toolbox                      menu.toolbox with a menuitem[ape-tool] per tool, as icons with their titles
+                                  (Scrub as text), [checked] for the current one; in the document, outside the editor
 ```
 
 The display shows the shown parts' whole range at first and zooms and scrolls as the Zoom tool, the wheel and a drag in
@@ -119,17 +121,28 @@ than it, leaves that selection as it is.
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
+- **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
+  activates one; its search field narrows them to those whose names contain the text in any case, hiding track
+  headings with no matching part, and each opening shows every part again. Activate Next Part and Activate Previous
+  Part (`editor.activateNextPart` and `editor.activatePreviousPart`) have no default keys; assigned keys cycle the
+  shown parts in the menu's order, going round at the ends, in the editor window and the lower zone.
+- **Toolbox** (p. 65). A right click in the part display opens `#ape-toolbox`, the toolbar's tools at the mouse, by the
+  user setting `ui.toolboxOnRightClick` as in the event display ([tools.md](tools.md)): with it on, a right click
+  without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
+  yet, as the audio part editor has no context menu: the display's `contextmenu` or `modifiercontextmenu` is empty. A
+  right click doesn't change the selection.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
   theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
   status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
-  Samples or fps (User). The info line shows and reads that format too (p. 69). Each editor chooses its own format;
-  unrelated project changes keep it. A change of the primary time format applies to both editors, also by Ctrl/Cmd and a
-  choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the labels from the project's tempo,
-  signatures, start time, bar offset, sample rate and frame rates. Its time axis stays aligned with the lanes beside
-  their scrollbar and after a window resize. These display choices add no undo steps.
+  Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
+  setting `transport.userFramesPerSecond` (30 fps by default), which the editor follows as it changes. Each editor
+  chooses its own format; unrelated project changes keep it. A change of the primary time format applies to both
+  editors, also by Ctrl/Cmd and a choice in this menu (`project.setTimeFormat`). The shared ruler element supplies the
+  labels from the project's tempo, signatures, start time, bar offset, sample rate and frame rates. Its time axis stays
+  aligned with the lanes beside their scrollbar and after a window resize. These display choices add no undo steps.
 - **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
   whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
   with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, and
@@ -193,12 +206,12 @@ than it, leaves that selection as it is.
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); Solo Editor, Audition and Audition Loop, auto-scroll and Link Project
 and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools;
-Show Part Borders, Activate Next Part and Previous Part and the search field of the Activate Part for Editing menu;
-nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing; quantizing and the
-independent track loop; the toolbar's context menu; the zoom tool's rectangle and zoom history, zoom key commands and
-zoom presets; the toolbox on a right click; shared copies of audio parts (audio parts have none yet). The waveforms
-follow a change of the window's size, not yet one of the lower zone's. Events of clips with real-time warping show and
-move as if unstretched: their length and the press's time in the clip don't follow the warp yet (#1293).
+Show Part Borders; nudge key commands; a Snap switch of its own, the snap and grid types and Snap to Zero Crossing;
+quantizing and the independent track loop; the toolbar's context menu and the part display's context menu; the zoom
+tool's rectangle and zoom history, zoom key commands and zoom presets; shared copies of audio parts (audio parts have
+none yet). The waveforms follow a change of the window's size, not yet one of the lower zone's. Events of clips with
+real-time warping show and move as if unstretched: their length and the press's time in the clip don't follow the warp
+yet (#1293).
 
 ## Checks
 
@@ -240,9 +253,10 @@ move as if unstretched: their length and the press's time in the clip don't foll
 - `tests/audioparteditor_ui_tests.cpp` also checks the ruler's range after an event leaves its part, undo and a move of
   the part; alignment beside a scrollbar, after a window resize and when the scrollbar goes; following the primary
   format, choosing each independent format and retaining it across unrelated project answers; showing and reading
-  info-line times in the chosen format, with relative edits of several events and undo; a right click on the ruler and
-  Ctrl/Cmd choosing the primary format; hiding and showing the info line, retaining selection and updating hidden
-  fields; independent info-line visibility and ruler formats in the editor window and the lower zone.
+  info-line times in the chosen format, with relative edits of several events and undo, and user frames at the user
+  frame rate setting; a right click on the ruler and Ctrl/Cmd choosing the primary format; hiding and showing the info
+  line, retaining selection and updating hidden fields; independent info-line visibility and ruler formats in the editor
+  window and the lower zone.
 
 - `tests/audioparteditor_ui_tests.cpp` also checks revealing the six nudge buttons, disabling them without an editable
   selection, each button with snap off and undo, independent sample steps, settings changed through the engine, both
@@ -276,3 +290,12 @@ move as if unstretched: their length and the press's time in the clip don't foll
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
   it in place, the stretch keeping its length inside the parts as they shorten and the whole range following them as
   they grow, and tools working in the stretch shown.
+
+- `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
+  choosing a tool without changing the selection.
+
+- `tests/audioparteditor_ui_tests.cpp`: the Activate Part for Editing menu's search field narrows the parts by name in
+  any case, hides track headings with no matching part and shows every part when the menu opens again; choosing a
+  filtered part activates it; `editor.activateNextPart` and `editor.activatePreviousPart` are listed without default
+  keys, and with keys assigned cycle the parts in the menu's order, going round at the ends, in the editor window and
+  the lower zone.

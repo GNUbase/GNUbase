@@ -110,10 +110,8 @@ namespace gnubase::ui
 		std::vector<Display> displays() const { return m_windows.displays(); }
 
 		// Brings the window in front of the others with the keyboard focus, restoring it if it is minimized
-		// (WindowSystem::raise).
+		// (WindowSystem::raise). Runs onRaise's handler first, for UI tests of hidden windows to see raise requests.
 		void raise(WindowId id);
-		// Runs handler for every raise request the shell passes on (Shell::raise), e.g. to see which window a
-		// command brought to the front.
 		void onRaise(std::function<void(WindowId)> handler) { m_raise = std::move(handler); }
 		// Minimizes the window, and restores it if it is minimized (WindowSystem::minimize, restore).
 		void minimize(WindowId id);
@@ -320,5 +318,6 @@ namespace gnubase::ui
 		std::function<void(Window&)> m_quitRequest;
 		std::function<void(Window&)> m_menuBarToggled;
 		std::function<void()> m_keymapChanged;
+		std::function<void(WindowId)> m_raise;
 	};
 }

@@ -44,9 +44,10 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   (`g_automationInterval`) where the event's MIDI 1.0 value changes (0-127, a pitch bend's 0-16383, or a registered or
   assignable controller's 14-bit data entry), in the render snapshot, so the audio thread allocates nothing. MIDI file
   export writes a point every sixteenth note where the value changes, and Merge MIDI in Loop writes them too, without
-  MIDI inserts. A muted event plays nothing and doesn't break the ramp: it goes from the last event that plays.
-  `controller.line` still draws steps, so a curve drawn with the line tool stays as it was drawn. Changing a curve is an
-  undo step.
+  MIDI inserts. A poly pressure ramp sends values only while a note of its pitch plays, in playback, Merge MIDI in Loop
+  and MIDI file export alike: nothing goes out in a gap between notes of its pitch (#2550). A muted event plays nothing
+  and doesn't break the ramp: it goes from the last event that plays. `controller.line` still draws steps, so a curve
+  drawn with the line tool stays as it was drawn. Changing a curve is an undo step.
 
 - **`controller.line`** (p. 1186) draws on a lane: `lane` is `{type, number, channel}`, `from` and `to` are positions
   in the part and values, `mode` is `line`, `parabola` (with `reverse` fast first), or `sine`, `triangle` and `square`,
@@ -288,7 +289,8 @@ applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-pla
   activating `show`, and the refusals, a Down of 0 or 1 too), saved and loaded with the project; Snap Pitchbend Events
   snapping `controller.add`, `controller.set` and `controller.line`'s pitchbend values to the grid's semitone lines, an
   event `controller.set` makes a pitchbend one, their asymmetric ranges, not a `controller.set` of the position alone,
-  not `controller.transform` and not other controllers' events.
+  not `controller.transform` and not other controllers' events; a poly pressure ramp sending nothing in the gap between
+  notes of its pitch (#2550).
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their
   headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars
   at their notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events
@@ -337,9 +339,10 @@ applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-pla
   Setup's tree with registered and assignable controllers, Expand All and Collapse All, and their lanes.
   `tests/midi_tests.cpp`: a jump not chasing data entry and the parameter numbers. `tests/midifunctions_tests.cpp`:
   Merge MIDI in Loop chasing each registered and assignable controller by its number, writing a ramp's values from the
-  last event that plays, not a muted one, and writing the values of poly pressure and parameter controller ramps.
-  `tests/midifileimport_tests.cpp`: parameter number and data entry read as registered and assignable controllers, an
-  LSB alone, and those that stay control changes. `tests/midifile_tests.cpp`: MIDI file export writing the values of
-  controller, poly pressure and parameter controller ramps. `tests/midirecording_tests.cpp`: recorded controllers taking
-  Type of New Controller Events, with CC 0, 32, 64, 98 to 101 and 120 to 122 kept as steps. `tests/settings_tests.cpp`:
-  the range of `midi.newControllerEvents`.
+  last event that plays, not a muted one, writing the values of poly pressure and parameter controller ramps, and
+  leaving poly pressure ramp values in the gap between notes of its pitch out (#2550). `tests/midifileimport_tests.cpp`:
+  parameter number and data entry read as registered and assignable controllers, an LSB alone, and those that stay
+  control changes. `tests/midifile_tests.cpp`: MIDI file export writing the values of controller, poly pressure and
+  parameter controller ramps, and leaving poly pressure ramp values in the gap between notes of its pitch out (#2550).
+  `tests/midirecording_tests.cpp`: recorded controllers taking Type of New Controller Events, with CC 0, 32, 64, 98 to
+  101 and 120 to 122 kept as steps. `tests/settings_tests.cpp`: the range of `midi.newControllerEvents`.

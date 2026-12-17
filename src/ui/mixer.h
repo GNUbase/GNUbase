@@ -6,6 +6,7 @@
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -30,8 +31,10 @@ namespace Rml
 namespace gnubase::ui
 {
 	class Docking;
+	class InsertRack;
 	class Mixer;
 	class MixerLink;
+	class StringTable;
 
 	// A channel as the mixer shows it, from project.get: an input bus, a track's channel or an output bus.
 	struct MixerChannel
@@ -174,8 +177,8 @@ namespace gnubase::ui
 		friend class MixerLink;
 
 	public:
-		Mixer(EngineBinding& binding, MeterReader& meters, Docking& docking, Rml::Element& root, std::string view,
-			MixerKind kind, MixerActions actions);
+		Mixer(EngineBinding& binding, const StringTable& strings, MeterReader& meters, Docking& docking,
+			Rml::Element& root, std::string view, MixerKind kind, MixerActions actions);
 		~Mixer() override;
 		Mixer(const Mixer&) = delete;
 		Mixer& operator=(const Mixer&) = delete;
@@ -247,6 +250,7 @@ namespace gnubase::ui
 		// Removing or rebuilding the row, or resetting the project, cancels the remembered action.
 		void showSendMenu(Rml::Element& row);
 		void sendMenuClick(bool addEffect);
+		void showDirectRoutingMenu(Rml::Element& section);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -255,6 +259,15 @@ namespace gnubase::ui
 		void show();
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
+		// Drops pending clicks that the mixer's project has caught up with.
+		void settleClicks();
+		struct PendingClick;
+		// Shows a Mute or Solo click on its button, keeps it there while its channel.set is out, and returns the
+		// command's done: a refused command shows the engine's state again.
+		std::function<void(const engine::Result&)> showClick(
+			Rml::Element& button, uint64_t channel, const std::string& control, bool checked, bool defeated = false);
+		// The click a Mute or Solo button shows instead of the mixer's project, or null once it has caught up with it.
+		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
@@ -322,6 +335,14 @@ namespace gnubase::ui
 		void showQuickControls();
 		void changeQuickControl(Rml::Element& control, Rml::Event& event);
 		bool quickControlShows(uint64_t track, uint64_t channel) const;
+		// The Quick Controls section header's Show Quick Controls as menu (reference manual pp. 495-496): whether the
+		// slots show destination and value separately or combined, and updating the strips and menu to it.
+		enum class QuickControlsView : uint8_t
+		{
+			Separate,
+			Combined,
+		};
+		void showQuickControlsView();
 		// The meters' values, per channel in m_metered: each audio channel's peak and its peak mark, held as the
 		// Global Meter Settings say (empty without Hold Peaks), then the peak level.
 		std::vector<std::vector<std::string>> readMeters();
@@ -380,6 +401,7 @@ namespace gnubase::ui
 		void fillLatencyOverview(const engine::Json& latency);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Docking& m_docking;
 		Rml::ObserverPtr<Rml::Element> m_root;
@@ -394,6 +416,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_window;             // its context's root, which every mouseup reaches
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Rml::ObserverPtr<Rml::Element> m_sendSource;         // the send row whose menu opened, while it still exists
+		Rml::ObserverPtr<Rml::Element> m_directSource;       // the Direct Routing section whose menu opened
 		int m_sendNumber = 0;
 		bool m_sendPre = false; // the position named when the menu opened, even if another client changes the send
 		std::string m_view;
@@ -405,6 +428,18 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
+		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
+		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
+		// read or channel change from before a command doesn't take its click back. A click stays until the project has
+		// caught up with the last command's answer, which shows what the engine made of it.
+		struct PendingClick
+		{
+			int out = 0;           // its commands not answered yet
+			uint64_t answered = 0; // when the last one's answer was handed on (EngineBinding::handed)
+			bool checked = false;
+			bool defeated = false; // solo defeat
+		};
+		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		std::vector<MixerChannel> m_channels;
 		std::set<uint64_t> m_hidden;
 		std::set<std::string> m_hiddenTypes;
@@ -466,8 +501,10 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_quickControls;
 		std::map<uint64_t, engine::Json> m_quickParameters;
 		bool m_quickControlsVisible = false;
+		QuickControlsView m_quickControlsView = QuickControlsView::Separate;
 		SoloHold m_soloHold;
 		double m_defaultSendLevel = 0.0; // the user setting audio.defaultSendLevel
+		bool m_selectOnSolo = false;     // ui.selectOnSolo: a click on Solo selects the channel
 		// Colorize Mixer Channels (reference manual pp. 1621-1622): ui.colorizeMixerChannels, ui.colorStrength,
 		// ui.showSelectedChannelColor and ui.selectionBrightness, which tintStrip applies.
 		bool m_colorize = false;
@@ -499,6 +536,7 @@ namespace gnubase::ui
 		bool m_altHeld = false;        // Alt without Shift at that input event: Sus while held (p. 460)
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
+		std::unique_ptr<InsertRack> m_insertRack;
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that

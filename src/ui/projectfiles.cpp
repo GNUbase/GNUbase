@@ -572,6 +572,12 @@ namespace gnubase::ui
 				  // From the reset itself, not from a project.location sent now: until that answered, Save would go by
 				  // the file of the project before, e.g. send project.save without a path for a new project.
 				  takeLocation(event.data);
+				  m_binding.send("project.preview", Json::object(),
+					  [this](const engine::Result& result)
+					  {
+						  if (result.ok())
+							  m_previewAvailable = result.value.at("available").get<bool>();
+					  });
 			  })),
 		  m_jobStarted(binding.on("job.started",
 			  [this](const engine::Event& event)
@@ -603,9 +609,37 @@ namespace gnubase::ui
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
 		  m_previewChanged(binding.on("project.previewChanged",
-			  [this](const engine::Event& event) { m_previewPlaying = event.data.value("playing", false); }))
+			  [this](const engine::Event& event)
+			  {
+				  m_previewPlaying = event.data.value("playing", false);
+				  if (const auto available = event.data.find("available"); available != event.data.end())
+					  m_previewAvailable = available->get<bool>();
+			  })),
+		  m_settingsChanged(binding.on("settings.changed",
+			  [this](const engine::Event& event)
+			  {
+				  const Json& values = event.data.at("values");
+				  if (const auto value = values.find("project.createPreviewWhenClosing"); value != values.end())
+				  {
+					  m_createPreviewWhenClosing = value->get<bool>();
+					  m_createPreviewWhenClosingKnown = true;
+				  }
+			  }))
 	{
 		readLocation();
+		m_binding.send("settings.get", {{"key", "project.createPreviewWhenClosing"}},
+			[this](const engine::Result& result)
+			{
+				// A settings.changed that came first is newer than this answer.
+				if (result.ok() && !m_createPreviewWhenClosingKnown)
+					m_createPreviewWhenClosing = result.value.at("value").get<bool>();
+			});
+		m_binding.send("project.preview", Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_previewAvailable = result.value.at("available").get<bool>();
+			});
 		// The project GNUbase started with, which stands for no project open while it has no file or changes.
 		m_binding.send("project.revision", Json::object(),
 			[this](const engine::Result& result)
@@ -684,6 +718,28 @@ namespace gnubase::ui
 					[this, done = reportFailure(window)] { m_binding.send("project.revert", Json::object(), done); });
 			}});
 		keys.enableWhen("file.revert", [this](Window&, Rml::Element*) { return !m_file.empty(); });
+		// The Project menu's Project Preview items (reference manual pp. 132-133): Create, Set Preview Start to Cursor,
+		// Remove, and Create when Closing Projects, which is the user setting of that name.
+		keys.add({"project.preview.create",
+			"Creates a five-second preview of the project's main mix, which Save writes into the project file.",
+			[this](Window& window, Rml::Element*)
+			{ m_binding.send("project.createPreview", Json::object(), reportFailure(window)); }});
+		keys.add({"project.preview.setStart", "Sets the project preview's start to the project cursor.",
+			[this](Window& window, Rml::Element*)
+			{ m_binding.send("project.setPreviewStart", Json::object(), reportFailure(window)); }});
+		keys.add({"project.preview.remove", "Removes the project's preview, which the hub plays.",
+			[this](Window& window, Rml::Element*)
+			{ m_binding.send("project.removePreview", Json::object(), reportFailure(window)); }});
+		keys.enableWhen("project.preview.remove", [this](Window&, Rml::Element*) { return m_previewAvailable; });
+		keys.add({"project.preview.createWhenClosing",
+			"Creates a project preview each time a project closes, and saves it with the project file.",
+			[this](Window& window, Rml::Element*)
+			{
+				m_binding.send("settings.set",
+					{{"key", "project.createPreviewWhenClosing"}, {"value", !m_createPreviewWhenClosing}},
+					reportFailure(window));
+			}});
+		keys.checkWhen("project.preview.createWhenClosing", [this](const Json&) { return m_createPreviewWhenClosing; });
 		keys.add({"file.quit", "Quits GNUbase.", [this](Window& window, Rml::Element*) { quit(window); }});
 		m_shell.onQuitRequest([this](Window& main) { quit(main); });
 
@@ -1587,9 +1643,10 @@ namespace gnubase::ui
 				if (job.at("kind") == "event.closeGaps")
 				{
 					if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-						title->SetInnerRML("Close Gaps (Time Stretch)");
+						title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.closeGapsTitle")));
 					if (Rml::Element* message = dialog->GetElementById("render-progress-message"))
-						message->SetInnerRML("Please wait until the gaps are closed before editing the project.");
+						message->SetInnerRML(
+							Rml::StringUtilities::EncodeRml(m_strings.text("render.closeGapsMessage")));
 				}
 			}
 			dialog->AddEventListener(Rml::EventId::Unload, this);
@@ -1628,19 +1685,20 @@ namespace gnubase::ui
 			file->SetInnerRML(Rml::StringUtilities::EncodeRml(detail));
 		if (Rml::Element* time = dialog->GetElementById("render-progress-time"))
 		{
-			std::string text = "Estimating remaining time...";
+			std::string text = m_strings.text("render.estimating");
 			if (progress >= 1.0)
 			{
-				text = "Finalizing export...";
+				text = m_strings.text("render.finalizing");
 			}
 			else if (progress > 0.0)
 			{
 				const double elapsed =
 					std::max(0.0, Rml::GetSystemInterface()->GetElapsedTime() - backup->second.started);
 				const double seconds = std::ceil(elapsed * (1.0 - progress) / progress);
-				text = Rml::CreateString("Estimated remaining: %.0f s", seconds);
+				text = m_strings.text(
+					"render.estimatedRemaining", {{"seconds", std::to_string(static_cast<uint64_t>(seconds))}});
 			}
-			time->SetInnerRML(text);
+			time->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
 		}
 	}
 

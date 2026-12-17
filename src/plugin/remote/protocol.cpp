@@ -256,11 +256,12 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
-				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
-				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), TrackInfoListener::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
+				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(),
+				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -509,6 +510,64 @@ namespace gnubase::plugin::remote
 		preset.key = reader.string();
 		preset.category = reader.string();
 		preset.flags = reader.u32();
+		return reader.ok();
+	}
+
+	void write(Writer& writer, const std::vector<RemoteControlsPage>& pages)
+	{
+		writer.u32(static_cast<uint32_t>(pages.size()));
+		for (const RemoteControlsPage& page : pages)
+		{
+			writer.string(page.section);
+			writer.string(page.name);
+			writer.u32(page.pageId);
+			writer.u8(page.forPreset ? 1 : 0);
+			for (const uint32_t param : page.params)
+				writer.u32(param);
+		}
+	}
+
+	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages)
+	{
+		const uint32_t count = reader.count((11 * sizeof(uint32_t)) + sizeof(uint8_t));
+		if (count > g_maxRemoteControlsPages)
+		{
+			pages.clear();
+			return false;
+		}
+		pages.resize(count);
+		for (RemoteControlsPage& page : pages)
+		{
+			page.section = reader.string();
+			page.name = reader.string();
+			page.pageId = reader.u32();
+			page.forPreset = reader.u8() != 0;
+			for (uint32_t& param : page.params)
+				param = reader.u32();
+		}
+		if (!reader.ok())
+		{
+			pages.clear();
+			return false;
+		}
+		return true;
+	}
+
+	void write(Writer& writer, const WindowHandle& handle)
+	{
+		writer.u8(static_cast<uint8_t>(handle.api));
+		writer.u64(handle.handle);
+		writer.string(handle.exported);
+	}
+
+	bool read(Reader& reader, WindowHandle& handle)
+	{
+		const uint8_t api = reader.u8();
+		if (!reader.ok() || api > static_cast<uint8_t>(WindowApi::Wayland))
+			return false;
+		handle.api = static_cast<WindowApi>(api);
+		handle.handle = reader.u64();
+		handle.exported = reader.string();
 		return reader.ok();
 	}
 

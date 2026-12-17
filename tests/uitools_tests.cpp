@@ -21,6 +21,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
@@ -36,6 +37,7 @@
 
 using namespace gnubase;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
 using engine::Json;
 using std::chrono::milliseconds;
 
@@ -290,7 +292,7 @@ TEST_CASE("ui_dom reads the DOM: ids, classes, attributes, text, values, visibil
 		REQUIRE(found.size() == 1);
 		CHECK(found[0].at("value") == "pad");
 		CHECK(found[0].at("options") == Json::parse(R"([{"value": "piano", "text": "Grand piano", "selected": false},
-				{"value": "pad", "text": "Warm pad", "selected": true}])"));
+				{"value": "pad", "text": "Warm pad", "selected": true, "userData": true}])"));
 	}
 	SECTION("boxes are in the window's pixels, twice the dp on a Retina monitor")
 	{
@@ -372,6 +374,20 @@ TEST_CASE("ui_move hovers, ui_wheel scrolls and ui_drag drops one element on ano
 		fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}});
 	CHECK(dropped.at("element").at("id") == "target");
 	CHECK(recorder.events.at("dragdrop").at("target") == "target");
+
+	// A drag moves the clock on by a second and leaves it there, also after more drags, so neither a click nor another
+	// drag right after is a double click.
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const double before = clock->GetElapsedTime();
+	for (int i = 0; i < 2; ++i)
+		fixture.call("ui_drag", {{"from", {{"selector", "#handle"}}}, {"to", {{"selector", "#target"}}}});
+	// The earlier drag advanced the clock by one second before it was frozen, so the clock adds the advances to the
+	// frozen time in one sum, while before + 2.0 regroups it; floating-point addition is not associative, and the
+	// results can differ by one ULP depending on the sub-second time the clock froze at.
+	CHECK_THAT(clock->GetElapsedTime(), WithinAbs(before + 2.0, 1e-9));
 }
 
 TEST_CASE(

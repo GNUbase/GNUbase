@@ -12,6 +12,7 @@
 #include "ui/infoline.h"
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
+#include "ui/instrumentrack.h"
 #include "ui/keycommands.h"
 #include "ui/mainmenu.h"
 #include "ui/markers.h"
@@ -268,6 +269,7 @@ namespace gnubase::app
 			m_keepScriptRunning = std::move(keepRunning);
 		}
 		ui::EngineBinding& binding() { return m_binding; }
+		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
 		ui::Window& mainWindow() { return m_main; }
@@ -401,6 +403,8 @@ namespace gnubase::app
 		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
+		// The MIDI editor the window and focus zone are in, for Activate Next Part and Activate Previous Part, or null.
+		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
 		// gnubase.ui.openProject{path = file}, which opens a project file through the File menu's open path, for
@@ -475,6 +479,9 @@ namespace gnubase::app
 		void openArticulationMaps(ui::Window& window, uint64_t track);
 		// Shows why an articulation map's import or export failed in the setup's message, if the setup is open.
 		void showArticulationMapError(const engine::Result& result);
+		// Tells which audio device couldn't be used and which device plays instead (audio.fallback, or audio.get's
+		// failed when the app starts on a fallback), in a notice dialog.
+		void showAudioFallback(const engine::Json& failure, const engine::Json& device);
 		// Shows why a key commands file or the assignments list couldn't be exported or imported: in the key commands
 		// dialog's message if it is open, in an error dialog of that title over the window otherwise. An empty error
 		// takes the message away, as a command that worked does.
@@ -581,6 +588,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginFailedEvent;       // plugin.failed
 		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
 		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
+		ui::Subscription m_audioFallbackEvent;      // audio.fallback
 		ui::ProjectFiles m_files;                   // the File menu's project commands
 		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
 		// The mixer and editor windows' reduced menus (#444).
@@ -595,6 +603,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                  // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;             // so too
+		std::weak_ptr<ui::InstrumentRack> m_instrumentRack;   // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool

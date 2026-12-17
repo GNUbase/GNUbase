@@ -77,7 +77,8 @@ namespace gnubase::engine
 	std::vector<std::string> ccControllerMergeModeNames();
 	Json toJson(const CcAutomationSettings& settings);
 	// Changes those the JSON has with a valid value and leaves the rest as they are; a controllers array replaces the
-	// individual settings it has. Unknown names and out-of-range values throw std::invalid_argument.
+	// individual settings it has. Unknown names, out-of-range values and a controller listed more than once throw
+	// std::invalid_argument.
 	CcAutomationSettings ccAutomationSettingsFrom(const Json& json, CcAutomationSettings settings = {});
 
 	// The project setup's settings, which project.get has at its top level. projectSetupFromJson changes those the
@@ -122,7 +123,7 @@ namespace gnubase::engine
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
 	Json toJson(const ClipRegion& region);
-	Json toJson(const Clip& clip);
+	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);
 	ClipWarp clipWarpFromJson(const Json& json); // as saved: values out of range clamped, edits out of order left out
 	Json toJson(const PoolFolder& folder);
