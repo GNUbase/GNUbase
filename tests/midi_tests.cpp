@@ -819,7 +819,7 @@ TEST_CASE("a chase covers every parameter the sequence has, sized by its slots, 
 	auto sequencer = chasing(chaseAll(), {}, controllers);
 	Player player(sequencer, 16);
 	player.locate(20);
-	player.play(16 * 5);
+	player.play(80);
 	CHECK(ofType(player.heard, Type::Controller).size() == 1025 * 4);
 }
 

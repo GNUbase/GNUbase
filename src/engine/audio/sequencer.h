@@ -507,13 +507,14 @@ namespace gnubase::engine
 		// Stopped, it takes the events at the position too. heardAgain: only those of the tracks heard again in this
 		// block, of a soloed-out or disabled one's every kind, of one muted by its button only the kinds its channel
 		// sent (ChaseTrack::channelKinds), and the latest of those kinds whichever track has it.
-		void findChased(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped,
+		static void findChased(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped,
 			bool heardAgain = false) noexcept;
 		// A chase of the tracks heard again in this block, unless a jump chases there anyway.
-		void chaseHeardAgain(const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
-		void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position, uint8_t chase,
-			bool stopped) noexcept;
-		bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		static void chaseHeardAgain(
+			const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
+		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
+			uint8_t chase, bool stopped) noexcept;
+		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;

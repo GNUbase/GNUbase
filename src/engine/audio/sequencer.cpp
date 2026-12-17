@@ -1525,8 +1525,8 @@ namespace gnubase::engine
 			const ChasedController& found = scratch.chased[kind];
 			// Heard again: the parts of a track that was soloed out or disabled, and the kinds the channels sent.
 			const bool none = found.played || found.position == std::numeric_limits<int64_t>::min();
-			bool skipped =
-				!none && heardAgain && heard(sequence.chase[found.track]) != HeardAgain::Quiet && !scratch.resent[kind];
+			bool skipped = !none && heardAgain && heard(sequence.chase[found.track]) != HeardAgain::Quiet &&
+				scratch.resent[kind] == 0;
 			const bool program = kind >= g_notes && kind < g_notes + 16;
 			// Another track's program change on that MIDI channel after the bank select, or after the earlier of CC 0
 			// and CC 32, follows it, as at a jump; the instrument would keep that program in the bank it had otherwise.
