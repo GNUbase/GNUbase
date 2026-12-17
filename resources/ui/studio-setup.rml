@@ -215,6 +215,7 @@
 					field("Output Latency", '<span id="output-latency">' ..
 					milliseconds(device.outputLatency, device.sampleRate) .. "</span>") ..
 					field("HW Sample Rate", "<span>" .. numberText(device.sampleRate) .. " Hz</span>") ..
+					field("Adjust for Record Latency", checkbox('id="adjust-record-latency"', device.adjustRecordLatency)) ..
 					field("Record Shift (samples)", '<input type="text" id="record-shift" value="' ..
 					device.recordShift .. '"/>')
 			end
@@ -642,6 +643,10 @@
 			local directMonitoring = checked(document:GetElementById("direct-monitoring"))
 			if directMonitoring ~= device.directMonitoring then
 				changes.directMonitoring = directMonitoring
+			end
+			local adjustRecordLatency = checked(document:GetElementById("adjust-record-latency"))
+			if adjustRecordLatency ~= device.adjustRecordLatency then
+				changes.adjustRecordLatency = adjustRecordLatency
 			end
 			local recordShift = math.tointeger(tonumber(valueOf(document:GetElementById("record-shift"))))
 			if recordShift == nil then

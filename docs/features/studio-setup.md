@@ -12,7 +12,8 @@ MCP and Lua scripts can do all it does.
   MCP and Lua can, brings it to the front with what the user changed in it (#394).
 - **Pages.** The devices list on the left selects a page, as in the reference:
   - *Audio System*: the audio driver, a device of any backend in `audio.devices` (unavailable devices say so), the
-    device's input and output latency in ms, its sample rate, the record shift in samples and multi-processing
+    device's input and output latency in ms, its sample rate, Adjust for Record Latency (`adjustRecordLatency`,
+    [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples and multi-processing
     (`audio.setProcessing`).
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
     none), the latencies, the sample rate, buffer size and clock source the driver offers, Externally Clocked
@@ -89,27 +90,28 @@ MCP and Lua scripts can do all it does.
   the extra processing buffer and power scheme options, disk preload and the MIDI input and output monitors.
 - **Tests:** `tests/studiosetup_tests.cpp` opens the dialog through its UI command on the dummy device and a dummy MIDI
   keyboard and drives it with `ui::Automation`: it shows the driver, the device's settings and its ports; a new sample
-  rate, a renamed and a hidden port and a renamed MIDI input that leaves all MIDI inputs reach the engine with OK; the
-  Note Expression Input page sets up the keyboard's channel rotation, and an invalid pitch range keeps it open; it sets
-  each dimension's MIDI Message and Note Expression Assignment, with Use for Tuning and X's Tuning following each other
-  and X's own assignment coming back with Use for Tuning off; it sets up both zones with Upper Zone Channels, only for
-  both zones, and shows the lower zone's Used Channels after Apply; MIDI PolyPressure is a Note Expression Assignment; a
-  detected LinnStrument has its page, which shows its input with the preset, and the MIDI Activity display shows the
-  device's messages, and none of them on another input's fields, and no activity once the dialog is closed; with two
-  keyboards, switching between them keeps each one's edits, and after Apply the page still shows the second; Cancel
-  drops a change, Apply changes multi-processing while the device runs, a bad record shift keeps the dialog open with
-  the message, and Reset reopens the device. With a fake audio backend (`test::UiApp` takes audio backends as it takes
-  MIDI backends), Apply switches to its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device
-  without a current clock source until the user picks one. The message line says why the device chosen last can't be
-  used and names the fallback that plays instead, the dummy device or the backend's default device; Apply and OK leave
-  the fallback alone until the driver list is touched, and then Apply saves it as the user's choice at the block size it
-  plays with. Outside the open dialog a fallback shows as an Audio Device notice. Running the command again keeps the
-  one open dialog. `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an
-  engine restart with the same settings folder, wait for an unplugged MIDI port and a device that is not open, and
-  follow `settings.reset`; that two engines on one settings folder each change a port and the file keeps both; that a
-  later GNUbase's members of an entry stay, and an entry that doesn't fit stays in the file while the others count; that
-  an `audio.setPort`, `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no
-  `settings.changed`, `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port
-  settings send `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted
-  with a dummy MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a
-  port plugged in before a settings change reaches the clients with the `midi.refresh` after it.
+  rate, a renamed and a hidden port and a renamed MIDI input that leaves all MIDI inputs reach the engine with OK,
+  Adjust for Record Latency toggled through the engine, the Note Expression Input page sets up the keyboard's channel
+  rotation, and an invalid pitch range keeps it open; it sets each dimension's MIDI Message and Note Expression
+  Assignment, with Use for Tuning and X's Tuning following each other and X's own assignment coming back with Use for
+  Tuning off; it sets up both zones with Upper Zone Channels, only for both zones, and shows the lower zone's Used
+  Channels after Apply; MIDI PolyPressure is a Note Expression Assignment; a detected LinnStrument has its page, which
+  shows its input with the preset, and the MIDI Activity display shows the device's messages, and none of them on
+  another input's fields, and no activity once the dialog is closed; with two keyboards, switching between them keeps
+  each one's edits, and after Apply the page still shows the second; Cancel drops a change, Apply changes
+  multi-processing while the device runs, a bad record shift keeps the dialog open with the message, and Reset reopens
+  the device. With a fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches
+  to its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source
+  until the user picks one. The message line says why the device chosen last can't be used and names the fallback that
+  plays instead, the dummy device or the backend's default device; Apply and OK leave the fallback alone until the
+  driver list is touched, and then Apply saves it as the user's choice at the block size it plays with. Outside the open
+  dialog a fallback shows as an Audio Device notice. Running the command again keeps the one open dialog.
+  `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with
+  the same settings folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`;
+  that two engines on one settings folder each change a port and the file keeps both; that a later GNUbase's members of
+  an entry stay, and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`,
+  `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
+  `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
+  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy
+  MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a port plugged
+  in before a settings change reaches the clients with the `midi.refresh` after it.
