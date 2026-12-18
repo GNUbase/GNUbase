@@ -295,7 +295,8 @@ namespace gnubase::ui
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
 			if (!hasChannel)
-				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
+				return control == "trim" ||
+					(control == "timeBase" && type != "folder" && type != "ruler" && type != "signature");
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
 			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
@@ -388,6 +389,7 @@ namespace gnubase::ui
 				{"monitor", {"Monitor", R"(<svg class="icon" src="../icons/track-monitor.svg"/>)"}},
 				{"read", {"Read Automation", R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)"}},
 				{"write", {"Write Automation", R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)"}},
+				{"trim", {"Trim Automation", R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)"}},
 				{"timeBase", {"Switch Time Base", "L"}}, {"tempoTrack", {"Activate Tempo Track", "T"}},
 				{"timeOffsetOn", {"Time Offset On/Off", "O"}}, {"transposeMute", {"Mute Transpose Events", "M"}},
 				{"keepInOctave", {"Keep Transpose in Octave Range", "O"}}, {"transposeLock", {"Lock", "L"}},
@@ -1703,6 +1705,8 @@ namespace gnubase::ui
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
 				else if (name == "write")
 					on = track.value("writeAutomation", false);
+				else if (name == "trim")
+					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
 				else
@@ -1742,10 +1746,10 @@ namespace gnubase::ui
 					setClass(*button, "writing", writing);
 					setClass(*button, "writing-plugin", writing && plugins);
 				}
-				// Read needs automation lanes to read; a freeze locks Record Enable and Monitor (reference manual
-				// p. 220).
-				const bool disabled =
-					(name == "read" && lanes.empty()) || ((name == "record" || name == "monitor") && locked);
+				// Read needs automation lanes to read; Trim Automation needs a channel; a freeze locks Record
+				// Enable and Monitor (reference manual p. 220).
+				const bool disabled = (name == "read" && lanes.empty()) || (name == "trim" && row.channel == 0) ||
+					((name == "record" || name == "monitor") && locked);
 				if (disabled != button->HasAttribute("disabled"))
 				{
 					if (disabled)
@@ -2655,6 +2659,13 @@ namespace gnubase::ui
 			}
 			m_binding.send(
 				"track.set", {{"track", row.id}, {"writeAutomation", !on}}, showClick(button, row.id, name, !on));
+			return;
+		}
+		if (name == "trim")
+		{
+			// The track's own trim mode (reference manual p. 888), which needs a channel.
+			m_binding.send(
+				"track.set", {{"track", row.id}, {"trimAutomation", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "tempoTrack")

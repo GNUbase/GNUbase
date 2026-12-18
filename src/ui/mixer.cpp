@@ -724,7 +724,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0), false, false, &bus});
+						nullptr, {}, {}, bus.value("volume", 0.0), false, false, false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -741,7 +741,8 @@ namespace gnubase::ui
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
 																							 : std::string(),
-				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false)});
+				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false),
+				track.value("trimAutomation", false)});
 		}
 		busses("output");
 		return result;
@@ -846,6 +847,8 @@ namespace gnubase::ui
 		std::string layout = m_kind == MixerKind::Window ? R"(<button type="toggle" toggle="menuBar">Menu Bar</button>)"
 														   R"(<button type="toggle" toggle="left">Left Zone</button>)"
 														 : "";
+		layout +=
+			R"(<button type="toggle" trim-toggle="">)" + encode(m_strings.text("automation.showTrim")) + "</button>";
 		layout += R"(<div setup-presets="channel"/><button setup-preset-save="channel">Save Preset</button>)"
 				  R"(<button setup-all="channel">Show All</button><button setup-reset="channel">Reset All</button>)"
 				  R"(<div setup="channel"/>)";
@@ -1095,10 +1098,11 @@ namespace gnubase::ui
 						requestLatencies();
 				}
 			}));
-		for (const char* key : {"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition",
-				 "meter.colorHandles", "meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position",
-				 "meter.fallback", "ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor",
-				 "ui.selectionBrightness", "ui.selectOnSolo", "mixer.scrollToSelectedChannel"})
+		for (const char* key :
+			{"audio.constrainLatency", "audio.defaultSendLevel", "audio.eqTransition", "meter.colorHandles",
+				"meter.holdPeaks", "meter.holdForever", "meter.peakHoldTime", "meter.position", "meter.fallback",
+				"ui.colorizeMixerChannels", "ui.colorStrength", "ui.showSelectedChannelColor", "ui.selectionBrightness",
+				"ui.selectOnSolo", "mixer.scrollToSelectedChannel", "mixer.showTrimAutomation"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -2207,7 +2211,10 @@ namespace gnubase::ui
 					R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
 					R"(<button class="toggle write" control="write" title=")" +
 					title("automation.write") +
-					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button></div>)";
+					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)" +
+					R"(<button class="toggle trim)" + std::string(m_showTrimAutomation ? "" : " hidden") +
+					R"(" control="trim" title=")" + title("automation.trim") +
+					R"("><svg class="icon" src="../icons/track-trim-automation.svg"/></button></div>)";
 			}
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
@@ -2377,6 +2384,18 @@ namespace gnubase::ui
 		if (key == "ui.selectOnSolo")
 		{
 			m_selectOnSolo = value.get<bool>();
+			return;
+		}
+		if (key == "mixer.showTrimAutomation")
+		{
+			m_showTrimAutomation = value.get<bool>();
+			if (Rml::Element* pane = menu("mixer-layout-pane"))
+				if (Rml::Element* toggle = pane->QuerySelector("[trim-toggle]"))
+					setChecked(*toggle, m_showTrimAutomation);
+			for (const auto& [id, strip] : m_stripOf)
+				if (strip != nullptr)
+					if (Rml::Element* trim = strip->QuerySelector("button[control=trim]"))
+						trim->SetClass("hidden", !m_showTrimAutomation);
 			return;
 		}
 		if (key == "meter.position")
@@ -2693,6 +2712,12 @@ namespace gnubase::ui
 			write->SetClass("checked", channel.writeAutomation);
 			write->SetClass("writing", writing);
 			write->SetClass("writing-plugin", writing && plugins);
+		}
+		if (Rml::Element* trim = strip.QuerySelector("button[control=trim]"))
+		{
+			trim->SetClass("checked", channel.trimAutomation);
+			trim->SetClass("hidden", !m_showTrimAutomation);
+			setEnabled(*trim, channel.channel != nullptr);
 		}
 	}
 
@@ -3927,7 +3952,12 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->HasAttribute("direct-routing"))
+			if (target->HasAttribute("trim-toggle"))
+			{
+				m_binding.send("settings.set",
+					{{"key", "mixer.showTrimAutomation"}, {"value", event.GetParameter("value", false)}});
+			}
+			else if (target->HasAttribute("direct-routing"))
 			{
 				Rml::Element* source = m_directSource.get();
 				m_directSource.reset();
@@ -4291,6 +4321,13 @@ namespace gnubase::ui
 						else
 							m_binding.send("track.set",
 								{{"track", channel->track}, {"writeAutomation", !channel->writeAutomation}});
+					}
+					// Trim Automation (reference manual p. 888): switches the track's own trim mode.
+					else if (control == "trim" && channel->track != 0)
+					{
+						if (!controlElement->HasAttribute("disabled"))
+							m_binding.send(
+								"track.set", {{"track", channel->track}, {"trimAutomation", !channel->trimAutomation}});
 					}
 					// Channel Configuration (reference manual p. 209) switches the channel between mono and
 					// stereo; the button is disabled where it can't.

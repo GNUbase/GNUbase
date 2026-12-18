@@ -48,6 +48,8 @@
 	"addWorkspace.project": "Project Workspace",
 	"addWorkspace.title": "New Workspace",
 	"automation.read": "Read Automation",
+	"automation.showTrim": "Show Trim Automation",
+	"automation.trim": "Trim Automation",
 	"automation.write": "Write Automation",
 	"backup.keepActive": "Keep Current Project Active",
 	"backup.minimize": "Minimize Audio Files",

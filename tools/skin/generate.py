@@ -803,6 +803,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     # Writing only plugin parameters: the writing color inverted, on the off fill
     rules.append(("button.toggle.write.writing-plugin", {"decorator": skin("toggle-off"), "color": c["warning"]}))
     rules.append(("button.toggle.write.writing-plugin svg.icon", {"image-color": c["warning"]}))
+    # Trim Automation: enabled in the warning color
+    trim_label = on_fill(theme, toggle_fill(theme, "mute"), c["text"])
+    rules.append(("button.toggle.trim.checked", {"decorator": skin("toggle-mute"), "color": trim_label}))
+    rules.append(("button.toggle.trim.checked svg.icon", {"image-color": trim_label}))
     rules += [
         # Text fields
         ("input.text, input.password, textarea", {"decorator": skin("field-normal"), "color": c["text"]}),

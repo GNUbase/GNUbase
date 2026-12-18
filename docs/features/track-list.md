@@ -170,48 +170,49 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   line and the ruler, by style sheet, also without the overview line. The wheel over the list scrolls the display.
 - **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their order:
   `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
-  (every automation lane of the track reads, or with a click none does; disabled without lanes), `write` (Write
-  Automation, W: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a write pass runs on one of
-  the track's lanes, as `automation.writing` announces, and `.writing-plugin` too while all of those lanes are plugin
-  parameters; the themes show enabled in the record color, writing in the mute's and plugin parameters' writing
-  inverted, p. 871; a click while it writes is the punch out, `automation.punchOut` of the track, which leaves it
-  enabled, pp. 872, 885; `track.set` turns reading on for the track's existing lanes when enabling it, p. 871, in the
-  same undo step; [automation.md](automation.md)), `timeBase` (musical or linear, `.checked` when linear) and on MIDI
-  tracks `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1 to 16 that sends `channel.set`
-  `midiChannel` as the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113), a chooser of
-  instruments, visible connected MIDI output ports and installed devices ([midi-output.md](midi-output.md)), `program`
-  (Programs, p. 195), the inspector's program selector ([midi-devices.md](midi-devices.md)), on instrument tracks
-  `program` (Programs, p. 194) with No Program and the programs of the track's instrument by name, as `processor.list`
-  lists them, which `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI and instrument tracks
-  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is
-  `.checked` once it is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks
-  `channelConfiguration` (Channel Configuration, p. 209), which shows the channel's count and sends
-  `channel.switchMonoStereo`, disabled on formats other than mono and stereo
-  ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one
-  transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows
-  and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for
-  the project read after the command (#1852): the rows keep the button as clicked until a read handed on after the
-  command's answer is in, so a read from before it doesn't take the click back, and a second quick click switches back.
-  That read shows what the engine made of it, such as the other channels' solo after an exclusive solo; a refused
-  command, which no read follows, shows the engine's state again at once. Another project (`project.reset`) drops the
-  clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so
-  that the frame that shows it doesn't also lay out the inspector for another track, except on Solo while the user
-  setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which selects the track as a
-  click on its row does. Folders show Group Editing (`groupEditing`,
-  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
-  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
-  [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
-  and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
-  following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
-  drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
+  (every automation lane of the track reads, or with a click none does; disabled without lanes), `trim` (Trim
+  Automation, T, not shown by default: `track.set`'s `trimAutomation`, `.checked` while enabled, disabled on a track
+  without a channel; a click sends `track.set` to switch it; [automation.md](automation.md)), `write` (Write Automation,
+  W: `track.set`'s `writeAutomation`, `.checked` while enabled, `.writing` while a write pass runs on one of the track's
+  lanes, as `automation.writing` announces, and `.writing-plugin` too while all of those lanes are plugin parameters;
+  the themes show enabled in the record color, writing in the mute's and plugin parameters' writing inverted, p. 871; a
+  click while it writes is the punch out, `automation.punchOut` of the track, which leaves it enabled, pp. 872, 885;
+  `track.set` turns reading on for the track's existing lanes when enabling it, p. 871, in the same undo step;
+  [automation.md](automation.md)), `timeBase` (musical or linear, `.checked` when linear) and on MIDI tracks
+  `midiChannel` (MIDI Channel, p. 349), a drop-down list of Any and 1 to 16 that sends `channel.set` `midiChannel` as
+  the inspector's does ([mixer.md](mixer.md)), `output` (Output Routing, pp. 349, 1113), a chooser of instruments,
+  visible connected MIDI output ports and installed devices ([midi-output.md](midi-output.md)), `program` (Programs, p.
+  195), the inspector's program selector ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs,
+  p. 194) with No Program and the programs of the track's instrument by name, as `processor.list` lists them, which
+  `instrument.loadProgram` loads ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit
+  In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it
+  is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration`
+  (Channel Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on
+  formats other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
+  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes
+  from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
+  toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
+  a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
+  quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
+  exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
+  (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
+  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track, except
+  on Solo while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which
+  selects the track as a click on its row does. Folders show Group Editing (`groupEditing`,
+  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else but the opt-in `trim`
+  (disabled); the signature track shows Lock (`signatureLock`, `track.set` `lock`) and Signature Track Options
+  (`signatureOptions`, [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings
+  dialog doesn't list and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate
+  Tempo Track (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the
+  project cursor, following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo
+  Points, a drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
   `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
   `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
   ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
   read and write on instrument, MIDI, group and effect tracks; mute, solo, read and group editing on folder tracks (one
-  with a group channel can add write); all three on the tempo track; all four on ruler tracks; all six on marker tracks.
-  A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument
-  track (p. 220, [render-in-place.md](render-in-place.md)).
+  with a group channel can add write; any can add trim); all three on the tempo track; all four on ruler tracks; all six
+  on marker tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track that plays into a
+  frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -425,7 +426,8 @@ events refresh the choices, without adding project reads on level changes. The c
   selected rows and a selected folder row's selected skin, the compact row buttons in the default theme, the strip back
   to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the default theme's
   look again after switching back. A Ctrl-click on the tempo track's controls area width resets it to the engine's
-  default from `settings.list`, not a copy in the dialog.
+  default from `settings.list`, not a copy in the dialog. Trim Automation is opt-in, sends `track.set` `trimAutomation`,
+  follows another client's change and is disabled on a folder without a group channel (#122).
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
   while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
   checks that it is a preference, off by default.
