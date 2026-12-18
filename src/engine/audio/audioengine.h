@@ -527,6 +527,9 @@ namespace gnubase::engine
 		// transport plays on from, rather than for the old position, which could take the voices the locate cued
 		// (#1136).
 		void cueLocate(time::Samples position);
+		// Command thread, for an exact cue while the device runs: where the audio thread plays on from meanwhile
+		// (CueState::playsOn), as the cue thread reads it. Before cueStart, which takes the transport for playing.
+		time::Samples playsOn();
 		void startCueing();
 		void stopCueing();
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
@@ -919,10 +922,12 @@ namespace gnubase::engine
 
 			// Where the audio thread plays on from while a locate's cue gets voices elsewhere, or -1 while it stands:
 			// where a count-in (countInStart) or a start cued here starts playback, until it plays from there, so that
-			// a count-in that ends meanwhile has its voices; else the cursor (#747).
-			time::Samples playsOn(uint64_t applied, time::Samples countInStart, time::Samples position) const
+			// a count-in that ends meanwhile has its voices; else the cursor (#747). It may play while playing is false
+			// already (Transport::rolling): a cue that took its voice would leave it silent until it stops.
+			time::Samples playsOn(
+				uint64_t applied, time::Samples countInStart, time::Samples position, bool rolling) const
 			{
-				if (!playing)
+				if (!playing && !rolling)
 					return -1;
 				if (countInStart >= 0)
 					return countInStart;
