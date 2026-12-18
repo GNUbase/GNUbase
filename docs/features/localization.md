@@ -2,8 +2,8 @@ The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs, the export and render dialogs and the mixer dialogs are migrated. The rest of the UI follows in later
-slices of #52.
+bus dialogs, the export and render dialogs, the mixer dialogs and the recording and click dialogs are migrated. The rest
+of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -112,6 +112,17 @@ slices of #52.
   `ui::ControllerLanes`, `ui::KeyEditor`, `ui::MidiEditor` and `ui::InPlaceEditors` take the table in their
   constructors. `tests/localizeddialogs_ui_tests.cpp` audits the four documents and both sets of preset rows in pseudo
   mode.
+- **Recording and click dialogs.** Lock Record, Max. Record Time, the Click Pattern Editor and Metronome Setup take
+  their titles, labels, buttons, tooltips, options, descriptions and Lua and C++ messages from the table
+  (`lockRecord.*`, `maxRecordTime.*`, `clickPattern.*`, `metronomeSetup.*` and `common.*`). The Lock Record question and
+  confirm button follow what was refused; Max. Record Time's window title and the remaining time `ui::StatusLine` writes
+  (its outer message and hour/minute or minute/second formats) take their numbers as named arguments.
+  `ui::ClickPatternEditor` takes the table for its heading, grid labels, tooltips, list and stored message, keeping
+  pattern names as user data by marking their options `data-i18n-user` and the stored message's name in a
+  `data-i18n-user` span with `ui::localizedRml`. Metronome Setup marks output bus names in `data-i18n-user` spans and
+  MIDI ports, instrument tracks, preset names and an unavailable destination as `data-i18n-user` options, and translates
+  its grid, preset lists and validation messages in `resources/ui/metronome-patterns.lua`. Engine errors stay as the
+  engine words them.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -124,11 +135,14 @@ slices of #52.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace and
-  zoom preset dialog in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its
-  document title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The
-  export test covers the format options, a saved preset, a recent path, queue details and progress at several stages;
-  the render tests cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader
-  Automation question, the snapshot warning and the latency overview's rows and title with the channel's name. Existing
-  font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom preset, lock record,
+  Max. Record Time, click pattern and metronome setup dialog and window in pseudo mode as a user would, at 1024 by 640
+  (1200 by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down options with the same
+  checks (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved preset, a recent path,
+  queue details and progress at several stages; the render tests cover Render Tracks and Render Selection; the mixer
+  test covers the VCA fader list, the VCA Fader Automation question, the snapshot warning and the latency overview's
+  rows and title with the channel's name; the recording and click test covers both Lock Record questions, the remaining
+  time, the click pattern heading, stored message, count error and user data in its list, and every Metronome Setup tab
+  with an output bus, instrument track, unavailable port, saved pattern and validation message. Existing font tests
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
   `tests/lua/ui/scripts.lua`.

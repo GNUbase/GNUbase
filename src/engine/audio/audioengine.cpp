@@ -6,6 +6,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/midi/devices.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/slotinstances.h"
@@ -348,6 +349,9 @@ namespace gnubase::engine
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
+					// What came in on the quick controls' remote control input goes there too (#195).
+					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
+						m_engine->post("quickControl.remoteInput", {{"events", std::move(events)}});
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
 					// MIDI input arrived: the command thread announces it (midi.activity), at most every
@@ -594,6 +598,16 @@ namespace gnubase::engine
 				each["pad"] = event.pad;
 			events.push_back(std::move(each));
 		}
+		return events;
+	}
+
+	Json AudioEngine::quickControlRemoteEvents()
+	{
+		Json events;
+		MidiPorts::RemoteControlEvent event;
+		while (m_midi.takeRemoteControl(event))
+			events.push_back({{"channel", event.channel}, {"controller", event.controller}, {"value", event.value},
+				{"port", event.port}});
 		return events;
 	}
 
@@ -961,11 +975,7 @@ namespace gnubase::engine
 
 	std::map<std::string, std::string> AudioEngine::deviceOutputs() const
 	{
-		std::map<std::string, std::string> outputs;
-		for (const auto& [name, device] : m_settings.value("midi.devices").items())
-			if (std::string output = device.value("output", std::string()); !output.empty())
-				outputs.emplace(name, std::move(output));
-		return outputs;
+		return midi::deviceOutputs(m_settings.value("midi.devices"));
 	}
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)
@@ -4313,6 +4323,9 @@ namespace gnubase::engine
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
+				// Nor what came in on the quick controls' remote control input (#195).
+				if (Json events = quickControlRemoteEvents(); !events.is_null())
+					context.call("quickControl.remoteInput", {{"events", std::move(events)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);

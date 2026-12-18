@@ -2,11 +2,14 @@
 // The Click Pattern Editor (ui/clickpatterneditor.h).
 #include "ui/clickpatterneditor.h"
 
+#include "ui/localization.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -62,7 +65,8 @@ namespace gnubase::ui
 		return text;
 	}
 
-	ClickPatternEditor::ClickPatternEditor(EngineBinding& binding) : m_binding(binding)
+	ClickPatternEditor::ClickPatternEditor(EngineBinding& binding, const StringTable& strings)
+		: m_binding(binding), m_strings(strings)
 	{
 		m_subscriptions.push_back(m_binding.on("metronome.patternLibraryChanged",
 			[this](const engine::Event&)
@@ -151,12 +155,14 @@ namespace gnubase::ui
 		if (!m_dialog)
 			return;
 		m_filling = true;
+		const std::string signature =
+			std::to_string(m_signature.numerator) + "/" + std::to_string(m_signature.denominator);
 		setText(*m_dialog->GetElementById("click-pattern-heading"),
-			"Click Pattern Editor: " + std::to_string(m_signature.numerator) + "/" +
-				std::to_string(m_signature.denominator) +
-				(m_bar ? ", bar " + std::to_string(*m_bar + 1) : std::string()));
+			m_bar ? m_strings.text(
+						"clickPattern.headingBar", {{"signature", signature}, {"bar", std::to_string(*m_bar + 1)}})
+				  : m_strings.text("clickPattern.heading", {{"signature", signature}}));
 		m_dialog->GetElementById("click-pattern-count")->SetAttribute("value", std::to_string(m_accents.size()));
-		widgets::Options options{{"", "User Pattern"}};
+		widgets::Options options{{"", m_strings.text("clickPattern.userPattern")}};
 		std::string selected;
 		for (const Json& preset : m_presets)
 		{
@@ -166,22 +172,35 @@ namespace gnubase::ui
 				(selected.empty() || name == attribute(*m_dialog.get(), "stored-pattern")))
 				selected = name;
 		}
-		widgets::fill(*m_dialog->GetElementById("click-pattern-preset"), options, selected);
+		Rml::Element& presetSelect = *m_dialog->GetElementById("click-pattern-preset");
+		widgets::fill(presetSelect, options, selected);
+		if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&presetSelect))
+			for (int i = 0; i < list->GetNumOptions(); ++i)
+				if (Rml::Element* option = list->GetOption(i);
+					option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
+					option->SetAttribute("data-i18n-user", "");
 		if (m_gridSize != m_accents.size())
 		{
-			std::string grid = "<tr><th>Click</th>";
+			const auto encode = [](const std::string& text) { return Rml::StringUtilities::EncodeRml(text); };
+			std::string grid = "<tr><th>" + encode(m_strings.text("clickPattern.click")) + "</th>";
 			for (size_t i = 0; i < m_accents.size(); ++i)
 				grid += "<th>" + std::to_string(i + 1) + "</th>";
 			grid += "</tr>";
 			for (const int accent : {1, 2, 3, 4, 0})
 			{
-				grid += "<tr><th>" + (accent == 0 ? std::string("Mute") : "Accent " + std::to_string(accent)) + "</th>";
+				const std::string label = accent == 0
+					? m_strings.text("clickPattern.mute")
+					: m_strings.text("clickPattern.accent", {{"number", std::to_string(accent)}});
+				grid += "<tr><th>" + encode(label) + "</th>";
 				for (size_t i = 0; i < m_accents.size(); ++i)
+				{
+					const std::string tip = m_strings.text(
+						"clickPattern.beatTip", {{"click", std::to_string(i + 1)}, {"accent", std::to_string(accent)}});
 					grid += R"(<td><input type="radio" name="click-pattern-beat-)" + std::to_string(i) +
-						R"(" title="Click )" + std::to_string(i + 1) + ", accent " + std::to_string(accent) +
-						R"(" id="click-pattern-beat-)" + std::to_string(i + 1) + "-" + std::to_string(accent) +
-						R"(" click-index=")" + std::to_string(i) + R"(" accent=")" + std::to_string(accent) +
-						R"("/></td>)";
+						R"(" title=")" + encode(tip) + R"(" id="click-pattern-beat-)" + std::to_string(i + 1) + "-" +
+						std::to_string(accent) + R"(" click-index=")" + std::to_string(i) + R"(" accent=")" +
+						std::to_string(accent) + R"("/></td>)";
+				}
 				grid += "</tr>";
 			}
 			m_dialog->GetElementById("click-pattern-grid")->SetInnerRML(grid);
@@ -220,7 +239,12 @@ namespace gnubase::ui
 				if (result.ok())
 				{
 					if (!name.empty())
-						setText(*dialog->GetElementById("click-pattern-error"), "Stored " + name);
+					{
+						const std::string rml = localizedRml(m_strings, "clickPattern.stored", {{"name", name}});
+						Rml::Element& error = *dialog->GetElementById("click-pattern-error");
+						if (error.GetInnerRML() != rml)
+							error.SetInnerRML(rml);
+					}
 					return;
 				}
 				setText(*dialog->GetElementById("click-pattern-error"), result.error);
@@ -254,7 +278,7 @@ namespace gnubase::ui
 			const auto count = widgets::parse(attribute(*target, "value"));
 			if (!count.has_value() || *count < 1 || *count > 64 || std::floor(*count) != *count)
 			{
-				setText(*m_dialog->GetElementById("click-pattern-error"), "Clicks must be a whole number from 1 to 64");
+				setText(*m_dialog->GetElementById("click-pattern-error"), m_strings.text("clickPattern.clicksInvalid"));
 				return;
 			}
 			auto accents = m_accents;

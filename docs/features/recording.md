@@ -58,7 +58,8 @@ transport's record state and the record mode setting.
   where its imported MP3 and Ogg Vorbis files are converted too, [file-import.md](file-import.md)), and its files are
   referenced from there until it is saved: `project.save` then copies them into its media folder as a job and points the
   media at the copies as an undo step of its own (#611), as it does with the files the project rendered, flattened and
-  froze meanwhile. One save's copies at a time: a save while they run starts none, and a project saved into that folder
+  froze meanwhile. When the project is closed without saving, its recordings stay in that folder, as do its converted
+  imports (#611). One save's copies at a time: a save while they run starts none, and a project saved into that folder
   itself copies nothing. Without a settings and a temporary folder, or when the folder can't be made, the recording
   fails with `recording.failed` once and writes no file. A name that differs only in case from a file in the folder, or
   from another track's, counts as taken on every file system, also on those that tell them apart, so that the files can
@@ -70,33 +71,32 @@ transport's record state and the record mode setting.
   Broadcast Wave file has a bext chunk with the Broadcast Wave strings of the preferences (p. 1615): the description
   `audio.broadcastDescription`, or the track name while it is empty, the author `audio.broadcastAuthor` (GNUbase by
   default) as its originator and the reference `audio.broadcastReference` as its originator reference, each cut to its
-  field's 256 or 32 bytes between two UTF-8 characters; then the local date and time the recording started, and as its time reference
-  the position of the file's first frame (pre-recorded input included) plus the project's start time, in samples since
-  midnight. The time reference doesn't wrap at midnight: a file that starts past 24 h counts on, as the 64-bit field
-  allows, and a pre-record that reaches back before 0:00:00 gives 0. Wave and AIFF files carry the same three strings
-  as text (p. 1615: "not only Broadcast Wave files"), the description again the track name while it's empty: a Wave
-  file in its LIST INFO chunk as ICMT, IART and ISRC, an AIFF file as its NAME, AUTH and ANNO chunks (`FileText`);
-  an empty string is left out. File names are cut to 200 bytes in the same way, so
-  a long track name still fits the file systems' 255. A file is complete once the recording ends; after a crash the
-  frames written so far are in it, as the reference describes (p. 347): until a WAV or AIFF file is closed, its RIFF or
-  FORM size and its data or SSND size are 0xFFFFFFFF, which readers take as "up to the end of the file", and a FLAC
-  file's STREAMINFO has no sample count, for which the FLAC reader counts the frames that decode. A writer opens its
-  file for others to read along. A Wave file larger than 4 GB (p. 1615) becomes RF64 when it is closed, or with the
-  preference `audio.waveOver4GB` `split` (Record > Audio, When Recording Wave Files Larger than 4GB: Split Files)
-  goes on in a new file, named as a second file of the track (`Audio 1-2.wav`), which FAT32 needs. An AIFF file can't
-  be RF64, so it is always split at 4 GB. The writer refuses the write that would pass 4 GB with `AudioFileFull`, less
-  the pad byte that closing adds to a file of odd size, and the recorder writes that block into the next file; a next
-  file that can't be created or written is removed again (#2096). Each file lands with the parts of the takes in it, as
-  events of their own, so a take that the split cuts becomes two events that meet (#580); the piece in the next file
-  says so with `continues`. `recording.add` takes a track's files as one recording: the record mode's cuts and the
-  takes' lanes cover the takes of all of them, the two pieces of a cut cycle lap share a lane, and the clips' regions
-  are numbered by lap across the files (#2102). A Broadcast Wave file's time reference counts on from the file before.
-  A write that fails otherwise ends the file there. The recording fails
-  for it once (`recording.failed`), the other tracks record on, and the file still lands, with its takes ending
-  where the file ends (#580). Tests: `tests/audiofile_tests.cpp` (a file that was never closed),
-  `tests/recording_tests.cpp` (formats, the Broadcast Wave chunk and the time reference, the text of Wave and AIFF
-  files, a full file that goes on in the next one, `audio.waveOver4GB` `split`, the lanes and regions of a cut lap;
-  `detail::setFileSizeLimit` lowers the 4 GB for them).
+  field's 256 or 32 bytes between two UTF-8 characters; then the local date and time the recording started, and as its
+  time reference the position of the file's first frame (pre-recorded input included) plus the project's start time, in
+  samples since midnight. The time reference doesn't wrap at midnight: a file that starts past 24 h counts on, as the
+  64-bit field allows, and a pre-record that reaches back before 0:00:00 gives 0. Wave and AIFF files carry the same
+  three strings as text (p. 1615: "not only Broadcast Wave files"), the description again the track name while it's
+  empty: a Wave file in its LIST INFO chunk as ICMT, IART and ISRC, an AIFF file as its NAME, AUTH and ANNO chunks
+  (`FileText`); an empty string is left out. File names are cut to 200 bytes in the same way, so a long track name still
+  fits the file systems' 255. A file is complete once the recording ends; after a crash the frames written so far are in
+  it, as the reference describes (p. 347): until a WAV or AIFF file is closed, its RIFF or FORM size and its data or
+  SSND size are 0xFFFFFFFF, which readers take as "up to the end of the file", and a FLAC file's STREAMINFO has no
+  sample count, for which the FLAC reader counts the frames that decode. A writer opens its file for others to read
+  along. A Wave file larger than 4 GB (p. 1615) becomes RF64 when it is closed, or with the preference
+  `audio.waveOver4GB` `split` (Record > Audio, When Recording Wave Files Larger than 4GB: Split Files) goes on in a new
+  file, named as a second file of the track (`Audio 1-2.wav`), which FAT32 needs. An AIFF file can't be RF64, so it is
+  always split at 4 GB. The writer refuses the write that would pass 4 GB with `AudioFileFull`, less the pad byte that
+  closing adds to a file of odd size, and the recorder writes that block into the next file; a next file that can't be
+  created or written is removed again (#2096). Each file lands with the parts of the takes in it, as events of their
+  own, so a take that the split cuts becomes two events that meet (#580); the piece in the next file says so with
+  `continues`. `recording.add` takes a track's files as one recording: the record mode's cuts and the takes' lanes cover
+  the takes of all of them, the two pieces of a cut cycle lap share a lane, and the clips' regions are numbered by lap
+  across the files (#2102). A Broadcast Wave file's time reference counts on from the file before. A write that fails
+  otherwise ends the file there. The recording fails for it once (`recording.failed`), the other tracks record on, and
+  the file still lands, with its takes ending where the file ends (#580). Tests: `tests/audiofile_tests.cpp` (a file
+  that was never closed), `tests/recording_tests.cpp` (formats, the Broadcast Wave chunk and the time reference, the
+  text of Wave and AIFF files, a full file that goes on in the next one, `audio.waveOver4GB` `split`, the lanes and
+  regions of a cut lap; `detail::setFileSizeLimit` lowers the 4 GB for them).
 - **Takes.** A file holds everything recorded from the start of the recording to its end. Each run of consecutive
   project positions is a take: a cycle lap, or what was recorded between punching in and out (`transport.record` with
   `record: false` or a punch out at the right locator ends a recording, and recording again or a punch in at the left
@@ -165,6 +165,7 @@ fullest disk (p. 356).
 ## Checks
 
 Tests in `tests/recording_tests.cpp` check processed input-bus recording with and without device latency, two tracks
-sharing its source, gain ramps when settings return to defaults, and processed input/output bus pre-record history. The
-capture-limit regression arms 24 mono input busses, with lowered faders or changed Pre gain, and checks that every track
-records audio: processing for the 16 sources that fit and raw device input for the rest.
+sharing its source, gain ramps when settings return to defaults, processed input/output bus pre-record history, and that
+a recording of an unsaved project stays in `Recordings` when it closes without saving (#611). The capture-limit
+regression arms 24 mono input busses, with lowered faders or changed Pre gain, and checks that every track records
+audio: processing for the 16 sources that fit and raw device input for the rest.

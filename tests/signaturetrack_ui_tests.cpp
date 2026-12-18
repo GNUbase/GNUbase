@@ -152,9 +152,9 @@ namespace
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
 		ui::ProjectReads reads{binding};
-		const ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
 		ui::EventDisplay display{engine, binding, reads, strings, *document.GetElementById("display")};
-		ui::SignatureLane lane{display, binding};
+		ui::SignatureLane lane{display, binding, strings};
 		ui::Automation automation{ui.shell};
 	};
 

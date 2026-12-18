@@ -222,6 +222,10 @@ namespace gnubase::ui
 		std::optional<std::pair<uint64_t, int64_t>> trackAt(float x, float y) const;
 		// Creates an event of a sample-editor region on the audio lane under the release, in window pixels.
 		void dropRegion(const engine::Json& region, float x, float y);
+		// The sampler panel's Drag MIDI Phrase to Project (reference manual pp. 720, 735-736): the slices' part of
+		// track where a point of the project window (pixels) is, onto the track's lane there, with sampler.slicePhrase;
+		// whether a lane took it.
+		bool dropPhrase(uint64_t track, float x, float y);
 		// Folder tracks' data blocks (reference manual p. 226, docs/features/folder-tracks.md): per lane, the events
 		// and parts of the tracks inside a folder's lane, by the user setting ui.folderData (always, never, or
 		// hideWhenExpanded: while the folder is folded); empty for the other lanes.
@@ -238,6 +242,13 @@ namespace gnubase::ui
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
 		void onDropEvent(std::function<bool(uint64_t, Rml::Element&)> listener) { m_dropEvent = std::move(listener); }
+		// Called with the pressed event and where the mouse is, in the project window's pixels, when a drag of events
+		// ends outside the window, e.g. by the app, which loads an audio event dropped on the sampler panel in a
+		// window of its own (reference manual p. 710). The events don't move.
+		void onDropEventElsewhere(std::function<void(uint64_t, float, float)> listener)
+		{
+			m_dropEventElsewhere = std::move(listener);
+		}
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }
@@ -595,6 +606,7 @@ namespace gnubase::ui
 
 		void ProcessEvent(Rml::Event& event) override;
 		void mouseDown(Rml::Event& event, Rml::Element& target);
+		void dragEndedOutside(Rml::Event& event);
 		void mouseMove(Rml::Event& event);
 		void wheel(Rml::Event& event);
 
@@ -742,6 +754,9 @@ namespace gnubase::ui
 		void sendMidiImport(const std::vector<std::string>& files, const Import& import, bool newProject);
 		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one.
 		std::function<void(const engine::Result&)> importDone();
+		// An import job ended: tells onImportFailed's listener why it failed, or logs it without one.
+		void importJobEnded(const engine::Json& job);
+		void reportImportFailure(const std::string& error);
 		void dropFiles(Rml::Event& event);
 		void openImportOptions(Import import, const ImportOptions& options, bool saved);
 		void importAudio(Rml::Element& dialog);
@@ -1228,9 +1243,12 @@ namespace gnubase::ui
 		std::function<std::vector<uint64_t>()> m_trackSelection;
 		// onDropEvent
 		std::function<bool(uint64_t, Rml::Element&)> m_dropEvent;
+		// onDropEventElsewhere
+		std::function<void(uint64_t, float, float)> m_dropEventElsewhere;
 		std::function<void()> m_addTrack;                       // onAddTrack
 		std::function<void(uint64_t)> m_openEditor;             // onOpenEditor
 		std::function<void(const std::string&)> m_importFailed; // onImportFailed
+		std::set<uint64_t> m_importJobs;                        // imports whose job runs, until they finish or fail
 		std::function<void()> m_toolColorListener;              // onToolColor
 		std::function<void(float, float)> m_chooseColor;        // onChooseColor
 		std::string m_toolColor;                                // empty: the color set's first

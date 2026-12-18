@@ -287,6 +287,25 @@ namespace gnubase::ui
 		case WindowEventKind::Quit:
 			requestQuit();
 			return;
+		case WindowEventKind::SignalQuit:
+			if (m_signalQuit)
+			{
+				const auto main =
+					std::find_if(m_open.begin(), m_open.end(), [](const auto& entry) { return entry.second->m_main; });
+				if (main != m_open.end())
+				{
+					m_signalQuit(*main->second);
+				}
+				else
+				{
+					quit();
+				}
+			}
+			else
+			{
+				quit();
+			}
+			return;
 		case WindowEventKind::Wake:
 			return; // step runs the posted work
 		case WindowEventKind::KeymapChanged:

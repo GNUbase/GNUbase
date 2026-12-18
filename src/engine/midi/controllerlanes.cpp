@@ -38,18 +38,6 @@ namespace gnubase::engine::midi
 				throw CommandError(message);
 		}
 
-		// A number from 0 to 1 that the part, the note and the purpose fix: splitmix64's mix of them.
-		double chance(ObjectId part, ObjectId note, uint64_t purpose)
-		{
-			uint64_t x = (part * 0x9E3779B97F4A7C15ULL) ^ (note + (purpose * 0xD1B54A32D192ED03ULL));
-			x ^= x >> 30U;
-			x *= 0xBF58476D1CE4E5B9ULL;
-			x ^= x >> 27U;
-			x *= 0x94D049BB133111EBULL;
-			x ^= x >> 31U;
-			return static_cast<double>(x >> 11U) / 9007199254740992.0; // 2^53
-		}
-
 		MidiPart& findPart(Project& project, const Json& parameters)
 		{
 			const auto id = parameters.at("part").get<ObjectId>();
@@ -710,21 +698,38 @@ namespace gnubase::engine::midi
 		return type == "velocity" || type == "offVelocity" || type == "probability" || type == "velocityVariance";
 	}
 
-	bool notePlays(const Note& note, ObjectId part)
+	uint64_t rollSeed(ObjectId part, ObjectId note) noexcept
 	{
-		return !note.mute && probabilityPlays(note, part);
+		return (part * 0x9E3779B97F4A7C15ULL) ^ note;
 	}
 
-	bool probabilityPlays(const Note& note, ObjectId part)
+	double rollChance(uint64_t seed, uint64_t purpose, uint64_t pass) noexcept
 	{
-		return note.probability >= 1.0 || chance(part, note.id, 1) < note.probability;
+		uint64_t x = seed ^ (purpose * 0xD1B54A32D192ED03ULL) ^ (pass * 0xBF58476D1CE4E5B9ULL);
+		x ^= x >> 30U;
+		x *= 0xBF58476D1CE4E5B9ULL;
+		x ^= x >> 27U;
+		x *= 0x94D049BB133111EBULL;
+		x ^= x >> 31U;
+		return static_cast<double>(x >> 11U) / 9007199254740992.0; // 2^53
 	}
 
-	uint16_t playedVelocity(const Note& note, ObjectId part)
+	bool notePlays(const Note& note, ObjectId part, uint64_t pass)
+	{
+		return !note.mute && probabilityPlays(note, part, pass);
+	}
+
+	bool probabilityPlays(const Note& note, ObjectId part, uint64_t pass)
+	{
+		return note.probability >= 1.0 || rollChance(rollSeed(part, note.id), 1, pass) < note.probability;
+	}
+
+	uint16_t playedVelocity(const Note& note, ObjectId part, uint64_t pass)
 	{
 		if (note.velocityVariance == 0.0)
 			return note.velocity;
-		const double varied = note.velocity * (1.0 + (note.velocityVariance * chance(part, note.id, 2)));
+		const double varied =
+			note.velocity * (1.0 + (note.velocityVariance * rollChance(rollSeed(part, note.id), 2, pass)));
 		return static_cast<uint16_t>(std::clamp<int64_t>(std::llround(varied), 0, static_cast<int64_t>(g_maxVelocity)));
 	}
 

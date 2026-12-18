@@ -327,13 +327,48 @@ namespace gnubase::ui
 	{
 		return [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
-			if (result.ok() || alive.expired())
+			if (alive.expired())
 				return;
-			if (m_importFailed)
-				m_importFailed(result.error);
-			else
-				logging::warning("The import failed: {}", result.error);
+			if (!result.ok())
+			{
+				reportImportFailure(result.error);
+				return;
+			}
+			if (!result.value.is_object() || !result.value.contains("job") || !result.value.at("job").is_object())
+				return;
+			const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
+			m_importJobs.insert(job);
+			// The job may have ended before its command's result came: job.get tells.
+			m_binding.send("job.get", {{"job", job}},
+				[this, alive, job](const engine::Result& state)
+				{
+					if (alive.expired() || !state.ok() || !state.value.is_object() || m_importJobs.count(job) == 0)
+						return;
+					const Json& info = state.value.at("job");
+					if (info.at("state") == "running")
+						return;
+					m_importJobs.erase(job);
+					if (info.at("state") == "failed")
+						reportImportFailure(info.at("error").get<std::string>());
+				});
 		};
+	}
+
+	void EventDisplay::importJobEnded(const engine::Json& job)
+	{
+		const uint64_t id = job.at("id").get<uint64_t>();
+		if (m_importJobs.erase(id) == 0)
+			return;
+		if (job.at("state") == "failed")
+			reportImportFailure(job.at("error").get<std::string>());
+	}
+
+	void EventDisplay::reportImportFailure(const std::string& error)
+	{
+		if (m_importFailed)
+			m_importFailed(error);
+		else
+			logging::warning("The import failed: {}", error);
 	}
 
 	void EventDisplay::importMidi(const std::vector<std::string>& files, bool newProject)

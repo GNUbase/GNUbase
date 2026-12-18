@@ -65,7 +65,8 @@ namespace gnubase::ui
 		Exposed,          // it needs to be drawn again
 		Input,            // mouse, keyboard or touch input went to its RmlUi context
 		DisplaysChanged,  // a monitor was connected, disconnected, moved or changed its scale
-		Quit,             // the application should quit, e.g. Cmd+Q, the last window closed by the OS, or SIGTERM
+		Quit,             // the application should quit, e.g. Cmd+Q or the last window closed by the OS
+		SignalQuit,       // SIGINT or SIGTERM: quit after an auto save, without asking
 		FilesDropped,     // files were dragged from elsewhere and dropped on the window
 		FileDialogClosed, // a file dialog was answered, cancelled or failed
 		Wake,             // another thread asked the UI thread to wake up (wake), e.g. for work it posted
