@@ -189,6 +189,13 @@ TEST_CASE("the jumps that the sequencer, a channel's automation and a MIDI track
 	// A stop that moves the cursor elsewhere at once (return to start on stop) is a move.
 	CHECK(jumps.plays(segment(0, 64, 0)));
 	CHECK(jumps.stopped(0));
+	// A stop right after a segment that ends before the project's start is a stop at the cursor, not a move.
+	CHECK(jumps.plays(segment(0, 64, -129)));
+	CHECK(jumps.playing());
+	CHECK(!jumps.stopped(-65));
+	CHECK(!jumps.playing());
+	// A locate while stopped from a negative cursor is a move.
+	CHECK(jumps.stopped(500));
 }
 
 TEST_CASE("the cursor shows a waiting locate until the audio thread applies it", "[unit]")
