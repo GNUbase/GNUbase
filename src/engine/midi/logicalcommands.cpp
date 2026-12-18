@@ -78,7 +78,7 @@ namespace gnubase::engine::midi
 			return event;
 		}
 
-		// False for SysEx, and registered and assignable controllers, which the rules don't see.
+		// False for SysEx, articulations and meta events, which the rules don't see.
 		bool controllerEvent(const Controller& controller, Ticks start, LogicalEvent& event)
 		{
 			LogicalType type = LogicalType::Controller;
@@ -98,10 +98,14 @@ namespace gnubase::engine::midi
 			case ControllerType::PitchBend:
 				type = LogicalType::PitchBend;
 				break;
+			case ControllerType::Registered:
+				type = LogicalType::Registered;
+				break;
+			case ControllerType::Assignable:
+				type = LogicalType::Assignable;
+				break;
 			case ControllerType::SysEx:
 			case ControllerType::Articulation:
-			case ControllerType::Registered:
-			case ControllerType::Assignable:
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
@@ -110,7 +114,7 @@ namespace gnubase::engine::midi
 			event = LogicalEvent{};
 			event.channel = controller.channel + 1;
 			event.position = toLogicalTicks(start + controller.position);
-			setLogicalValues(type, static_cast<uint8_t>(controller.number), controller.value, event);
+			setLogicalValues(type, controller.number, controller.value, event);
 			return true;
 		}
 
@@ -140,7 +144,7 @@ namespace gnubase::engine::midi
 		{
 			controller.position = positionIn(changed, original, controller.position, start);
 			controller.channel = static_cast<uint8_t>(changed.channel - 1);
-			auto number = static_cast<uint8_t>(controller.number); // the rules see no registered or assignable ones
+			uint16_t number = controller.number;
 			logicalValues(changed, original, number, controller.value);
 			controller.number = number;
 			switch (changed.type)
@@ -159,6 +163,12 @@ namespace gnubase::engine::midi
 				break;
 			case LogicalType::PitchBend:
 				controller.type = ControllerType::PitchBend;
+				break;
+			case LogicalType::Registered:
+				controller.type = ControllerType::Registered;
+				break;
+			case LogicalType::Assignable:
+				controller.type = ControllerType::Assignable;
 				break;
 			case LogicalType::Note: // not reached: parts refuse the change (applyLogical)
 				break;
@@ -192,10 +202,13 @@ namespace gnubase::engine::midi
 			event.length = std::min(event.length, longest);
 			return kept;
 		};
-		// In parts, notes don't turn into other events or the other way round: such an event stays as it is, and
-		// insert adds no copy of it.
+		// In parts, notes don't turn into other events or the other way round, and registered or assignable controllers
+		// only into each other: such an event stays as it is, and insert adds no copy of it.
 		const auto refused = [](const LogicalEvent& changed, const LogicalEvent& original)
-		{ return (changed.type == LogicalType::Note) != (original.type == LogicalType::Note); };
+		{
+			return (changed.type == LogicalType::Note) != (original.type == LogicalType::Note) ||
+				isParameterType(changed.type) != isParameterType(original.type);
+		};
 
 		std::vector<Note> added;
 		for (auto it = part.notes.begin(); it != part.notes.end();)

@@ -19,7 +19,8 @@ namespace gnubase::engine::midi
 {
 	namespace
 	{
-		constexpr const char* g_types[] = {"note", "polyPressure", "controller", "program", "aftertouch", "pitchBend"};
+		constexpr const char* g_types[] = {
+			"note", "polyPressure", "controller", "program", "aftertouch", "pitchBend", "registered", "assignable"};
 		constexpr const char* g_targets[] = {
 			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
@@ -408,8 +409,9 @@ namespace gnubase::engine::midi
 		if (note && (event.subtype < 0 || event.subtype > 127))
 			return false;
 		event.channel = std::clamp(event.channel, 1, 16);
-		event.subtype = std::clamp(event.subtype, 0, 127);
-		event.mainValue = std::clamp(event.mainValue, 0, 127);
+		const bool parameter = isParameterType(event.type);
+		event.subtype = std::clamp(event.subtype, 0, parameter ? 16383 : 127);
+		event.mainValue = std::clamp(event.mainValue, 0, parameter ? 16383 : 127);
 		event.secondaryValue = std::clamp(event.secondaryValue, 0, 127);
 		// A note shorter than a tick stays as it is unless an action changed its length.
 		if (event.position != position)
@@ -419,10 +421,10 @@ namespace gnubase::engine::midi
 		return true;
 	}
 
-	void setLogicalValues(LogicalType type, uint8_t number, uint32_t value, LogicalEvent& event) noexcept
+	void setLogicalValues(LogicalType type, uint16_t number, uint32_t value, LogicalEvent& event) noexcept
 	{
 		event.type = type;
-		event.subtype = number % 128;
+		event.subtype = isParameterType(type) ? number : number % 128;
 		event.mainValue = 0;
 		switch (type)
 		{
@@ -440,6 +442,10 @@ namespace gnubase::engine::midi
 			event.mainValue = static_cast<int>(bend >> 7U);
 			break;
 		}
+		case LogicalType::Registered:
+		case LogicalType::Assignable:
+			event.mainValue = static_cast<int>(scaleDown(value, 32, 14));
+			break;
 		case LogicalType::Program:
 		case LogicalType::Note:
 			break;
@@ -447,7 +453,7 @@ namespace gnubase::engine::midi
 	}
 
 	void logicalValues(
-		const LogicalEvent& changed, const LogicalEvent& original, uint8_t& number, uint32_t& value) noexcept
+		const LogicalEvent& changed, const LogicalEvent& original, uint16_t& number, uint32_t& value) noexcept
 	{
 		const bool sameType = changed.type == original.type;
 		const bool subtypeSame = sameType && changed.subtype == original.subtype;
@@ -457,6 +463,12 @@ namespace gnubase::engine::midi
 		number = subtype;
 		switch (changed.type)
 		{
+		case LogicalType::Registered:
+		case LogicalType::Assignable:
+			number = static_cast<uint16_t>(changed.subtype);
+			if (changed.mainValue != original.mainValue)
+				value = scaleUp(static_cast<uint32_t>(changed.mainValue), 14, 32);
+			break;
 		case LogicalType::Controller:
 		case LogicalType::PolyPressure:
 			if (!mainSame)
