@@ -66,6 +66,19 @@ No budget is enforced. Release build, a 16-core desktop processor, Windows 11, m
 The modes stay within run-to-run variation of each other, and the round trip grows only a little from 32 to 128 frames.
 There is no asynchronous mode: a block is still answered within the same cycle.
 
+## CLAP adapter
+
+The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin API ([plugin-api.md](../plugin-api.md));
+[clap-adapter.md](clap-adapter.md) has the full mapping. Its `Gui` extension covers floating editors: supported window
+APIs, create and destroy, scale, size, show and hide, the transient owner (Win32, Cocoa and X11) and a title suggested
+from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `adjust_size`, `set_size`) only on
+embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
+requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
+the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
+`HostGui`. Embedded editors and parenting, host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints
+through the wrapper, Wayland transient handles, real editor windows and frames, and the engine UI's receiver of
+`HostGui` wait for the editor windows of #69.
+
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason
@@ -75,6 +88,14 @@ vendor's plugins while the number of processes stays small.
 
 ## Tests
 
+- `tests/clap_plugin_tests.cpp` ("the CLAP test plugins' fake editor reports sizes and asks the host to resize and
+  close"): loads the CLAP test plugins through `clap_entry` and checks the fake `clap.gui` editor's APIs, sizes,
+  resizing, window handles and host requests.
+- `tests/clap_adapter_tests.cpp` ("a CLAP plugin's editor passes the adapter and its requests reach the host", "a CLAP
+  test plugin's editor passes through a host process in every hosting mode"): checks the adapter's `Gui` mapping and
+  floating-only creation, sizes, that floating editors are not resized by the host, transient handles, that destroying
+  a plugin destroys its open editor first, and that `clap_host_gui` requests reach the host or are deferred from other
+  threads, and checks the test plugin's editor through the proxy in every hosting mode.
 - `tests/pluginhost_tests.cpp`: "switching the hosting mode keeps every plugin's state and sound" renders plugins in
   host processes and switches modes and overrides, comparing every plugin's output and state each time; "the hosting
   mode and overrides are user settings restored at startup" sets them through `pluginhost.setMode`,

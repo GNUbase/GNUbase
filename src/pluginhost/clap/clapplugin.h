@@ -64,6 +64,7 @@ namespace gnubase::pluginhost::clap
 							 public plugin::Render,
 							 public plugin::NoteNames,
 							 public plugin::RemoteControls,
+							 public plugin::Gui,
 							 public plugin::Timers,
 							 public plugin::FileDescriptors
 	{
@@ -118,6 +119,19 @@ namespace gnubase::pluginhost::clap
 		// NoteNames, RemoteControls
 		std::vector<plugin::NoteName> noteNames() override;
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() override;
+		// Gui: floating editors only; embedded windows and parenting wait for #69.
+		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;
+		bool guiCreate(plugin::WindowApi api, bool floating) override;
+		void guiDestroy() override;
+		bool guiSetScale(double scale) override;
+		bool guiSize(uint32_t& width, uint32_t& height) const override;
+		bool guiCanResize() const override;
+		bool guiAdjustSize(uint32_t& width, uint32_t& height) const override;
+		bool guiSetSize(uint32_t width, uint32_t height) override;
+		bool guiSetParent(const plugin::WindowHandle& parent) override;
+		bool guiSetTransient(const plugin::WindowHandle& owner) override;
+		bool guiShow() override;
+		bool guiHide() override;
 		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
 		void timerFired(uint32_t timerId) noexcept override;
 		void fileDescriptorReady(int fd, uint32_t flags) noexcept override;
@@ -145,6 +159,10 @@ namespace gnubase::pluginhost::clap
 		bool registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept;
 		bool modifyFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept;
 		bool unregisterFileDescriptor(int fd) noexcept;
+		bool requestGuiResize(uint32_t width, uint32_t height) noexcept;
+		bool requestGuiShow() noexcept;
+		bool requestGuiHide() noexcept;
+		void guiClosed(bool destroyed) noexcept;
 
 	private:
 		// An input event for the plugin, in CLAP's layout.
@@ -167,6 +185,8 @@ namespace gnubase::pluginhost::clap
 			DeferredLatency = 1,
 			DeferredTail = 2,
 			DeferredDirty = 4,
+			DeferredGuiShow = 8,
+			DeferredGuiHide = 16,
 		};
 
 		// While an [audio] call runs: the calling thread is the instance's audio thread.
@@ -194,6 +214,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
+		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostTimers* m_hostTimers = nullptr;
 		plugin::HostFileDescriptors* m_hostFileDescriptors = nullptr;
 
@@ -211,6 +232,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_render_t* m_render = nullptr;
 		const clap_plugin_note_name_t* m_noteNames = nullptr;
 		const clap_plugin_remote_controls_t* m_remoteControls = nullptr;
+		const clap_plugin_gui_t* m_gui = nullptr;
 		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
 		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
 
@@ -236,5 +258,10 @@ namespace gnubase::pluginhost::clap
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_audioPortRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
+		// Pending clap_host_gui calls from another thread: the resize size is width in the high 32 bits and height
+		// in the low 32 bits, 0 meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
+		std::atomic<uint64_t> m_guiResize{0};
+		std::atomic<uint8_t> m_guiClosed{0};
+		bool m_guiCreated = false;
 	};
 }

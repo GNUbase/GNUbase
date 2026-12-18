@@ -83,6 +83,55 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
+		const char* clapWindowApi(plugin::WindowApi api) noexcept
+		{
+			switch (api)
+			{
+			case plugin::WindowApi::Win32:
+				return CLAP_WINDOW_API_WIN32;
+			case plugin::WindowApi::Cocoa:
+				return CLAP_WINDOW_API_COCOA;
+			case plugin::WindowApi::X11:
+				return CLAP_WINDOW_API_X11;
+			case plugin::WindowApi::Wayland:
+				return CLAP_WINDOW_API_WAYLAND;
+			}
+			return nullptr;
+		}
+
+		bool clapWindow(const plugin::WindowHandle& from, clap_window_t& to) noexcept
+		{
+			to = clap_window_t{};
+			const char* api = clapWindowApi(from.api);
+			if (api == nullptr)
+				return false;
+			to.api = api;
+			switch (from.api)
+			{
+			case plugin::WindowApi::Win32:
+				if (from.handle == 0)
+					return false;
+				// NOLINTNEXTLINE(performance-no-int-to-ptr): native window handles cross processes as integers
+				to.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(from.handle));
+				return true;
+			case plugin::WindowApi::Cocoa:
+				if (from.handle == 0)
+					return false;
+				// NOLINTNEXTLINE(performance-no-int-to-ptr): native window handles cross processes as integers
+				to.cocoa = reinterpret_cast<clap_nsview>(static_cast<uintptr_t>(from.handle));
+				return true;
+			case plugin::WindowApi::X11:
+				if (from.handle == 0)
+					return false;
+				to.x11 = static_cast<clap_xwnd>(from.handle);
+				return true;
+			case plugin::WindowApi::Wayland:
+				// A foreign Wayland window is an xdg-foreign handle string, which clap_window_t has no field for.
+				return false;
+			}
+			return false;
+		}
+
 		clap_event_header_t header(uint32_t size, uint32_t time, uint16_t type, uint32_t flags) noexcept
 		{
 			return {size, time, CLAP_CORE_EVENT_SPACE_ID, type, flags};
@@ -231,6 +280,30 @@ namespace gnubase::pluginhost::clap
 		}
 #endif
 
+		void guiResizeHintsChanged(const clap_host_t* /*host*/) noexcept
+		{
+		}
+
+		bool guiRequestResize(const clap_host_t* host, uint32_t width, uint32_t height) noexcept
+		{
+			return ClapPlugin::host(host).requestGuiResize(width, height);
+		}
+
+		bool guiRequestShow(const clap_host_t* host) noexcept
+		{
+			return ClapPlugin::host(host).requestGuiShow();
+		}
+
+		bool guiRequestHide(const clap_host_t* host) noexcept
+		{
+			return ClapPlugin::host(host).requestGuiHide();
+		}
+
+		void hostGuiClosed(const clap_host_t* host, bool wasDestroyed) noexcept
+		{
+			ClapPlugin::host(host).guiClosed(wasDestroyed);
+		}
+
 		const clap_host_thread_check_t g_threadCheck = {isMainThread, isAudioThread};
 		const clap_host_params_t g_hostParams = {rescanParams, clearParam, requestParamFlush};
 		const clap_host_latency_t g_hostLatency = {latencyChanged};
@@ -238,6 +311,8 @@ namespace gnubase::pluginhost::clap
 		const clap_host_state_t g_hostState = {markStateDirty};
 		const clap_host_audio_ports_t g_hostAudioPorts = {audioPortsRescanFlagSupported, rescanAudioPorts};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+		const clap_host_gui_t g_hostGui = {
+			guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, hostGuiClosed};
 		void hostPresetError(const clap_host_t* host, uint32_t /*locationKind*/, const char* /*location*/,
 			const char* /*loadKey*/, int32_t /*osError*/, const char* /*message*/) noexcept
 		{
@@ -349,6 +424,7 @@ namespace gnubase::pluginhost::clap
 		if (m_processing.load(std::memory_order_acquire))
 			stopProcessing();
 		deactivate();
+		guiDestroy();
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -363,6 +439,7 @@ namespace gnubase::pluginhost::clap
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
+		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 #ifndef _WIN32
 		m_hostFileDescriptors = plugin::extension<plugin::HostFileDescriptors>(m_host);
@@ -385,6 +462,7 @@ namespace gnubase::pluginhost::clap
 		m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS));
 		if (m_remoteControls == nullptr) // the draft id, before the extension's name was final
 			m_remoteControls = static_cast<const clap_plugin_remote_controls_t*>(find(CLAP_EXT_REMOTE_CONTROLS_COMPAT));
+		m_gui = static_cast<const clap_plugin_gui_t*>(find(CLAP_EXT_GUI));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
@@ -472,13 +550,14 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::Render::extensionId() && m_render == nullptr) ||
 			(id == plugin::NoteNames::extensionId() && m_noteNames == nullptr) ||
 			(id == plugin::RemoteControls::extensionId() && m_remoteControls == nullptr) ||
+			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr);
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets,
-			plugin::Latency, plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Timers,
-			plugin::FileDescriptors>(this, id);
+			plugin::Latency, plugin::Tail, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::Gui,
+			plugin::Timers, plugin::FileDescriptors>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -497,6 +576,16 @@ namespace gnubase::pluginhost::clap
 			tailChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
+		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
+			resize != 0 && m_hostGui != nullptr)
+			m_hostGui->guiRequestResize(static_cast<uint32_t>(resize >> 32), static_cast<uint32_t>(resize));
+		if ((deferred & DeferredGuiShow) != 0 && m_hostGui != nullptr)
+			m_hostGui->guiRequestShow();
+		if ((deferred & DeferredGuiHide) != 0 && m_hostGui != nullptr)
+			m_hostGui->guiRequestHide();
+		if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
+			closed != 0 && m_hostGui != nullptr)
+			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
 	}
@@ -1330,8 +1419,8 @@ namespace gnubase::pluginhost::clap
 		static const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_THREAD_CHECK, &g_threadCheck},
 			{CLAP_EXT_PARAMS, &g_hostParams}, {CLAP_EXT_LATENCY, &g_hostLatency}, {CLAP_EXT_TAIL, &g_hostTail},
 			{CLAP_EXT_STATE, &g_hostState}, {CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts},
-			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
-			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
+			{CLAP_EXT_NOTE_PORTS, &g_hostNotePorts}, {CLAP_EXT_GUI, &g_hostGui},
+			{CLAP_EXT_TIMER_SUPPORT, &g_hostTimers}, {CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1504,6 +1593,108 @@ namespace gnubase::pluginhost::clap
 		return pages;
 	}
 
+	// ---- Editors ----
+
+	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
+	{
+		if (m_gui == nullptr || m_gui->is_api_supported == nullptr || !floating)
+			return false;
+		const char* name = clapWindowApi(api);
+		return name != nullptr && m_gui->is_api_supported(m_plugin, name, true);
+	}
+
+	bool ClapPlugin::guiCreate(plugin::WindowApi api, bool floating)
+	{
+		if (m_gui == nullptr || m_gui->create == nullptr || !floating || m_guiCreated)
+			return false;
+		const char* name = clapWindowApi(api);
+		if (name == nullptr)
+			return false;
+		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, true))
+			return false;
+		if (!m_gui->create(m_plugin, name, true))
+			return false;
+		m_guiCreated = true;
+		if (m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
+			m_gui->suggest_title(m_plugin, m_descriptor.name.c_str());
+		return true;
+	}
+
+	void ClapPlugin::guiDestroy()
+	{
+		if (m_gui != nullptr && m_guiCreated && m_gui->destroy != nullptr)
+			m_gui->destroy(m_plugin);
+		m_guiCreated = false;
+	}
+
+	bool ClapPlugin::guiSetScale(double scale)
+	{
+		if (m_gui == nullptr || !m_guiCreated || m_gui->set_scale == nullptr || scale <= 0.0)
+			return false;
+		return m_gui->set_scale(m_plugin, scale);
+	}
+
+	bool ClapPlugin::guiSize(uint32_t& width, uint32_t& height) const
+	{
+		if (m_gui == nullptr || !m_guiCreated || m_gui->get_size == nullptr)
+			return false;
+		uint32_t w = 0;
+		uint32_t h = 0;
+		if (!m_gui->get_size(m_plugin, &w, &h))
+			return false;
+		width = w;
+		height = h;
+		return true;
+	}
+
+	bool ClapPlugin::guiCanResize() const
+	{
+		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
+		return false;
+	}
+
+	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
+	{
+		// adjust_size is embedded-only in CLAP, like guiCanResize.
+		return false;
+	}
+
+	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
+	{
+		// set_size is embedded-only in CLAP, like guiCanResize.
+		return false;
+	}
+
+	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
+	{
+		// Embedded editors need the host process's frame window and the editor window design of #69.
+		return false;
+	}
+
+	bool ClapPlugin::guiSetTransient(const plugin::WindowHandle& owner)
+	{
+		if (m_gui == nullptr || !m_guiCreated || m_gui->set_transient == nullptr)
+			return false;
+		clap_window_t window{};
+		if (!clapWindow(owner, window))
+			return false;
+		return m_gui->set_transient(m_plugin, &window);
+	}
+
+	bool ClapPlugin::guiShow()
+	{
+		if (m_gui == nullptr || !m_guiCreated || m_gui->show == nullptr)
+			return false;
+		return m_gui->show(m_plugin);
+	}
+
+	bool ClapPlugin::guiHide()
+	{
+		if (m_gui == nullptr || !m_guiCreated || m_gui->hide == nullptr)
+			return false;
+		return m_gui->hide(m_plugin);
+	}
+
 	// ---- Timers and file descriptors ----
 
 	void ClapPlugin::timerFired(uint32_t timerId) noexcept
@@ -1550,6 +1741,56 @@ namespace gnubase::pluginhost::clap
 		{
 			return false;
 		}
+	}
+
+	bool ClapPlugin::requestGuiResize(uint32_t width, uint32_t height) noexcept
+	{
+		if (m_hostGui == nullptr)
+			return false;
+		if (!isMainThread())
+		{
+			m_guiResize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
+			m_host.requestCallback();
+			return true; // CLAP: off the main thread this only acknowledges the request
+		}
+		return m_hostGui->guiRequestResize(width, height);
+	}
+
+	bool ClapPlugin::requestGuiShow() noexcept
+	{
+		if (m_hostGui == nullptr)
+			return false;
+		if (!isMainThread())
+		{
+			defer(DeferredGuiShow);
+			return true;
+		}
+		return m_hostGui->guiRequestShow();
+	}
+
+	bool ClapPlugin::requestGuiHide() noexcept
+	{
+		if (m_hostGui == nullptr)
+			return false;
+		if (!isMainThread())
+		{
+			defer(DeferredGuiHide);
+			return true;
+		}
+		return m_hostGui->guiRequestHide();
+	}
+
+	void ClapPlugin::guiClosed(bool destroyed) noexcept
+	{
+		if (m_hostGui == nullptr)
+			return;
+		if (!isMainThread())
+		{
+			m_guiClosed.store(static_cast<uint8_t>(destroyed ? 2 : 1), std::memory_order_release);
+			m_host.requestCallback();
+			return;
+		}
+		m_hostGui->guiClosed(destroyed);
 	}
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept
