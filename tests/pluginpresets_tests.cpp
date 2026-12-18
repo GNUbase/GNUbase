@@ -60,7 +60,7 @@ namespace
 		for (const Json& each : project.at("slots"))
 			if (each.at("id") == slot)
 				return each;
-		return Json();
+		return {};
 	}
 
 	Json scanAndWait(Client& client, const std::string& path)

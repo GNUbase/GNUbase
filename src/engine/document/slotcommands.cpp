@@ -876,9 +876,11 @@ namespace gnubase::engine
 							current = i;
 							break;
 						}
-				const size_t next = current == steps.size()
-					? (direction > 0 ? 0 : steps.size() - 1)
-					: (current + steps.size() + (direction > 0 ? 1 : steps.size() - 1)) % steps.size();
+				size_t next = 0;
+				if (current == steps.size())
+					next = direction > 0 ? 0 : steps.size() - 1;
+				else
+					next = (current + steps.size() + (direction > 0 ? 1 : steps.size() - 1)) % steps.size();
 				const PresetStep& chosen = steps[next];
 				if (chosen.user)
 					return startPresetLoad(
