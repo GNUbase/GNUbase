@@ -175,43 +175,47 @@ namespace
 			node["children"] = kept;
 	}
 
-	// Audits an open menu and every submenu it holds, opening each submenu in turn as the mouse does.
-	void auditOpenedMenu(test::UiApp& app, const std::string& menu)
+	// Audits the open menu that selector names and every submenu it holds, opening each submenu in turn through the
+	// item that holds it, as the mouse does. Returns how many submenus it audited.
+	int auditOpenedMenu(test::UiApp& app, const std::string& selector)
 	{
-		const Json found = app.ui().dom(std::nullopt, "#" + menu, 32).at("elements");
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
 		REQUIRE(found.size() == 1);
 		Json opened = found[0];
 		dropMenuKeys(opened);
 		INFO(opened.dump());
 		CHECK(test::translatedTree(opened));
-		const Json children = app.ui().dom(std::nullopt, "#" + menu, 2).at("elements");
+		const Json children = app.ui().dom(std::nullopt, selector, 2).at("elements");
 		REQUIRE(children.size() == 1);
+		int audited = 0;
 		for (const Json& item : children[0].value("children", Json::array()))
 		{
 			if (item.value("tag", std::string()) != "menuitem")
 				continue;
-			for (const Json& submenu : item.value("children", Json::array()))
-			{
-				if (submenu.value("tag", std::string()) != "menu" || !submenu.contains("id"))
-					continue;
-				const std::string itemId = item.value("id", std::string());
-				const std::string submenuId = submenu.at("id").get<std::string>();
-				REQUIRE(!itemId.empty());
-				app.ui().move(std::nullopt, {"#" + itemId, 0, std::nullopt});
-				app.shell().step(std::chrono::milliseconds(0));
-				REQUIRE(app.waitUntil(
-					[&app, &submenuId]
-					{
-						const Json found = app.ui().dom(std::nullopt, "#" + submenuId, 0).at("elements");
-						return found.size() == 1 && found[0].at("visible") == true;
-					}));
-				auditOpenedMenu(app, submenuId);
-			}
+			const Json itemChildren = item.value("children", Json::array());
+			if (std::none_of(itemChildren.begin(), itemChildren.end(),
+					[](const Json& child) { return child.value("tag", std::string()) == "menu"; }))
+				continue;
+			const std::string itemId = item.value("id", std::string());
+			INFO(item.dump());
+			REQUIRE(!itemId.empty());
+			app.ui().move(std::nullopt, {"#" + itemId, 0, std::nullopt});
+			app.shell().step(std::chrono::milliseconds(0));
+			const std::string submenu = "#" + itemId + " > menu";
+			REQUIRE(app.waitUntil(
+				[&app, &submenu]
+				{
+					const Json found = app.ui().dom(std::nullopt, submenu, 0).at("elements");
+					return found.size() == 1 && found[0].at("visible") == true;
+				}));
+			++audited;
+			audited += auditOpenedMenu(app, submenu);
 		}
+		return audited;
 	}
 
-	// Opens the menu of a menu bar title and audits it and its submenus.
-	void auditMenu(test::UiApp& app, const std::string& menu)
+	// Opens the menu of a menu bar title and audits it and its submenus. Returns how many submenus it audited.
+	int auditMenu(test::UiApp& app, const std::string& menu)
 	{
 		click(app, std::nullopt, "#menu-bar button[menu=" + menu + "]");
 		REQUIRE(app.waitUntil(
@@ -220,9 +224,10 @@ namespace
 				const Json found = app.ui().dom(std::nullopt, "#" + menu, 0).at("elements");
 				return found.size() == 1 && found[0].at("visible") == true;
 			}));
-		auditOpenedMenu(app, menu);
+		const int audited = auditOpenedMenu(app, "#" + menu);
 		app.ui().key(std::nullopt, "Escape");
 		app.shell().step(std::chrono::milliseconds(0));
+		return audited;
 	}
 
 	// A macro and the example scripts, so that the Edit menu's Macros and Scripts submenus list user data beside
@@ -1074,7 +1079,7 @@ TEST_CASE("the File menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "file-menu");
+	CHECK(auditMenu(app, "file-menu") == 2);
 }
 
 TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")
@@ -1082,14 +1087,14 @@ TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	addMacroAndScripts(app);
-	auditMenu(app, "edit-menu");
+	CHECK(auditMenu(app, "edit-menu") == 9);
 }
 
 TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "media-menu");
+	CHECK(auditMenu(app, "media-menu") == 0);
 }
 
 TEST_CASE("the Project menu has no untranslated text in pseudo mode", "[ui]")
@@ -1103,19 +1108,19 @@ TEST_CASE("the Project menu has no untranslated text in pseudo mode", "[ui]")
 	selectTrack(app, track);
 	REQUIRE(app.waitUntil([&app]
 		{ return !app.ui().dom(std::nullopt, "#track-versions-list menuitem[version]", 0).at("elements").empty(); }));
-	auditMenu(app, "project-menu");
+	CHECK(auditMenu(app, "project-menu") == 7);
 }
 
 TEST_CASE("the Audio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "audio-menu");
+	CHECK(auditMenu(app, "audio-menu") == 4);
 }
 
 TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "midi-menu");
+	CHECK(auditMenu(app, "midi-menu") == 2);
 }

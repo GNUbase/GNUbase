@@ -185,7 +185,8 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   fields, and opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus,
   the setup pane and the time display window; the project window test audits the menu bar, the migrated toolbar
   sections, the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
-  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and every submenu in turn, with a user macro,
-  the example scripts and two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans
-  because they show key bindings; the Windows dialog is audited with the script console open. Existing font tests remain
-  in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
+  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
+  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
+  Windows dialog is audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and
+  console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
