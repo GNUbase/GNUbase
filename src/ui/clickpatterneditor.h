@@ -25,6 +25,8 @@ namespace Rml
 
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The project's click patterns from metronome settings as metronome.get has them; nothing else counts.
 	engine::metronome::MetronomeSettings readClickPatterns(const engine::Json& metronome);
 	// A pattern's accents as text, such as "1 2 2 2", with "-" for a muted click.
@@ -40,7 +42,7 @@ namespace gnubase::ui
 	class ClickPatternEditor final : private Rml::EventListener
 	{
 	public:
-		explicit ClickPatternEditor(EngineBinding& binding);
+		ClickPatternEditor(EngineBinding& binding, const StringTable& strings);
 		~ClickPatternEditor() override;
 		ClickPatternEditor(const ClickPatternEditor&) = delete;
 		ClickPatternEditor& operator=(const ClickPatternEditor&) = delete;
@@ -68,6 +70,7 @@ namespace gnubase::ui
 		void send(const std::string& command, const engine::Json& parameters);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		Rml::ObserverPtr<Rml::Element> m_dialog;
 		time::TimeSignature m_signature;

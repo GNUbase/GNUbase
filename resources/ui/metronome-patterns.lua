@@ -28,7 +28,8 @@ local function fill(id, options, selected)
 	local select = Element.As.ElementFormControlSelect(p.document:GetElementById(id))
 	select:RemoveAll()
 	for index, option in ipairs(options) do
-		select:Add(escape(option[2]), option[1])
+		local added = select:Add(escape(option[2]), option[1])
+		if option[3] then select.options[added + 1].element:SetAttribute("data-i18n-user", "") end
 		if option[1] == selected then select.selection = index end
 	end
 end
@@ -50,13 +51,13 @@ function p.refresh(keepSignatures)
 		p.signatureOptions = signatureOptions
 		fill("pattern-signature", signatures, p.key)
 	end
-	local options = {{"", "User Pattern"}}
-	local defaults = {{"", "Standard (one click per beat)"}}
+	local options = {{"", gnubase.ui.translate{id="metronomeSetup.userPattern"}}}
+	local defaults = {{"", gnubase.ui.translate{id="metronomeSetup.standardPattern"}}}
 	local found = false
 	for _, preset in ipairs(p.groups[p.key] or {}) do
 		found = found or preset.name == p.preset
-		options[#options + 1] = {preset.name, preset.name}
-		defaults[#defaults + 1] = {preset.name, preset.name}
+		options[#options + 1] = {preset.name, preset.name, true}
+		defaults[#defaults + 1] = {preset.name, preset.name, true}
 	end
 	if not found then p.preset = "" end
 	fill("pattern-preset", options, p.preset)
@@ -72,14 +73,22 @@ function p.setDefault()
 end
 function p.draw()
 	p.document:GetElementById("pattern-clicks"):SetAttribute("value", tostring(#p.current))
-	local rows = {'<tr><th>Click</th>'}
+	local rows = {'<tr><th>' .. escape(gnubase.ui.translate{id="metronomeSetup.click"}) .. '</th>'}
 	for i = 1, #p.current do rows[#rows + 1] = '<th>' .. i .. '</th>' end
 	rows[#rows + 1] = '</tr>'
+	local muteLabel = escape(gnubase.ui.translate{id="metronomeSetup.mute"})
+	local accentLabels = {}
+	for accent = 1, 4 do
+		accentLabels[accent] = escape(gnubase.ui.translate{id="metronomeSetup.accentLabel",
+			arguments={number=tostring(accent)}})
+	end
 	for _, accent in ipairs{1, 2, 3, 4, 0} do
-		rows[#rows + 1] = '<tr><th>' .. (accent == 0 and 'Mute' or 'Accent ' .. accent) .. '</th>'
+		rows[#rows + 1] = '<tr><th>' .. (accent == 0 and muteLabel or accentLabels[accent]) .. '</th>'
 		for i, selected in ipairs(p.current) do
+			local tip = escape(gnubase.ui.translate{id="metronomeSetup.beatTip",
+				arguments={click=tostring(i), accent=tostring(accent)}})
 			rows[#rows + 1] = '<td><input type="radio" name="pattern-beat-' .. i .. '" id="pattern-beat-' ..
-				i .. '-' .. accent .. '" title="Click ' .. i .. ', Accent ' .. accent .. '"' ..
+				i .. '-' .. accent .. '" title="' .. tip .. '"' ..
 				(selected == accent and ' checked' or '') .. ' onclick="MetronomePatterns.pick(' .. i .. ', ' ..
 				accent .. ')"/></td>'
 		end
@@ -95,7 +104,9 @@ end
 function p.pick(index, accent) p.current[index] = accent; changed(false) end
 function p.validate()
 	local count = math.tointeger(tonumber(value("pattern-clicks")))
-	if not count or count < 1 or count > 64 then error("Clicks must be a whole number from 1 to 64", 0) end
+	if not count or count < 1 or count > 64 then
+		error(gnubase.ui.translate{id="metronomeSetup.clicksInvalid"}, 0)
+	end
 	if count ~= #p.current then
 		for i = #p.current, count + 1, -1 do p.current[i] = nil end
 		for i = #p.current + 1, count do p.current[i] = 2 end
@@ -138,7 +149,7 @@ function p.addSignature()
 	attempt(function()
 		local n = math.tointeger(tonumber(value("pattern-numerator")))
 		local d = math.tointeger(tonumber(value("pattern-denominator")))
-		if not n or not d then error("Enter a whole-number time signature", 0) end
+		if not n or not d then error(gnubase.ui.translate{id="metronomeSetup.signatureWhole"}, 0) end
 		gnubase.metronome.addPatternSignature{numerator = n, denominator = d}
 		p.key = n .. "/" .. d
 		p.refresh()

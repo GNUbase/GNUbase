@@ -389,7 +389,8 @@ namespace gnubase::engine
 				m_allInputs[static_cast<size_t>(port.slot)].store(inAllInputs(port), std::memory_order_relaxed);
 				m_mpeSetups[static_cast<size_t>(port.slot)].store(mpe(port).pack(), std::memory_order_relaxed);
 			}
-			const bool wanted = port.present && port.info.input && visible(port);
+			const bool wanted = port.present && port.info.input &&
+				(visible(port) || (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey));
 			if (wanted && !port.input)
 			{
 				open(port);
@@ -402,6 +403,15 @@ namespace gnubase::engine
 			}
 		}
 		return changed;
+	}
+
+	void MidiPorts::setRemoteControlInput(const std::string& key)
+	{
+		if (!key.empty())
+			listOnce();
+		m_remoteControlKey = key;
+		m_remoteControlPort.store(chordPadPortHash(key), std::memory_order_relaxed);
+		followSettings(); // opens the input, also when hidden, and closes one that was open only for the remote
 	}
 
 	void MidiPorts::addInput(int slot, const audio::MidiMessage& message, graph::EventBuffer& allInputs) noexcept
@@ -507,6 +517,11 @@ namespace gnubase::engine
 				const int status = message.bytes[0] & 0xF0;
 				// The remote keys come from all MIDI inputs, or only from the chosen one, which may be outside them.
 				const uint64_t hash = m_slotHashes[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
+				if (const uint64_t remoteControl = m_remoteControlPort.load(std::memory_order_relaxed);
+					remoteControl != 0 && hash == remoteControl && status == 0xB0 && message.size == 3)
+					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
+						static_cast<uint8_t>(message.bytes[1] & 0x7F), static_cast<uint8_t>(message.bytes[2] & 0x7F),
+						hash});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))

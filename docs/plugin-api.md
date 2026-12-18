@@ -91,7 +91,10 @@ Everything beyond the core is an **extension**, as in CLAP:
 - Hosts look extensions up once, on the main thread after `init`, and keep the pointers for the instance's lifetime. Nothing is looked up while processing.
 - One class usually implements several extensions, so every method name is unique across all extensions (`audioPortCount`, `paramCount`, `saveState`, `guiShow`). Two extensions can never force one implementation on each other.
 - Extensions are C++ interfaces, not a C ABI. Adapters, built-ins and the engine are all GNUbase code built with one compiler; the stable boundary to the outside world is each plugin format, and across processes it is the IPC protocol, not the C++ layout.
-- Every extension the API defines also needs its proxy and stub. A test checks that the proxy implements every extension id listed in the API, like the check that every command has its MCP tool and Lua function (#31). The proxy only answers `extension(id)` for the ids the remote adapter reported when it was initialized.
+- Every extension the API defines also needs its proxy and stub. A test checks that the proxy implements every
+  extension id listed in the API, like the check that every command has its MCP tool and Lua function (#31). The proxy
+  only answers `extension(id)` for the ids the remote adapter reported when it was initialized; `Timers` and
+  `FileDescriptors` are served inside the host process and never cross to the engine.
 
 The extensions of the draft (`src/plugin/extensions.h`):
 
@@ -430,7 +433,10 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 Features beyond any single format go into extensions under the same mechanism. Built-in plugins implement them; third-party plugins opt in through their format, for example a CLAP extension or a VST3 interface defined by GNUbase, which the adapter offers as the wrapper extension (#154 decides how). Proposed, with the first in the draft:
 
-- **`gnubase.low-latency`** (`LowLatency`): a mode for playing live without look-ahead, so the plugin's latency drops. While latency is constrained for live playing (p. 994), the engine turns it on for plugins on live paths and reads their latency again; plugins without it are bypassed on those paths, as in the reference. Effects on send channels are left alone.
+- **`gnubase.low-latency`** (`LowLatency`): a mode for playing live without look-ahead, so the plugin's latency drops.
+  While latency is constrained for live playing (p. 994), the engine turns it on for plugins on live paths and reads
+  their latency again; plugins without it are bypassed on those paths, as in the reference. Effects on send channels
+  are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads.
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches still asks a new instance of the track's built-in instrument: a plugin instrument's key switches are not imported yet (#73).
 - **Inline display** (#154): a small display that the mixer draws in the plugin's slot, such as a compressor's curve (the LV2 inline-display extension maps to it).
 - **Controller hints** (#154): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
@@ -463,9 +469,10 @@ Each step comes with its tests first.
 2. **IPC transport (#62):** the audio and control connections carry `Event`, `Transport` and the plugin block record as fixed-layout records; the round-trip benchmark uses a plugin-shaped block. The plugin host's handshake checks `g_apiVersion` (#64).
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
-   `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`
-   and `TrackInfoListener` follow; the other extensions and the coverage test for extension ids remain). Tests run a
-   built-in plugin through proxy and stub in one process and compare its output with the direct path, bit for bit.
+   `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
+   `TrackInfoListener` and `LowLatency` follow; the extension-id coverage test checks every plugin extension, while
+   `HostGui` and `HostContextMenu` wait for editors and host menus (#69)). Tests run a built-in plugin through proxy
+   and stub in one process and compare its output with the direct path, bit for bit.
 4. **New: plugin slots in the document and graph:** insert, instrument and MIDI effect slots in the document model and DAWproject, the plugin slot node (`graph::Processor` hosting a `plugin::Plugin`), sleeping on silence, bypass with crossfade, activation. Tested with built-in plugins.
 5. **Built-in plugins (#114):** the existing built-in processors behind the API (`processors::BuiltinFactory`), then the mixing set. Still open: `LowLatency` for the limiter's look-ahead.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.

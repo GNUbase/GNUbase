@@ -14,15 +14,17 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 | `probability` | 0-1, the chance that the note plays; default 1 | pp. 1171-1172 |
 | `velocityVariance` | -1 to 1: playback raises (positive) or lowers (negative) the velocity by up to this share of it; default 0 | pp. 1169-1170 |
 
-- **Playback** (`src/engine/midi/controllerlanes.h`): the render snapshot leaves out the notes that don't play and
-  gives the others their varied velocity, by a number from 0 to 1 that the part's and the note's ids fix. So the
-  choice is the same on every playback and for any number of threads (rendering stays deterministic), and shared
-  copies of a part choose apart. It is also the same on every pass of a cycle.
-- **`note.apply`** (pp. 1171, 1173) makes it permanent: `what: probability` removes the notes that their probability
-  doesn't play and gives the others a probability of 1, muted notes keeping their mute; `velocityVariance` writes the
-  velocity they play with and a variance of 0. For the notes named, by default all of the part's. One undo step. Shared
-  copies share their notes, so Apply in one copy applies that copy's choice to every copy: the others then play what it
-  played, not their own choice from before.
+- **Playback** (`src/engine/midi/controllerlanes.h`, `RenderNote::playsOn`): the render snapshot keeps each note that
+  could play (muted notes and those of probability 0 are left out) with its play probability, velocity variance and the
+  velocity modifiers it plays through; `note.velocity` is pass 0's velocity. A number from 0 to 1 that the part's, the
+  note's, the purpose and the pass fix decides each pass, so the same pass draws the same notes and velocities on every
+  playback and for any number of threads (rendering stays deterministic), and shared copies of a part choose apart.
+  Playback draws anew on each cycle pass and starts at pass 0 when it starts or locates.
+- **`note.apply`** (pp. 1171, 1173) makes pass 0's choice permanent: `what: probability` removes the notes that their
+  probability doesn't play and gives the others a probability of 1, muted notes keeping their mute; `velocityVariance`
+  writes the velocity they play with and a variance of 0. For the notes named, by default all of the part's. One undo
+  step. Shared copies share their notes, so Apply in one copy applies that copy's choice to every copy: the others then
+  play what it played, not their own choice from before.
 - **The lane clipboard** (pp. 1160, 1180) holds what was copied last. `controller.copy` and `controller.cut` take
   `copies`, a list of `{part, controllers}` each, and put every part's named events on it, with their positions in
   project ticks as they are now, so that a paste doesn't depend on a source part still existing or staying where it was
@@ -257,9 +259,8 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); bending a ramp into a curve (p. 1182);
 recording RPN and NRPN input as registered and assignable controller events, and the rule editor and MIDI effects seeing
-them; a channel per lane; a velocity variance and play probability chosen anew on each cycle pass; Freeze MIDI Modifiers
-applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-place editor
-([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
+them; a channel per lane; Freeze MIDI Modifiers applying them. The drum editor ([drum-editor.md](drum-editor.md)) and
+the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
 
@@ -269,13 +270,14 @@ applying them. The drum editor ([drum-editor.md](drum-editor.md)) and the in-pla
   and registered and assignable controllers while a step event adds none; play probability and velocity variance on
   `note.add` and `note.set`, their ranges and undo, saved and loaded; muted notes (`mute` on `note.add` and `note.set`)
   left out of playback, with undo, saved and loaded, and `note.apply` keeping a muted note of probability 1, still
-  muted; playback leaving out notes of probability 0, about half of those of 0.5 and the same ones each time, velocities
-  varied within the variance up and down; `note.apply` keeping what plays and writing the played velocities, for named
-  notes, with undo; `controller.line`'s line, parabola (and reversed), sine, triangle and square on a controller lane,
-  replacing only that lane's events in the range, a program change lane, its errors; its modifier keys' `exponent`,
-  `phase`, `offset` and `pulse` shaping the parabola and the periodic curves, clamped to the lane's range, and their
-  refusals; on note lanes for velocities, off velocities, probabilities and variances, named notes and undo; events it
-  draws playing back through `midi.capture`; the lane clipboard: `controller.copy`, `controller.cut` and
+  muted; playback leaving out notes of probability 0, about half of those of 0.5 on each pass and the same ones for the
+  same pass, velocities varied within the variance up and down; the draws anew on each cycle pass in playback, also the
+  same passes after stopping and starting again; `note.apply` keeping pass 0's choices and writing the played
+  velocities, for named notes, with undo; `controller.line`'s line, parabola (and reversed), sine, triangle and square
+  on a controller lane, replacing only that lane's events in the range, a program change lane, its errors; its modifier
+  keys' `exponent`, `phase`, `offset` and `pulse` shaping the parabola and the periodic curves, clamped to the lane's
+  range, and their refusals; on note lanes for velocities, off velocities, probabilities and variances, named notes and
+  undo; events it draws playing back through `midi.capture`; the lane clipboard: `controller.copy`, `controller.cut` and
   `controller.paste`'s paste at a position and at origin, between CC lanes, onto pitchbend and program lanes, with a
   channel of the lane's, replacing the lane's events in the pasted span, one undo step, and their refusals;
   `controller.paste` into the part at the project cursor; one `controller.cut` over two parts, and pasting at origin

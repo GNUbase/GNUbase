@@ -553,6 +553,7 @@ namespace gnubase::plugin::remote
 		}
 		m_tail = info.tail;
 		m_info.hardRealtime = info.hardRealtime;
+		m_info.lowLatency = info.lowLatency;
 		if (sameParams(m_info.params, info.params))
 		{
 			for (size_t i = 0; i < info.params.size(); ++i)
@@ -625,8 +626,8 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(
-			this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener,
+			LowLatency>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1528,6 +1529,28 @@ namespace gnubase::plugin::remote
 			}
 			replayed = true;
 		}
+		bool lowLatency = false;
+		bool hasLowLatency = false;
+		{
+			const std::scoped_lock lock(m_mutex);
+			lowLatency = m_info.lowLatency;
+			hasLowLatency = std::find(m_info.extensions.begin(), m_info.extensions.end(), LowLatency::extensionId()) !=
+				m_info.extensions.end();
+		}
+		if (lowLatency && hasLowLatency)
+		{
+			Writer writer;
+			writer.u8(1);
+			const HostConnection::Reply reply = call(binding, Message::SetLowLatency, writer.data(), m_deadlines.job);
+			Reader reader(reply.body);
+			if (!reply.ok || reader.u8() == 0 || !reader.ok())
+			{
+				error = "cannot turn on the plugin's low-latency mode: " +
+					(reply.ok ? std::string("refused") : reply.error);
+				return false;
+			}
+			replayed = true;
+		}
 		return !replayed || describeIn(binding, info, error);
 	}
 
@@ -1585,6 +1608,34 @@ namespace gnubase::plugin::remote
 	{
 		const std::scoped_lock lock(m_mutex);
 		return m_info.hardRealtime;
+	}
+
+	bool RemotePlugin::setLowLatency(bool enabled)
+	{
+		rt::assertNotRealtime("RemotePlugin::setLowLatency");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		if (!current->created || current->active)
+			return false;
+		Writer writer;
+		writer.u8(enabled ? 1 : 0);
+		const HostConnection::Reply reply = call(*current, Message::SetLowLatency, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (!reply.ok)
+			return false;
+		const bool accepted = reader.u8() != 0 && reader.ok();
+		if (accepted)
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_info.lowLatency = enabled;
+		}
+		return accepted;
+	}
+
+	bool RemotePlugin::lowLatency() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return m_info.lowLatency;
 	}
 
 	bool RemotePlugin::paramValueToText(uint32_t param, double value, std::string& text) const

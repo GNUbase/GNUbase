@@ -746,8 +746,9 @@ namespace gnubase::plugin
 	public:
 		static constexpr std::string_view extensionId() { return "gnubase.low-latency"; }
 
-		// [main, inactive] The latency is read again on activation.
+		// [main, inactive] Turns the mode on or off. The latency is read again on activation.
 		virtual bool setLowLatency(bool enabled) = 0;
+		// [main] Whether the mode is on.
 		virtual bool lowLatency() const = 0;
 
 	protected:

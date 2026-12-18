@@ -171,8 +171,9 @@ releases the lane, as of now, where the locate ended the pass, not at its old sa
   following events) leave its trim curve as it is. While a lane keeps a trim curve, its automation track shows the
   points lighter (the lane's `.trimmed`) and the curve it plays, with the trim, darker over them (`curve.trimmed-curve`,
   p. 888); the points stay what its tools edit. The automation panel's Automation Functions menu freezes the trim curves
-  of every track, or of the selected ones ([automation-panel.md](automation-panel.md)). A switch for a track's trim mode
-  in the UI, a parameter's menu's Freeze Trim, and trimming the cue send levels come later.
+  of every track, or of the selected ones ([automation-panel.md](automation-panel.md)), and a parameter's automation
+  track menu has Freeze Trim for its lane ([automation-tracks.md](automation-tracks.md)). A switch for a track's trim
+  mode in the UI and trimming the cue send levels come later.
 
 - **Fill options** (`automation.set`'s fillToPunch, fillToStart, fillToEnd, fillLoop and fillGaps, settings, default
   false; pp. 890-891) write the last value the pass found across their sections at the punch out, overwriting what is

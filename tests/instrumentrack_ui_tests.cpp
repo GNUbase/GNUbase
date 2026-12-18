@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/plugins/hostmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
@@ -15,11 +16,17 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using namespace gnubase;
 using engine::Json;
@@ -1253,6 +1260,110 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 		{ return app.call("plugins.get").at("collections").at("instrument").at("activeCollection") == "Default"; }));
 	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
+}
+
+TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-party instruments", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const auto writePlugin = [&dir](const std::string& name)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		return file.u8string();
+	};
+	app.call("plugins.scan",
+		{{"paths", Json::array({writePlugin("gain.test"), writePlugin("synth.test")})}, {"timeout", 30000}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json plugins = app.call("plugins.get");
+			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
+				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
+		}));
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string menu = "#instrument-selector-menu";
+	const auto item = [&](const std::string& id) { return menu + R"( menuitem[instrument=")" + id + R"("])"; };
+	const auto shown = [&](const std::string& id)
+	{
+		const Json found = elements(app, item(id));
+		if (found.empty())
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(rack) + " .instrument-selector").empty(); }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && shown("noteProbe"); }));
+	CHECK(elements(app, item("test:gain")).empty()); // an effect stays out of the instrument selector
+
+	// The search matches the third-party instrument's name.
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "gnubase");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && shown("noteProbe"); }));
+
+	// Choosing it loads the plugin instrument through channel.set and shows its plugin name.
+	const int position = app.call("history.get").at("position").get<int>();
+	click(app, item("test:synth"));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "GNUbase Test Synth"; }));
+	CHECK(app.call("history.get").at("position").get<int>() == position + 1);
+
+	// Hidden through the plugin manager, it leaves the open selector; the loaded entry keeps its plugin name.
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).size() == 1; }));
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).empty(); }));
+	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == "GNUbase Test Synth");
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", false}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).size() == 1; }));
+
+	// Only the active collection's instruments show.
+	app.call("plugins.collectionAdd", {{"kind", "instrument"}, {"name", "Few"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few"},
+			{"entries", Json::array({{{"type", "plugin"}, {"id", "builtin:noteProbe"}}})}});
+	app.call("plugins.collectionActivate", {{"kind", "instrument"}, {"name", "Few"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, item("test:synth")).empty() && elements(app, item("noteProbe")).size() == 1; }));
+	app.call("plugins.collectionActivate", {{"kind", "instrument"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).size() == 1; }));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Add Rack Instrument lists the third-party instrument, leaves the effect out, and creates the return with it.
+	click(app, "#instrument-add-rack");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").size() == 1; }));
+	const Json choices = test::selectOptions(app, "#rack-instrument");
+	size_t selected = 0;
+	while (selected < choices.size() && choices[selected].at("value") != "test:synth")
+		++selected;
+	REQUIRE(selected < choices.size());
+	CHECK(std::none_of(
+		choices.begin(), choices.end(), [](const Json& choice) { return choice.at("value") == "test:gain"; }));
+	click(app, "#rack-instrument");
+	for (size_t option = 0; option < selected; ++option)
+		app.ui().key(std::nullopt, "Down");
+	click(app, "#rack-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#rack-instrument")[0].at("value") == "test:synth"; }));
+	click(app, "#rack-name");
+	app.ui().text(std::nullopt, "Hosted");
+	click(app, "#rack-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").empty(); }));
+	const Json project = app.call("project.get");
+	bool created = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "rackInstrument" && track.at("name") == "Hosted")
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == track.at("channel"))
+					created = channel.at("instrument") == "test:synth";
+	CHECK(created);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry[kind=rack]").size() == 2; }));
 }
 
 TEST_CASE("the save preset dialog's attribute inspector saves the preset's attributes", "[ui]")
