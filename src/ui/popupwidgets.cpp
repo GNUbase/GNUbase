@@ -908,6 +908,9 @@ namespace gnubase::ui
 		constexpr bool g_altOpensMenuBar = true;
 #endif
 
+		// Alt is held alone, so releasing it toggles the menu bar. One keyboard has it for every window.
+		bool g_altAlone = false;
+
 		// What every document gets: the behaviour of attributes that any element can have (contextmenu, menu and
 		// title), menus that close on a click elsewhere or on Escape, menu bars whose titles the mouse moves between
 		// and that Alt opens, the keys of its dialog, and a tooltip. It listens in the capture phase, before the
@@ -991,16 +994,16 @@ namespace gnubase::ui
 				case Rml::EventId::Mousescroll:
 					if (tooltip != nullptr)
 						tooltip->hide();
-					m_alt = false; // Alt with the mouse isn't Alt alone
+					g_altAlone = false; // Alt with the mouse isn't Alt alone
 					break;
 				case Rml::EventId::Mouseup:
-					m_alt = false;
+					g_altAlone = false;
 					break;
 				case Rml::EventId::Mousedown:
 				{
 					if (tooltip != nullptr)
 						tooltip->hide();
-					m_alt = false;
+					g_altAlone = false;
 					// A click outside the open menus closes them, except on the button of a menu, which toggles it.
 					const Rml::Element* button = closestWith(target, "menu");
 					for (Menu* menu : openMenus(*document))
@@ -1036,7 +1039,7 @@ namespace gnubase::ui
 					if (tooltip != nullptr)
 						tooltip->hide();
 					// Alt alone arms the menu bar, for when it's released; any other key with it disarms it.
-					m_alt = isAlt(key) && !otherModifiers(event);
+					g_altAlone = isAlt(key) && !otherModifiers(event);
 					// Escape closes the open menus or drop-down list, not the dialog around them.
 					if (key == Rml::Input::KI_ESCAPE)
 					{
@@ -1075,9 +1078,9 @@ namespace gnubase::ui
 						dialog->key(event);
 					break;
 				case Rml::EventId::Keyup:
-					if (m_alt && isAlt(key) && !otherModifiers(event))
+					if (g_altAlone && isAlt(key) && !otherModifiers(event))
 						toggleMenuBar(*document);
-					m_alt = false;
+					g_altAlone = false;
 					break;
 				default:
 					break;
@@ -1196,8 +1199,12 @@ namespace gnubase::ui
 
 			Listener m_listener{[this](Rml::Event& event) { handle(event); }};
 			std::unordered_map<const Rml::ElementDocument*, Rml::ObserverPtr<Rml::Element>> m_tooltips;
-			bool m_alt = false; // Alt is held alone, so releasing it toggles the menu bar
 		};
+	}
+
+	void cancelMenuBarAlt()
+	{
+		g_altAlone = false;
 	}
 
 	bool openMenu(Rml::Element& menu, Rml::Vector2f at)

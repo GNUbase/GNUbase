@@ -2,6 +2,7 @@
 #include "ui/sdlwindowsystem.h"
 
 #include "platform/log.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/TextInputContext.h>
@@ -308,6 +309,25 @@ namespace gnubase::ui
 	{
 		const char* name = SDL_GetCurrentVideoDriver();
 		return name != nullptr ? name : "";
+	}
+
+	bool SdlWindowSystem::hasAltGr()
+	{
+#ifdef _WIN32
+		// AltGr is Ctrl and Alt for Windows: a layout that has it types some of these with that state (bits 2 and 4
+		// of VkKeyScanEx's high byte). SDL drops the Ctrl that AltGr sends first, so the key can't be told by its
+		// events.
+		constexpr std::array<wchar_t, 9> probes = {L'@', L'{', L'}', L'[', L']', L'\\', L'|', L'~', L'\u20ac'};
+		const HKL layout = GetKeyboardLayout(0);
+		return std::any_of(probes.begin(), probes.end(),
+			[layout](wchar_t probe)
+			{
+				const SHORT scan = VkKeyScanExW(probe, layout);
+				return scan != -1 && (((scan >> 8) & 6) == 6);
+			});
+#else
+		return false;
+#endif
 	}
 
 	int SdlWindowSystem::ask(const std::string& title, const std::string& message,
@@ -777,6 +797,13 @@ namespace gnubase::ui
 			break;
 		}
 
+		// A window manager moves, resizes or fullscreens the window for a shortcut that uses Alt, such as Alt and a
+		// mouse drag, and takes the other key or button itself: the Alt held then isn't pressed alone.
+		if (event.type == SDL_EVENT_WINDOW_MOVED || event.type == SDL_EVENT_WINDOW_RESIZED ||
+			event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+			event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN || event.type == SDL_EVENT_WINDOW_MAXIMIZED ||
+			event.type == SDL_EVENT_WINDOW_MINIMIZED || event.type == SDL_EVENT_WINDOW_RESTORED)
+			cancelMenuBarAlt();
 		if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
 		{
 			m_keyboardGained = id;
@@ -828,6 +855,9 @@ namespace gnubase::ui
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
 				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);
+			// AltGr alone isn't Alt alone, as native menu bars have it (#568). Its key still reaches the keys.
+			if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RALT && hasAltGr())
+				cancelMenuBarAlt();
 			// One key command per press, and again on the OS's key repeats for those that ask for them.
 			if (event.type == SDL_EVENT_KEY_DOWN && unused)
 				input.key = KeyPress{RmlSDL::ConvertKey(static_cast<int>(event.key.key)), RmlSDL::GetKeyModifierState(),
