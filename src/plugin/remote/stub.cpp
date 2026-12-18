@@ -236,6 +236,23 @@ namespace gnubase::plugin::remote
 			plugin.deactivate();
 			m_active = false;
 			return true;
+		case Message::SetLowLatency:
+		{
+			auto* low = gnubase::plugin::extension<LowLatency>(plugin);
+			const bool enabled = request.u8() != 0;
+			if (low == nullptr || !request.ok() || m_active)
+			{
+				if (m_active)
+					error = "the plugin is active";
+				else if (low == nullptr)
+					error = "the plugin has no low-latency mode";
+				else
+					error = "invalid request";
+				return false;
+			}
+			reply.u8(low->setLowLatency(enabled) ? 1 : 0);
+			return true;
+		}
 		case Message::SetProcessMode:
 		{
 			const uint8_t mode = request.u8();

@@ -188,7 +188,10 @@ TEST_CASE("controller events of every type can be muted, and a muted one plays n
 	f.call("project.load", {{"path", file}});
 	CHECK(f.call("project.get").at("midiParts") == project.at("midiParts"));
 
-	// Merge MIDI in Loop takes what plays: the muted events stay behind, as muted notes do.
+	// Merge MIDI in Loop takes what plays: the muted events stay behind, as muted notes do. A MIDI track is heard
+	// through its MIDI output port (reference manual p. 1119), so give the track one.
+	const Json track = f.call("project.get").at("tracks").at(0);
+	f.call("channel.set", {{"channel", track.at("channel")}, {"midiPort", "dummy/out/Synth"}});
 	const Json merged = f.call("midi.merge", {{"start", 0}, {"end", 48000}});
 	const Json after = f.call("project.get");
 	for (const Json& part : after.at("midiParts"))

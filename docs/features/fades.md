@@ -38,9 +38,13 @@ crossfade has two, and `crossfade.set` refuses a differing `outSplicePoint` in t
 two halves of the curve from its splice point to the fade's ends (`GainRamp::splice`), so a fade with it at the middle
 plays straight, and mirrored curves with the same splice point still add up to 1; different splice points make a custom
 crossfade asymmetric. Auto crossfades have none: their curves are mirror images over the same stretch, halfway in the
-middle. The reference's Overlap controls position the splice points in the crossfade area, and its Splice Point Offset
-is the distance between them (p. 392); its editor shows them with the advanced display, which is not here yet (see
-below).
+middle. In the crossfade editor a dashed vertical line in each fade display marks its splice point, and the fade
+display stretches the curve and the faded waveform around it as playback plays it (<fadedisplay>'s `splice`
+attribute); the Overlap fields show and edit them as percentages of each fade's stretch, and the Splice Point Offset
+field shows `outSplicePoint` minus `splicePoint` in percent. Symmetric Fades moves both together, and equal gain and
+equal power always give the fade out the fade in's; OK sends them with `crossfade.set`, and As Default, Save Preset,
+Recall Default and the presets keep them too. The advanced crossfade editor's single display of both events is not
+here yet (see below).
 
 ## The Fades menu's commands
 
@@ -54,7 +58,7 @@ Reference manual pp. 384-385, 388, 395. Each is one undo step in the engine, so 
 
 `ui::EventDisplay` (`src/ui/eventfades.cpp`) shows and edits fades of audio events through the engine API.
 
-- **Fade lines.** `<fade-lines>` (`ui::FadeLines`, [canvas.md](canvas.md)) over the waveforms draws each fade as its curve from the bottom of the lane to the top, with the shape the engine plays (`engine::fadeGain`); a crossfade that plays draws its fade in and fade out instead of the fades at the ends it joins, over the overlap unless it has lengths of its own. Auto fades have no lines, as in the reference (p. 396). The themes give the lines `stroke-color` and the handles `color` and `handle-size` (6 dp unless a theme says otherwise). While a drag moves events, their lines move with them.
+- **Fade lines.** `<fade-lines>` (`ui::FadeLines`, [canvas.md](canvas.md)) over the waveforms draws each fade as its curve from the bottom of the inset lane to the top, with the shape the engine plays (`engine::fadeGain`); a crossfade that plays draws its fade in and fade out instead of the fades at the ends it joins, over the overlap unless it has lengths of its own. Auto fades have no lines, as in the reference (p. 396). The themes give the lines `stroke-color` and the handles `color` and `handle-size` (6 dp unless a theme says otherwise), and `event-inset` off the lanes' edges. While a drag moves events, their lines move with them.
 - **Fade handles** (p. 383): squares at the top of a selected audio event where its fade in ends and its fade out
   starts. A press in the top 8 dp of a selected audio event, within 8 dp of a handle, drags it (an unselected event
   shows no handles, so none can be grabbed there), before resizing at the lower corners; the lines follow the drag. On
@@ -64,7 +68,44 @@ Reference manual pp. 384-385, 388, 395. Each is one undo step in the engine, so 
 - **The Audio menu's Fades submenu** (`resources/ui/project.rml`): the commands above on the selection range (`audio.fadeInToRange`, `audio.fadeOutFromRange`, `audio.adjustFadesToRange`) or the selected audio events (`audio.crossfade`, `audio.applyStandardFadeIn`, `audio.applyStandardFadeOut`, `audio.removeFadeIn`, `audio.removeFadeOut`, `audio.removeFades`), and Open Fade Editor(s) (`audio.fadeEditor`). With a selection range, Crossfade and Remove Fades act on the range (`range.fades` `crossfade` and `remove`). Crossfade opens the crossfade editor instead for a crossfade that plays between two of the selected events, or into or out of the one selected (p. 389), not for one with another neighbour of a selected event or one that rests, and so does a double click in a crossfade's zone, where its events overlap. A press in that zone and a drag out of the event's lane removes the crossfade (p. 396), as one `crossfade.remove`; a drag across the zone moves the event, as a press anywhere else in it does.
 - **Fade dialog** (`resources/ui/fade-editor.rml`, pp. 385-387): the fade in's and fade out's curves and lengths in milliseconds, from the first selected event; OK gives them to every selected event as one undo step, the lengths only with Apply Length, which is off when the dialog opens (p. 386). Apply gives them as OK does and leaves the dialog open; Restore (p. 386) shows what the dialog showed when it opened again and, if Apply changed the events, gives them back the fades they had then, as one undo step (Restore fades). As Default (p. 387) makes the curves and lengths shown the default fades, the user settings `editing.defaultFadeIn` and `editing.defaultFadeOut` (a shape, the points and interpolation of a curve drawn with points, and a length in seconds; 10 ms linear fades at first), and leaves the dialog open. Its Presets menu (p. 386) shows a preset's curves, with their points, and lengths when one is chosen, a length standing for the preset's exact one while it shows it; Save Preset keeps what As Default would keep as a preset of the name typed, Remove Preset removes the one chosen.
 - **Apply Standard Fade In and Out** (`audio.applyStandardFadeIn`, `audio.applyStandardFadeOut`, the Fades submenu, p. 385): the default fade in or out, its curve drawn with points too, on the selected audio events, in each one's clip frames and as far as the other fade leaves room, as one undo step.
-- **Crossfade editor** (`resources/ui/crossfade.rml`, pp. 389-395), the simple one: the mode (equal gain, equal power, custom), the fade out's and fade in's curves and lengths in milliseconds up to the overlap, and Remove. Equal gain takes the fade in's curve and mirrors it, equal power has none, custom both (`crossfade.set`). The editor follows its mode (p. 391): in Equal Gain the fade out's shape, Curve Type, points and display show the fade in's mirror image, an edit of either curve changes both, and a shape without a mirror (Equal Power's) leaves both linear; in Equal Power the displays show the quarter sines, without points, and the curve fields and displays are disabled; the curves Equal Power put aside come back with Custom, which gives each fade its own again, or Equal Gain. As Default (p. 391) makes the mode, curves and length shown (the longer of the two fades) the default crossfade, the user setting `editing.defaultCrossfade` (a 10 ms equal gain linear crossfade at first; curves drawn with points keep them as `crossfade.set` takes them, equal gain mirrors the fade in's and equal power has none), which new crossfades get: `event.crossfade` (Crossfade on events and on a range), and `crossfade.set` for a new crossfade without a mode, as the panel's Crossfade step of audio quantize and Close Gaps (Crossfade) of hitpoints make them; Recall Default shows it in the editor, its length up to the overlap. Both leave the dialog open. The default length is what events whose clips overlap are lengthened by; a crossfade between events that overlap already takes the whole overlap. The Play Fade Out, Play Crossfade and Play Fade In buttons (p. 392) audition the crossfade on its track with `audition.start`: the fade out's stretch up to the overlap's end, the whole overlap, or the fade in's stretch from its start, with the lengths the dialog shows, up to the overlap. Play Fade Out and Play Fade In give `events` with only the outgoing or the incoming event, so they play that event alone with its crossfade curve, and Play Crossfade both; closing the editor stops the audition (`audition.stop`). Its Presets menu (p. 391) shows a preset's settings as Recall Default shows the default's; Save Preset keeps what As Default would keep as a preset of the name typed, Remove Preset removes the one chosen. With Symmetric Fades on (p. 391), a change of the fade out's or the fade in's curve or length gives the other one the same: as a fade out plays its curve backwards, the same curve and length make the crossfade symmetric. Each fade has a fade display and a Curve Type field next to its shape (p. 390), as in the fade dialog: OK sends the points shown, As Default and Save Preset keep them, Recall Default and a preset show their own, a shape chosen drops them, and with Symmetric Fades on the points drawn in one display are the other's too. Nudge (pp. 390-393) moves the crossfade's area, where its events overlap, by the nudge range (1 or 10 samples, 1, 10 or 100 ms), each press one `crossfade.nudge`: in Move Fade mode, the fade out's buttons move the end of the fading out event and the fade in's buttons the start of the fading in one, both with Symmetric Fades on, while the audio stays where it is (`move` `fadeOut`, `fadeIn`, `fade`); in Move Audio mode, the fade in's buttons move the fading in event with its audio, and the fading out event's end with it so that the area keeps its size (`audio`), with the audio after it on its lane as the chaining mode says: None, Until Gap (up to the next gap) or Until End, its events and, when it is in no audio part, the track's audio parts there (p. 391). The fade out's audio can't move. A nudge the events can't follow, as far as their clips reach and unlocked, or that would end the crossfade is refused; fades longer than the overlap get shorter. A length field that showed the crossfade's length shows the new one. Cancel drops what the fields changed, not the nudges: they are edits of their own, which Undo takes back one at a time.
+- **Crossfade editor** (`resources/ui/crossfade.rml`, pp. 389-395), the simple one: the mode (equal gain, equal power,
+  custom), the fade out's and fade in's curves, lengths in milliseconds up to the overlap and Overlap fields (their
+  splice points, as percentages of each fade's stretch), the Splice Point Offset, and Remove. Equal gain takes the
+  fade in's curve and mirrors it, equal power has none, custom both (`crossfade.set`). The editor follows its mode
+  (p. 391): in Equal Gain the fade out's shape, Curve Type, points and display show the fade in's mirror image, an
+  edit of either curve changes both, and a shape without a mirror (Equal Power's) leaves both linear; in Equal Power
+  the displays show the quarter sines, without points, and the curve fields and displays are disabled; the curves
+  Equal Power put aside come back with Custom, which gives each fade its own again, or Equal Gain. As Default (p. 391)
+  makes the mode, curves, splice points and length shown (the longer of the two fades) the default crossfade, the user
+  setting `editing.defaultCrossfade` (a 10 ms equal gain linear crossfade at first; curves drawn with points keep them
+  as `crossfade.set` takes them, equal gain mirrors the fade in's and equal power has none, and the splice points are
+  kept unless at the middle, 0.5), which new crossfades get: `event.crossfade` (Crossfade on events and on a range),
+  and `crossfade.set` for a new crossfade without a mode, as the panel's Crossfade step of audio quantize and Close
+  Gaps (Crossfade) of hitpoints make them; Recall Default shows it in the editor, its length up to the overlap. Both
+  leave the dialog open. The default length is what events whose clips overlap are lengthened by; a crossfade between
+  events that overlap already takes the whole overlap. The Play Fade Out, Play Crossfade and Play Fade In buttons
+  (p. 392) audition the crossfade on its track with `audition.start`: the fade out's stretch up to the overlap's end,
+  the whole overlap, or the fade in's stretch from its start, with the lengths the dialog shows, up to the overlap.
+  Play Fade Out and Play Fade In give `events` with only the outgoing or the incoming event, so they play that event
+  alone with its crossfade curve, and Play Crossfade both; closing the editor stops the audition (`audition.stop`).
+  Its Presets menu (p. 391) shows a preset's settings as Recall Default shows the default's; Save Preset keeps what As
+  Default would keep as a preset of the name typed, Remove Preset removes the one chosen. With Symmetric Fades on
+  (p. 391), a change of the fade out's or the fade in's curve, length or Overlap gives the other one the same: as a
+  fade out plays its curve backwards, the same curve and length make the crossfade symmetric. Each fade has a fade
+  display and a Curve Type field next to its shape (p. 390), as in the fade dialog: a dashed vertical line marks its
+  splice point, and the curve and faded waveform stretch around it as they play; OK sends the points and splice points
+  shown, As Default and Save Preset keep them, Recall Default and a preset show their own, a shape chosen drops the
+  points, and with Symmetric Fades on the points drawn in and splice points moved in one display are the other's too.
+  Nudge (pp. 390-393) moves the crossfade's area, where its events overlap, by the nudge range (1 or 10 samples, 1, 10
+  or 100 ms), each press one `crossfade.nudge`: in Move Fade mode, the fade out's buttons move the end of the fading
+  out event and the fade in's buttons the start of the fading in one, both with Symmetric Fades on, while the audio
+  stays where it is (`move` `fadeOut`, `fadeIn`, `fade`); in Move Audio mode, the fade in's buttons move the fading in
+  event with its audio, and the fading out event's end with it so that the area keeps its size (`audio`), with the
+  audio after it on its lane as the chaining mode says: None, Until Gap (up to the next gap) or Until End, its events
+  and, when it is in no audio part, the track's audio parts there (p. 391). The fade out's audio can't move. A nudge
+  the events can't follow, as far as their clips reach and unlocked, or that would end the crossfade is refused; fades
+  longer than the overlap get shorter. A length field that showed the crossfade's length shows the new one. Cancel
+  drops what the fields changed, not the nudges: they are edits of their own, which Undo takes back one at a time.
 - **Auto Fades dialog** (`resources/ui/auto-fades.rml`, pp. 396-397): Project > Auto Fades Settings (`project.autoFades`) for the project, the track list's context menu (`track.autoFades`) for the first selected audio track (other selected tracks don't count), with Use Project Settings. One dialog at a time (`AppUi::openOnce`): a second request brings the open one to the front. Auto fade in, fade out and crossfades, the length, the curves and the crossfades' mode, sent with `autoFades.set`.
 
 The dialogs are documents with Lua that reads what they edit when they show (the attributes the display or `app::AppUi`
@@ -77,12 +118,21 @@ up to its end with the lengths the fields show; the crossfade editor the fade ou
 end, and the fade in's of the event fading in, from its start, up to the overlap, again after a nudge. The stretches are
 in the event's clip frames (a warped event's fade frames scaled by its length over its `fadeRoom`), whatever the file's
 sample rate; peaks still being made show when they are (`media.peaksReady`, until the dialog closes). Not here yet: the
-advanced crossfade editor's single display of both events with the Overlap controls and the Splice Point Offset, and its
-zoom, and clip fades through offline processing (#141).
+advanced crossfade editor's single display of both events with its visual Overlap controls over the crossfade area,
+and its zoom, and clip fades through offline processing (#141).
 
 ## Presets
 
-Fade presets and crossfade presets belong to the user, not to the project: each kind is kept in a settings file of its own (`fade-presets.json`, `crossfade-presets.json`) by the library that keeps the rule presets (`engine::RulePresets`, `src/engine/rulepresets.h`), so they come back when GNUbase starts again, and saving one keeps what another GNUbase process saved meanwhile. There are no factory presets. `fade.presets`, `fade.savePreset` and `fade.removePreset` keep the fade dialog's fades (`fades`: `fadeIn` and `fadeOut`, each a shape, points and interpolation if it is drawn with points, and a length in seconds, as `editing.defaultFadeIn` has them); `crossfade.presets`, `crossfade.savePreset` and `crossfade.removePreset` keep the crossfade editor's settings (`crossfade`: mode, curves and length in seconds, as `editing.defaultCrossfade` has them). Saving a name that is there replaces that preset. `fade.presetsChanged` and `crossfade.presetsChanged` announce the presets' names.
+Fade presets and crossfade presets belong to the user, not to the project: each kind is kept in a settings file of
+its own (`fade-presets.json`, `crossfade-presets.json`) by the library that keeps the rule presets
+(`engine::RulePresets`, `src/engine/rulepresets.h`), so they come back when GNUbase starts again, and saving one keeps
+what another GNUbase process saved meanwhile. There are no factory presets. `fade.presets`, `fade.savePreset` and
+`fade.removePreset` keep the fade dialog's fades (`fades`: `fadeIn` and `fadeOut`, each a shape, points and
+interpolation if it is drawn with points, and a length in seconds, as `editing.defaultFadeIn` has them);
+`crossfade.presets`, `crossfade.savePreset` and `crossfade.removePreset` keep the crossfade editor's settings
+(`crossfade`: mode, curves, splice points and length in seconds, as `editing.defaultCrossfade` has them). Saving a
+name that is there replaces that preset. `fade.presetsChanged` and `crossfade.presetsChanged` announce the presets'
+names.
 
 ## DAWproject
 
@@ -104,4 +154,6 @@ and saves with the project, that equal gain and equal power give the fade out th
 and render equal and different splice points for fades over the whole overlap and shorter ones, with mirrored curves
 still adding up to 1 and equal gain and equal power with a splice point off the middle. `tests/fades_ui_tests.cpp`
 drives the fade dialog, the crossfade editor, the auto fades dialog and their As Default buttons through the automation
-API.
+API; its crossfade editor splice point tests check the Overlap fields, the Splice Point Offset, the dashed splice lines
+and the curves and faded waveforms stretched around them, exact splice points kept when OK changes nothing, and As
+Default and the presets keeping them.

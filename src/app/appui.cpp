@@ -794,6 +794,29 @@ namespace gnubase::app
 		m_rmlui.loadCursors(resources / "cursors");
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();
+		setupShellHooks();
+		setupTempoKeys();
+		setupPanels();
+		setupFileCommands();
+		setupTrackCommands();
+		setupProjectCommands();
+		setupTrackKeys();
+		setupTransportKeys();
+		addScripts();
+		addKeyCommandsDialog();
+		addWorkspaces();
+		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
+		// event for the binding to hear: show what audio.get says failed, if anything.
+		m_binding.send("audio.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok() && result.value.at("failed").is_object())
+					showAudioFallback(result.value.at("failed"), result.value.at("device"));
+			});
+	}
+
+	void AppUi::setupShellHooks()
+	{
 		m_shell.eachStep(
 			[this]
 			{
@@ -891,6 +914,13 @@ namespace gnubase::app
 					const std::vector<uint64_t> tracks =
 						m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 					const uint64_t first = tracks.empty() ? 0 : tracks.front();
+					// The track quick controls' remote control drives the selected track (reference manual p. 1088).
+					if (first != m_quickControlRemoteFocus)
+					{
+						m_quickControlRemoteFocus = first;
+						m_binding.send("quickControl.remoteFocus",
+							{{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}});
+					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
 							tracks, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
@@ -941,6 +971,10 @@ namespace gnubase::app
 				if (ui::OnScreenKeyboard* keyboard = this->keyboard(); keyboard != nullptr)
 					keyboard->relabel();
 			});
+	}
+
+	void AppUi::setupTempoKeys()
+	{
 		m_keys.add({"window.markers", "Opens or closes the markers window.",
 			// Later in the step: the key may be the markers window's own, which closing it would destroy.
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleMarkers(); }); }});
@@ -1030,7 +1064,10 @@ namespace gnubase::app
 				const std::vector<uint64_t> tracks = m_trackList->selection();
 				return std::find(tracks.begin(), tracks.end(), m_tempoLane->curve().tempo().track) != tracks.end();
 			});
+	}
 
+	void AppUi::setupPanels()
+	{
 		// The project window's panels (reference manual pp. 54, 73, 75-98), which their tickets fill: the inspector
 		// (docs/features/inspector.md) shows the selected track, the Channel zone's will show its channel strip (#107).
 		for (const ProjectPanel& panel : g_projectPanels)
@@ -1134,6 +1171,7 @@ namespace gnubase::app
 										{{"track", track}, {"path", path}, {"keepSettings", keepSettings}});
 							});
 					});
+				sampler->onPhraseDrop([this](uint64_t track, float x, float y) { dropSamplerPhrase(track, x, y); });
 				m_sampler = sampler;
 				return sampler;
 			}});
@@ -1233,6 +1271,10 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+	}
+
+	void AppUi::setupFileCommands()
+	{
 		addAudioConnections();
 		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
@@ -1433,6 +1475,10 @@ namespace gnubase::app
 					}});
 			}
 		}
+	}
+
+	void AppUi::setupTrackCommands()
+	{
 		// Track import and export and track presets (docs/features/track-presets.md).
 		addTrackFileCommands();
 		// Auto fades (docs/features/fades.md): the project's, or the first selected audio track's.
@@ -1525,6 +1571,10 @@ namespace gnubase::app
 			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*)
 				{ return m_trackList != nullptr && !m_trackList->selection().empty(); });
 		}
+	}
+
+	void AppUi::setupProjectCommands()
+	{
 		// Project > Project Colors Setup (docs/features/colors.md).
 		m_keys.add({"project.colorsSetup", "Opens the project colors setup dialog, which edits the project's colors.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "project-colors.rml"); }});
@@ -1625,6 +1675,10 @@ namespace gnubase::app
 				}
 			}
 		}
+	}
+
+	void AppUi::setupTrackKeys()
+	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
 		addAudioFunctions();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
@@ -1746,7 +1800,10 @@ namespace gnubase::app
 		watchLockRecord();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
+	}
 
+	void AppUi::setupTransportKeys()
+	{
 		// The transport controls' commands (docs/features/transport-bar.md); the engine's transport commands have
 		// their keys in the default key map.
 		m_keys.add({"window.transportPanel", "Shows or hides the transport panel.",
@@ -1857,17 +1914,6 @@ namespace gnubase::app
 				[this, field = std::string(command.field)](ui::Window&, Rml::Element*) { enter(field); }});
 			m_keys.bind({command.keys, command.id});
 		}
-		addScripts();
-		addKeyCommandsDialog();
-		addWorkspaces();
-		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
-		// event for the binding to hear: show what audio.get says failed, if anything.
-		m_binding.send("audio.get", engine::Json::object(),
-			[this](const engine::Result& result)
-			{
-				if (result.ok() && result.value.at("failed").is_object())
-					showAudioFallback(result.value.at("failed"), result.value.at("device"));
-			});
 	}
 
 	void AppUi::showAudioFallback(const engine::Json& failure, const engine::Json& device)
@@ -1953,7 +1999,7 @@ namespace gnubase::app
 		m_docking.addStrip({"statusLine", "project", "Status Line", [this](Rml::Element& element)
 			{
 				// Its fields, which the docking system copied from the docked status line.
-				auto line = std::make_shared<ui::StatusLine>(m_binding, element);
+				auto line = std::make_shared<ui::StatusLine>(m_binding, m_strings, element);
 				m_floatingStatusLine = line;
 				return line;
 			}});
@@ -2017,7 +2063,8 @@ namespace gnubase::app
 		const std::shared_ptr<FloatingInfoLine> floating = m_floatingInfoLine.lock();
 		if (!floating || !floating->element || !m_eventDisplay)
 			return;
-		floating->line = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, *floating->element.get());
+		floating->line =
+			std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *floating->element.get());
 		floating->line->followMarkers(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
@@ -2363,7 +2410,7 @@ namespace gnubase::app
 					root.RemoveChild(root.GetChild(i));
 		const ui::WindowId id = window.id();
 		auto controls = std::make_unique<ui::TransportControls>(
-			m_engine, m_binding, root,
+			m_engine, m_binding, m_strings, root,
 			[this, id](const std::string& command, const engine::Json& parameters)
 			{
 				if (ui::Window* found = m_shell.find(id))
@@ -2468,7 +2515,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Max. Record Time";
+		spec.title = m_strings.text("maxRecordTime.title");
 		spec.size = {260, 60};
 		spec.bounds = m_docking.bounds("maxRecordTime");
 		spec.hidden = m_hidden;
@@ -2483,7 +2530,7 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		m_maxRecordTime = std::make_unique<ui::StatusLine>(m_binding, *document);
+		m_maxRecordTime = std::make_unique<ui::StatusLine>(m_binding, m_strings, *document);
 		m_docking.saveWindows();
 	}
 
@@ -2621,18 +2668,23 @@ namespace gnubase::app
 		// A double click on a part opens it where the preference says (p. 1603).
 		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
+		const auto isAudioEvent = [this](uint64_t event)
+		{
+			const engine::Json& project = m_eventDisplay->project();
+			if (!project.is_object())
+				return false;
+			const engine::Json events = project.value("audioEvents", engine::Json::array());
+			return std::any_of(events.begin(), events.end(),
+				[event](const engine::Json& each) { return each.value("id", uint64_t{0}) == event; });
+		};
 		m_eventDisplay->onDropEvent(
-			[this](uint64_t event, Rml::Element& target)
+			[this, isAudioEvent](uint64_t event, Rml::Element& target)
 			{
 				const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
-				const engine::Json& project = m_eventDisplay->project();
-				if (!panel || !project.is_object())
-					return false;
-				const engine::Json events = project.value("audioEvents", engine::Json::array());
-				return std::any_of(events.begin(), events.end(),
-						   [event](const engine::Json& each) { return each.value("id", uint64_t{0}) == event; }) &&
-					panel->dropEvent(event, target);
+				return panel && isAudioEvent(event) && panel->dropEvent(event, target);
 			});
+		m_eventDisplay->onDropEventElsewhere(
+			[this](uint64_t event, float x, float y) { dropAudioEventElsewhere(event, x, y); });
 		// Paste goes onto the selected track (reference manual p. 270).
 		m_eventDisplay->useTrackSelection(
 			[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
@@ -2650,10 +2702,10 @@ namespace gnubase::app
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
-		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, *document);
+		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, *document);
 		if (Rml::Element* info = document->GetElementById("info-line"))
 		{
-			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, *info);
+			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *info);
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document->GetElementById("track-list"))
@@ -2685,7 +2737,7 @@ namespace gnubase::app
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, *workspaces);
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
-		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding);
+		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
 		m_transposeLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding);
 		m_chordLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Chord);
 		m_scaleLane = std::make_unique<ui::GlobalEventLane>(*m_eventDisplay, m_binding, ui::LaneKind::Scale);
@@ -3464,7 +3516,32 @@ namespace gnubase::app
 				if (!parts.empty())
 					m_binding.send("editor.open", {{"editor", "window"}, {"parts", parts}});
 			}});
+		// Activate Next Part and Activate Previous Part (p. 702): the focused editor's parts, going round at the ends.
+		for (const bool next : {true, false})
+			m_keys.add({next ? "editor.activateNextPart" : "editor.activatePreviousPart",
+				next ? "Activates the next part for editing in the focused editor."
+					 : "Activates the previous part for editing in the focused editor.",
+				[this, next](ui::Window& window, Rml::Element* zone)
+				{
+					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+						editor->activatePart(next);
+				}});
 		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
+	}
+
+	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
+	{
+		if (window.id() == m_editor.window)
+			return editorWindow();
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr)
+			return nullptr;
+		if (const Rml::Element* focus = window.context().GetFocusElement(); focus != nullptr && lower->owns(focus))
+			return lower;
+		for (const Rml::Element* each = zone; each != nullptr; each = each->GetParentNode())
+			if (each->GetId() == "lower-zone")
+				return lower;
+		return nullptr;
 	}
 
 	std::vector<uint64_t> AppUi::selected(const char* kind) const
@@ -4189,7 +4266,7 @@ namespace gnubase::app
 				if (field == nullptr)
 					return engine::Json::object();
 				ui::FileDialog dialog;
-				dialog.title = "Choose Click Sound";
+				dialog.title = m_strings.text("metronomeSetup.chooseSound");
 				dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
 				dialog.parent = m_main.id();
 				for (const ui::Window* window : m_shell.windows())
@@ -4521,6 +4598,50 @@ namespace gnubase::app
 			return pool->id() == window.id();
 		return window.id() == m_main.id() && zone != nullptr &&
 			zone->GetAttribute<Rml::String>("focuszone", "") == "lower" && m_docking.showing("pool");
+	}
+
+	void AppUi::dropAudioEventElsewhere(uint64_t event, float x, float y)
+	{
+		const std::shared_ptr<ui::SamplerPanel> panel = m_sampler.lock();
+		if (!panel || !m_eventDisplay)
+			return;
+		const engine::Json& project = m_eventDisplay->project();
+		if (!project.is_object())
+			return;
+		const engine::Json events = project.value("audioEvents", engine::Json::array());
+		if (std::none_of(events.begin(), events.end(),
+				[event](const engine::Json& each) { return each.value("id", uint64_t{0}) == event; }))
+			return;
+		const ui::Window* window = m_docking.windowOf("sampler");
+		if (window == nullptr || window->id() == m_main.id())
+			return;
+		const std::optional<Rml::Vector2f> point = inWindow(
+			m_shell.bounds(m_main.id()), m_main.pixelSize(), m_shell.bounds(window->id()), window->pixelSize(), x, y);
+		if (!point)
+			return;
+		const ui::Size pixels = window->pixelSize();
+		if (point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(pixels.width) ||
+			point->y >= static_cast<float>(pixels.height))
+			return;
+		const Rml::Element* target = window->context().GetElementAtPoint(*point);
+		if (target != nullptr)
+			panel->dropEvent(event, *target);
+	}
+
+	void AppUi::dropSamplerPhrase(uint64_t track, float x, float y)
+	{
+		const ui::Window* window = m_docking.windowOf("sampler");
+		if (window == nullptr || !m_eventDisplay)
+			return;
+		const std::optional<Rml::Vector2f> point = inWindow(
+			m_shell.bounds(window->id()), window->pixelSize(), m_shell.bounds(m_main.id()), m_main.pixelSize(), x, y);
+		if (!point)
+			return;
+		const ui::Size pixels = m_main.pixelSize();
+		if (point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(pixels.width) ||
+			point->y >= static_cast<float>(pixels.height))
+			return;
+		m_eventDisplay->dropPhrase(track, point->x, point->y);
 	}
 
 	void AppUi::dropSampleRegion(const engine::Json& region, float x, float y)

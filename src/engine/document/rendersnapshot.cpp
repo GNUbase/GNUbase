@@ -6,6 +6,7 @@
 #include "engine/document/automationtrim.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
 #include "engine/dsp/dsp.h"
@@ -114,8 +115,8 @@ namespace gnubase::engine
 			return drums == nullptr || (!drums->sounds.at(pitch).mute && (soloed.none() || soloed.test(pitch)));
 		}
 
-		// The notes of a part that select a sound slot: notes that don't play (their probability, a muted drum
-		// sound or one that Solo Instrument silences) select none.
+		// The notes of a part that select a sound slot: notes of probability 0, muted notes and notes a muted drum
+		// sound or Solo Instrument silences select none.
 		void addSlotNotes(const Project& project, const MidiPart& part, time::Ticks start, time::Ticks end,
 			const ArticulationMap& map, const std::map<ObjectId, size_t>& slots, const DrumMap* drums,
 			const std::bitset<g_drumSounds>& soloed, std::vector<SlotNote>& into)
@@ -123,7 +124,7 @@ namespace gnubase::engine
 			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			const std::map<ObjectId, std::vector<size_t>> addOns = midi::addOnSlots(map, part);
 			for (const auto& [id, note] : part.notes)
-				if (note.position < end - start && slots.count(id) != 0 && midi::notePlays(note, part.id) &&
+				if (note.position < end - start && slots.count(id) != 0 && !note.mute && note.probability > 0.0 &&
 					soundPlays(drums, soloed, note.pitch))
 				{
 					const SoundSlot& slot = map.slots.at(slots.at(id));
@@ -389,7 +390,7 @@ namespace gnubase::engine
 			for (const auto& [id, note] : part.notes)
 			{
 				// Notes the part hides beyond its end don't play, wherever a random position would move them.
-				if (note.position >= end - start || !midi::notePlays(note, part.id))
+				if (note.position >= end - start || note.mute || note.probability <= 0.0)
 					continue;
 				if (!soundPlays(map, soloed, note.pitch))
 					continue;
@@ -399,16 +400,26 @@ namespace gnubase::engine
 				uint8_t pitch = sound != nullptr ? sound->oNote : note.pitch;
 				if (sound == nullptr && follower.active())
 					pitch = static_cast<uint8_t>(follower.pitch(pitch, start + note.position));
-				uint16_t velocity = midi::playedVelocity(note, part.id);
 				if (slot != nullptr)
-				{
 					pitch = static_cast<uint8_t>(std::clamp(pitch + slot->transpose, slot->minPitch, slot->maxPitch));
-					velocity = midi::slotVelocity(*slot, velocity);
-				}
 				midi::Modifiers transposed = modifiers;
 				transposed.transpose += globalTranspose(project, part, toSamples(project, start + note.position));
-				if (!midi::modifyNote(transposed, seed, pitch, velocity))
+				if (!midi::modifyPitch(transposed, seed, pitch))
 					continue;
+				const midi::VelocityChain chain = midi::makeVelocityChain(transposed, seed, note.velocity,
+					slot != nullptr, slot != nullptr ? slot->velocity : 100, slot != nullptr ? slot->minVelocity : 1,
+					slot != nullptr ? slot->maxVelocity : 127);
+				uint16_t velocity = 0;
+				const bool rolled = note.probability < 1.0 || note.velocityVariance != 0.0;
+				if (note.velocityVariance == 0.0)
+				{
+					if (!midi::applyVelocityChain(chain, note.velocity, velocity))
+						continue;
+				}
+				else
+				{
+					(void)midi::applyVelocityChain(chain, midi::playedVelocity(note, part.id, 0), velocity);
+				}
 				// A note moved before its part's start, or the project's, starts there, with its length: the part plays
 				// only what lies in it.
 				const time::Ticks moved =
@@ -426,6 +437,14 @@ namespace gnubase::engine
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
+				if (rolled)
+				{
+					RenderNote& rendered = channel.notes.back();
+					rendered.roll.seed = midi::rollSeed(part.id, id);
+					rendered.roll.probability = note.probability;
+					rendered.roll.velocityVariance = note.velocityVariance;
+					rendered.roll.velocity = chain;
+				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
 				for (const ExpressionPoint& point : note.expressions)
@@ -1406,6 +1425,22 @@ namespace gnubase::engine
 		return multiplied(pointers, factor);
 	}
 
+	bool RenderNote::playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept
+	{
+		if (roll.probability < 1.0 && midi::rollChance(roll.seed, 1, pass) >= roll.probability)
+			return false;
+		if (roll.velocityVariance == 0.0)
+		{
+			playedVelocity = velocity;
+			return true;
+		}
+		const double varied =
+			roll.velocity.base * (1.0 + (roll.velocityVariance * midi::rollChance(roll.seed, 2, pass)));
+		const auto v =
+			static_cast<uint16_t>(std::clamp<int64_t>(std::llround(varied), 0, static_cast<int64_t>(g_maxVelocity)));
+		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(
 		const Project& project, uint64_t revision, const RenderSnapshot* previous, uint64_t opened)
 	{
@@ -1518,9 +1553,9 @@ namespace gnubase::engine
 				for (const auto& [pad, drum] : channel.pads)
 					render.samples.at(static_cast<size_t>(pad)) = path(drum.sample);
 			}
-			for (const ObjectId id : channel.slots)
+			for (size_t slotIndex = 0; slotIndex < channel.slots.size(); ++slotIndex)
 			{
-				const Slot& slot = project.slots.at(id);
+				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts)
 					continue;
 				RenderSlot renderSlot;
@@ -1528,6 +1563,7 @@ namespace gnubase::engine
 				renderSlot.plugin = slot.plugin;
 				renderSlot.bypass = slot.bypass;
 				renderSlot.active = slot.active;
+				renderSlot.preFader = slotIndex < channel.preFaderSlots;
 				renderSlot.parameters = slot.parameters;
 				renderSlot.state = slot.state;
 				if (const auto reported = project.pluginParameters.find(slot.id);
@@ -1649,23 +1685,55 @@ namespace gnubase::engine
 			{
 				render.inputMix = {RenderTarget::Kind::Channel, source->second};
 			}
-			const ObjectId output = channel.output;
-			if (const auto bus = busIndex.find(output); bus != busIndex.end())
+			const auto resolve = [&](ObjectId destination) -> RenderTarget
 			{
-				render.output = {RenderTarget::Kind::Bus, bus->second};
-				render.panner = pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus->second)].format);
-				if (const ObjectId parent = snapshot->busses[static_cast<size_t>(bus->second)].parentChannel;
-					parent != 0)
-					feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
-						static_cast<size_t>(channelIndex.at(parent)));
-			}
-			else if (const auto target = channelIndex.find(output); target != channelIndex.end())
+				if (const auto bus = busIndex.find(destination); bus != busIndex.end())
+				{
+					if (snapshot->busses[static_cast<size_t>(bus->second)].direction == BusDirection::Output)
+						return {RenderTarget::Kind::Bus, bus->second};
+					return {};
+				}
+				if (const auto target = channelIndex.find(destination); target != channelIndex.end())
+					return {RenderTarget::Kind::Channel, target->second};
+				return {};
+			};
+			const auto formatOf = [&snapshot](const RenderTarget& target) -> ChannelFormat
 			{
-				render.output = {RenderTarget::Kind::Channel, target->second};
-				render.panner =
-					pannerFor(render.format, snapshot->channels[static_cast<size_t>(target->second)].format);
-				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(static_cast<size_t>(target->second));
+				if (target.kind == RenderTarget::Kind::Bus)
+					return snapshot->busses[static_cast<size_t>(target.index)].format;
+				if (target.kind == RenderTarget::Kind::Channel)
+					return snapshot->channels[static_cast<size_t>(target.index)].format;
+				return ChannelFormat::None;
+			};
+			const auto self = static_cast<size_t>(channelIndex.at(render.id));
+			const auto follow = [&](const RenderTarget& target)
+			{
+				if (target.kind == RenderTarget::Kind::Channel)
+					feeds[self].push_back(static_cast<size_t>(target.index));
+				else if (target.kind == RenderTarget::Kind::Bus)
+					if (const ObjectId parent = snapshot->busses[static_cast<size_t>(target.index)].parentChannel;
+						parent != 0)
+						feeds[self].push_back(static_cast<size_t>(channelIndex.at(parent)));
+			};
+			render.output = resolve(channel.output);
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+				const RenderTarget target = slot == 0 ? render.output : resolve(destination);
+				if (target.kind == RenderTarget::Kind::None)
+					continue;
+				follow(target);
+				if (render.format != ChannelFormat::None && ((channel.directRouting.actives >> slot) & 1) != 0)
+					render.outputs.push_back(target);
 			}
+			// The first direct routing slot defines the channel width for the panner.
+			RenderTarget width;
+			if (render.output.kind != RenderTarget::Kind::None)
+				width = render.output;
+			else if (!render.outputs.empty())
+				width = render.outputs.front();
+			if (formatOf(width) != ChannelFormat::None)
+				render.panner = pannerFor(render.format, formatOf(width));
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)

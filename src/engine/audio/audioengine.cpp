@@ -6,6 +6,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
+#include "engine/midi/devices.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/slotinstances.h"
@@ -348,6 +349,9 @@ namespace gnubase::engine
 					// What the chord pads' remote keys did goes to the command thread, which applies it (#1089).
 					if (Json events = padEvents(); !events.is_null() && m_engine != nullptr)
 						m_engine->post("chordPads.remoteInput", {{"events", std::move(events)}});
+					// What came in on the quick controls' remote control input goes there too (#195).
+					if (Json events = quickControlRemoteEvents(); !events.is_null() && m_engine != nullptr)
+						m_engine->post("quickControl.remoteInput", {{"events", std::move(events)}});
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
 					// MIDI input arrived: the command thread announces it (midi.activity), at most every
@@ -594,6 +598,16 @@ namespace gnubase::engine
 				each["pad"] = event.pad;
 			events.push_back(std::move(each));
 		}
+		return events;
+	}
+
+	Json AudioEngine::quickControlRemoteEvents()
+	{
+		Json events;
+		MidiPorts::RemoteControlEvent event;
+		while (m_midi.takeRemoteControl(event))
+			events.push_back({{"channel", event.channel}, {"controller", event.controller}, {"value", event.value},
+				{"port", event.port}});
 		return events;
 	}
 
@@ -961,11 +975,7 @@ namespace gnubase::engine
 
 	std::map<std::string, std::string> AudioEngine::deviceOutputs() const
 	{
-		std::map<std::string, std::string> outputs;
-		for (const auto& [name, device] : m_settings.value("midi.devices").items())
-			if (std::string output = device.value("output", std::string()); !output.empty())
-				outputs.emplace(name, std::move(output));
-		return outputs;
+		return midi::deviceOutputs(m_settings.value("midi.devices"));
 	}
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)
@@ -1069,8 +1079,12 @@ namespace gnubase::engine
 			if (source.base == static_cast<int>(program->recordSources.size()))
 				for (int c = 0; c < source.channels; ++c)
 				{
-					program->recordInputs.set(program->recordSources.size(), source.deviceInput);
+					const size_t slot = program->recordSources.size();
+					program->recordInputs.set(slot, source.deviceInput);
 					program->recordSources.push_back({source.node, c});
+					program->recordLatencies[slot] = source.deviceInput || !m_adjustRecordLatency || source.node < 0
+						? 0
+						: program->graph.pathLatency(source.node);
 				}
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
@@ -1154,6 +1168,22 @@ namespace gnubase::engine
 			std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
 				[](const RenderChannel& channel) { return channel.listen && channel.format != ChannelFormat::None; });
 		program->listen = m_listenGains;
+		// The main mix is late by its longest path; recordings adjust for that latency (#71) while the option is on.
+		uint32_t recordLatency = 0;
+		bool hasMain = false;
+		for (size_t b = 0; b < snapshot.busses.size(); ++b)
+			if (snapshot.busses[b].mainMix)
+			{
+				recordLatency = program->graph.pathLatency(static_cast<int>(b));
+				hasMain = true;
+				break;
+			}
+		if (!hasMain)
+			for (size_t b = 0; b < snapshot.busses.size(); ++b)
+				if (snapshot.busses[b].direction == BusDirection::Output)
+					recordLatency = std::max(recordLatency, program->graph.pathLatency(static_cast<int>(b)));
+		m_recordLatency = recordLatency;
+		m_recordOffset.store(recordOffset(), std::memory_order_relaxed);
 		m_revision = snapshot.revision;
 		if (m_programs)
 			m_programs->publish(std::move(program));
@@ -1449,9 +1479,14 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
-				// A split slot's node runs in at least stereo (#638), so its plugin is made for that many channels.
-				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(channel.format, slot)))});
+			{
+				// A post-fader slot runs in the channel's output format; a split slot's node runs in at least stereo
+				// (#638), so its plugin is made for that many channels.
+				const ChannelFormat base = slot.preFader ? channel.format : output;
+				wanted.push_back({&slot, static_cast<uint32_t>(channelCount(slotNodeFormat(base, slot)))});
+			}
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
@@ -1539,7 +1574,7 @@ namespace gnubase::engine
 		// A MIDI or instrument track's chase is told by its automation when the track is heard again after playback
 		// moved while it was silent, or ran while it was soloed out or disabled (AutomationPlayer::heardAgain). The
 		// channel's state is there from the graph before, which had the track while it wasn't heard.
-		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence)
+		const auto chaseTrack = [this](const RenderChannel& channel, MidiSequence& sequence, bool forInstrument = false)
 		{
 			ChaseTrack track = makeChaseTrack(channel.controllers, channel.midiParts, sequence);
 			if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
@@ -1548,6 +1583,13 @@ namespace gnubase::engine
 				if (channel.type == TrackType::Midi)
 					track.channelKinds = channelChaseKinds(channel);
 			}
+			if (forInstrument && channel.type == TrackType::Midi)
+				for (const RenderAutomationLane& lane : channel.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+					{
+						track.muteLane = lane.points;
+						break;
+					}
 			return track;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> sequencers;
@@ -1605,17 +1647,17 @@ namespace gnubase::engine
 					sequence->sends.slots[s].port.clear();
 			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
-			// each kind wins, whichever track it is on; not those of a track that its mute button mutes (a mute lane's
-			// track it chases, not knowing where the lane mutes). A routed track chases its own into its strip alone
-			// (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted by the button, keeps the
-			// values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its
-			// strip learns the pedals that the instrument's chase presses then.
+			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, nor of one
+			// whose mute lane mutes where playback lands (ChaseTrack::muteLane). A routed track chases its own into
+			// its strip alone (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted where
+			// playback lands, keeps the values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is
+			// heard again, so that its strip learns the pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted)
-						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence));
+						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
@@ -2357,8 +2399,12 @@ namespace gnubase::engine
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
 		bool monitoredDirectly(const RenderChannel& channel)
 		{
+			const bool mainOnly = channel.outputs.empty()
+				? channel.output.kind == RenderTarget::Kind::Bus
+				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
+					channel.outputs.front().index == channel.output.index;
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
-				channel.output.kind == RenderTarget::Kind::Bus &&
+				channel.output.kind == RenderTarget::Kind::Bus && mainOnly &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
@@ -2620,7 +2666,8 @@ namespace gnubase::engine
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
-			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs);
+			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
+			&program.recordLatencies);
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
@@ -2843,6 +2890,8 @@ namespace gnubase::engine
 		m_inputPorts.clear();
 		m_outputPorts.clear();
 		m_programs.reset();
+		m_recordLatency = 0;
+		m_recordOffset.store(0, std::memory_order_relaxed);
 		m_directMonitoring = false;
 		m_played = PlayedPositions();
 		m_recorder.prepare(0, 0); // ends a recording
@@ -3001,6 +3050,7 @@ namespace gnubase::engine
 		const auto recordShift = parameters.value("recordShift", int64_t{0});
 		require(
 			recordShift >= -g_maxLatency && recordShift <= g_maxLatency, "recordShift must be from -65536 to 65536");
+		const bool adjustRecordLatency = parameters.value("adjustRecordLatency", true);
 		const bool directMonitoring = parameters.value("directMonitoring", false);
 		const double captureSeconds = parameters.value("captureSeconds", name == "dummy" ? 60.0 : 0.0);
 		require(captureSeconds >= 0.0 && captureSeconds <= g_maxCaptureSeconds, "captureSeconds must be from 0 to 600");
@@ -3049,6 +3099,7 @@ namespace gnubase::engine
 		m_parameters = parameters;
 		m_directMonitoring = directMonitoring;
 		m_recordShift = recordShift;
+		m_adjustRecordLatency = adjustRecordLatency;
 		// Before the latency is read, so that a change the driver reports in between isn't lost.
 		m_device->onLatencyChange(
 			[engine = m_engine]
@@ -3287,7 +3338,9 @@ namespace gnubase::engine
 	int64_t AudioEngine::recordOffset() const
 	{
 		const audio::DeviceLatency latency = m_device->latency();
-		return std::clamp<int64_t>(int64_t{latency.input} + latency.output - m_recordShift, 0, g_maxRecordOffset);
+		const int64_t path = m_adjustRecordLatency ? static_cast<int64_t>(m_recordLatency) : 0;
+		return std::clamp<int64_t>(
+			int64_t{latency.input} + latency.output + path - m_recordShift, 0, g_maxRecordOffset);
 	}
 
 	bool AudioEngine::updateLatency(const Json& parameters)
@@ -3644,6 +3697,7 @@ namespace gnubase::engine
 		device.update({{"backend", m_backend}, {"sampleRate", format.sampleRate}, {"blockSize", format.blockSize},
 			{"inputChannels", format.inputChannels}, {"outputChannels", format.outputChannels},
 			{"inputLatency", latency.input}, {"outputLatency", latency.output}, {"recordShift", m_recordShift},
+			{"adjustRecordLatency", m_adjustRecordLatency},
 			{"recordOffset", m_recordOffset.load(std::memory_order_relaxed)}, {"directMonitoring", m_directMonitoring},
 			{"externallyClocked", m_parameters.value("externallyClocked", false)}, {"projectSampleRate", projectRate},
 			{"sampleRateMismatch", format.sampleRate != projectRate},
@@ -3804,7 +3858,8 @@ namespace gnubase::engine
 		const Json deviceSchema = Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"backend": {"type": "string"}, "device": {"type": "string"}, "clockSource": {"type": "string"},
 					"sampleRate": {"type": "number"}, "blockSize": {"type": "integer"},
-					"recordShift": {"type": "integer"}, "directMonitoring": {"type": "boolean"},
+					"recordShift": {"type": "integer"}, "adjustRecordLatency": {"type": "boolean"},
+					"directMonitoring": {"type": "boolean"},
 					"externallyClocked": {"type": "boolean"},
 					"inputChannels": {"type": "integer"}, "outputChannels": {"type": "integer"},
 					"captureSeconds": {"type": "number"}, "inputLatency": {"type": "integer"},
@@ -3842,8 +3897,11 @@ namespace gnubase::engine
 				"settings.changed.\n"
 				"Recorded input goes where the transport played the device's input + output latency before it "
 				"arrived, so what is played along to or looped back lines up with what played (recordOffset in "
-				"audio.get). recordShift (frames, -65536 to 65536) moves recordings that much later, for drivers that "
-				"report their latency wrong. captureSeconds (0 to 600, by default 0, or 60 for the dummy device) keeps "
+				"audio.get); adjustRecordLatency (Adjust for Record Latency, on by default) adds the main mix's path "
+				"latency, the plugin and strip latency that delays playback, so recordings line up with what the "
+				"performer heard. recordShift (frames, -65536 to 65536) moves recordings that much later, for drivers "
+				"that report their latency wrong. captureSeconds (0 to 600, by default 0, or 60 for the dummy device) "
+				"keeps "
 				"that much of what the inputs record in memory for audio.captureInput, e.g. for a loopback test. "
 				"directMonitoring: the driver monitors audio tracks' inputs itself, "
 				"without the engine's latency, for tracks that play into an output bus (canMonitorDirectly in "
@@ -3879,7 +3937,8 @@ namespace gnubase::engine
 			{"audio.set", 1,
 				"Changes the audio device's settings and keeps the others: the parameters of audio.setDevice except "
 				"backend, device, start, fallBackToDummy and remember, e.g. sampleRate, blockSize, clockSource, "
-				"recordShift or directMonitoring. The device opens again with them, as for audio.reset, and runs on if "
+				"recordShift, adjustRecordLatency or directMonitoring. The device opens again with them, as for "
+				"audio.reset, and runs on if "
 				"it ran. If it can't open with them, "
 				"it opens again with the settings it had and the command fails; if those fail too, there is no device. "
 				"sampleRate and blockSize are saved as the user settings audio.sampleRate and audio.blockSize, which "
@@ -4011,7 +4070,8 @@ namespace gnubase::engine
 			{"audio.get", 1,
 				"The audio device (its backend, id, name, format, channel names, latencies in frames, clock source, "
 				"whether it has a control panel, whether it can monitor directly and does (directMonitoring), the "
-				"record shift and the record offset: inputLatency + outputLatency - recordShift, from 0 to 196608), "
+				"record shift and the record offset: inputLatency + outputLatency + the main mix's path latency while "
+				"adjustRecordLatency is on - recordShift, from 0 to 196608), "
 				"whether it runs, how many frames it has processed and, if it is the dummy device, captured, how many "
 				"frames "
 				"of audio track playback were silent because a disk stream "
@@ -4277,6 +4337,9 @@ namespace gnubase::engine
 				// No cue thread runs offline: what the chord pads' remote keys did applies now.
 				if (Json events = padEvents(); !events.is_null())
 					context.call("chordPads.remoteInput", {{"events", std::move(events)}});
+				// Nor what came in on the quick controls' remote control input (#195).
+				if (Json events = quickControlRemoteEvents(); !events.is_null())
+					context.call("quickControl.remoteInput", {{"events", std::move(events)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);

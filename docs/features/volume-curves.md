@@ -14,7 +14,7 @@ The volume of audio events and their volume curves, and the audio segments of a 
 
 `ui::EventDisplay` (`src/ui/eventvolume.cpp`) shows and edits them through the engine API.
 
-- **Volume lines**: `<fade-lines>` ([canvas.md](canvas.md)) draws an audio event's volume times its curve as a line in `stroke-color`, from silence at the bottom of the lane to +6 dB at its top (`ui::g_volumeLineTop`), so 0 dB is half way up, with the shape the engine plays (`engine::curveGain`). Events at 0 dB without a curve have none; the selected ones show squares at their points.
+- **Volume lines**: `<fade-lines>` ([canvas.md](canvas.md)) draws an audio event's volume times its curve as a line in `stroke-color`, from silence at the bottom of the inset lane to +6 dB at its top (`ui::g_volumeLineTop`), so 0 dB is half way up, with the shape the engine plays (`engine::curveGain`). Events at 0 dB without a curve have none; the selected ones show squares at their points.
 - **Waveforms** (pp. 399, 402): an audio event's waveform is drawn with its volume and curve, each pixel's peaks scaled by the gain at its middle (`ui::Waveform::setVolume`), also while the event volume control or a curve point is dragged. Events inside audio parts are drawn as their peaks are.
 - **Event volume control** (p. 401): a square at the bottom left of a selected audio event, 16 dp in from its start,
   past the 6 dp edge at its lower corner that resizes it; events less than 32 dp wide show none, as the reference shows

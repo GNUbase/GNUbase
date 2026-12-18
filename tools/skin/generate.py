@@ -135,10 +135,11 @@ NINE_NAMES = [
     "scrollbar-track-vertical", "scrollbar-track-horizontal", "scrollbar-thumb-vertical", "scrollbar-thumb-horizontal",
     "scrollbar-thumb-vertical-hover", "scrollbar-thumb-horizontal-hover", "slider-track", "slider-fill",
     "fader-track", "meter-background", "track-row-selected", "track-row-folder",
+    "track-row-selected-hover", "track-row-folder-hover",
 ]
 
 # Skins only the flat look uses: every theme has them, and the framed themes' manifests mark them "unused".
-FLAT_ONLY = {"track-row-selected", "track-row-folder"}
+FLAT_ONLY = {"track-row-selected", "track-row-folder", "track-row-selected-hover", "track-row-folder-hover"}
 
 FIXED_NAMES = [
     "dropdown-arrow", "checkbox-off", "checkbox-on", "checkbox-mixed", "radio-off", "radio-on",
@@ -341,10 +342,14 @@ def nine_svg(name: str, theme: dict) -> tuple[int, int, str, dict]:
     elif name.startswith("track-row-"):
         # Drawn over a track list row's color strip stretched across the row (#1314): the row's own color, mostly
         # opaque, lets the track's color through as a tint, and leaves it whole in the strip at the left and, for the
-        # selected row, in a line around it.
-        selected = name.endswith("selected")
+        # selected row, in a line around it. A hovered row lets more of the track's color through (#1800).
+        state = name.removeprefix("track-row-")
+        hover = state.endswith("-hover")
+        if hover:
+            state = state.removesuffix("-hover")
+        selected = state == "selected"
         top = 1 if selected else 0
-        tint = .24 if selected else .2
+        tint = (.24 if selected else .2) + (.06 if hover else 0)
         radius = max(1, r - 1) if selected else 0
         body = (f'<rect x="{STRIP}" y="{top}" width="{w - STRIP - top}" height="{h - 2 * top}" rx="{radius}" '
                 f'fill="{c["surfaceRaised"]}" fill-opacity="{1 - tint:g}"/>')
@@ -556,19 +561,27 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # strip is positioned, so it paints over what flows in the row: what comes after it in the row is positioned
         # too and paints over it in order, and the folder's toggle, which comes before it, is lifted above it. No
         # row is a stacking context of its own, which would keep a drop-down list in the controls under the rows
-        # below it.
+        # below it; the controls' select boxes are lifted above the folder toggles (#1800).
         (".track-list .track-color", {"width": f"{STRIP}dp"}, {}),
         (".track-list .track-name, .track-list .track-name-field, .track-list .track-versions-toggle, "
          ".track-list .track-controls", {"position": "relative"}, {}),
-        (".track-list listitem > .tree-toggle", {"position": "relative", "z-index": "1"}, {}),
+        (".track-list listitem > .tree-toggle", {"position": "relative", "z-index": "0.5"}, {}),
         (".track-list .track-name", {"font-weight": "500"}, {}),
+        # The row's buttons compact in the flat look, as the mockup shows them (#1800)
+        (".track-list .track-controls button", {"width": "20dp", "height": "18dp"}, {}),
         (".track-list listitem[type=folder]:not(.colorized) .track-color[color]",
          {"width": "auto", "right": "0", "decorator": skin("track-row-folder")}, {}),
-        (".track-list listitem.selected .track-color[color]",
+        (".track-list listitem.selected[type] .track-color[color]",
          {"width": "auto", "right": "0", "border-radius": f"{r['control']}dp", "decorator": skin("track-row-selected")},
          {}),
+        # A colored folder or selected row changes its skin under the mouse (#1800)
+        (".track-list listitem[type=folder]:not(.colorized):hover .track-color[color]",
+         {"decorator": skin("track-row-folder-hover")}, {}),
+        (".track-list listitem.selected[type]:hover .track-color[color]",
+         {"decorator": skin("track-row-selected-hover")}, {}),
         # Record Enable in the record color while it is off, as the transport's Record
         (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
+        (".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon", {"image-color": record}, {}),
         # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
         # track's color, which a track without a color doesn't have (#1316)
         (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
@@ -860,12 +873,17 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Events in their colors (#1312): the lanes' events, muted and selected ones and folder data blocks, off the
         # lanes' edges in the default theme; the events tinted, their waveforms in their colors.
         (".event-display event-lanes.events, .event-display event-lanes.muted-events, "
-         ".event-display event-lanes.selected-events, .event-display event-lanes.folder-data",
+         ".event-display event-lanes.selected-events, .event-display event-lanes.folder-data, "
+         ".event-display .marker-events, .event-display fade-lines",
          {"event-inset": event_look["inset"]}),
         (".event-display event-lanes.events", event_look["lanes"]),
         (".event-display .waveforms waveform", {"own-color-tint": event_look["tint"], "event-inset": event_look["inset"]}),
         # Names of events and MIDI parts' contents (#1313), off the lanes' edges as the events are
         (".event-display event-names, .event-display part-contents", {"event-inset": event_look["inset"]}),
+        # Muted events' and parts' names and notes dimmed as their bodies are (#1830).
+        (".event-display event-names.muted-events", {"color": mix(c["textMuted"], c["surface"], .35)}),
+        (".event-display part-contents.muted-events", {"color": mix(c["textMuted"], c["surface"], .35),
+                                                       "stroke-color": mix(c["textMuted"], c["surface"], .35)}),
         (".event-display .overview", {"background-color": c["surface"]}),
         (".event-display .overview event-lanes", {"color": mix(c["surface"], c["accent"], .45),
                                                   "stroke-color": "transparent"}),
@@ -1360,6 +1378,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".info-line .info-label, .inspector-label", {"color": c["textMuted"]}),
         (".insert.bypassed, .insert.inactive", {"color": c["textMuted"]}),
         (".insert.empty .insert-name", {"color": c["textMuted"]}),
+        # Slots after the pre-/post-fader divider (#113, docs/features/plugin-slots.md): the divider's line and the
+        # post-fader slots, which differ in color from the pre-fader ones
+        (".insert.post-fader", {"color": c["textMuted"]}),
+        (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

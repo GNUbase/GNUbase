@@ -2168,9 +2168,15 @@ namespace gnubase::ui
 		const Json* known = m_display.automationTargets(json->at("track").get<uint64_t>());
 		const Json targets = known != nullptr ? *known : Json::array();
 		m_parameterLane = lane;
+		// Freeze Trim (reference manual p. 889): the lane's trim curve goes into its curve, when it keeps one.
+		const bool trimmable = m_display.unaddedLane(lane) == nullptr && !json->value("trim", Json::array()).empty();
 		std::string rml = R"(<input type="text" class="automation-search" placeholder="Search"/>)"
 						  R"(<menuitem automation-function="remove">Remove Parameter</menuitem>)"
-						  R"(<menuitem automation-function="removeUnused">Remove Unused Parameters</menuitem>)";
+						  R"(<menuitem automation-function="removeUnused">Remove Unused Parameters</menuitem>)"
+						  R"(<menuitem automation-function="freezeTrim")";
+		if (!trimmable)
+			rml += R"( disabled="")";
+		rml += R"(>Freeze Trim</menuitem>)";
 		if (json->at("target").at("type") == "plugin")
 			if (const Json* target = targetOf(*json))
 				rml += R"(<menuitem automation-function="onlyPlugin">Show Only Automation Tracks of )" +
@@ -2226,13 +2232,29 @@ namespace gnubase::ui
 		if (event.GetId() != Rml::EventId::Click)
 			return;
 		const auto function = target->GetAttribute<Rml::String>("automation-function", "");
+		if (!function.empty() && target->HasAttribute("disabled"))
+			return;
 		if (function == "remove") // with its points, and the automation track closes (reference manual p. 878)
+		{
 			m_display.removeAutomationLane(m_parameterLane);
+		}
 		else if (function == "removeUnused")
+		{
 			m_display.removeUnusedAutomation(track);
+		}
+		else if (function == "freezeTrim")
+		{
+			// Freeze Trim of this parameter (reference manual p. 889), in one undo step.
+			if (const Json* lane = laneOf(m_parameterLane);
+				lane != nullptr && m_display.unaddedLane(m_parameterLane) == nullptr)
+				m_binding.send("automation.freezeTrim", {{"lane", lane->at("id")}});
+		}
 		else if (function == "onlyPlugin")
+		{
 			m_display.showOnlyPlugin(m_parameterLane);
+		}
 		else if (target->HasAttribute("target-index"))
+		{
 			if (const Json* targets = m_display.automationTargets(track))
 			{
 				const auto index = target->GetAttribute<int>("target-index", 0);
@@ -2240,6 +2262,7 @@ namespace gnubase::ui
 					m_display.setAutomationTarget(
 						m_parameterLane, targets->at(static_cast<size_t>(index)).at("target"));
 			}
+		}
 	}
 
 	const TrackList::Row* TrackList::rowOf(Rml::Element* element) const
@@ -3606,6 +3629,14 @@ namespace gnubase::ui
 		const double dy = (y - m_dragY) / dpRatio();
 		if (m_drag == Drag::Height)
 		{
+			// The list learns that the button went up, e.g. in another window where no mouseup reaches it, from RmlUi
+			// clearing :active: the drag ends then instead of resizing until the next press (#1258).
+			if (!m_root->IsPseudoClassSet("active"))
+			{
+				m_drag = Drag::None;
+				endHeightDrag();
+				return;
+			}
 			// Only once it moves up or down: a track's height while its in-place editor is open is larger than its
 			// own, which a press alone would make its own.
 			if (dy == 0.0 && m_dragTracks.empty())

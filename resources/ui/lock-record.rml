@@ -31,11 +31,17 @@
 	<script>
 		LockRecord = {}
 
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
 		function LockRecord.open(document)
 			LockRecord.punchOut = document:GetAttribute("action") == "punchOut"
 			if LockRecord.punchOut then
-				document:GetElementById("lock-record-question").inner_rml = "Recording is locked. Punch out anyway?"
-				document:GetElementById("lock-record-confirm").inner_rml = "Punch Out"
+				document:GetElementById("lock-record-question").inner_rml =
+					escape(gnubase.ui.translate{id="lockRecord.punchOutQuestion"})
+				document:GetElementById("lock-record-confirm").inner_rml =
+					escape(gnubase.ui.translate{id="lockRecord.punchOut"})
 			end
 		end
 
@@ -49,13 +55,14 @@
 		end
 	</script>
 </head>
-<body onshow="LockRecord.open(document)">
+<body onshow="LockRecord.open(document)" data-i18n-document-title="lockRecord.title">
 	<dialog id="lock-record-dialog">
-		<div class="dialog-titlebar">Lock Record</div>
-		<div class="row" id="lock-record-question">Recording is locked. Stop it anyway?</div>
+		<div class="dialog-titlebar" data-i18n="lockRecord.title"/>
+		<div class="row" id="lock-record-question" data-i18n="lockRecord.stopQuestion"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="lock-record-confirm" class="primary" onclick="LockRecord.confirm(document)">Stop</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="lock-record-confirm" class="primary" onclick="LockRecord.confirm(document)"
+				data-i18n="common.stop"/>
 		</div>
 	</dialog>
 </body>

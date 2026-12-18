@@ -256,12 +256,12 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id :
-			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
-				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
-				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
-				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(),
-				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId()})
+		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
+				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
+				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
+				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
+				 ContextMenu::extensionId(), RemoteControls::extensionId(), Gui::extensionId(),
+				 TrackInfoListener::extensionId(), LowLatency::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -318,6 +318,8 @@ namespace gnubase::plugin::remote
 			info.audioPortsActivatable = activation->audioPortsActivatableWhileProcessing();
 		if (const auto* voices = extension<Voices>(plugin); voices != nullptr && active)
 			info.hasVoices = voices->voiceInfo(info.voices);
+		if (const auto* low = extension<LowLatency>(plugin))
+			info.lowLatency = low->lowLatency();
 		return info;
 	}
 
@@ -358,6 +360,7 @@ namespace gnubase::plugin::remote
 		writer.u32(info.voices.voiceCount);
 		writer.u32(info.voices.voiceCapacity);
 		writer.u32(info.voices.flags);
+		writer.u8(info.lowLatency ? 1 : 0);
 	}
 
 	bool read(Reader& reader, PluginInfo& info)
@@ -408,6 +411,7 @@ namespace gnubase::plugin::remote
 		info.voices.voiceCount = reader.u32();
 		info.voices.voiceCapacity = reader.u32();
 		info.voices.flags = reader.u32();
+		info.lowLatency = reader.u8() != 0;
 		return reader.ok() && channelsOf(info.inputs) <= 256 && channelsOf(info.outputs) <= 256;
 	}
 

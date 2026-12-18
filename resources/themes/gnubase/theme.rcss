@@ -550,7 +550,7 @@
 	{
 		background-color: #090b18;
 	}
-	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
 		event-inset: 2dp;
 	}
@@ -569,6 +569,15 @@
 	.event-display event-names, .event-display part-contents
 	{
 		event-inset: 2dp;
+	}
+	.event-display event-names.muted-events
+	{
+		color: #777e94;
+	}
+	.event-display part-contents.muted-events
+	{
+		color: #777e94;
+		stroke-color: #777e94;
 	}
 	.event-display .overview
 	{
@@ -1885,6 +1894,14 @@
 	{
 		color: #aeb7d0;
 	}
+	.insert.post-fader
+	{
+		color: #aeb7d0;
+	}
+	.insert-divider.at .insert-divider-line
+	{
+		background-color: #10dff2;
+	}
 	menuitem svg.effect-favorite
 	{
 		color: #aeb7d0;
@@ -2341,11 +2358,16 @@
 	.track-list listitem > .tree-toggle
 	{
 		position: relative;
-		z-index: 1;
+		z-index: 0.5;
 	}
 	.track-list .track-name
 	{
 		font-weight: 500;
+	}
+	.track-list .track-controls button
+	{
+		width: 20dp;
+		height: 18dp;
 	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
@@ -2353,14 +2375,26 @@
 		right: 0;
 		decorator: svg-ninepatch(track-row-folder.svg, 3 3 3 7);
 	}
-	.track-list listitem.selected .track-color[color]
+	.track-list listitem.selected[type] .track-color[color]
 	{
 		width: auto;
 		right: 0;
 		border-radius: 5dp;
 		decorator: svg-ninepatch(track-row-selected.svg, 6 6 6 11);
 	}
+	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
+	{
+		decorator: svg-ninepatch(track-row-folder-hover.svg, 3 3 3 7);
+	}
+	.track-list listitem.selected[type]:hover .track-color[color]
+	{
+		decorator: svg-ninepatch(track-row-selected-hover.svg, 6 6 6 11);
+	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
+	{
+		image-color: #ff5270;
+	}
+	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
 		image-color: #ff5270;
 	}

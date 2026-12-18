@@ -599,8 +599,8 @@ namespace gnubase::ui
 	Inspector::Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
 		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
 		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
-		: m_binding(binding), m_stepOwner(binding.stepOwner("inspector")), m_root(root.GetObserverPtr()),
-		  m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
+		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
+		  m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop), m_editChannel(std::move(editChannel)),
 		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
 		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.

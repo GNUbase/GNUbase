@@ -403,6 +403,8 @@ namespace gnubase::app
 		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
+		// The MIDI editor the window and focus zone are in, for Activate Next Part and Activate Previous Part, or null.
+		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
 		// gnubase.ui.openProject{path = file}, which opens a project file through the File menu's open path, for
@@ -455,6 +457,12 @@ namespace gnubase::app
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		void dropSampleRegion(const engine::Json& region, float x, float y);
+		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
+		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
+		void dropAudioEventElsewhere(uint64_t event, float x, float y);
+		// Drag MIDI Phrase to Project dropped outside the sampler panel's window (SamplerPanel::onPhraseDrop, pp. 720,
+		// 735-736) on the project window: track is the sampler's, x and y are in the panel window's pixels.
+		void dropSamplerPhrase(uint64_t track, float x, float y);
 		// Arranger events dragged from the lane and dropped at a point of the project window outside it, on the
 		// arranger editor's window (g_arrangerDrop, p. 409); whether its element there took them.
 		bool dropArrangerEvents(const std::string& events, float x, float y);
@@ -595,6 +603,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_addBus;
 
 		Rml::ObserverPtr<Rml::Element> m_studioSetup;         // the open studio setup dialog's document
+		uint64_t m_quickControlRemoteFocus = 0;               // the track last sent to quickControl.remoteFocus
 		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
@@ -689,6 +698,15 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_workspaces;          // the open workspaces organizer's document
 		Rml::ObserverPtr<Rml::Element> m_profiles;            // the open profile manager's document
 		Rml::ObserverPtr<Rml::Element> m_windowsDialog;       // the open Windows dialog's document
+		// The constructor's setup steps, in the order it runs them.
+		void setupShellHooks();
+		void setupTempoKeys();
+		void setupPanels();
+		void setupFileCommands();
+		void setupTrackCommands();
+		void setupProjectCommands();
+		void setupTrackKeys();
+		void setupTransportKeys();
 		// User scripts (#209).
 		void addScripts();
 		// Finds the scripts in the folder and makes their commands; returns whether they changed.

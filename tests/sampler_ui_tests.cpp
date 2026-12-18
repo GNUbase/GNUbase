@@ -75,6 +75,35 @@ namespace
 
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
 
+		Json box(ui::WindowId window, const std::string& selector)
+		{
+			return app.ui().dom(window, selector, 0).at("elements").at(0).at("box");
+		}
+
+		// Floats the sampler panel in a window of its own above the project window, each half the screen, and returns
+		// its window.
+		const ui::Window* floatPanel()
+		{
+			app.appUi().docking().setFloating("sampler", true);
+			const ui::Window* window = nullptr;
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					window = app.appUi().docking().windowOf("sampler");
+					return window != nullptr &&
+						!app.ui().dom(window->id(), "#sampler-panel [parameter]", 0).at("elements").empty();
+				}));
+			// The empty lower zone left behind stays open with its height; close it so that the project window's
+			// lanes fit in its half of a small monitor too.
+			app.appUi().docking().setVisible("project", "lower", false);
+			const ui::Rect screen = app.shell().displays().front().usable;
+			app.shell().setBounds(
+				app.main().id(), {screen.x, screen.y + (screen.height / 2), screen.width, screen.height / 2});
+			app.shell().setBounds(window->id(), {screen.x, screen.y, screen.width, screen.height / 2});
+			app.shell().step(std::chrono::milliseconds(0));
+			return window;
+		}
+
 		// The display's waveform in the main window.
 		ui::Waveform* wave()
 		{
@@ -191,6 +220,19 @@ namespace
 		uint64_t track = 0;
 		uint64_t channel = 0;
 	};
+
+	// A point of one window's pixels in another window's pixels, as captured mouse input stays in the window
+	// pressed.
+	ui::Point pixelsIn(const ui::Shell& shell, ui::WindowId from, const ui::Size& fromPixels, const ui::Point& at,
+		ui::WindowId to, const ui::Size& toPixels)
+	{
+		const ui::Rect fromBounds = shell.bounds(from);
+		const ui::Rect toBounds = shell.bounds(to);
+		const double screenX = fromBounds.x + (static_cast<double>(at.x) * fromBounds.width / fromPixels.width);
+		const double screenY = fromBounds.y + (static_cast<double>(at.y) * fromBounds.height / fromPixels.height);
+		return {static_cast<int>(std::lround((screenX - toBounds.x) * toPixels.width / toBounds.width)),
+			static_cast<int>(std::lround((screenY - toBounds.y) * toPixels.height / toBounds.height))};
+	}
 }
 
 TEST_CASE("the sampler panel shows the selected sampler track and sets its parameters", "[ui]")
@@ -1554,6 +1596,59 @@ TEST_CASE("an audio event dragged from the event display onto the panel loads in
 	CHECK(events[0].at("position") == 0);
 }
 
+TEST_CASE("an audio event dragged from the event display onto the panel in a window of its own loads into the sampler",
+	"[ui]")
+{
+	// Reference manual p. 710 (#1122): the event's section loads across the windows, keeping the lock's settings.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	const Json media = f.app.call("media.add", {{"path", f.other.u8string()}}).at("media");
+	const Json clip = f.app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const uint64_t event =
+		f.app
+			.call("audioEvent.add",
+				{{"track", f.audio}, {"clip", clip}, {"position", 0}, {"offset", 6000}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	f.open();
+	f.set("Cutoff", 1000.0);
+	f.click("#sampler-lock");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#sampler-lock[checked]").empty(); }));
+	const ui::Window* panel = f.floatPanel();
+	const ui::WindowId project = f.app.main().id();
+	ui::EventDisplay& display = *f.display;
+	REQUIRE(f.app.waitUntil([&] { return display.project().at("audioEvents").size() == 1; }));
+	const Json area = f.box(".event-area");
+	const ui::TimelineView& shown = display.view();
+	const double seconds = 12000.0 / 48000.0 / 2;
+	const ui::Point from{
+		static_cast<int>(std::lround(area.at("x").get<double>() + ((seconds - shown.start) / shown.scale))),
+		static_cast<int>(std::lround(area.at("y").get<double>() + display.laneTops().at(0) + 10.0))};
+	const Json target = f.box(panel->id(), "#sampler-display");
+	const ui::Point at{
+		static_cast<int>(std::lround(target.at("x").get<double>() + (target.at("width").get<double>() / 2))),
+		static_cast<int>(std::lround(target.at("y").get<double>() + (target.at("height").get<double>() / 2)))};
+	const ui::Point to =
+		pixelsIn(f.app.shell(), panel->id(), panel->pixelSize(), at, project, f.app.main().pixelSize());
+	f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
+	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") == clip; }));
+	CHECK_THAT(f.parameter("Start"), WithinAbs(0.25, 1e-9));
+	CHECK_THAT(f.parameter("End"), WithinAbs(0.75, 1e-9));
+	CHECK(f.parameter("Cutoff") == 1000.0);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json file = f.app.ui().dom(panel->id(), "#sampler-file", 0).at("elements");
+			return !file.empty() && file[0].value("text", "") == "other";
+		}));
+	const Json events = f.app.call("project.get").at("audioEvents");
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("id") == event);
+	CHECK(events[0].at("track") == f.audio);
+	CHECK(events[0].at("position") == 0);
+}
+
 TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dropped", "[ui]")
 {
 	// Reference manual pp. 720, 735-736 (#1122): the button is there in Slice playback mode; dropped on a track's lane,
@@ -1577,6 +1672,53 @@ TEST_CASE("Drag MIDI Phrase to Project makes a part of the slices where it is dr
 	const ui::Point to{static_cast<int>(std::lround(area.at("x").get<double>() + ((1.0 - shown.start) / shown.scale))),
 		static_cast<int>(std::lround(area.at("y").get<double>() + display.laneTops().at(index) + 10.0))};
 	f.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, to});
+	Json parts;
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			parts = f.app.call("project.get").at("midiParts");
+			return parts.size() == 1;
+		}));
+	CHECK(parts[0].at("track") == f.track);
+	CHECK(parts[0].at("notes").size() == 4);
+	// 1 s is two quarter notes at 120 BPM; the drop lies within a pixel of it.
+	const double quarters = 2.0 * shown.scale;
+	CHECK_THAT(parts[0].at("position").get<double>() / 1720320.0, WithinAbs(2.0, quarters));
+}
+
+TEST_CASE("Drag MIDI Phrase to Project drops from the panel in a window of its own on a track's lane", "[ui]")
+{
+	// Reference manual pp. 720, 735-736 (#1122): the phrase drag reaches the project window across the windows.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.open();
+	f.set("Playback mode", 1.0);
+	f.set("Slices", 4.0);
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Playback mode") == 1.0 && f.parameter("Slices") == 4.0; }));
+	const ui::Window* panel = f.floatPanel();
+	const ui::WindowId project = f.app.main().id();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json disabled = f.app.ui().dom(panel->id(), "#sampler-phrase[disabled]", 0).at("elements");
+			return disabled.empty() && !f.app.ui().dom(panel->id(), "#sampler-phrase", 0).at("elements").empty();
+		}));
+	const ui::EventDisplay& display = *f.display;
+	const auto lane = std::find(display.laneTracks().begin(), display.laneTracks().end(), f.track);
+	REQUIRE(lane != display.laneTracks().end());
+	const auto index = static_cast<size_t>(lane - display.laneTracks().begin());
+	const Json area = f.box(".event-area");
+	const ui::TimelineView& shown = display.view();
+	const ui::Point inProject{
+		static_cast<int>(std::lround(area.at("x").get<double>() + ((1.0 - shown.start) / shown.scale))),
+		static_cast<int>(std::lround(area.at("y").get<double>() + display.laneTops().at(index) + 10.0))};
+	const ui::Point to =
+		pixelsIn(f.app.shell(), project, f.app.main().pixelSize(), inProject, panel->id(), panel->pixelSize());
+	const Json button = f.box(panel->id(), "#sampler-phrase");
+	const ui::Point from{
+		static_cast<int>(std::lround(button.at("x").get<double>() + (button.at("width").get<double>() / 2))),
+		static_cast<int>(std::lround(button.at("y").get<double>() + (button.at("height").get<double>() / 2)))};
+	f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
 	Json parts;
 	REQUIRE(f.app.waitUntil(
 		[&]

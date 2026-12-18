@@ -165,13 +165,12 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: the formant settings (p. 719) and the warp's own modes, transient slicing
-(the grid and manual modes and the phrase's notes at those slices are there), the envelope editors in the panel (the
-nodes are parameters, but the panel shows no node editor yet), Hot Swap Preview Sample that restores the sample before,
-the sampler panel's own undo history, loading a MIDI part dragged onto the panel (rendered through its instrument,
-p. 711) and an audio event dragged onto the panel in a window of its own, and transferring the sample to another
-instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes,
-#122) and preset section are open too (#1122).
+Not yet: the formant settings (p. 719) and the warp's own modes, transient slicing (the grid and manual modes and the
+phrase's notes at those slices are there), the envelope editors in the panel (the nodes are parameters, but the panel
+shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's own undo
+history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711), and transferring the
+sample to another instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with
+the write modes, #122) and preset section are open too (#1122).
 
 ## In the UI
 
@@ -268,15 +267,17 @@ root `.sampler-panel` has the class `.empty`):
   button held, e.g. to Alt+Tab, since the button may then go up over another application, where the window doesn't
   hear it (`SdlWindowSystem`, #1191).
 - A file dropped on the panel loads into the sampler (`sampler.load` with `path`, p. 710), and so does an audio event
-  dragged onto it from the event display, while the panel is in the project window's lower zone (`sampler.load` with
-  `event`, its section as Start and End; #1122): the event display hands a drag of events that ends outside it to
-  `EventDisplay::onDropEvent`, and the events move only when nothing takes them. Both keep the settings with Lock
-  Parameter Settings.
+  dragged onto it from the event display (`sampler.load` with `event`, its section as Start and End; #1122): the event
+  display hands a drag of events that ends outside it to `EventDisplay::onDropEvent` while the panel is in the project
+  window's lower zone, and to `EventDisplay::onDropEventElsewhere` from its RmlUi drag's `dragend` when the panel is
+  in a window of its own; the events move only when nothing takes them. Both keep the settings with Lock Parameter
+  Settings.
 - **Drag MIDI Phrase to Project** (pp. 720, 735-736, #1122): the button is a drag element (`drag: drag-drop`) whose
   attribute `phrase` names the sampler track while it is enabled. Dropped on a track's lane in the event display, which
   hears the drop (`dragdrop`), it runs `sampler.slicePhrase` with that track and the time there, so the part plays the
-  slices in their order and its notes can be moved to play them in another. Like an audio event dragged onto the
-  panel, this works while the panel is in the project window's lower zone.
+  slices in their order and its notes can be moved to play them in another. In a window of its own the drop ends
+  outside the panel window: its `dragend` (`SamplerPanel::onPhraseDrop`) reaches the event display through the app, at
+  the same point of the project window.
 - **Key commands** (p. 717, #1122): a press in the display gives the panel the keyboard focus. The panel is the focus
   zone `sampler`, where the project window's zoom keys zoom the display instead ([key-commands.md](key-commands.md)):
   H and G (`samplerPanel.zoomIn`, `samplerPanel.zoomOut`) halve and double the part shown around its middle, as far
@@ -366,3 +367,6 @@ returns while the stretch is held back and that an offline render waits for it, 
 before until the stretch is ready and a sounding voice keeps its place in the longer buffer, and that Quality and
 Turntable don't apply while Warp is on; `tests/sampler_ui_tests.cpp` checks that the panel disables them while Warp is
 on.
+#1122 then let an audio event and Drag MIDI Phrase to Project cross windows: `tests/sampler_ui_tests.cpp` drags an
+audio event from the event display onto the panel in a window of its own, keeping the lock's settings, and drags Drag
+MIDI Phrase to Project from the panel in a window of its own onto the sampler track's lane.

@@ -189,8 +189,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again once it
   opens, so it never asks about changes that are gone: if the project was saved meanwhile, the question closes
   unanswered and the command runs at once (#985). Quitting asks the same however it is asked for: File > Quit, the main
-  window's close button or Alt+F4, and the OS's quit request (the macOS app menu's and the Dock's Quit, and the signals
-  SIGINT, Ctrl+C in the terminal GNUbase runs in, and SIGTERM, which SDL turns into its quit request), which
+  window's close button or Alt+F4, and the OS's quit request (the macOS app menu's and the Dock's Quit), which
   `Shell::onQuitRequest` hands to `ProjectFiles` instead of quitting at once. A project dialog that is open then, such
   as the start screen, closes as cancelled first (`ui::closeDialog`, as its Cancel button would), and the questions and
   start screens that wait for it go too, so that the quit question is next instead of one of them; an error that waits
@@ -198,9 +197,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   coming or open: SDL follows the close request of the last visible window with its own quit request in the same step,
   and the user may close the window again while the question waits. After Cancel the next request asks again, even when
   the Cancel came before the engine answered the question's second look at `project.revision` (#1454), and so it does
-  when the question went unanswered with its window, such as a panel's own window where File > Quit's key asked.
-  The window with the question comes to the front, restored if it is minimized (`Shell::raise`), when the question
-  opens and again for each request that finds it open, so that a request never seems ignored (#615, #688).
+  when the question went unanswered with its window, such as a panel's own window where File > Quit's key asked. The
+  window with the question comes to the front, restored if it is minimized (`Shell::raise`), when the question opens and
+  again for each request that finds it open, so that a request never seems ignored (#615, #688). SIGINT (Ctrl+C in the
+  terminal GNUbase runs in) and SIGTERM ask no question, as nobody may be there to answer it (an OS shutdown, a service
+  manager): with unsaved changes, GNUbase writes an auto-save backup as a timed auto save does, never over the project
+  file, and quits (`Shell::onSignalQuit`, `ProjectFiles::quitOnSignal`; SDL's signal handlers are off, the window system
+  handles them).
 - **Start screen.** `start-screen.rml`, the minimal version of the reference's hub: the templates with Create, Create
   Empty Project, the recent projects that are still there with Open, and Open Other..., which asks for a file. A double
   click on a row, or Enter while its list has the focus, does what the list's button does. File > New Project opens it,
@@ -338,12 +341,10 @@ in the File menu; asking whether to keep audio recorded since the last save on R
 with Activate Project; the time of the last edit in auto save names; Run Setup on Create New Project and Open Last
 Project on Startup.
 
-Quit requests (#615): a signal waits for the unsaved changes question like the other requests, although on a Linux
-shutdown or a `kill` nobody may answer it before SIGKILL: whether a signal should rather quit after an auto save is
-still to decide. What the OS does with the question's window (the Dock's Quit with the main window minimized, a Linux
-session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS only:
-on Linux they run on SDL's offscreen video driver, which can't minimize a window, so there they check only that the
-question opens once, in the window where it was asked.
+Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
+Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS
+only: on Linux they run on SDL's offscreen video driver, which can't minimize a window, so there they check only that
+the question opens once, in the window where it was asked.
 
 ## Checks
 
@@ -368,49 +369,50 @@ extension in upper case, asking before it replaces a file the dialog didn't name
 window it was asked in went, and of a device name where it can be a file, not on Windows 10) and Save New Version after
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
-request with and without unsaved changes, SDL's close and quit requests for the last window and more requests while the
-question is open asking one question (the same document stays open) that Cancel and Discard answer, a question asked in
-a panel's own window that closes with it leaving the next quit request to ask again, the start screen's buttons and
-double clicks, creating a project in the folder a dialog chose or in the default location and Save proposing it there,
-an error for a project folder that can't be made, the Hub Settings dialog and the start screen's Project Location
-fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user locations added,
-moved and removed and their projects opened, renamed and deleted from the start screen (with `project.inLocations`,
-`project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of the Projects page and
-the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as Template's description
-and category, the start screen's Sorting Options and template category filter sorting and filtering its lists, a user
-location's too, with the selected row kept on its file, and keeping them in `hub.sorting` and `hub.templateCategory`,
-the templates' descriptions under Display File Paths and Template Descriptions (with `project.templates`' `description`,
-`category` and `modified` on their own), the start screen's Audio Driver select choosing the device of `audio.setDevice`
-and remembering it and its Control Panel button being disabled for a driver without one, its Play Test Signal switching
-the test signal on and off, the Output Level meter showing it, closing the start screen switching it off and the button
-disabled without a stereo main mix (`tests/audio_tests.cpp` renders the signal of `audio.testSignal` on its own), its
-Select Stereo Output changing the main mix's ports of the open project as an undo step and, without a project open, of
-the project new empty projects take and of the Default output preset, offering no pair with a hidden port and the ports'
-Show As names, disabled without a stereo main mix (with `audio.ports`' `mainMix` on its own), the recent projects' Play
-Project Preview playing a preview without opening the project, disabled without one, and closing the start screen
-stopping it, the Project menu's Project Preview items creating and removing a preview, setting its start to the cursor,
-Remove disabled without one and Create enabled while Create when Closing Projects is on, which the toggle sets and
-shows, the templates' category icons, Show in File Explorer in the lists' menus showing the row's file, its context
-menus removing recent projects and renaming and deleting templates (with the engine's `project.renameTemplate` and
-`project.deleteTemplate` on their own), a failed rename's error opening before the start screen again and quitting while
-they ask not opening it again, Save as Template and Back up Project, and the error dialog for a failed save and backup,
-and for failed auto saves: once per reason and again after File > Save, in place of the open error when the reason
-changes, at the next failure if another project dialog kept it from showing, once the auto fades dialog and the studio
-setup over it closed or a modal document hid, without another failure, not in place of a newer failure's error that came
-in the step the dialog closed, before or after it, nor when the app ends while it waits, but not after an auto save
-succeeded or the project was saved or reverted meanwhile, nor when a success follows the failure before the UI heard of
-either, not kept away by a modal dialog in a panel's own window, again after the unsaved changes question or a failed
-save's error took its place, the unsaved changes question and a failed save's error waiting for the start screen and
-Save as Template and opening in the order they came, an open dialog that goes with its window letting the next one open,
-a question that waited not asking once the project was saved meanwhile, an error whose window closed while it waited
-showing in the main window, a quit request dropping the questions and start screens that wait so that its own question
-is next, a quit question that waits behind an error and goes with its window leaving the next quit request to ask again,
-a quit question that opens after a newer question came still answering, so that Cancel there leaves quitting working, a
-quit question cancelled before the engine answered its second look letting the next quit request ask (the engine held by
-a test command), and with the quit question: the error makes way for it, an auto save failing while it is open leaves it
-open, and the error shows at the next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and
-`ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
-`tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
-own.
+request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
+unsaved changes and without touching the project file, SDL's close and quit requests for the last window and more
+requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
+question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
+screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save
+proposing it there, an error for a project folder that can't be made, the Hub Settings dialog and the start screen's
+Project Location fields, hidden until Show Project Location is on, setting the hub's settings, the Hub Settings' user
+locations added, moved and removed and their projects opened, renamed and deleted from the start screen (with
+`project.inLocations`, `project.renameFile` and `project.deleteFile` on their own), the Hub Settings moving the lists of
+the Projects page and the start screen showing them in that order (with `hub.projectsPageOrder` on its own), Save as
+Template's description and category, the start screen's Sorting Options and template category filter sorting and
+filtering its lists, a user location's too, with the selected row kept on its file, and keeping them in `hub.sorting`
+and `hub.templateCategory`, the templates' descriptions under Display File Paths and Template Descriptions (with
+`project.templates`' `description`, `category` and `modified` on their own), the start screen's Audio Driver select
+choosing the device of `audio.setDevice` and remembering it and its Control Panel button being disabled for a driver
+without one, its Play Test Signal switching the test signal on and off, the Output Level meter showing it, closing the
+start screen switching it off and the button disabled without a stereo main mix (`tests/audio_tests.cpp` renders the
+signal of `audio.testSignal` on its own), its Select Stereo Output changing the main mix's ports of the open project as
+an undo step and, without a project open, of the project new empty projects take and of the Default output preset,
+offering no pair with a hidden port and the ports' Show As names, disabled without a stereo main mix (with
+`audio.ports`' `mainMix` on its own), the recent projects' Play Project Preview playing a preview without opening the
+project, disabled without one, and closing the start screen stopping it, the Project menu's Project Preview items
+creating and removing a preview, setting its start to the cursor, Remove disabled without one and Create enabled while
+Create when Closing Projects is on, which the toggle sets and shows, the templates' category icons, Show in File
+Explorer in the lists' menus showing the row's file, its context menus removing recent projects and renaming and
+deleting templates (with the engine's `project.renameTemplate` and `project.deleteTemplate` on their own), a failed
+rename's error opening before the start screen again and quitting while they ask not opening it again, Save as Template
+and Back up Project, and the error dialog for a failed save and backup, and for failed auto saves: once per reason and
+again after File > Save, in place of the open error when the reason changes, at the next failure if another project
+dialog kept it from showing, once the auto fades dialog and the studio setup over it closed or a modal document hid,
+without another failure, not in place of a newer failure's error that came in the step the dialog closed, before or
+after it, nor when the app ends while it waits, but not after an auto save succeeded or the project was saved or
+reverted meanwhile, nor when a success follows the failure before the UI heard of either, not kept away by a modal
+dialog in a panel's own window, again after the unsaved changes question or a failed save's error took its place, the
+unsaved changes question and a failed save's error waiting for the start screen and Save as Template and opening in the
+order they came, an open dialog that goes with its window letting the next one open, a question that waited not asking
+once the project was saved meanwhile, an error whose window closed while it waited showing in the main window, a quit
+request dropping the questions and start screens that wait so that its own question is next, a quit question that waits
+behind an error and goes with its window leaving the next quit request to ask again, a quit question that opens after a
+newer question came still answering, so that Cancel there leaves quitting working, a quit question cancelled before the
+engine answered its second look letting the next quit request ask (the engine held by a test command), and with the quit
+question: the error makes way for it, an auto save failing while it is open leaves it open, and the error shows at the
+next failure after Cancel. `tests/uitools_tests.cpp` checks `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua`
+the unsaved changes question through `gnubase.ui.close`, and `tests/widgets_tests.cpp` `ui::closeDialog`.
+`tests/clock_tests.cpp` checks the clock's ticks and `advance` on their own.
 
 Project object ids stay within Lua's positive integer range. A load refuses ids at or above 9223372036854775807, or a next-id counter above it, with a clear error; the last signed integer is reserved for that counter. Allocation also refuses to pass that limit, so a project cannot create ids that scripts would receive as negative values.

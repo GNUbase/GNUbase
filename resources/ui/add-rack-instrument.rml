@@ -13,6 +13,20 @@
 			for _, processor in ipairs(gnubase.processor.list().processors) do
 				if processor.instrument and processor.offered then instruments[#instruments + 1] = processor end
 			end
+			-- Third-party instruments the active instrument collection offers, as the instrument selector lists them.
+			local plugins = gnubase.plugins.get()
+			local active = plugins.collections.instrument.activeCollection
+			for _, plugin in ipairs(plugins.plugins) do
+				if plugin.kind == "instrument" and plugin.format ~= "builtin" and not plugin.hidden and
+					not plugin.blocklisted then
+					for _, collection in ipairs(plugin.collections or {}) do
+						if collection == active then
+							instruments[#instruments + 1] = plugin
+							break
+						end
+					end
+				end
+			end
 			table.sort(instruments, function(a, b) return a.name < b.name end)
 			local options = {}
 			for _, processor in ipairs(instruments) do

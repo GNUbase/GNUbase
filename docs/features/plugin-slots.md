@@ -23,6 +23,21 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+## Pre- and post-fader slots (#113)
+
+An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
+of its slots, from the top, that pass the audio before the fader (reference manual pp. 477, 544); the slots below it
+pass it after the fader. `channel.set` `preFaderSlots` changes it in one undo step and emits `channel.changed`. A slot's
+`index` decides its side, so a slot inserted or moved across the divider changes side with its position; `plugin.get`,
+`plugin.list` and the other `plugin.*` results report each slot's `preFader`. Post-fader slots run after the channel's
+strip sections, fader, panner and mute, in the channel's output format (stereo for a mono channel's panner onto a stereo
+destination), before its output and direct routes, post-fader sends and side-chain sources, its listen bus, its VCA
+meter and the tracks that record from it; pre-fader sends and side-chain sources still tap the channel before the fader.
+The processing graph puts a channel's source node and pre-fader slot nodes before its channel node, and its post-fader
+slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
+leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
+`preFaderSlots` with the inserts.
+
 ## Instrument slots (#73)
 
 An instrument track's or a standalone rack return's `instrument` may name a plugin id (`<format>:<id>`) instead of a
@@ -37,10 +52,10 @@ none) and like an effect slot's (#71). Until the plugin is active, the track pla
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
 `plugin.changed` event yet: only a channel's insert slots are announced.
 
-`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
-and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
-no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
-isn't retried until the instrument changes.
+`channel.set`, `track.add` and `instrument.createRack` accept a plugin instrument id only if the plugin manager knows
+it, it is an instrument and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert`
+does; in the safe mode no third-party instrument loads at all. An id a project file names but this build can't make
+stays a failed slot, which isn't retried until the instrument changes.
 
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
@@ -98,15 +113,20 @@ of processing threads.
 factory programs and format-native preset files, such as CLAP preset discovery providers and VST3 program lists) and
 GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
 settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
-`.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
-plugin, so a plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size:
-the first `plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it
-knows already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin
-instance or loading a state into it never starts a discovery.
+`.state`). Each has its name, location, key, category, its factory, user and favorite flags, and the attributes it was
+saved with (empty for plugin presets and for user presets saved without any). Presets belong to the plugin, so a
+plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size: the first
+`plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it knows
+already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
+or loading a state into it never starts a discovery.
 
-`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
-command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
-`name` and `file`. `plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged` with the slot and name.
+`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
+`attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
+and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
+name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
+Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
+slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
+attributes and emits `plugin.presetsChanged` with the slot and name.
 `plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
 as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
@@ -177,6 +197,13 @@ tracks, except the slot's own channel and the ones whose audio comes back to it 
 which would close a loop; the engine refuses what is left (a loop through another slot's split, say). The row is hidden
 while the slot is empty, and follows the slot: a removed destination turns the split off and the row with it.
 
+The rack divides a channel's slots at `preFaderSlots` (reference manual pp. 477, 544): `.insert-divider` elements at
+each gap between the rows (0 to 16) show the line at the divider's place, the rows above it have `.pre-fader` and those
+below `.post-fader`. Dragging the divider sends `channel.set` `preFaderSlots` for the nearest gap, and a loaded
+pre-fader slot's context menu has Set as Last Pre-Fader Slot (`.insert-menu-last-pre`), which sets the divider below it;
+both are one undo step. The effect selector still inserts at the end of the packed slot list, below the divider unless
+the divider is after every slot.
+
 ## Checks
 
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from
@@ -203,6 +230,20 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   its slot context menu. It also scans test plugins and checks that the effect selector lists the scanned
   third-party effect and not the scanned instrument, searches it, marks it as a favorite, inserts it, leaves it out
   while hidden or outside the active effect collection, and lists it again.
+- `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
+  `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
+  by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
+  are refused, it is saved and loaded with the project, and files without it have every slot before the fader.
+-  `tests/pluginslots_tests.cpp` (`a post-fader slot processes the channel after its fader, and the graph puts it after
+  the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
+  the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
+  and the post-fader slot after it.
+-  `tests/inserts_ui_tests.cpp` (`the insert rack divides pre-fader and post-fader slots, and its divider moves from a
+  slot's menu and by drag`): the rack starts with the divider after slot 16, a pre-fader slot's context menu sets it as
+  the last pre-fader slot (disabled on post-fader slots), the divider moves by drag in one undo step, and the rows
+  change between `.pre-fader` and `.post-fader`.
+- `tests/channelsettings_tests.cpp`, `tests/mixersnapshots_tests.cpp` and `tests/mixerfunctions_tests.cpp` check that
+  copying and pasting channel settings, mixer snapshots and mixer channel files keep `preFaderSlots`.
 - `tests/inspector_tests.cpp`: the inspector's insert rows turn a slot's split on and off with the Split switch and
   choose the two mono destinations with the L and R lists, which offer the mono tracks only; each change is one undo
   step, a destination whose audio comes back to the slot's channel leaves the lists, and a removed destination turns
@@ -212,6 +253,11 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
+- `tests/mcptools_tests.cpp` (`MCP clients scan a hosted test plugin, use its presets and editor, and automate it`):
+  an MCP client scans a test format plugin file through `plugins.scan` and waits for `plugins.scanned`, inserts
+  `test:gain` into a slot and waits until it is active, sets its reported Gain with `parameter.set` and renders the sine
+  6 dB lower, lists and loads its factory presets and saves and loads a user preset through jobs, automates the Gain
+  through a lane, and opens and closes the plugin host's fake editor through jobs and checks their events.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
@@ -219,7 +265,9 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
   a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
   instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
-  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot;
+  `instrument.createRack` accepts an offered plugin instrument, names the return after it, and refuses an effect, an
+  unknown plugin and a hidden one.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.
@@ -258,7 +306,8 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   creating them nor loading a state discovers presets, a scanned plugin's discovery is cached by its file's modification
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
-  refused.
+  refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
+  unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -281,8 +330,10 @@ while the slot is empty, and follows the slot: a removed destination turns the s
   are not wired yet.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
   third-party effect has no parameter controls in its panel yet.
-- FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
-  preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+- Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
+  before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
+- FX chain presets, default effect presets, copying and pasting presets between effects and the preset browser UI are
+  not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
@@ -299,3 +350,7 @@ saving the project again doesn't lose it (#72). An external state that another a
 project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
 save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
 project container.
+
+The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
+DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
+fader.

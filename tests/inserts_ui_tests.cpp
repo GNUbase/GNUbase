@@ -288,6 +288,82 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 }
 #endif
 
+TEST_CASE(
+	"the insert rack divides pre-fader and post-fader slots, and its divider moves from a slot's menu and by drag",
+	"[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:eq"}});
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	const auto preFaderSlots = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id").get<uint64_t>() == guitar.channel)
+				return channel.at("preFaderSlots").get<int>();
+		return -1;
+	};
+	const std::string first = rack + " .insert[slot=0]";
+	const std::string second = rack + " .insert[slot=1]";
+	const auto divider = [&rack](int gap) { return rack + " .insert-divider[gap=\"" + std::to_string(gap) + "\"]"; };
+
+	// All sixteen slots start before the fader, with the divider after the last one.
+	CHECK(preFaderSlots() == 16);
+	CHECK(elements(app, window, rack + " .insert-divider").size() == 17);
+	CHECK(has(element(app, window, divider(16)), "at"));
+	CHECK(has(element(app, window, first), "pre-fader"));
+	CHECK(has(element(app, window, second), "pre-fader"));
+	CHECK(!has(element(app, window, second), "post-fader"));
+
+	// A pre-fader slot's context menu makes it the last pre-fader slot (reference manual p. 477).
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	CHECK(!element(app, window, "#mixer-insert-menu .insert-menu-last-pre")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	click(app, window, "#mixer-insert-menu .insert-menu-last-pre");
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
+	CHECK(!has(element(app, window, divider(16)), "at"));
+	CHECK(has(element(app, window, first), "pre-fader"));
+	CHECK(has(element(app, window, second), "post-fader"));
+	CHECK(!has(element(app, window, second), "pre-fader"));
+
+	// A post-fader slot isn't offered as the last pre-fader slot.
+	click(app, window, second + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	CHECK(element(app, window, "#mixer-insert-menu .insert-menu-last-pre")
+			.value("attributes", Json::object())
+			.contains("disabled"));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").empty(); }));
+
+	// Dragging the divider below the third slot moves the first three before the fader, in one undo step.
+	const Json row = element(app, window, rack + " .insert[slot=3]");
+	const int x = row.at("box").at("x").get<int>() + (row.at("box").at("width").get<int>() / 2);
+	const int y = row.at("box").at("y").get<int>() + 1;
+	app.ui().drag(window, {divider(1), 0, std::nullopt}, ui::Target{"", 0, ui::Point{x, y}});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 3; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(3)), "at"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return has(element(app, window, rack + " .insert[slot=2]"), "pre-fader") &&
+				has(element(app, window, rack + " .insert[slot=3]"), "post-fader");
+		}));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return preFaderSlots() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, divider(1)), "at"); }));
+}
+
 TEST_CASE("the insert rack in the mixer and channel settings window has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

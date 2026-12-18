@@ -550,7 +550,7 @@
 	{
 		background-color: #000000;
 	}
-	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-lanes.folder-data, .event-display .marker-events, .event-display fade-lines
 	{
 		event-inset: 0dp;
 	}
@@ -567,6 +567,15 @@
 	.event-display event-names, .event-display part-contents
 	{
 		event-inset: 0dp;
+	}
+	.event-display event-names.muted-events
+	{
+		color: #828282;
+	}
+	.event-display part-contents.muted-events
+	{
+		color: #828282;
+		stroke-color: #828282;
 	}
 	.event-display .overview
 	{
@@ -1883,6 +1892,14 @@
 	{
 		color: #c8c8c8;
 	}
+	.insert.post-fader
+	{
+		color: #c8c8c8;
+	}
+	.insert-divider.at .insert-divider-line
+	{
+		background-color: #ffff00;
+	}
 	menuitem svg.effect-favorite
 	{
 		color: #c8c8c8;
@@ -2297,13 +2314,25 @@
 	.track-list .track-name
 	{
 	}
+	.track-list .track-controls button
+	{
+	}
 	.track-list listitem[type=folder]:not(.colorized) .track-color[color]
 	{
 	}
-	.track-list listitem.selected .track-color[color]
+	.track-list listitem.selected[type] .track-color[color]
+	{
+	}
+	.track-list listitem[type=folder]:not(.colorized):hover .track-color[color]
+	{
+	}
+	.track-list listitem.selected[type]:hover .track-color[color]
 	{
 	}
 	.track-list .track-controls button[control=record]:not(.checked) svg.icon
+	{
+	}
+	.track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon
 	{
 	}
 	.inspector-header .inspector-color[color]

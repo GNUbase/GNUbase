@@ -20,6 +20,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
@@ -741,6 +742,208 @@ TEST_CASE("the beats filter follows the project's tempo and signature or a clip'
 	CHECK(active().empty());
 	call("clip.addWarpMarker", {{"clip", clip}, {"position", 8000}, {"target", 24000}});
 	CHECK(active() == Json::array({8000}));
+}
+
+TEST_CASE("a beats filter announces clip.changed when tempo, signature or event moves change its grid", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	struct Follower
+	{
+		explicit Follower(engine::Client& source) : client(source) {}
+
+		engine::Client& client;
+		std::map<int64_t, Json> clips;
+		std::vector<Json> clipChanges;
+
+		void drain()
+		{
+			while (const auto message = client.poll())
+			{
+				const auto* event = message ? std::get_if<engine::Event>(&*message) : nullptr;
+				if (event == nullptr)
+					continue;
+				if (event->name == "clip.added" || event->name == "clip.changed")
+				{
+					const Json& clip = event->data.at("clip");
+					clips[clip.at("id").get<int64_t>()] = clip;
+					if (event->name == "clip.changed")
+						clipChanges.push_back(clip);
+				}
+			}
+		}
+	};
+	const auto activePositions = [](const Json& clip)
+	{
+		Json positions = Json::array();
+		for (const Json& hitpoint : clip.at("hitpoints"))
+			if (hitpoint.at("active").get<bool>())
+				positions.push_back(hitpoint.at("position"));
+		return positions;
+	};
+	const auto projectClip = [&](int64_t id)
+	{
+		const Json project = call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == id)
+				return clip;
+		return Json::object();
+	};
+	const auto makeClip = [&](int64_t eventPosition)
+	{
+		const int64_t track =
+			call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<int64_t>();
+		const int64_t media = call(
+			"media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+								  .at("media")
+								  .at("id")
+								  .get<int64_t>();
+		const int64_t clip = call("clip.add", {{"media", media}}).at("clip").at("id").get<int64_t>();
+		const int64_t event = call("audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", eventPosition}, {"offset", 0}, {"length", 192000}})
+								  .at("event")
+								  .at("id")
+								  .get<int64_t>();
+		return std::make_pair(clip, event);
+	};
+	SECTION("a tempo change")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("project.set", {{"tempo", 60.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()).empty());
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("a signature change")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 84000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 132000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/1"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({84000}));
+
+		call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({132000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		call("history.undo");
+		follower.drain();
+		REQUIRE(!follower.clipChanges.empty());
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({84000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("moving the clip's earliest playing event")
+	{
+		const auto [clip, event] = makeClip(12000);
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("event.move", {{"events", Json::array({event})}, {"delta", -12000}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({0, 24000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		call("history.undo");
+		follower.drain();
+		REQUIRE(!follower.clipChanges.empty());
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
+	SECTION("edits of the filtered clip itself announce it once")
+	{
+		const auto clip = makeClip(12000).first;
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+		Follower follower(client);
+		follower.drain();
+		follower.clipChanges.clear();
+		REQUIRE(follower.clips.at(clip) == projectClip(clip));
+		CHECK(activePositions(follower.clips.at(clip)) == Json::array({12000}));
+
+		call("clip.setHitpoints",
+			{{"clip", clip},
+				{"hitpoints",
+					Json::array({{{"position", 0}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 12000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 24000}, {"peak", -3.0}, {"intensity", 1.0}},
+						{{"position", 36000}, {"peak", -3.0}, {"intensity", 1.0}}})}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000, 36000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 50.0}});
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({0, 12000, 24000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+
+		follower.clipChanges.clear();
+		call("history.undo");
+		follower.drain();
+		REQUIRE(follower.clipChanges.size() == 1);
+		CHECK(follower.clipChanges.back().at("id") == clip);
+		CHECK(activePositions(follower.clipChanges.back()) == Json::array({12000}));
+		CHECK(follower.clips.at(clip) == projectClip(clip));
+	}
 }
 
 TEST_CASE("slices, events, regions, markers, warp markers, a groove and MIDI notes are made of hitpoints", "[unit]")
@@ -1861,6 +2064,14 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 		REQUIRE(result.ok());
 		return result.value;
 	};
+	const auto importAudio = [&](const Json& parameters)
+	{
+		const Json started = call("audioFile.import", parameters);
+		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	};
 	const Loop loop = rockLoop();
 	const std::string file = (dir.path() / "loop.wav").u8string();
 	test::writeWav(file, loop.audio);
@@ -1900,7 +2111,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 
 	SECTION("audioFile.import detects the hitpoints of the imported file's clip")
 	{
-		const Json result = call("audioFile.import", {{"files", Json::array({file})}});
+		const Json result = importAudio({{"files", Json::array({file})}});
 		REQUIRE(result.at("job").is_null()); // no copy job
 		REQUIRE(result.at("events").size() == 1);
 		CHECK(detectJobs().size() == 1);
@@ -1909,7 +2120,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 
 	SECTION("audioFile.import into the pool only (clipsOnly) detects them too")
 	{
-		const Json result = call("audioFile.import", {{"files", Json::array({file})}, {"clipsOnly", true}});
+		const Json result = importAudio({{"files", Json::array({file})}, {"clipsOnly", true}});
 		CHECK(result.at("events").empty());
 		CHECK(detectJobs().size() == 1);
 		waitForDetection(call("project.get").at("clips").at(0).at("id").get<int64_t>());
@@ -1934,7 +2145,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	// doesn't add a step or drop the redo history meanwhile.
 	SECTION("the detection adds no undo step: one Undo after its job ended removes the import")
 	{
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		call("track.add", {{"type", "midi"}}); // another step, then undone, so that a redo history is there to keep
 		call("history.undo");
@@ -1981,7 +2192,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("clip.detectHitpoints while the detection runs is that job, with no undo step")
 	{
 		test::HeldJob held(engine, "clip.detectHitpoints");
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		REQUIRE(held.waitUntilHeld());
 		CHECK(call("clip.detectHitpoints", {{"clip", clip}}).at("job").at("id") == held.job());
@@ -1993,7 +2204,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("hitpoints inserted by hand while the detection runs stay")
 	{
 		test::HeldJob held(engine, "clip.detectHitpoints");
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		const int64_t clip = call("project.get").at("clips").at(0).at("id").get<int64_t>();
 		REQUIRE(held.waitUntilHeld());
 		const Json inserted = call("clip.addHitpoint", {{"clip", clip}, {"position", 3000}}).at("hitpoints");
@@ -2005,7 +2216,7 @@ TEST_CASE("imported and recorded audio gets its hitpoints detected automatically
 	SECTION("with Enable Automatic Hitpoint Detection off, no job starts")
 	{
 		call("settings.set", {{"key", "editing.automaticHitpointDetection"}, {"value", false}});
-		call("audioFile.import", {{"files", Json::array({file})}});
+		importAudio({{"files", Json::array({file})}});
 		CHECK(detectJobs().empty());
 		CHECK(call("project.get").at("clips").at(0).at("hitpoints").empty());
 		const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");

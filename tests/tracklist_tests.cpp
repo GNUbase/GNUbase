@@ -21,6 +21,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Property.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -1335,6 +1336,12 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	const test::TempDir dir;
 	tracks.app.call("project.save", {{"path", (dir.path() / "layout.dawproject").u8string()}});
 	const auto revision = tracks.app.call("project.revision").at("revision").get<uint64_t>();
+	const auto sets = [&tracks]
+	{
+		const Json log = tracks.app.call("engine.commandLog").at("commands");
+		return static_cast<size_t>(std::count_if(
+			log.begin(), log.end(), [](const Json& each) { return each.at("command") == "trackLayout.set"; }));
+	};
 
 	// A press on the audio track's lower edge without a drag, and Unfold Tracks with nothing folded, send nothing.
 	const auto edge = [&tracks, audio]
@@ -1346,6 +1353,7 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	tracks.app.ui().press(std::nullopt, {"", 0, at}, ui::MouseButton::Left);
 	tracks.app.ui().release(std::nullopt, {"", 0, at}, ui::MouseButton::Left);
 	tracks.app.keys().run("track.unfoldAll", Json::object(), tracks.app.main(), nullptr);
+	CHECK(sets() == 0);
 
 	// Toggle Folding with both folders selected folds them with one set, which comes after whatever they sent.
 	tracks.click(row(folder) + " .track-name");
@@ -1355,6 +1363,7 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	REQUIRE(
 		tracks.app.waitUntil([&] { return tracks.app.call("trackLayout.get").at("folded") == Json{folder, second}; }));
 	CHECK(tracks.app.call("project.revision").at("revision").get<uint64_t>() == revision + 1);
+	CHECK(sets() == 1);
 	{
 		const std::scoped_lock lock(mutex);
 		CHECK(changes == 1);
@@ -1385,11 +1394,13 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	move({from.x + 30, from.y});
 	release({from.x + 30, from.y});
 	tracks.app.keys().run("track.foldAll", Json::object(), tracks.app.main(), nullptr);
+	CHECK(sets() == 1);
 	tracks.display.setTrackHeight(other, 100.0);
 	tracks.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, ui::Point{from.x, from.y + 20}});
 	const auto heights = [&tracks]() { return tracks.app.call("trackLayout.get").at("heights"); };
 	const auto height = [](uint64_t track, double dp) { return Json{{"track", track}, {"height", dp}}; };
 	REQUIRE(tracks.app.waitUntil([&] { return heights() == Json::array({height(audio, ui::g_trackHeight + 20.0)}); }));
+	CHECK(sets() == 2);
 	CHECK(tracks.app.call("project.revision").at("revision").get<uint64_t>() == revision + 2);
 	{
 		const std::scoped_lock lock(mutex);
@@ -1409,9 +1420,18 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	release({lower.x, lower.y + 20});
 	REQUIRE(tracks.app.waitUntil(
 		[&] { return heights() == Json{height(audio, ui::g_trackHeight + 40.0), height(other, 150.0)}; }));
+	CHECK(sets() == 5);
 
 	// With Ctrl it sends every track's height (reference manual p. 217: all tracks), also those of the tracks inside
-	// the folded folders (#1131).
+	// the folded folders and those the track visibility hides (#1131).
+	tracks.app.call("trackVisibility.set", {{"hidden", {other}}});
+	REQUIRE(tracks.app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t> lanes = tracks.display.laneTracks();
+			return std::find(lanes.begin(), lanes.end(), other) == lanes.end() &&
+				hasClass(elements(tracks.app, row(other)).at(0), "filtered");
+		}));
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	lower = edge();
 	tracks.app.ui().drag(std::nullopt, {"", 0, lower}, {"", 0, ui::Point{lower.x, lower.y + 10}}, {"ctrl"});
@@ -1424,6 +1444,8 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 					height(audio, all), height(other, all)};
 		}));
 	CHECK(tracks.display.ownHeight(inside) == Approx(all));
+	CHECK(tracks.display.ownHeight(other) == Approx(all));
+	CHECK(sets() == 6);
 
 	// A drag that loading a project interrupts sends nothing to the loaded project, whose tracks have the same ids.
 	tracks.app.shell().step(std::chrono::milliseconds(0));
@@ -1434,9 +1456,11 @@ TEST_CASE("the track list sends the engine only the track heights and folded fol
 	REQUIRE(tracks.app.waitUntil(
 		[&] { return !tracks.list.folded(folder) && tracks.display.ownHeight(audio) == Approx(ui::g_trackHeight); }));
 	release({lower.x, lower.y + 20});
+	const size_t beforeFoldAll = sets();
 	tracks.app.keys().run("track.foldAll", Json::object(), tracks.app.main(), nullptr);
 	REQUIRE(
 		tracks.app.waitUntil([&] { return tracks.app.call("trackLayout.get").at("folded") == Json{folder, second}; }));
+	CHECK(sets() == beforeFoldAll + 1); // only Fold Tracks, not the interrupted drag
 	CHECK(heights() == Json::array());
 }
 
@@ -1480,6 +1504,12 @@ namespace
 		double shown(uint64_t track) const { return tracks.display.ownHeight(track); }
 		Json heights() { return tracks.app.call("trackLayout.get").at("heights"); }
 		uint64_t revision() { return tracks.app.call("project.revision").at("revision").get<uint64_t>(); }
+		size_t layoutSets()
+		{
+			const Json log = tracks.app.call("engine.commandLog").at("commands");
+			return static_cast<size_t>(std::count_if(
+				log.begin(), log.end(), [](const Json& each) { return each.at("command") == "trackLayout.set"; }));
+		}
 
 		Tracks tracks;
 		uint64_t audio;
@@ -1494,6 +1524,7 @@ TEST_CASE("a height drag compares its end with the heights the engine has, also 
 {
 	HeightDrag drag;
 	const uint64_t revision = drag.revision();
+	const size_t sets = drag.layoutSets();
 	const ui::Point at = drag.edge(drag.audio);
 
 	// Back where it started: nothing to send.
@@ -1505,6 +1536,7 @@ TEST_CASE("a height drag compares its end with the heights the engine has, also 
 	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight));
 	CHECK(drag.revision() == revision);
 	CHECK(drag.heights() == Json::array());
+	CHECK(drag.layoutSets() == sets);
 
 	// Another client sets the track's height during the drag, which the drag keeps; another track's it takes at once,
 	// which shows that the change has come. Ending at the height it started with is a change then.
@@ -1533,6 +1565,7 @@ TEST_CASE("a height drag that stays at the smallest or the largest height sends 
 			{layoutHeight(drag.audio, engine::g_minTrackHeight), layoutHeight(drag.other, engine::g_maxTrackHeight)}}});
 	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.other) == Approx(engine::g_maxTrackHeight); }));
 	const uint64_t revision = drag.revision();
+	const size_t sets = drag.layoutSets();
 
 	// The smallest: down shows that the press is on the edge, and up again goes past the limit to where it started.
 	const ui::Point small = drag.edge(drag.audio);
@@ -1553,6 +1586,7 @@ TEST_CASE("a height drag that stays at the smallest or the largest height sends 
 	CHECK(drag.shown(drag.other) == Approx(engine::g_maxTrackHeight));
 	drag.release({large.x, large.y + 15});
 	CHECK(drag.revision() == revision);
+	CHECK(drag.layoutSets() == sets);
 	CHECK(drag.heights() ==
 		Json{layoutHeight(drag.audio, engine::g_minTrackHeight), layoutHeight(drag.other, engine::g_maxTrackHeight)});
 }
@@ -1581,6 +1615,91 @@ TEST_CASE("a height drag whose release never came ends with the next press", "[u
 	drag.tracks.click(row(drag.other) + " .track-name");
 	drag.tracks.app.call("trackLayout.set", {{"heights", {layoutHeight(drag.audio, 150.0)}}});
 	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(150.0); }));
+}
+
+// #1258: a release that the list doesn't hear, as when it goes up in another window, leaves RmlUi with :active
+// cleared; the next move ends the drag, sending the heights it changed, instead of resizing until the next press.
+TEST_CASE("a height drag whose release was lost ends when the list learns that the button is up", "[ui]")
+{
+	HeightDrag drag;
+	Rml::Context& context = drag.tracks.app.main().context();
+	const ui::Point at = drag.edge(drag.audio);
+
+	drag.press(at);
+	drag.move({at.x, at.y + 20});
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 20.0));
+	context.ProcessMouseLeave();
+	context.ProcessMouseButtonUp(0, 0);
+	drag.tracks.app.main().releaseButton(0); // let go of the automation's button too
+	drag.move({at.x, at.y + 30});
+	REQUIRE(drag.tracks.app.waitUntil(
+		[&] { return drag.heights() == Json::array({layoutHeight(drag.audio, ui::g_trackHeight + 20.0)}); }));
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 20.0));
+
+	// The next press can be in the event display: moving there ends the drag first, so the press doesn't resize the
+	// track.
+	drag.tracks.app.shell().step(std::chrono::milliseconds(0));
+	const ui::Point again = drag.edge(drag.audio);
+	drag.press(again);
+	drag.move({again.x, again.y + 20});
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 40.0));
+	context.ProcessMouseLeave();
+	context.ProcessMouseButtonUp(0, 0);
+	drag.tracks.app.main().releaseButton(0);
+	const Json display = drag.tracks.box("#event-display");
+	const ui::Point elsewhere{display.at("x").get<int>() + 20, display.at("y").get<int>() + 20};
+	drag.tracks.app.ui().press(std::nullopt, {"", 0, elsewhere}, ui::MouseButton::Left);
+	drag.tracks.app.ui().release(std::nullopt, {"", 0, elsewhere}, ui::MouseButton::Left);
+	REQUIRE(drag.tracks.app.waitUntil(
+		[&] { return drag.heights() == Json::array({layoutHeight(drag.audio, ui::g_trackHeight + 40.0)}); }));
+	CHECK(drag.shown(drag.audio) == Approx(ui::g_trackHeight + 40.0));
+}
+
+// #1258: a failed set's trackLayout.get that arrives while the next height drag is under way keeps the drag's
+// heights and replaces the engine heights the release compares with.
+TEST_CASE("a failed set's layout read during the next height drag keeps the drag's heights", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	HeightDrag drag;
+	const test::ReleaseHolds releaseHolds{holds};
+	drag.tracks.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(drag.tracks.app.engine(), "holder");
+	ui::EngineBinding& binding = drag.tracks.app.appUi().binding();
+
+	// The engine has a height for the audio track alone.
+	drag.tracks.app.call("trackLayout.set", {{"heights", {layoutHeight(drag.audio, 60.0)}}});
+	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(60.0); }));
+
+	// A Ctrl drag that includes a folder another client removes before the release sends a set that fails.
+	const uint64_t folder = drag.tracks.add({{"type", "folder"}});
+	drag.tracks.rows(4);
+	const ui::Point at = drag.edge(drag.audio);
+	drag.press(at, {"ctrl"});
+	drag.move({at.x, at.y + 20}, {"ctrl"});
+	CHECK(drag.shown(drag.audio) == Approx(80.0));
+	drag.tracks.app.call("track.remove", {{"track", folder}});
+	drag.release({at.x, at.y + 20});
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	REQUIRE(drag.tracks.app.waitUntil([&] { return binding.waiting("trackLayout.get") != 0; }));
+
+	// While that read waits, the other track is dragged from 80 down to its default height.
+	const ui::Point second = drag.edge(drag.other);
+	drag.press(second);
+	drag.move({second.x, second.y + 20});
+	CHECK(drag.shown(drag.other) == Approx(100.0));
+	holds.release(1);
+	REQUIRE(drag.tracks.app.waitUntil([&] { return drag.shown(drag.audio) == Approx(60.0); }));
+	CHECK(drag.shown(drag.other) == Approx(100.0)); // the drag keeps its own height
+	drag.move({second.x, second.y - 40});
+	CHECK(drag.shown(drag.other) == Approx(ui::g_trackHeight));
+	const size_t sets = drag.layoutSets();
+	drag.release({second.x, second.y - 40});
+	drag.tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drag.layoutSets() == sets); // the release compares with the engine's heights, not the old drag's
+	CHECK(drag.heights() == Json::array({layoutHeight(drag.audio, 60.0)}));
 }
 
 // #1131: a set that fails, here because another client removed a track that the list doesn't know of yet, changes
@@ -2876,6 +2995,53 @@ TEST_CASE(
 	}
 	test::UiApp::checkGolden("track-list-rows", rows);
 
+	// The colored rows' skins, a selected folder row where the selected skin wins, and the hover skins.
+	const auto findElement = [&app](const std::string& selector) -> Rml::Element*
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* element = context.GetDocument(i)->QuerySelector(selector))
+				return element;
+		return nullptr;
+	};
+	const auto decorator = [&findElement](const std::string& selector)
+	{
+		Rml::Element* element = findElement(selector);
+		REQUIRE(element != nullptr);
+		const Rml::Property* property = element->GetProperty("decorator");
+		return property != nullptr ? property->ToString() : std::string();
+	};
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder.svg") != std::string::npos);
+	CHECK(decorator(row(lead) + " .track-color").find("track-row-selected.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {row(folder) + " .track-name", 0, std::nullopt});
+	settle();
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder-hover.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {row(lead) + " .track-name", 0, std::nullopt});
+	settle();
+	CHECK(decorator(row(lead) + " .track-color").find("track-row-selected-hover.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {"#track-list .track-list-header", 0, std::nullopt});
+	settle();
+	list.select({folder});
+	REQUIRE(app.waitUntil([&] { return list.selection() == std::vector<uint64_t>{folder}; }));
+	settle();
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-selected.svg") != std::string::npos);
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder.svg") == std::string::npos);
+	list.select({lead});
+	REQUIRE(app.waitUntil([&] { return list.selection() == std::vector<uint64_t>{lead}; }));
+	settle();
+
+	// A folder row deep in the list, below the open list, puts its toggle under an option: a narrow name column
+	// brings its toggle to the controls' column.
+	uint64_t deep = add({{"type", "folder"}, {"name", "Deep 0"}});
+	for (int level = 1; level <= 4; ++level)
+		deep = add({{"type", "folder"}, {"name", "Deep " + std::to_string(level)}, {"parent", deep}});
+	add({{"type", "audio"}, {"name", "Deep leaf"}, {"parent", deep}});
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 11; }));
+	app.call("settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 20}}}});
+	REQUIRE(app.waitUntil([&] { return box(row(drums) + " .track-name").at("width") == 20; }));
+	settle();
+
 	// A drop-down list in a row's controls opens over the rows below it: no row keeps it under the next ones, for the
 	// eye or the mouse.
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
@@ -2910,12 +3076,10 @@ TEST_CASE(
 		const Rml::Vector2f to = from + element.GetBox().GetSize(Rml::BoxArea::Border);
 		return point.x >= from.x && point.x < to.x && point.y >= from.y && point.y < to.y;
 	};
-	// It stays open while the test looks at it. RmlUi lays an open list out when it draws it, and the shell doesn't
-	// draw a hidden window on every step everywhere (Linux CI): a screenshot draws it.
+	// RmlUi lays an open list out when it draws it, and the shell doesn't draw a hidden window on every step everywhere
+	// (Linux CI): a screenshot draws it.
 	const auto keepOpen = [&]
 	{
-		if (!select->IsSelectBoxVisible())
-			select->ShowSelectBox();
 		context.Update();
 		app.screenshot("rows-select-open", {200, 200});
 	};
@@ -2954,11 +3118,50 @@ TEST_CASE(
 	while (hit != nullptr && hit != option)
 		hit = hit->GetParentNode();
 	CHECK(hit == option);
+	// The folder toggle under the open list stays under it: an option over the toggle takes the mouse.
+	Rml::Element* folderToggle = findElement(row(deep) + " .tree-toggle");
+	REQUIRE(folderToggle != nullptr);
+	const auto optionOverToggle = [&]() -> std::pair<Rml::Element*, Rml::Vector2f>
+	{
+		keepOpen();
+		const Rml::Vector2f toggleFrom = folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f toggleTo = toggleFrom + folderToggle->GetBox().GetSize(Rml::BoxArea::Border);
+		for (int i = 0; i < select->GetNumOptions(); ++i)
+		{
+			Rml::Element* candidate = select->GetOption(i);
+			const Rml::Vector2f from = candidate->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const Rml::Vector2f to = from + candidate->GetBox().GetSize(Rml::BoxArea::Border);
+			const Rml::Vector2f low{std::max(from.x, toggleFrom.x), std::max(from.y, toggleFrom.y)};
+			const Rml::Vector2f high{std::min(to.x, toggleTo.x), std::min(to.y, toggleTo.y)};
+			if (low.x < high.x && low.y < high.y)
+				return {candidate, (low + high) / 2.0F};
+		}
+		return {nullptr, {}};
+	};
+	Rml::Element* covered = nullptr;
+	Rml::Vector2f coveredAt;
+	const bool overlapped = app.waitUntil(
+		[&]
+		{
+			std::tie(covered, coveredAt) = optionOverToggle();
+			return covered != nullptr;
+		});
+	INFO("folder toggle at " << folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border).x << " "
+							 << folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border).y << " "
+							 << folderToggle->GetBox().GetSize(Rml::BoxArea::Border).x << " x "
+							 << folderToggle->GetBox().GetSize(Rml::BoxArea::Border).y);
+	REQUIRE(overlapped);
+	REQUIRE(covered != nullptr);
+	keepOpen();
+	const Rml::Element* coveredHit = context.GetElementAtPoint(coveredAt);
+	while (coveredHit != nullptr && coveredHit != covered)
+		coveredHit = coveredHit->GetParentNode();
+	CHECK(coveredHit == covered);
 	select->CancelSelectBox();
 	settle();
 
 	// Every theme: the 4 dp strip on every row, also the selected one and the folder's; and back to the default
-	// theme's.
+	// theme's. The default theme's row buttons are compact, the others' as before.
 	std::vector<std::string> themes = test::themes(GNUBASE_RESOURCES_DIR);
 	themes.emplace_back(ui::g_defaultTheme);
 	for (const std::string& theme : themes)
@@ -2970,6 +3173,8 @@ TEST_CASE(
 		const bool flat = theme == ui::g_defaultTheme;
 		CHECK(std::abs(width(row(lead) + " .track-color") - (flat ? width(row(lead)) : 4.0)) <= 1.0);
 		CHECK(std::abs(width(row(folder) + " .track-color") - (flat ? width(row(folder)) : 4.0)) <= 1.0);
+		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == (flat ? 20.0 : 22.0));
+		CHECK(box(row(drums) + " button.mute").at("height").get<double>() == 18.0);
 	}
 
 	// At twice the dp ratio: the bar twice as wide, the selected row's color still across it.

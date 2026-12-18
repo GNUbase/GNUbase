@@ -16,6 +16,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/tracklist.h"
 #include "ui/transport.h"
@@ -2643,6 +2644,7 @@ TEST_CASE("the transport controls refuse buttons and menu items with a command t
 	const auto check = [&keys](const std::string& command, const Json& parameters) { keys.check(command, parameters); };
 	const auto load = [&window](const std::string& controls)
 	{ return window.context().LoadDocumentFromMemory("<rml><body>" + controls + "</body></rml>"); };
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
 	const std::string good =
 		R"(<button command="transport.toggle" parameters='{"setting": "cycle"}'>Cycle</button>)"
 		R"(<button command="wind.forward" hold="">Forward</button>)"
@@ -2650,7 +2652,7 @@ TEST_CASE("the transport controls refuse buttons and menu items with a command t
 
 	Rml::ElementDocument* document = load(good);
 	REQUIRE(document != nullptr);
-	CHECK_NOTHROW(std::make_unique<ui::TransportControls>(engine, binding, *document, run, nullptr, check));
+	CHECK_NOTHROW(std::make_unique<ui::TransportControls>(engine, binding, strings, *document, run, nullptr, check));
 	document->Close();
 
 	struct Bad
@@ -2672,20 +2674,23 @@ TEST_CASE("the transport controls refuse buttons and menu items with a command t
 		INFO(control.control);
 		document = load(good + control.control);
 		REQUIRE(document != nullptr);
-		CHECK_THROWS_AS(std::make_unique<ui::TransportControls>(engine, binding, *document, run, nullptr, check),
+		CHECK_THROWS_AS(
+			std::make_unique<ui::TransportControls>(engine, binding, strings, *document, run, nullptr, check),
 			std::invalid_argument);
-		CHECK_THROWS_WITH(std::make_unique<ui::TransportControls>(engine, binding, *document, run, nullptr, check),
+		CHECK_THROWS_WITH(
+			std::make_unique<ui::TransportControls>(engine, binding, strings, *document, run, nullptr, check),
 			ContainsSubstring(control.named));
 		document->Close();
 	}
 	// Without a check, only parameters that aren't a JSON object.
 	document = load(good + R"(<button command="transport.toggel">Cycle</button>)");
 	REQUIRE(document != nullptr);
-	CHECK_NOTHROW(std::make_unique<ui::TransportControls>(engine, binding, *document, run));
+	CHECK_NOTHROW(std::make_unique<ui::TransportControls>(engine, binding, strings, *document, run));
 	document->Close();
 	document = load(good + R"(<button command="transport.play" parameters='[]'>Start</button>)");
 	REQUIRE(document != nullptr);
-	CHECK_THROWS_AS(std::make_unique<ui::TransportControls>(engine, binding, *document, run), std::invalid_argument);
+	CHECK_THROWS_AS(
+		std::make_unique<ui::TransportControls>(engine, binding, strings, *document, run), std::invalid_argument);
 	document->Close();
 }
 

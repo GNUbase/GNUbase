@@ -503,6 +503,22 @@ TEST_CASE("the studio setup dialog's Cancel drops the changes, Apply sends them 
 	app.call("audio.stop");
 }
 
+TEST_CASE("the studio setup dialog changes Adjust for Record Latency through the engine", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	CHECK(element(app, "#adjust-record-latency").at("attributes").contains("checked"));
+	click(app, "#adjust-record-latency");
+	click(app, "#apply");
+	CHECK(open(app));
+	CHECK(app.call("audio.get").at("device").at("adjustRecordLatency") == false);
+	CHECK(!element(app, "#adjust-record-latency").at("attributes").contains("checked"));
+	click(app, "#adjust-record-latency");
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("audio.get").at("device").at("adjustRecordLatency") == true);
+}
+
 TEST_CASE("the studio setup dialog keeps a sample rate and buffer size that the driver's standard lists lack", "[ui]")
 {
 	test::UiApp app({900, 640}, keyboard());
@@ -661,4 +677,61 @@ TEST_CASE("the studio setup command brings the open dialog to the front instead 
 	// Once closed, it opens again.
 	openDialog(app);
 	CHECK(elements(app, "#studio-setup").size() == 1);
+}
+
+TEST_CASE("the studio setup dialog's Track Quick Controls page sets up the remote input and learns controls", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app({900, 640}, std::move(backends));
+	openDialog(app);
+	click(app, "#devices-remote");
+	CHECK(element(app, "#page-remote").at("visible") == true);
+	CHECK(selected(app, "remote-input") == "None");
+	CHECK_FALSE(element(app, "#remote-pickup").at("attributes").contains("checked"));
+	CHECK(elements(app, ".remote-control").size() == 8);
+
+	// Pick the MIDI input and pick-up mode, and Apply sends them.
+	choose(app, "#remote-input", -1); // dummy - Keys
+	CHECK(selected(app, "remote-input") == "dummy - Keys");
+	click(app, "#remote-pickup");
+	click(app, "#apply");
+	CHECK(app.call("quickControl.remote").at("input") == "dummy/in/Keys");
+	CHECK(app.call("quickControl.remote").at("pickup") == true);
+
+	// Learn, pick QuickControl 1, and move a control on the keyboard.
+	click(app, "#remote-learn");
+	click(app, ".remote-control[slot=\"0\"]");
+	CHECK(app.call("quickControl.remote").at("learn") == 0);
+	const std::unique_ptr<midi::Output> keys = dummy.openOutput("Keys");
+	audio::MidiMessage message;
+	message.size = 3;
+	message.bytes = {0xB0, 7, 100};
+	keys->send(message, hostTime() - 1000000000);
+	if (!app.call("audio.get").at("running").get<bool>())
+		app.call("audio.render", {{"frames", 128}});
+	const auto cell = [&](const std::string& name)
+	{
+		const Json found = elements(app, ".remote-control[slot=\"0\"] ." + name);
+		return found.empty() ? std::string() : found[0].value("text", std::string());
+	};
+	CHECK(app.waitUntil([&] { return cell("remote-controller") == "CC 7"; }));
+	CHECK(cell("remote-status") == "Control Change");
+	CHECK(cell("remote-channel") == "Ch 1");
+	CHECK(app.call("quickControl.remote").at("controls")[0] == Json{{"channel", 0}, {"controller", 7}});
+
+	// OK closes, and the dialog opens again with the remote setup.
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("quickControl.remote").at("learn").is_null());
+	openDialog(app);
+	click(app, "#devices-remote");
+	CHECK(selected(app, "remote-input") == "dummy - Keys");
+	CHECK(element(app, "#remote-pickup").at("attributes").contains("checked"));
+	CHECK(cell("remote-controller") == "CC 7");
+	click(app, "#cancel");
+	CHECK(closed(app));
 }

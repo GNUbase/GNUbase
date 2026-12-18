@@ -313,6 +313,21 @@ namespace gnubase::engine
 		// stop or jump punches the write passes out, so that changes playback made just before it join the pass that
 		// command ends (#70). Each item is an automation.pluginChanges parameter object.
 		void setPluginChangesInput(std::function<std::vector<Json>()> take) { m_pluginChangesInput = std::move(take); }
+		// Engine wires the audio engine's MIDI remote control input here: the track quick controls' remote control
+		// listens on the input port with this key (backend/in/id), or on none for "" (#195).
+		void setQuickControlRemoteInput(std::function<void(const std::string&)> setter)
+		{
+			m_quickControlRemoteInput = std::move(setter);
+			if (m_quickControlRemoteInput)
+				m_quickControlRemoteInput(m_quickControlRemoteInputKey);
+		}
+		// The quickControl.* commands change the remote input port with this.
+		void setQuickControlRemoteInputKey(const std::string& key)
+		{
+			m_quickControlRemoteInputKey = key;
+			if (m_quickControlRemoteInput)
+				m_quickControlRemoteInput(key);
+		}
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -537,6 +552,8 @@ namespace gnubase::engine
 		std::function<std::vector<ControllerAutomationInput>()> m_controllerAutomationInput;
 		// The audio engine's plugin parameter change queue, drained before a stop or jump punches the passes out (#70).
 		std::function<std::vector<Json>()> m_pluginChangesInput;
+		std::function<void(const std::string&)> m_quickControlRemoteInput; // sets the MIDI remote input port
+		std::string m_quickControlRemoteInputKey;
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.

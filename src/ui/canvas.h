@@ -185,6 +185,8 @@ namespace gnubase::ui
 			double start = 0.0;
 			double length = 0.0;
 			std::string text;
+			uint64_t id = 0; // the event's id, for a drag that moves it
+			bool muted = false;
 
 			double end() const { return start + length; }
 		};
@@ -240,6 +242,8 @@ namespace gnubase::ui
 			std::vector<Controller> controllers; // by position
 			bool drums = false;                  // its notes as drum symbols
 			std::vector<int> drumRows;           // by pitch, its sound's row in the drum map's order, from 0 at the top
+			uint64_t id = 0;                     // the part's id, for a drag that moves it
+			bool muted = false;
 
 			double end() const { return start + length; }
 			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.
@@ -362,6 +366,7 @@ namespace gnubase::ui
 		// Points by position.
 		void setPoints(std::vector<CurvePoint> points, bool handles = false, bool dashed = false);
 		const std::vector<CurvePoint>& points() const { return m_points; }
+		bool dashed() const { return m_dashed; }
 		// Virgin territory instead of initial values (engine::Project::virginTerritory).
 		void setVirginTerritory(bool on);
 		bool virginTerritory() const { return m_virginTerritory; }
@@ -388,7 +393,8 @@ namespace gnubase::ui
 
 	// <fade-lines>: the fades and volume lines of the event lanes' events in stroke-color, and handles filled with
 	// color: fade handles, squares at the top of a lane at the positions given, event volume controls, squares at its
-	// bottom, and a volume line's points, the selected ones in stroke-color.
+	// bottom, and a volume line's points, the selected ones in stroke-color. Like <event-lanes>, they keep event-inset
+	// off the lane's top and bottom, in lanes higher than twice the inset.
 	class FadeLines final : public Canvas
 	{
 	public:

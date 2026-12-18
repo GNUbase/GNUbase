@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -30,6 +32,43 @@ namespace gnubase::ui
 	namespace
 	{
 		using Clock = std::chrono::steady_clock;
+
+		// SIGINT and SIGTERM, which SDL no longer turns into its quit event: the UI handles them by auto saving and
+		// quitting without the unsaved changes question (docs/features/project-files.md).
+		volatile std::sig_atomic_t g_signalQuit = 0;
+		int g_signalUsers = 0;
+		using SignalHandler = void (*)(int);
+		std::array<SignalHandler, 2> g_previousSignalHandlers{SIG_DFL, SIG_DFL};
+
+		void handleSignal(int signal)
+		{
+#ifdef _WIN32
+			// Windows' signal() resets the handler to the default before calling it.
+			(void)std::signal(signal, handleSignal);
+#else
+			(void)signal;
+#endif
+			g_signalQuit = 1;
+		}
+
+		void installSignalHandlers()
+		{
+			if (g_signalUsers++ > 0)
+				return;
+			g_signalQuit = 0;
+			g_previousSignalHandlers = {std::signal(SIGINT, handleSignal), std::signal(SIGTERM, handleSignal)};
+		}
+
+		void restoreSignalHandlers()
+		{
+			if (--g_signalUsers > 0)
+				return;
+			g_signalQuit = 0;
+			if (g_previousSignalHandlers[0] != SIG_ERR)
+				std::signal(SIGINT, g_previousSignalHandlers[0]);
+			if (g_previousSignalHandlers[1] != SIG_ERR)
+				std::signal(SIGTERM, g_previousSignalHandlers[1]);
+		}
 
 		std::runtime_error sdlError(const std::string& what)
 		{
@@ -240,10 +279,14 @@ namespace gnubase::ui
 
 	SdlWindowSystem::SdlWindowSystem()
 	{
+		// The UI handles SIGINT and SIGTERM itself, rather than SDL turning them into a quit request that asks about
+		// unsaved changes.
+		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 		// On Windows, mouse pointers with pictures for several scales show the one for the monitor's scale.
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
+		installSignalHandlers();
 		m_dialogEvent = SDL_RegisterEvents(1);
 		m_wakeEvent = SDL_RegisterEvents(1);
 		m_menuBarEvent = SDL_RegisterEvents(1);
@@ -251,6 +294,7 @@ namespace gnubase::ui
 
 	SdlWindowSystem::~SdlWindowSystem()
 	{
+		restoreSignalHandlers();
 		// Dialog results that nobody took.
 		SDL_Event event;
 		while (m_dialogEvent != 0 && SDL_PeepEvents(&event, 1, SDL_GETEVENT, m_dialogEvent, m_dialogEvent) == 1)
@@ -631,17 +675,34 @@ namespace gnubase::ui
 	std::optional<WindowEvent> SdlWindowSystem::nextEvent(std::optional<std::chrono::milliseconds> timeout)
 	{
 		const Clock::time_point deadline = timeout ? Clock::now() + *timeout : Clock::time_point::max();
+		constexpr auto checkSignal = std::chrono::milliseconds(100);
 		for (;;)
 		{
-			Sint32 wait = -1;
+			if (g_signalQuit != 0)
+			{
+				g_signalQuit = 0;
+				return WindowEvent{WindowEventKind::SignalQuit};
+			}
+			// Wake once in a while to notice a signal while the shell waits for events.
+			auto wait = static_cast<Sint32>(checkSignal.count());
 			if (timeout)
 			{
 				const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-				wait = static_cast<Sint32>(std::max<std::chrono::milliseconds::rep>(left.count(), 0));
+				wait = static_cast<Sint32>(
+					std::clamp<std::chrono::milliseconds::rep>(left.count(), 0, checkSignal.count()));
 			}
 			SDL_Event event;
 			if (!SDL_WaitEventTimeout(&event, wait))
-				return std::nullopt;
+			{
+				if (g_signalQuit != 0)
+				{
+					g_signalQuit = 0;
+					return WindowEvent{WindowEventKind::SignalQuit};
+				}
+				if (timeout && Clock::now() >= deadline)
+					return std::nullopt;
+				continue;
+			}
 			if (std::optional<WindowEvent> translated = translate(event))
 				return translated;
 		}

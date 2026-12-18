@@ -808,6 +808,21 @@ TEST_CASE("a sequencer's chase has a compact slot per parameter the sequence has
 	CHECK(sizeof(MidiSequencer) < 256 * 1024);
 }
 
+TEST_CASE("a chase covers every parameter the sequence has, sized by its slots, however many there are", "[unit]")
+{
+	// A sequence's chase slots aren't a fixed table: 1025 registered parameters, one more than the old table held, are
+	// all chased, each as its four control changes.
+	std::vector<RenderController> controllers;
+	controllers.reserve(1025);
+	for (int number = 0; number < 1025; ++number)
+		controllers.push_back(parameter(10, true, number, number % 128));
+	auto sequencer = chasing(chaseAll(), {}, controllers);
+	Player player(sequencer, 16);
+	player.locate(20);
+	player.play(80);
+	CHECK(ofType(player.heard, Type::Controller).size() == 1025 * 4);
+}
+
 TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased once with the latest value", "[unit]")
 {
 	// An instrument track's sequence holds the chase tracks of the MIDI tracks routed to it too, so the same
@@ -830,25 +845,30 @@ TEST_CASE("a parameter on two of a sequence's chase tracks gets one slot, chased
 		std::vector<Heard>{cc(0, 0, 101, 0), cc(0, 0, 100, 0), cc(0, 0, 6, 4), cc(0, 0, 38, 0)});
 }
 
-TEST_CASE(
-	"a parameter chase still to send when the sequence changes doesn't go out under the new sequence's slot", "[unit]")
+TEST_CASE("a chase still to send when the sequence changes goes on, holding the parameter entries back", "[unit]")
 {
-	// The chase found in the old sequence holds its parameter's slot, which in the new sequence names another
-	// parameter; sendChased sees the sequence's serial differs and doesn't send it.
-	auto sequencer = chasing(chaseAll(), {}, {parameter(10, true, 0, 256)});
+	// #2331: a pending chase of control changes, programs and pitch bends is chased again in the new sequence,
+	// while the parameter entries are held back, as its slots could name other parameters there.
+	const std::vector<RenderController> before = {parameter(10, true, 0, 256), control(12, 7, 50),
+		controller(14, ControllerType::Program, 5, 0), controller(16, ControllerType::PitchBend, 0, 1000)};
+	auto sequencer = chasing(chaseAll(), {}, before);
 	Player player(sequencer, 16);
 	fillInputBut(player, 2); // room for two of the parameter's four control changes in the first block
 	player.locate(100);
 	player.play(16);
 	CHECK(ofType(player.heard, Type::Controller).size() == 2);
+	player.heard.clear();
 	auto sequence = std::make_unique<MidiSequence>();
-	sequence->chase.push_back(makeChaseTrack({parameter(20, false, 7, 100, 3)}, {}, *sequence));
+	const std::vector<RenderController> after = {control(12, 7, 50), controller(14, ControllerType::Program, 5, 0),
+		controller(16, ControllerType::PitchBend, 0, 1000), parameter(20, false, 7, 100, 3)};
+	sequence->chase.push_back(makeChaseTrack(after, {}, *sequence));
 	sequencer->setSequence(std::move(sequence));
 	player.play(16);
-	// The rest of the old chase isn't sent, neither under the old parameter nor under the new sequence's slot 0.
-	CHECK(ofType(player.heard, Type::Controller).size() == 2);
-	CHECK(std::none_of(player.heard.begin(), player.heard.end(),
-		[](const Heard& h) { return h.type == Type::Controller && h.channel == 3; }));
+	// The pending control change, program and pitch bend go out; neither the rest of the old parameter's four
+	// control changes nor the new sequence's parameter does.
+	const std::vector<Heard> expected = {
+		{16, Type::Controller, 0, 7, 50, {}}, {16, Type::Program, 0, 5, 0, {}}, {16, Type::PitchBend, 0, 0, 1000, {}}};
+	CHECK(player.heard == expected);
 }
 
 TEST_CASE("only the chosen event types are chased", "[unit]")
@@ -1179,6 +1199,26 @@ TEST_CASE(
 			std::vector<Heard>{{0, Type::Controller, 0, 1, 2, {}}, {16, Type::Controller, 0, 1, 2, {}},
 				{16, Type::Controller, 0, 7, 100, {}}, {16, Type::Controller, 0, 10, 5, {}}});
 	}
+	SECTION("after a chase that didn't fit, a track only its mute button muted is chased in full too")
+	{
+		// The channel's kinds are CC 7 alone; after the incomplete chase the sequencer chases every kind again, next
+		// to what the strip sends.
+		auto withKinds = std::make_unique<MidiSequence>();
+		withKinds->chase.push_back(makeChaseTrack({control(10, 1, 1), control(30, 7, 100)}, {}, *withKinds));
+		ChaseTrack heard = makeChaseTrack({control(5, 7, 30), control(20, 1, 2), control(50, 10, 5)}, {}, *withKinds);
+		heard.heardAgain = heardAgain;
+		heard.channelKinds = {7};
+		withKinds->chase.push_back(std::move(heard));
+		instrument->setSequence(std::move(withKinds));
+		fillInputBut(player, 1);
+		player.locate(100);
+		player.play(16); // room for CC 1 alone
+		heardAgain->store(HeardAgain::Muted);
+		player.play(16);
+		CHECK(ofType(player.heard, Type::Controller) ==
+			std::vector<Heard>{{0, Type::Controller, 0, 1, 2, {}}, {16, Type::Controller, 0, 1, 2, {}},
+				{16, Type::Controller, 0, 7, 100, {}}, {16, Type::Controller, 0, 10, 5, {}}});
+	}
 }
 
 TEST_CASE("a bank select chased for a track heard again brings its MIDI channel's later program after it", "[unit]")
@@ -1387,6 +1427,56 @@ TEST_CASE("a routed MIDI track heard again chases into its strip alone, in that 
 		CHECK(stripChase() == expected);
 	}
 	CHECK(ofType(player.heard, Type::Controller).empty());
+}
+
+TEST_CASE("a chase into a MIDI track's strip that doesn't fit goes on in the next block", "[unit]")
+{
+	// More controller kinds than a block holds: the strip's chase buffer fills in the first block, and the rest
+	// follows at the start of the next one, each once.
+	std::vector<RenderController> controllers;
+	for (int channel = 0; channel < 16; ++channel)
+		for (int number = 1; number <= 70; ++number)
+		{
+			if (number == 6 || number == 38)
+				continue;
+			RenderController event = control(10, number, 1);
+			event.channel = static_cast<uint8_t>(channel);
+			controllers.push_back(event);
+		}
+	REQUIRE(controllers.size() > graph::g_maxEventsPerBlock);
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack(controllers, {}, *sequence));
+	sequence->chaseIntoStrip = true;
+	auto sequencer = std::make_shared<MidiSequencer>();
+	sequencer->setSequence(std::move(sequence));
+	sequencer->setChase(chaseAll());
+	sequencer->prepareFor(48000.0, 16);
+	graph::EventBuffer input(graph::g_maxEventsPerBlock);
+	graph::EventBuffer output(graph::g_maxEventsPerBlock);
+	std::array<float, 16> samples{};
+	std::array<float*, 2> audio{samples.data(), samples.data()};
+	int64_t position = 100;
+	const auto block = [&](int64_t frames)
+	{
+		output.clear();
+		const graph::TransportSegment segment{0, static_cast<uint32_t>(frames), position};
+		graph::TransportBlock transport;
+		transport.playing = true;
+		transport.position = position;
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		sequencer->process({audio.data(), 2, static_cast<uint32_t>(frames), input, output, transport});
+		position += frames;
+	};
+	block(16);
+	REQUIRE(sequencer->stripChase()->size() == graph::g_maxEventsPerBlock);
+	const size_t rest = controllers.size() - graph::g_maxEventsPerBlock;
+	block(16);
+	REQUIRE(sequencer->stripChase()->size() == rest);
+	for (const ProcessEvent& event : *sequencer->stripChase())
+		CHECK(event.offset == 0);
+	block(16);
+	CHECK(sequencer->stripChase()->empty());
 }
 
 TEST_CASE("a chase that doesn't fit into the event buffer goes on in the next blocks, each event once", "[unit]")
