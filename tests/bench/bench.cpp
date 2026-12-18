@@ -329,7 +329,8 @@ namespace
 	// The test gain plugin through the test plugin host (#76): eight instances across four vendor labels, so the
 	// hosting modes group them into one process (shared, perPlugin), four (perVendor) or eight (perInstance). Each
 	// block is processed at 32, 64 and 128 frames, and the case reports microseconds per instance and block and how
-	// many times faster than real time the whole graph renders. No budget is enforced: the measurements live in
+	// many times faster than real time the whole graph renders, along with the deterministic IPC messages, block
+	// transfers and bytes copied per instance and block. No budget is enforced: the measurements live in
 	// docs/features/plugin-hosting.md.
 	Json pluginHosts(const Options& options)
 	{
@@ -357,18 +358,36 @@ namespace
 			gnubase::engine::plugins::HostManager hosts(hostOptions);
 			hosts.restoreHosting(mode.mode, {});
 			std::vector<std::shared_ptr<gnubase::engine::plugins::PluginSlot>> slots;
+			std::vector<const gnubase::plugin::remote::RemotePlugin*> proxies;
 			slots.reserve(instances);
+			proxies.reserve(instances);
 			for (int i = 0; i < instances; ++i)
 			{
 				const std::string vendor = "Vendor " + std::to_string((i % vendors) + 1);
 				std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote = hosts.create({"test:gain", "", vendor});
 				if (!remote || !remote->init())
 					throw std::runtime_error("pluginHosts: cannot create test:gain in mode " + std::string(mode.name));
+				proxies.push_back(remote.get());
 				auto slot = std::make_shared<gnubase::engine::plugins::PluginSlot>(
 					std::move(remote), static_cast<uint64_t>(i + 1));
 				slot->setProcessMode(gnubase::plugin::ProcessMode::Offline);
 				slots.push_back(std::move(slot));
 			}
+			const auto totalStatistics = [&proxies]
+			{
+				gnubase::plugin::remote::IpcStatistics total;
+				for (const gnubase::plugin::remote::RemotePlugin* proxy : proxies)
+				{
+					const gnubase::plugin::remote::IpcStatistics each = proxy->ipcStatistics();
+					total.messagesSent += each.messagesSent;
+					total.messagesReceived += each.messagesReceived;
+					total.blocksSent += each.blocksSent;
+					total.blocksReceived += each.blocksReceived;
+					total.bytesSent += each.bytesSent;
+					total.bytesReceived += each.bytesReceived;
+				}
+				return total;
+			};
 			const size_t hostProcesses = hosts.hosts().size();
 			gnubase::engine::graph::GraphDesc desc;
 			desc.nodes.push_back(
@@ -411,23 +430,43 @@ namespace
 			{
 				for (int warmup = 0; warmup < 4; ++warmup)
 					graph.process(blockSize);
+				const gnubase::plugin::remote::IpcStatistics before = totalStatistics();
 				const auto start = std::chrono::steady_clock::now();
 				for (size_t block = 0; block < blocks; ++block)
 					graph.process(blockSize);
 				const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+				const gnubase::plugin::remote::IpcStatistics after = totalStatistics();
 				for (const auto& slot : slots)
 					if (slot->failed())
 						throw std::runtime_error(
 							"pluginHosts: a test gain instance failed in mode " + std::string(mode.name));
+				const uint64_t instanceBlocks = static_cast<uint64_t>(blocks) * instances;
+				const uint64_t messages =
+					(after.messagesSent - before.messagesSent) + (after.messagesReceived - before.messagesReceived);
+				const uint64_t transfers =
+					(after.blocksSent - before.blocksSent) + (after.blocksReceived - before.blocksReceived);
+				const uint64_t bytes =
+					(after.bytesSent - before.bytesSent) + (after.bytesReceived - before.bytesReceived);
+				if (messages % instanceBlocks != 0 || transfers % instanceBlocks != 0 || bytes % instanceBlocks != 0)
+					throw std::runtime_error(
+						"pluginHosts: the IPC counts are not whole per instance and block in mode " +
+						std::string(mode.name));
+				const uint64_t messagesPerBlock = messages / instanceBlocks;
+				const uint64_t transfersPerBlock = transfers / instanceBlocks;
+				const uint64_t bytesPerBlock = bytes / instanceBlocks;
 				const double microseconds = took.count() * 1e6 / (static_cast<double>(blocks) * instances);
 				const double realTime =
 					(static_cast<double>(blocks) * static_cast<double>(blockSize) / sampleRate) / took.count();
 				std::printf("pluginHosts  mode %-11s  frames %3u  processes %2zu  %8.2f us per instance and block  "
-							"%8.2fx real time\n",
-					mode.name, blockSize, hostProcesses, microseconds, realTime);
+							"%8.2fx real time  %llu messages %llu block transfers %llu bytes per instance and block\n",
+					mode.name, blockSize, hostProcesses, microseconds, realTime,
+					static_cast<unsigned long long>(messagesPerBlock),
+					static_cast<unsigned long long>(transfersPerBlock), static_cast<unsigned long long>(bytesPerBlock));
 				results.push_back({{"mode", mode.name}, {"blockSize", blockSize}, {"instances", instances},
 					{"hostProcesses", hostProcesses}, {"microsecondsPerInstanceBlock", microseconds},
-					{"realTimeFactor", realTime}});
+					{"realTimeFactor", realTime}, {"ipcMessagesPerInstanceBlock", messagesPerBlock},
+					{"ipcBlockTransfersPerInstanceBlock", transfersPerBlock},
+					{"ipcBytesCopiedPerInstanceBlock", bytesPerBlock}});
 			}
 		}
 		return results;

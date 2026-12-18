@@ -188,6 +188,10 @@
 		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
 		color: #f1f4ff;
 	}
+	[tabbar=bottom] tabset tab:selected
+	{
+		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
+	}
 	button
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
@@ -2313,6 +2317,18 @@
 		decorator: none;
 		color: #f1f4ff;
 		border-bottom-color: #10dff2;
+	}
+	[tabbar=bottom] tabset tab
+	{
+		border-top-width: 2dp;
+		border-top-color: transparent;
+		border-bottom-width: 0;
+	}
+	[tabbar=bottom] tabset tab:selected
+	{
+		decorator: none;
+		border-top-color: #10dff2;
+		border-bottom-color: transparent;
 	}
 	.docking [zone]
 	{
