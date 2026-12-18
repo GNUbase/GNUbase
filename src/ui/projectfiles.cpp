@@ -186,11 +186,11 @@ namespace gnubase::ui
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_revealItems = {
 			{{"reveal-template", "start-templates"}, {"reveal-recent", "start-recent"}, {"reveal-location", ""}}};
 #ifdef __APPLE__
-		constexpr const char* g_revealText = "Show in Finder";
+		constexpr const char* g_revealText = "start.revealMac";
 #elif defined(_WIN32)
-		constexpr const char* g_revealText = "Show in File Explorer";
+		constexpr const char* g_revealText = "start.revealWindows";
 #else
-		constexpr const char* g_revealText = "Show in File Manager";
+		constexpr const char* g_revealText = "start.revealLinux";
 #endif
 
 		// The keys of the Projects page's two fixed lists (the start screen's columns): the templates and the recent
@@ -198,22 +198,21 @@ namespace gnubase::ui
 		constexpr const char* g_templatesList = "templates";
 		constexpr const char* g_recentList = "recent";
 
-		// The template categories of project.saveTemplate (reference manual p. 127): the value, the name the start
-		// screen's filter shows, the string id of the name Save as Template shows, and the icon its rows show for it
-		// (p. 123). Both lists are built from here.
+		// The template categories of project.saveTemplate (reference manual p. 127): the value, the string id of the
+		// name that the start screen's filter and Save as Template show, and the icon its rows show for it (p. 123).
+		// Both lists are built from here.
 		struct TemplateCategory
 		{
 			const char* value;
-			const char* name;
 			const char* id;
 			const char* icon;
 		};
 		constexpr std::array<TemplateCategory, 5> g_templateCategories = {
-			{{"recording", "Recording", "files.categoryRecording", "template-recording"},
-				{"production", "Production", "files.categoryProduction", "template-production"},
-				{"scoring", "Scoring", "files.categoryScoring", "template-scoring"},
-				{"mastering", "Mastering", "files.categoryMastering", "template-mastering"},
-				{"more", "More", "files.categoryMore", "general-more"}}};
+			{{"recording", "files.categoryRecording", "template-recording"},
+				{"production", "files.categoryProduction", "template-production"},
+				{"scoring", "files.categoryScoring", "template-scoring"},
+				{"mastering", "files.categoryMastering", "template-mastering"},
+				{"more", "files.categoryMore", "general-more"}}};
 
 		// The options of a select: each value with its text, the one of value current selected.
 		std::string selectOptions(
@@ -229,11 +228,13 @@ namespace gnubase::ui
 			return rml;
 		}
 
-		std::vector<std::pair<std::string, std::string>> categoryOptions(const char* none)
+		// The start screen's filter: All, then g_templateCategories in their order.
+		std::vector<std::pair<std::string, std::string>> categoryOptions(const StringTable& strings)
 		{
-			std::vector<std::pair<std::string, std::string>> options{{"", none}};
+			std::vector<std::pair<std::string, std::string>> options{
+				{"", Rml::StringUtilities::EncodeRml(strings.text("start.allCategories"))}};
 			for (const TemplateCategory& category : g_templateCategories)
-				options.emplace_back(category.value, category.name);
+				options.emplace_back(category.value, Rml::StringUtilities::EncodeRml(strings.text(category.id)));
 			return options;
 		}
 
@@ -256,11 +257,15 @@ namespace gnubase::ui
 		}
 
 		// The Sorting Options select of the list key.
-		std::string sortingSelect(const Json& hub, const std::string& key, const std::string& id)
+		std::string sortingSelect(
+			const StringTable& strings, const Json& hub, const std::string& key, const std::string& id)
 		{
 			return R"(<select class="sorting" id=")" + id + R"(" sorting=")" + Rml::StringUtilities::EncodeRml(key) +
 				R"(">)" +
-				selectOptions({{"name", "Name"}, {"date", key == g_recentList ? "Last Opened" : "Date Modified"}},
+				selectOptions({{"name", Rml::StringUtilities::EncodeRml(strings.text("common.name"))},
+								  {"date",
+									  Rml::StringUtilities::EncodeRml(strings.text(
+										  key == g_recentList ? "start.lastOpened" : "start.dateModified"))}},
 					sortingOf(hub, key)) +
 				"</select>";
 		}
@@ -291,7 +296,7 @@ namespace gnubase::ui
 				const std::string file = items[i].at("file").get<std::string>();
 				const std::string category = items[i].value("category", std::string());
 				const std::string below = items[i].value("description", file);
-				rml += "<listitem value=\"" + std::to_string(i) + "\" title=\"" +
+				rml += R"(<listitem data-i18n-user="" value=")" + std::to_string(i) + "\" title=\"" +
 					Rml::StringUtilities::EncodeRml(file) + "\"" +
 					(items[i].value("preview", false) ? " preview=\"1\"" : "") + ">";
 				for (const TemplateCategory& known : g_templateCategories)
@@ -792,7 +797,7 @@ namespace gnubase::ui
 				Rml::ElementList reveals;
 				dialog->QuerySelectorAll(reveals, ".reveal");
 				for (Rml::Element* item : reveals)
-					item->SetInnerRML(g_revealText);
+					item->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text(g_revealText)));
 				m_templates.clear();
 				m_recent.clear();
 				const Rml::ObserverPtr<Rml::Element> shown = dialog->GetObserverPtr();
@@ -1017,39 +1022,44 @@ namespace gnubase::ui
 	void ProjectFiles::showStartScreen(
 		Rml::ElementDocument& dialog, const Json& templates, const Json& recent, const Json& inLocations)
 	{
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::string columns;
 		size_t locations = 0;
 		for (const std::string& key : projectsPageOrder(m_hub))
 		{
 			if (key == g_templatesList)
 			{
-				columns +=
-					"<div class=\"column\"><h2>Templates</h2><listview id=\"start-templates\" "
+				columns += "<div class=\"column\"><h2>" + text("start.templates") +
+					"</h2><listview id=\"start-templates\" "
 					"contextmenu=\"start-templates-menu\"/><button id=\"create-template\" "
-					"result=\"template\">Create</button><button id=\"create-empty\" result=\"empty\">Create Empty "
-					"Project</button><div class=\"sorting-options\">" +
-					sortingSelect(m_hub, key, "start-templates-sorting") + "<select id=\"start-template-category\">" +
-					selectOptions(categoryOptions("All"), m_hub.value("hub.templateCategory", std::string())) +
+					"result=\"template\">" +
+					text("common.create") + R"(</button><button id="create-empty" result="empty">)" +
+					text("start.createEmpty") + "</button><div class=\"sorting-options\">" +
+					sortingSelect(m_strings, m_hub, key, "start-templates-sorting") +
+					"<select id=\"start-template-category\">" +
+					selectOptions(categoryOptions(m_strings), m_hub.value("hub.templateCategory", std::string())) +
 					"</select></div></div>";
 			}
 			else if (key == g_recentList)
 			{
-				columns +=
-					"<div class=\"column\"><h2>Recent</h2><listview id=\"start-recent\" "
+				columns += "<div class=\"column\"><h2>" + text("start.recent") +
+					"</h2><listview id=\"start-recent\" "
 					"contextmenu=\"start-recent-menu\"/><button id=\"open-recent\" "
-					"result=\"recent\">Open</button><button id=\"open-other\" result=\"open\">Open Other...</button>"
-					"<div class=\"sorting-options\">" +
-					sortingSelect(m_hub, key, "start-recent-sorting") + "</div></div>";
+					"result=\"recent\">" +
+					text("start.open") + R"(</button><button id="open-other" result="open">)" +
+					text("start.openOther") + "</button><div class=\"sorting-options\">" +
+					sortingSelect(m_strings, m_hub, key, "start-recent-sorting") + "</div></div>";
 			}
 			else
 			{
 				const std::string id = "start-location-" + std::to_string(locations++);
-				columns += "<div class=\"column\"><h2>" + Rml::StringUtilities::EncodeRml(key) +
+				columns += R"(<div class="column"><h2 data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(key) +
 					"</h2><listview id=\"" + id + "\" location=\"" + Rml::StringUtilities::EncodeRml(key) +
 					"\" class=\"start-location\" "
 					"contextmenu=\"start-locations-menu\"/><button class=\"open-location\" "
-					"result=\"location\">Open</button><div class=\"sorting-options\">" +
-					sortingSelect(m_hub, key, id + "-sorting") + "</div></div>";
+					"result=\"location\">" +
+					text("start.open") + "</button><div class=\"sorting-options\">" +
+					sortingSelect(m_strings, m_hub, key, id + "-sorting") + "</div></div>";
 			}
 		}
 		m_startLists = {{"templates", templates}, {"recent", recent}, {"inLocations", inLocations}};
@@ -1166,7 +1176,7 @@ namespace gnubase::ui
 				const std::string name =
 					device.at("name").get<std::string>() + (backends > 1 ? " (" + backendName + ")" : "");
 				m_audioDevices.emplace_back(backendName, device.at("id").get<std::string>());
-				options += "<option value=\"" + std::to_string(m_audioDevices.size() - 1) + "\">" +
+				options += R"(<option data-i18n-user="" value=")" + std::to_string(m_audioDevices.size() - 1) + "\">" +
 					Rml::StringUtilities::EncodeRml(name) + "</option>";
 			}
 		}
@@ -1203,7 +1213,11 @@ namespace gnubase::ui
 				// device on its own update. setAudioDriver ignores an empty value.
 				if (auto* control = dynamic_cast<Rml::ElementFormControlSelect*>(select);
 					control != nullptr && control->GetNumOptions() == static_cast<int>(m_audioDevices.size()))
-					control->Add("", "");
+				{
+					const int added = control->Add("", "");
+					if (Rml::Element* option = control->GetOption(added))
+						option->SetAttribute("data-i18n-user", "");
+				}
 				select->SetAttribute("value", "");
 			}
 		}
@@ -1252,7 +1266,7 @@ namespace gnubase::ui
 					const std::string value = std::to_string(m_stereoOutputs.size() - 1);
 					if (m_stereoOutputs.back() == m_mainMixPorts)
 						selected = value;
-					options += "<option value=\"" + value + "\">" +
+					options += R"(<option data-i18n-user="" value=")" + value + "\">" +
 						Rml::StringUtilities::EncodeRml(
 							left.at("showAs").get<std::string>() + " - " + right.at("showAs").get<std::string>()) +
 						"</option>";
