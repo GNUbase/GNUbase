@@ -2,6 +2,7 @@
 #include "ui/insertrack.h"
 
 #include "engine/document/document.h"
+#include "platform/log.h"
 #include "platform/text.h"
 #include "ui/localization.h"
 #include "ui/mixer.h"
@@ -9,8 +10,10 @@
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -19,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <utility>
@@ -153,18 +157,23 @@ namespace gnubase::ui
 		const std::string& idPrefix, std::string stepOwner, std::function<void()> showAgain)
 		: m_binding(binding), m_strings(strings), m_stepOwner(std::move(stepOwner)),
 		  m_effectMenuId(idPrefix + "-effect-menu"), m_insertMenuId(idPrefix + "-insert-menu"),
-		  m_root(root.GetObserverPtr()), m_showAgain(std::move(showAgain)), m_reset(binding.on("project.reset",
-																				[this](const engine::Event&)
-																				{
-																					m_openPanels.clear();
-																					m_effectMenuChannel = 0;
-																					m_effectMenuSlot = -1;
-																					m_menuChannel = 0;
-																					m_menuSlot = -1;
-																					m_dragDivider = -1;
-																					m_dragChannel = 0;
-																					m_dragContainer = nullptr;
-																				})),
+		  m_presetMenuId(idPrefix + "-preset-menu"), m_root(root.GetObserverPtr()), m_showAgain(std::move(showAgain)),
+		  m_reset(binding.on("project.reset",
+			  [this](const engine::Event&)
+			  {
+				  m_openPanels.clear();
+				  m_effectMenuChannel = 0;
+				  m_effectMenuSlot = -1;
+				  m_presetSlot = 0;
+				  m_presetPlugin.clear();
+				  m_presets = Json::array();
+				  m_presetRequest = 0;
+				  m_menuChannel = 0;
+				  m_menuSlot = -1;
+				  m_dragDivider = -1;
+				  m_dragChannel = 0;
+				  m_dragContainer = nullptr;
+			  })),
 		  m_settingsChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -185,7 +194,9 @@ namespace gnubase::ui
 			  {
 				  readProcessors();
 				  readPlugins();
-			  }))
+			  })),
+		  m_presetsChanged(
+			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -200,7 +211,7 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.lastPreFader")) +
 				R"(</menuitem><menuitem class="insert-menu-remove">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) + "</menuitem>" +
-				quickSlotsMenuRml() + "</menu>");
+				quickSlotsMenuRml() + R"(</menu><menu id=")" + m_presetMenuId + "\"></menu>");
 			while (holder->GetNumChildren() > 0)
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
@@ -210,6 +221,8 @@ namespace gnubase::ui
 					m_effectMenu = menu->GetObserverPtr();
 				else if (menu->GetId() == m_insertMenuId)
 					m_insertMenu = menu->GetObserverPtr();
+				else if (menu->GetId() == m_presetMenuId)
+					m_presetMenu = menu->GetObserverPtr();
 			}
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
@@ -233,7 +246,12 @@ namespace gnubase::ui
 
 	InsertRack::~InsertRack()
 	{
-		for (Rml::Element* menu : {m_effectMenu.get(), m_insertMenu.get()})
+		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_presetDialog.get()))
+		{
+			dialog->RemoveEventListener(g_dialogCloseEvent, this);
+			closeDialog(*dialog, "cancel");
+		}
+		for (Rml::Element* menu : {m_effectMenu.get(), m_insertMenu.get(), m_presetMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -295,6 +313,10 @@ namespace gnubase::ui
 			rml += text("inserts.activate");
 			rml += R"(">)";
 			rml += text("inserts.activateShort");
+			rml += R"(</button><button class="insert-presets" title=")";
+			rml += text("inserts.presetsTip");
+			rml += R"(">)";
+			rml += text("inserts.presetsShort");
 			rml += R"(</button><button class="insert-edit" title=")";
 			rml += text("inserts.editTip");
 			rml += R"(">)";
@@ -502,6 +524,8 @@ namespace gnubase::ui
 				checked(*bypass, loaded && slot->at("bypass") == true);
 			if (Rml::Element* active = box->QuerySelector("button[control=" + name + "-active]"))
 				checked(*active, !loaded || slot->at("active") != false);
+			if (Rml::Element* presets = box->QuerySelector(".insert-presets"))
+				setClass(*presets, "unavailable", !loaded);
 			if (Rml::Element* edit = box->QuerySelector(".insert-edit"))
 				setClass(*edit, "unavailable", !loaded);
 			if (Rml::Element* splitRow = box->QuerySelector(".insert-split"))
@@ -861,6 +885,175 @@ namespace gnubase::ui
 			});
 	}
 
+	std::string InsertRack::presetPlugin(uint64_t slot) const
+	{
+		if (const Json* found = findIn(m_project, "slots", Json(slot)); found != nullptr)
+			return found->value("plugin", std::string());
+		return {};
+	}
+
+	void InsertRack::presetsChanged(const engine::Event& event)
+	{
+		if (m_presetSlot == 0 || !m_presetMenu || !m_presetMenu->IsClassSet("open"))
+			return;
+		if (const auto slot = event.data.find("slot"); slot != event.data.end())
+		{
+			if (*slot == Json(m_presetSlot))
+				requestPresets(m_presetSlot, presetPlugin(m_presetSlot));
+			return;
+		}
+		if (const auto plugin = event.data.find("plugin");
+			plugin != event.data.end() && plugin->is_string() && plugin->get<std::string>() == m_presetPlugin)
+		{
+			const std::string current = presetPlugin(m_presetSlot);
+			requestPresets(m_presetSlot, current.empty() ? m_presetPlugin : current);
+		}
+	}
+
+	void InsertRack::requestPresets(uint64_t slot, const std::string& plugin)
+	{
+		if (slot != m_presetSlot)
+			return;
+		if (!plugin.empty())
+			m_presetPlugin = plugin;
+		const uint64_t request = ++m_presetRequest;
+		m_binding.send("plugin.presets", {{"slot", slot}},
+			[this, alive = std::weak_ptr<bool>(m_alive), slot, request](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_presetSlot != slot || m_presetRequest != request)
+					return;
+				m_presets = result.value.value("presets", Json::array());
+				if (m_presetMenu && m_presetMenu->IsClassSet("open"))
+					fillPresetMenu();
+			});
+	}
+
+	void InsertRack::openPresetMenu(Rml::Element& anchor, uint64_t slot, const std::string& plugin)
+	{
+		if (m_presetMenu == nullptr)
+			return;
+		m_presetSlot = slot;
+		m_presetPlugin = plugin;
+		m_presets = Json::array();
+		requestPresets(slot, plugin);
+		fillPresetMenu();
+		openMenu(*m_presetMenu.get(), {anchor.GetAbsoluteLeft(), anchor.GetAbsoluteTop() + anchor.GetOffsetHeight()});
+	}
+
+	void InsertRack::fillPresetMenu()
+	{
+		if (m_presetMenu == nullptr)
+			return;
+		const auto encode = [](const std::string& value) { return Rml::StringUtilities::EncodeRml(value); };
+		std::string rml;
+		std::string removes;
+		bool hasUser = false;
+		for (const Json& preset : m_presets)
+		{
+			const std::string name = preset.value("name", std::string());
+			const std::string source = preset.value("source", std::string("plugin"));
+			rml += R"(<menuitem class="insert-preset" preset-name=")" + encode(name) + R"(" preset-source=")" +
+				encode(source) + R"(")";
+			if (source == "plugin")
+				rml += R"( preset-location=")" + encode(preset.value("location", std::string())) + R"(" preset-key=")" +
+					encode(preset.value("key", std::string())) + R"(" preset-category=")" +
+					encode(preset.value("category", std::string())) + R"(")";
+			rml += R"(><span data-i18n-user="">)" + encode(name) + "</span></menuitem>";
+			if (source == "user")
+			{
+				hasUser = true;
+				removes += R"(<menuitem class="insert-preset-remove" preset-name=")" + encode(name) +
+					R"("><span data-i18n-user="">)" + encode(name) + "</span></menuitem>";
+			}
+		}
+		if (!m_presets.empty())
+			rml += "<menuseparator/>";
+		rml += R"(<menuitem class="insert-preset-save">)" + encode(m_strings.text("inserts.presetSaveItem")) +
+			"</menuitem>";
+		rml += R"(<menuitem class="insert-preset-delete" submenu="delete")";
+		if (!hasUser)
+			rml += R"( disabled="")";
+		rml += ">" + encode(m_strings.text("inserts.presetDeleteItem")) + "<menu>" + removes + "</menu></menuitem>";
+		m_presetMenu->SetInnerRML(rml);
+	}
+
+	void InsertRack::presetMenuClick(Rml::Element& target)
+	{
+		const Rml::Element* item = target.GetTagName() == "menuitem" ? &target : target.Closest("menuitem");
+		if (item == nullptr || item->HasAttribute("disabled"))
+			return;
+		for (const Rml::Element* up = item->GetParentNode(); up != nullptr && up != m_presetMenu.get();
+			up = up->GetParentNode())
+			if (up->GetTagName() == "menuitem" && up->HasAttribute("disabled"))
+				return;
+		if (m_presetSlot == 0)
+			return;
+		if (item->IsClassSet("insert-preset"))
+		{
+			const std::string source = item->GetAttribute<Rml::String>("preset-source", "");
+			Json parameters = {{"slot", m_presetSlot}, {"name", item->GetAttribute<Rml::String>("preset-name", "")},
+				{"source", source}};
+			if (source == "plugin")
+			{
+				parameters["location"] = item->GetAttribute<Rml::String>("preset-location", "");
+				parameters["key"] = item->GetAttribute<Rml::String>("preset-key", "");
+				parameters["category"] = item->GetAttribute<Rml::String>("preset-category", "");
+			}
+			m_binding.send("plugin.loadPreset", std::move(parameters), whenRefused());
+		}
+		else if (item->IsClassSet("insert-preset-save"))
+			openPresetDialog(m_presetSlot);
+		else if (item->IsClassSet("insert-preset-remove"))
+			m_binding.send("plugin.removePreset",
+				{{"slot", m_presetSlot}, {"name", item->GetAttribute<Rml::String>("preset-name", "")}}, whenRefused());
+	}
+
+	void InsertRack::openPresetDialog(uint64_t slot)
+	{
+		if (m_presetDialog || !m_root || m_root->GetContext() == nullptr)
+			return;
+		Rml::ElementDocument* owner = m_root->GetOwnerDocument();
+		if (owner == nullptr)
+			return;
+		const std::string path =
+			std::filesystem::u8path(owner->GetSourceURL()).replace_filename("insert-preset.rml").generic_u8string();
+		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The insert rack can't open the dialog {}", path);
+			return;
+		}
+		m_presetDialogSlot = slot;
+		m_presetDialog = dialog->GetObserverPtr();
+		dialog->AddEventListener(g_dialogCloseEvent, this);
+		if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("insert-preset-name")))
+		{
+			field->Focus();
+			field->Select();
+		}
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
+	void InsertRack::closedPresetDialog(Rml::Event& event)
+	{
+		if (event.GetType() != g_dialogCloseEvent)
+			return;
+		Rml::Element* dialog = m_presetDialog.get();
+		if (dialog == nullptr)
+			return;
+		dialog->RemoveEventListener(g_dialogCloseEvent, this);
+		m_presetDialog.reset();
+		const uint64_t slot = m_presetDialogSlot;
+		m_presetDialogSlot = 0;
+		const auto* field = dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("insert-preset-name"));
+		if (event.GetParameter<Rml::String>("result", "") != "ok" || field == nullptr)
+			return;
+		const Rml::String name = field->GetValue();
+		if (name.empty() || slot == 0)
+			return;
+		m_binding.send("plugin.savePreset", {{"slot", slot}, {"name", name}}, whenRefused());
+	}
+
 	void InsertRack::setMenuLabels(bool select, bool remove, bool lastPre)
 	{
 		if (m_insertMenu == nullptr)
@@ -990,6 +1183,11 @@ namespace gnubase::ui
 	{
 		if (event.GetPhase() == Rml::EventPhase::Capture)
 			return;
+		if (event.GetType() == g_dialogCloseEvent)
+		{
+			closedPresetDialog(event);
+			return;
+		}
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
@@ -1040,6 +1238,11 @@ namespace gnubase::ui
 			break;
 		}
 		case Rml::EventId::Click:
+			if (m_presetMenu && inside(target, m_presetMenu.get()))
+			{
+				presetMenuClick(*target);
+				break;
+			}
 			if (m_effectMenu && inside(target, m_effectMenu.get()))
 			{
 				effectMenuClick(event);
@@ -1052,6 +1255,22 @@ namespace gnubase::ui
 					item = target;
 				if (!item->HasAttribute("disabled"))
 					insertMenuClick(*item);
+				break;
+			}
+			if (Rml::Element* presetButton =
+					target->IsClassSet("insert-presets") ? target : target->Closest(".insert-presets");
+				presetButton != nullptr)
+			{
+				const Rml::Element* box = presetButton->Closest(".insert");
+				if (box == nullptr)
+					break;
+				const auto channelText = box->GetAttribute<Rml::String>("channel", "");
+				const uint64_t channelId = std::strtoull(channelText.c_str(), nullptr, 10);
+				const Json* channel = projectChannel(channelId);
+				const Json* slot = channel != nullptr ? slotAt(*channel, box->GetAttribute<int>("slot", -1)) : nullptr;
+				if (slot != nullptr)
+					openPresetMenu(
+						*presetButton, slot->at("id").get<uint64_t>(), slot->at("plugin").get<std::string>());
 				break;
 			}
 			{

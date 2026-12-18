@@ -3032,7 +3032,7 @@ splitter.column .splitter-grip-horizontal
 	text-align: left;
 }
 
-.insert .insert-bypass, .insert .insert-active, .insert .insert-edit
+.insert .insert-bypass, .insert .insert-active, .insert .insert-presets, .insert .insert-edit
 {
 	flex-shrink: 0;
 	min-width: 0;
@@ -3041,12 +3041,12 @@ splitter.column .splitter-grip-horizontal
 	text-align: center;
 }
 
-.insert .insert-edit
+.insert .insert-presets, .insert .insert-edit
 {
 	margin-left: 2dp;
 }
 
-.insert.empty .insert-edit
+.insert.empty .insert-presets, .insert.empty .insert-edit
 {
 	visibility: hidden;
 }

@@ -1,0 +1,69 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Names a plugin preset that the insert rack's Presets menu saves (docs/features/plugin-slots.md): ui::InsertRack
+     opens it from Save Preset... and saves the slot's plugin state under the name in #insert-preset-name when it
+     closes with OK, which is disabled while the name is empty. -->
+<rml>
+<head>
+	<title>Save Preset</title>
+	<style>
+		dialog
+		{
+			width: 300dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			margin-right: 8dp;
+		}
+
+		#insert-preset-name
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		InsertPreset = {}
+
+		function InsertPreset.check(document)
+			local name = tostring(document:GetElementById("insert-preset-name"):GetAttribute("value") or "")
+			local ok = document:GetElementById("insert-preset-ok")
+			if name:match("%S") then
+				ok:RemoveAttribute("disabled")
+			else
+				ok:SetAttribute("disabled", "")
+			end
+		end
+	</script>
+</head>
+<body data-i18n-document-title="inserts.presetSaveTitle">
+	<dialog id="insert-preset-dialog">
+		<div class="dialog-titlebar" data-i18n="inserts.presetSaveTitle"/>
+		<div class="row">
+			<label for="insert-preset-name" data-i18n="common.name"/>
+			<input type="text" id="insert-preset-name" data-i18n-title="inserts.presetName" autofocus="autofocus"
+				onchange="InsertPreset.check(document)"/>
+		</div>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" id="insert-preset-ok" result="ok" disabled="" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

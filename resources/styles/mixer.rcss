@@ -300,14 +300,15 @@ menu input.mixer-find-search
 	padding: 1dp 0;
 }
 
-.mixer-inserts .insert .insert-bypass, .mixer-inserts .insert .insert-active, .mixer-inserts .insert .insert-edit
+.mixer-inserts .insert .insert-bypass, .mixer-inserts .insert .insert-active, .mixer-inserts .insert .insert-presets,
+.mixer-inserts .insert .insert-edit
 {
 	width: 14dp;
 	min-width: 0;
 	padding: 0;
 }
 
-.mixer-inserts .insert .insert-edit
+.mixer-inserts .insert .insert-presets, .mixer-inserts .insert .insert-edit
 {
 	margin-left: 1dp;
 }
