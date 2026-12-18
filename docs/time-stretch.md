@@ -126,7 +126,7 @@ The reference's tape variant (pitch follows the speed, like a tape) is resamplin
 
 `src/engine/dsp/timestretch.h`, the only code that includes Rubber Band:
 
-- `StretchSettings`: channels, sample rate, mode (`RealTime` or `Offline`), preset, ratio (output length over input length), pitch in semitones and cents, formant preservation and the largest block per process call.
+- `StretchSettings`: channels, sample rate, mode (`RealTime` or `Offline`), preset, ratio (output length over input length), pitch in semitones and cents, formant preservation, a formant shift in semitones of its own (the Quality and Efficient presets only, the engine that has it; the sampler's Formant setting, #1122) and the largest block per process call.
 - `TimeStretcher`: one stretcher. The constructor allocates everything. In real-time mode `setRatio`, `setPitch`, `setPreserveFormants`, `inputRequired`, `process`, `available` and `retrieve` are real-time safe. `startPad()` and `latency()` report the input frames to feed before the first one and the output frames to drop. Offline mode takes the input length and a `study` pass first, then outputs exactly the stretched length with no latency.
 - `stretch()` for whole buffers and `stretchFile()` for files, in either mode, aligned and exactly `round(frames * ratio)` long.
 

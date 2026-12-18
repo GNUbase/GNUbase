@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/sampleloader.h"
+#include "engine/audio/warploader.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
@@ -649,20 +650,20 @@ namespace
 	class HeldWarp : public processors::WarpWorker
 	{
 	public:
-		void request(std::shared_ptr<const Sample> source, double ratio) override
+		void request(std::shared_ptr<const Sample> source, const processors::WarpStyle& style) override
 		{
 			const std::scoped_lock lock(m_mutex);
 			if (m_source == nullptr)
 			{
 				m_source = std::move(source);
-				m_ratio = ratio;
+				m_ratio = style.ratio;
 			}
 		}
 
-		std::shared_ptr<const Sample> result(const Sample* source, double ratio) const override
+		std::shared_ptr<const Sample> result(const Sample* source, const processors::WarpStyle& style) const override
 		{
 			const std::scoped_lock lock(m_mutex);
-			if (m_result == nullptr || source != m_source.get() || ratio != m_ratio)
+			if (m_result == nullptr || source != m_source.get() || style.ratio != m_ratio)
 				return nullptr;
 			return m_result;
 		}
@@ -798,6 +799,99 @@ TEST_CASE("warp plays the sample time-stretched, in sync with the project tempo 
 		CHECK(std::abs(crossings(same) - 88) <= 10); // 0.1 s
 		CHECK(std::all_of(same.begin() + 4800, same.end(), [](float value) { return value == 0.0f; }));
 	}
+}
+
+TEST_CASE("every warp mode stretches the sample at its pitch, and formants shift in the modes but Music", "[unit]")
+{
+	// Reference manual pp. 718-719 (#1122): the warp modes pick the stretching algorithm; the Formant setting shifts
+	// the spectral envelope, in every mode but Music.
+	const auto played = [](double mode, double speed, double formant, const std::shared_ptr<const Sample>& source)
+	{
+		Sampler sampler;
+		sampler.setSample(source);
+		std::map<uint32_t, double> values;
+		values[Sampler::Warp] = 1.0;
+		values[Sampler::WarpSync] = 0.0;
+		values[Sampler::WarpSpeed] = speed;
+		values[Sampler::WarpMode] = mode;
+		values[Sampler::WarpFormant] = formant;
+		sampler.setModulationValues(values, 120.0);
+		Bench bench(sampler);
+		bench.add(note(0, true, 60));
+		return bench.left(150); // 9600 frames
+	};
+	const auto crossings = [](const std::vector<float>& values)
+	{
+		int count = 0;
+		for (size_t i = 1; i < values.size(); ++i)
+			count += (values[i - 1] < 0.0f) != (values[i] < 0.0f) ? 1 : 0;
+		return count;
+	};
+	const std::shared_ptr<const Sample> tone = sine(440.0);
+	for (const double mode : {0.0, 1.0, 2.0, 3.0, 4.0})
+	{
+		INFO("mode " << mode);
+		CHECK(std::abs(crossings(played(mode, 50.0, 0.0, tone)) - 176) <= 20); // twice as long, the same pitch
+	}
+
+	// A sawtooth's harmonics fall off with their number: a formant shift up an octave changes the waveform, which
+	// a pure sine would hide. At speed 100% nothing is stretched, so without a shift the sample plays as it is.
+	auto saw = std::make_shared<Sample>();
+	for (int i = 0; i < 4800; ++i)
+		saw->left.push_back(static_cast<float>(0.5 * (((i % 218) / 109.0) - 1.0)));
+	const auto difference = [&](double mode, double formant)
+	{
+		const std::vector<float> shifted = played(mode, 100.0, formant, saw);
+		float largest = 0.0f;
+		for (size_t i = 1000; i < 3000; ++i)
+			largest = std::max(largest, std::abs(shifted[i] - saw->left[i]));
+		return largest;
+	};
+	CHECK(difference(2.0, 0.0) <= 1e-6f);  // Spectral, no shift: as it is
+	CHECK(difference(2.0, 12.0) > 0.05f);  // Spectral, an octave up
+	CHECK(difference(1.0, -12.0) > 0.05f); // Solo, an octave down
+	CHECK(difference(0.0, 12.0) <= 1e-6f); // Music has no formant settings: as it is
+}
+
+TEST_CASE("the warp loader stretches a sample once for each warp style", "[unit]")
+{
+	// A new mode or formant is a new stretch of the same sample at the same ratio (#1122).
+	std::atomic<int> stretches = 0;
+	WarpLoader loader({},
+		[&stretches](const Sample& source, const processors::WarpStyle&)
+		{
+			++stretches;
+			return std::make_shared<const Sample>(source);
+		});
+	const auto source = std::make_shared<const Sample>(*sine(440.0));
+	processors::WarpStyle music;
+	music.ratio = 2.0;
+	music.mode = 0;
+	processors::WarpStyle spectral = music;
+	spectral.mode = 2;
+	processors::WarpStyle shifted = spectral;
+	shifted.formant = 3.0;
+	for (const processors::WarpStyle& style : {music, spectral, shifted, music})
+		loader.request(source, style);
+	REQUIRE(loader.waitUntilStretched(std::chrono::seconds(10)));
+	CHECK(stretches == 3);
+	for (const processors::WarpStyle& style : {music, spectral, shifted})
+		CHECK(loader.result(source.get(), style) != nullptr);
+}
+
+TEST_CASE("the transient slice modes play the slices their markers make", "[unit]")
+{
+	// Reference manual p. 720 (#1122): sampler.slices finds the markers; the sampler plays them as manual ones.
+	Sampler sampler;
+	sampler.setSample(ramp(4000));
+	std::map<uint32_t, double> values{{processors::g_samplerSliceMarkerCount, 1.0}};
+	values[processors::samplerSliceMarker(0)] = 0.25;
+	sampler.setModulationValues(values);
+	Bench bench(sampler);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::SliceMode, 3.0)); // Transient
+	bench.add(note(0, true, 61));
+	CHECK(first(bench.left(1), 2) == expected({1000, 1001})); // the second slice starts at the marker
 }
 
 TEST_CASE("in monophonic mode a new note takes over and a held note plays again when it ends", "[unit]")
@@ -2713,8 +2807,8 @@ TEST_CASE("sampler.slices sets grid and manual slicing, and the phrase follows t
 
 	// The command's checks.
 	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}}), ContainsSubstring("give"));
-	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"mode", "transient"}}),
-		ContainsSubstring("must be one of"));
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", track}, {"mode", "bogus"}}), ContainsSubstring("must be one of"));
 	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"slices", 129}}), ContainsSubstring("1 to 128"));
 	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"tempo", 400.0}}), ContainsSubstring("10 to 300"));
 	CHECK_THAT(
@@ -3090,8 +3184,11 @@ TEST_CASE("sampler.warp sets the warp settings, which save with the project and 
 				return item;
 		return Json();
 	};
-	const Json warped = run(
-		client, "sampler.warp", {{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 90.0}, {"speed", 50.0}});
+	const Json warped = run(client, "sampler.warp",
+		{{"track", track}, {"warp", true}, {"sync", true}, {"tempo", 90.0}, {"speed", 50.0}, {"mode", "spectralVocal"},
+			{"formant", -3.5}});
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpMode) == 4.0);
+	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpFormant) == -3.5);
 	CHECK(instrumentParameter(warped.at("channel"), Sampler::Warp) == 1.0);
 	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpSync) == 1.0);
 	CHECK(instrumentParameter(warped.at("channel"), Sampler::WarpTempo) == 90.0);
@@ -3113,11 +3210,136 @@ TEST_CASE("sampler.warp sets the warp settings, which save with the project and 
 	CHECK(instrumentParameter(now, Sampler::WarpSync) == 1.0);
 	CHECK(instrumentParameter(now, Sampler::WarpTempo) == 90.0);
 	CHECK(instrumentParameter(now, Sampler::WarpSpeed) == 50.0);
+	CHECK(instrumentParameter(now, Sampler::WarpMode) == 4.0);
+	CHECK(instrumentParameter(now, Sampler::WarpFormant) == -3.5);
 
 	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"tempo", 400.0}}), ContainsSubstring("10 to 300"));
 	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"speed", 5.0}}), ContainsSubstring("12.5 to 400"));
 	CHECK_THAT(
-		reject(client, "sampler.warp", {{"track", track}}), ContainsSubstring("give warp, sync, tempo or speed"));
+		reject(client, "sampler.warp", {{"track", track}, {"mode", "bogus"}}), ContainsSubstring("must be one of"));
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}, {"formant", 30.0}}), ContainsSubstring("-24 to 24"));
+	CHECK_THAT(reject(client, "sampler.warp", {{"track", track}}),
+		ContainsSubstring("give warp, sync, tempo, speed, mode or formant"));
+}
+
+namespace
+{
+	// A second of silence with a burst (a 2 kHz sine that decays in 5 ms) at each of the seconds given, as loud as its
+	// amplitude, written to file, which goes into the project as a clip.
+	ObjectId burstClip(Client& client, const fs::path& file, const std::vector<std::pair<double, double>>& bursts)
+	{
+		gnubase::test::Audio audio;
+		audio.channels = 1;
+		audio.samples.assign(48000, 0.0f);
+		for (const auto& [at, amplitude] : bursts)
+			for (int i = 0; i < 960; ++i)
+			{
+				const double time = i / g_sampleRate;
+				audio.samples[static_cast<size_t>(at * g_sampleRate) + static_cast<size_t>(i)] =
+					static_cast<float>(amplitude * std::sin(2.0 * g_pi * 2000.0 * time) * std::exp(-time / 0.005));
+			}
+		gnubase::test::writeWav(file, audio);
+		const Json media = run(client, "media.add", {{"path", file.u8string()}});
+		return run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id").get<ObjectId>();
+	}
+
+	std::vector<double> sliceMarkers(const Json& channel)
+	{
+		std::vector<double> markers;
+		const int count = static_cast<int>(instrumentParameter(channel, processors::g_samplerSliceMarkerCount));
+		for (int index = 0; index < count; ++index)
+			markers.push_back(instrumentParameter(channel, processors::samplerSliceMarker(index)));
+		return markers;
+	}
+
+	bool markersAt(const std::vector<double>& markers, const std::vector<double>& expected)
+	{
+		if (markers.size() != expected.size())
+			return false;
+		for (size_t i = 0; i < markers.size(); ++i)
+			if (std::abs(markers[i] - expected[i]) > 0.01)
+				return false;
+		return true;
+	}
+}
+
+TEST_CASE("sampler.slices finds the slice markers at the sample's transients", "[integration]")
+{
+	// Reference manual p. 720 (#1122): Transient mode puts the markers where transients above the Threshold are, at
+	// least Min length apart; Transient + Grid only those near the grid, within Grid catch.
+	Session session;
+	Client& client = session.client;
+	// Bursts at 0.1 s, 0.16 s and 0.35 s, loud, and one at 0.6 s at -26 dBFS.
+	const ObjectId clip =
+		burstClip(client, session.folder.path() / "bursts.wav", {{0.1, 0.8}, {0.16, 0.9}, {0.35, 0.8}, {0.6, 0.05}});
+	const Json created = run(client, "sampler.create", {{"clip", clip}});
+	const auto track = created.at("track").at("id");
+	const auto markers = [&](Json parameters)
+	{
+		parameters["track"] = track;
+		return sliceMarkers(run(client, "sampler.slices", parameters).at("channel"));
+	};
+
+	// The default Threshold of -40 dBFS takes all four, and so does the default Min length of 50 ms. It is one undo
+	// step.
+	const size_t steps = run(client, "history.get").at("steps").size();
+	const Json found = run(client, "sampler.slices", {{"track", track}, {"mode", "transient"}});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	CHECK(instrumentParameter(found.at("channel"), Sampler::SliceMode) == 3.0);
+	CHECK(markersAt(sliceMarkers(found.at("channel")), {0.1, 0.16, 0.35, 0.6}));
+	run(client, "history.undo");
+	const Json project = run(client, "project.get");
+	for (const Json& item : project.at("channels"))
+		if (item.at("id") == created.at("channel").at("id"))
+			CHECK(sliceMarkers(item).empty());
+	run(client, "history.redo");
+
+	// A higher Threshold leaves the quiet one out, a longer Min length the one 60 ms after the first.
+	CHECK(markersAt(markers({{"threshold", -20.0}}), {0.1, 0.16, 0.35}));
+	CHECK(markersAt(markers({{"threshold", -40.0}, {"minLength", 100.0}}), {0.1, 0.35, 0.6}));
+	CHECK(markersAt(markers({{"minLength", 50.0}}), {0.1, 0.16, 0.35, 0.6}));
+
+	// Transient + Grid at 120 BPM with a quarter-note grid, lines every 0.5 s: within 25% of a quarter, 0.125 s, are
+	// the bursts at 0.1 s and 0.6 s, and within 40% the ones at 0.16 s and 0.35 s too.
+	CHECK(markersAt(markers({{"mode", "transientGrid"}, {"tempo", 120.0}, {"grid", "1/4"}}), {0.1, 0.6}));
+	CHECK(markersAt(markers({{"gridCatch", 40.0}}), {0.1, 0.16, 0.35, 0.6}));
+
+	// Only between Start and End, counted from the sample's end while Reverse is on.
+	const auto channel = created.at("channel").at("id");
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	run(client, "sampler.slices", {{"track", track}, {"mode", "transient"}});
+	setParameter(Sampler::End, 0.5);
+	CHECK(markersAt(markers({{"detect", true}}), {0.1, 0.16, 0.35}));
+	setParameter(Sampler::End, 1.0);
+	setParameter(Sampler::Reverse, 1.0);
+	CHECK(markersAt(markers({{"detect", true}}), {0.4, 0.65, 0.84, 0.9}));
+	setParameter(Sampler::Reverse, 0.0);
+
+	// The phrase follows: a note per slice, one more than the markers.
+	setParameter(Sampler::PlaybackMode, 1.0);
+	CHECK(markers({{"detect", true}}).size() == 4);
+	CHECK(run(client, "sampler.slicePhrase", {{"track", track}}).at("part").at("notes").size() == 5);
+
+	// Markers given in a transient mode are the user's: they stay, and replace the transients.
+	CHECK(markersAt(markers({{"markers", {0.2}}}), {0.2}));
+	CHECK(instrumentParameter(run(client, "sampler.slices", {{"track", track}, {"slices", 8}}).at("channel"),
+			  Sampler::SliceMode) == 3.0);
+
+	// The command's checks.
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", track}, {"mode", "bogus"}}), ContainsSubstring("must be one of"));
+	CHECK_THAT(reject(client, "sampler.slices", {{"track", track}, {"threshold", 3.0}}), ContainsSubstring("-60 to 0"));
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", track}, {"minLength", 5.0}}), ContainsSubstring("20 to 2000"));
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", track}, {"gridCatch", 101.0}}), ContainsSubstring("0 to 100"));
+	const auto empty = run(client, "sampler.create").at("track").at("id");
+	CHECK_THAT(
+		reject(client, "sampler.slices", {{"track", empty}, {"mode", "transient"}}), ContainsSubstring("no sample"));
 }
 
 namespace
@@ -3195,7 +3417,7 @@ namespace
 		explicit HeldStretch(Engine& engine) : m_state(std::make_shared<State>())
 		{
 			engine.setWarpStretcher(
-				[state = m_state](const processors::Sample& source, double /*ratio*/)
+				[state = m_state](const processors::Sample& source, const processors::WarpStyle& /*style*/)
 				{
 					{
 						std::unique_lock lock(state->mutex);

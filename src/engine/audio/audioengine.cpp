@@ -1908,7 +1908,7 @@ namespace gnubase::engine
 
 	void AudioEngine::updateWarps()
 	{
-		std::set<std::pair<const processors::Sample*, double>> wanted;
+		std::set<std::pair<const processors::Sample*, processors::WarpStyle>> wanted;
 		for (auto& entry : m_instruments)
 		{
 			auto* sampler = dynamic_cast<processors::Sampler*>(entry.second.player.get());

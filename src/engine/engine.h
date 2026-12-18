@@ -45,6 +45,7 @@ namespace gnubase::engine
 	namespace processors
 	{
 		struct Sample;
+		struct WarpStyle;
 	}
 
 	namespace peaks
@@ -330,8 +331,8 @@ namespace gnubase::engine
 		void setSampleReader(std::function<std::shared_ptr<const processors::Sample>(const std::string& path)> read);
 		// For tests: stretches the samplers' warped samples asked for from now on with stretch instead of the offline
 		// stretcher, e.g. to hold a stretch back (AudioEngine::setWarpStretcher). Any thread.
-		void setWarpStretcher(
-			std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+		void setWarpStretcher(std::function<std::shared_ptr<const processors::Sample>(
+				const processors::Sample& source, const processors::WarpStyle& style)>
 				stretch);
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.

@@ -244,12 +244,15 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	f.open();
 	CHECK(f.elements("#sampler-file").at(0).value("text", "") == "sine");
 	// Every parameter has a control, in its section.
-	CHECK(f.elements("#sampler-panel [parameter]").size() == 82);
+	CHECK(f.elements("#sampler-panel [parameter]").size() == 87);
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Quality")).empty());
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Warp")).empty());
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Sync")).empty());
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Original tempo")).empty());
 	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Speed")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Warp mode")).empty());
+	CHECK(!f.elements(".sampler-section[section=playback] " + f.control("Formant")).empty());
+	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice threshold")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice fade in")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Slice mode")).empty());
 	CHECK(!f.elements(".sampler-section[section=voices] " + f.control("Sample tempo")).empty());
@@ -314,6 +317,48 @@ TEST_CASE("Quality and Turntable are disabled while Warp is on", "[ui]")
 	f.click(f.control("Warp"));
 	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 0.0; }));
 	REQUIRE(f.app.waitUntil([&] { return !disabled("Quality") && !disabled("Turntable"); }));
+}
+
+TEST_CASE("Formant needs Warp in a mode but Music", "[ui]")
+{
+	// Reference manual p. 719 (#1122): the formant parameters aren't available in the warp mode Music.
+	Fixture f;
+	f.open();
+	const auto disabled = [&f] { return f.elements(f.control("Formant")).at(0).at("attributes").contains("disabled"); };
+	CHECK(disabled()); // Warp is off
+	f.set("Warp", 1.0);
+	f.set("Warp mode", 0.0); // Music
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Warp") == 1.0 && disabled(); }));
+	f.set("Warp mode", 1.0); // Solo
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	f.set("Warp", 0.0);
+	REQUIRE(f.app.waitUntil([&] { return disabled(); }));
+}
+
+TEST_CASE("a change of a setting in a transient slice mode finds the markers again in the same undo step", "[ui]")
+{
+	// Reference manual p. 720 (#1122): bursts at 0.1 s, 0.4 s and 0.7 s of a one-second sample.
+	Fixture f;
+	test::Audio bursts;
+	bursts.samples.assign(48000, 0.0f);
+	for (const int at : {4800, 19200, 33600})
+		for (int i = 0; i < 960; ++i)
+			bursts.samples[static_cast<size_t>(at + i)] = static_cast<float>(
+				0.8 * std::sin(2.0 * 3.14159265358979 * 2000.0 * i / 48000.0) * std::exp(-i / 240.0));
+	const std::filesystem::path clicks = f.folder.path() / "clicks.wav";
+	test::writeWav(clicks, bursts);
+	f.app.call("sampler.load", {{"track", f.track}, {"path", clicks.u8string()}});
+	f.set("Slice mode", 3.0); // Transient: set as a parameter, which finds no markers
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice mode") == 3.0; }));
+	CHECK(f.parameter("Slice marker count") == 0.0);
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.app.ui().wheel(std::nullopt, of(f.control("Slice threshold")), 0.0F, -1.0F);
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker count") == 3.0; }));
+	CHECK(f.parameter("Slice threshold") != -40.0);
+	CHECK_THAT(f.parameter("Slice marker 1"), WithinAbs(0.1, 0.01));
+	CHECK_THAT(f.parameter("Slice marker 3"), WithinAbs(0.7, 0.01));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("history.get").at("steps").size() == steps + 1; }));
 }
 
 TEST_CASE("the bars between the markers move start and end, or the loop, together", "[ui]")

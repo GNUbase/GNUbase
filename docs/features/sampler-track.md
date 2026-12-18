@@ -17,8 +17,8 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
 | `sampler.slicePhrase` | Drag MIDI Phrase to Project: in Slice playback mode, a MIDI part on `target` (a MIDI or instrument track, default the sampler track) from `position` (ticks, default the cursor) with a note per slice as the Slice mode cuts them, at full velocity, on its key from the root key up, as long as the slice plays at the sample's own rate at the project's tempo there, so it plays the sample from Start to End as it is; slices above key 127 or shorter than a tick get no note | pp. 720, 735-736 |
-| `sampler.slices` | Sets how the sampler slices its sample (p. 720): the Slice mode `equal`, `grid` or `manual`, the equal mode's `slices`, the sample's `tempo` in BPM and `grid` note value that grid mode cuts by, and the manual mode's `markers`, shares of the sample from 0 to 1, counted from its end with Reverse as Start and End are; the positions between the markers make the slices, up to 128. The slice playback and `sampler.slicePhrase` follow them | pp. 714, 720 |
-| `sampler.warp` | Warp (p. 718): plays the sample time-stretched; with `sync` the stretch follows the project tempo, `tempo` being the sample's own tempo in BPM (10 to 300), instead of `speed`, a percentage of the sample's own rate (12.5 to 400). The stretch ratio is the sample's tempo over the project's with `sync`, else the inverse of `speed`, clamped to the stretcher's range of 0.1 to 10 | p. 718 |
+| `sampler.slices` | Sets how the sampler slices its sample (p. 720): the Slice mode `equal`, `grid`, `manual`, `transient` or `transientGrid`, the equal mode's `slices`, the sample's `tempo` in BPM and `grid` note value that grid mode cuts by, and the `markers` of the manual mode, shares of the sample from 0 to 1, counted from its end with Reverse as Start and End are; the positions between the markers make the slices, up to 128. In the transient modes the markers are found where the sample's transients are, with the `threshold` (dBFS), `minLength` (ms) and, for `transientGrid`, `gridCatch` (percent of the grid note value) the transient modes' parameters hold; `detect` finds them again, e.g. after Start, End or Reverse changed, and `markers` given with them are the user's edit. The slice playback and `sampler.slicePhrase` follow them | pp. 714, 720 |
+| `sampler.warp` | Warp (p. 718): plays the sample time-stretched; with `sync` the stretch follows the project tempo, `tempo` being the sample's own tempo in BPM (10 to 300), instead of `speed`, a percentage of the sample's own rate (12.5 to 400). The stretch ratio is the sample's tempo over the project's with `sync`, else the inverse of `speed`, clamped to the stretcher's range of 0.1 to 10. `mode` is the warp mode, `music`, `solo`, `spectral` (the default), `spectralHd` or `spectralVocal`, and `formant` shifts the formants by -24 to 24 semitones in every mode but `music` | pp. 718-719 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
 
 Each but the query is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
@@ -43,7 +43,7 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Keyboard | Root key (default 60), Key low and Key high (the key range), Pitchbend range (0-24 semitones) | pp. 713, 730, 733-734 |
 | Pitch | Fixed pitch, Octave, Coarse (semitones), Fine (cents), Glide (ms, 0: off), Fingered, the pitch envelope's
   amount (semitones), mode and velocity, and the pitch LFO's source and depth (semitones) | pp. 714, 721, 724-725, 729 |
-| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slice mode (Equal, Grid, Manual), Slices, Sample tempo (BPM) and Grid (a note value), Slice fade in and Slice fade out (ms), Quality (Standard, High, Best, Extreme, Vintage), Turntable (33, 45, 78 rpm), Warp, Sync, Original tempo (BPM) and Speed (%), Monophonic, Legato, Sample gain | pp. 714-720, 732 |
+| Playback | Start, End, Loop start and Loop end (shares of the sample, 0 to 1), Fade in, Fade out and Loop crossfade (lengths, shares of the sample too), Loop mode (No loop, Continuous, Alternate, Once, Until release, Alternate until release), Reverse, One shot, Playback mode (Normal or Slice), Slice mode (Equal, Grid, Manual, Transient, Transient + Grid), Slices, Sample tempo (BPM) and Grid (a note value), Slice threshold (dBFS), Slice min length (ms) and Slice grid catch (%), Slice fade in and Slice fade out (ms), Quality (Standard, High, Best, Extreme, Vintage), Turntable (33, 45, 78 rpm), Warp, Warp mode (Music, Solo, Spectral, Spectral HD, Spectral Vocal), Sync, Original tempo (BPM), Speed (%) and Formant (st), Monophonic, Legato, Sample gain | pp. 714-720, 732 |
 | Filter | Filter on, type (low pass, high pass, band pass: 12 dB/oct), Cutoff, Resonance, Drive, Cutoff key follow,
   the filter envelope's amount (semitones), mode and velocity, and the filter LFO's source and depth (semitones) | pp. 721-725, 729 |
 | Amp | Volume, Pan, the amp envelope's Attack, Decay, Sustain, Release (its attack, sustain and release nodes, p. 726),
@@ -96,11 +96,26 @@ How it plays:
   scales with the new length). Offline renders wait for the stretch, as they wait for samples to be read. The same
   settings give the same output. A tempo change takes effect at the next graph rebuild, which reads the tempo at the
   transport's position, so playback doesn't follow a tempo ramp until then.
+  The Warp mode (p. 718, #1122) picks the stretcher's algorithm (`dsp::StretchPreset`): Music the mix preset of the
+  faster engine, for drum loops and mixed material, and Solo, Spectral, Spectral HD and Spectral Vocal the finer
+  engine, which is the one that shifts formants: Solo with its single short window, for a fraction of the CPU, the
+  three spectral modes with its full multi-resolution analysis. Rubber Band has no separate resolution or vocal setting,
+  so those three sound alike; and its ratio stays within 0.1 to 10, not down to 0% as the reference's Spectral modes
+  reach. Formant (p. 719) shifts the sample's spectral envelope by that many semitones, without the pitch, in every mode
+  but Music; the stretcher is asked for it even at a speed of 100%. Key F, which makes the formants follow the pitch
+  of each key, is not there: it needs a stretch per key.
 - Slice mode (p. 720) cuts the range between Start and End into slices mapped to the keys from the root key up, each
   at the sample's pitch without loops (p. 735). The Slice mode says how they are cut: Equal divides the range into
-  Slices equal parts, Grid puts a boundary every Grid note value at the Sample tempo from Start, and Manual puts them
-  where the slice markers are, sorted shares of the sample, leaving out markers outside Start and End; the positions
-  between the markers make the slices, up to 128. Slice fade in and Slice fade out (p. 720, #1122) fade every slice in
+  Slices equal parts, Grid puts a boundary every Grid note value at the Sample tempo from Start, and Manual, Transient
+  and Transient + Grid put them where the slice markers are, sorted shares of the sample, leaving out markers outside
+  Start and End; the positions between the markers make the slices, up to 128. The transient modes find their markers
+  with `sampler.slices` (#1122), on the command thread through `analysis::OnsetDetector`, the detection behind hitpoints
+  ([hitpoints.md](hitpoints.md)): the transients of the trimmed sample between Start and End whose peak reaches the
+  Slice threshold (-60 to 0 dBFS), at least Slice min length (20 to 2000 ms) after the marker before and before End and,
+  in Transient + Grid, within Slice grid catch (0 to 100% of the Grid note value at the Sample tempo) of a line of the
+  grid that starts at Start. The markers are found when the mode or one of these settings is given to the command, and
+  only then: setting a parameter with `parameter.set` doesn't look again, nor does a new Start, End, Reverse or trim, which
+  `detect` asks for. Slice fade in and Slice fade out (p. 720, #1122) fade every slice in
   from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
 - Up to 128 voices; a new note beyond that takes the oldest. Monophonic plays one note: a note stolen while still held
   plays again when the newer one ends, and with Legato a new note only changes the pitch while the envelope runs on
@@ -165,11 +180,10 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: the formant settings (p. 719) and the warp's own modes, transient slicing (the grid and manual modes and the
-phrase's notes at those slices are there), the envelope editors in the panel (the nodes are parameters, but the panel
-shows no node editor yet), Hot Swap Preview Sample that restores the sample before, the sampler panel's own undo
-history, loading a MIDI part dragged onto the panel (rendered through its instrument, p. 711), and transferring the
-sample to another instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with
+Not yet: Key F (p. 719), the envelope editors in the panel (the nodes are parameters, but the panel shows no node
+editor yet), Hot Swap Preview Sample that restores the sample before (it loads the file selected in the Media Rack,
+which GNUbase hasn't yet), the sampler panel's own undo history, loading a MIDI part dragged onto the panel (rendered
+through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with
 the write modes, #122) and preset section are open too (#1122).
 
 ## In the UI
@@ -242,8 +256,12 @@ root `.sampler-panel` has the class `.empty`):
 - **Slices** (pp. 714, 720, #1122): the Playback section's Slice mode, Slices, Sample tempo and Grid controls set the
   sampler's slicing. In Manual mode the display shows its slice markers (`.sampler-slice`, attribute `slice`):
   Alt-clicking adds one where it is or takes away the one near it, and dragging one moves it between its neighbours and
-  Start and End, one undo step per gesture, through `sampler.slices`; in the other modes the markers are out of sight.
-  Grid mode cuts where the Grid note value at the Sample tempo falls from Start.
+  Start and End, one undo step per gesture, through `sampler.slices`; in the Transient and Transient + Grid modes the
+  display shows the markers found, which can be moved, added and removed the same way; in the other modes the markers
+  are out of sight. Grid mode cuts where the Grid note value at the Sample tempo falls from Start. A change of the
+  Slice mode, Sample tempo, Grid, Slice threshold, Slice min length or Slice grid catch in a transient mode finds the
+  markers again in the same undo step. Warp mode and Formant are in the Playback section next to the warp's other
+  controls; Formant is disabled without Warp and in the Music mode (p. 719).
 - **Ruler and zoom** (p. 717, #1122): above the display a ruler (`.sampler-ruler`) shows the part of the sample shown,
   from the sample's start and at its own rate, in the format that the arrow button at its right picks
   (`#sampler-ruler-format`: Bars+Beats at the project's tempo and signatures, Seconds, the default, or Samples). Beside
@@ -370,3 +388,10 @@ on.
 #1122 then let an audio event and Drag MIDI Phrase to Project cross windows: `tests/sampler_ui_tests.cpp` drags an
 audio event from the event display onto the panel in a window of its own, keeping the lock's settings, and drags Drag
 MIDI Phrase to Project from the panel in a window of its own onto the sampler track's lane.
+#1122 then added the warp modes, Formant and transient slicing (reference manual pp. 718-720): to
+`tests/sampler_tests.cpp` every warp mode stretching at the sample's pitch, formants shifting in every mode but Music,
+the warp loader stretching once per mode and formant, the transient slice modes playing their markers, and
+`sampler.slices` finding the markers of a clip of bursts with the Threshold, Min length, Grid catch, Start, End and
+Reverse, the phrase following them, the user's own markers replacing them, its checks, and `sampler.warp`'s mode and
+formant, saved and refused; `tests/sampler_ui_tests.cpp` checks that Formant is disabled without Warp and in Music, and
+that a change of a setting in a transient mode finds the markers again in one undo step.

@@ -5,6 +5,7 @@
 // undo step that changes nothing if it fails (ProjectModel::addEdit), and find the sample's zero crossings.
 #include "engine/document/samplertrack.h"
 
+#include "engine/analysis/onsets.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -148,16 +150,106 @@ namespace gnubase::engine
 			return names;
 		}
 
-		// The slicing mode by its command name: equal, grid or manual.
+		// The warp modes by their command names, in the order of the sampler's Warp mode parameter.
+		const Json& warpModeNames()
+		{
+			static const Json names = Json::array({"music", "solo", "spectral", "spectralHd", "spectralVocal"});
+			return names;
+		}
+
+		// The slicing modes by their command names, in the order of the sampler's Slice mode parameter.
+		const Json& slicingModeNames()
+		{
+			static const Json names = Json::array({"equal", "grid", "manual", "transient", "transientGrid"});
+			return names;
+		}
+
+		// The slicing mode by its command name, or -1.
 		int slicingMode(const std::string& name)
 		{
-			if (name == "equal")
-				return 0;
-			if (name == "grid")
-				return 1;
-			if (name == "manual")
-				return 2;
-			return -1;
+			const Json& names = slicingModeNames();
+			const auto found = std::find(names.begin(), names.end(), name);
+			return found == names.end() ? -1 : static_cast<int>(found - names.begin());
+		}
+
+		// Sets the sampler's slice markers: the sorted, distinct shares of the sample (p. 720).
+		void setSliceMarkers(Channel& channel, std::vector<double> markers)
+		{
+			std::sort(markers.begin(), markers.end());
+			markers.erase(
+				std::unique(markers.begin(), markers.end(), [](double x, double y) { return std::abs(x - y) <= 1e-9; }),
+				markers.end());
+			for (int index = 0; index < processors::g_samplerMaxSliceMarkers; ++index)
+			{
+				const uint32_t id = processors::samplerSliceMarker(index);
+				if (index < static_cast<int>(markers.size()))
+					channel.instrumentParameters[id] = markers[static_cast<size_t>(index)];
+				else
+					channel.instrumentParameters.erase(id);
+			}
+			channel.instrumentParameters[processors::g_samplerSliceMarkerCount] = static_cast<double>(markers.size());
+		}
+
+		// The markers of transient slicing (p. 720): the sample's transients (analysis::OnsetDetector) between Start
+		// and End whose peak reaches the Threshold, at least Min length from the marker before and from End, and in
+		// Transient + Grid mode within Grid catch percent of a grid note value from a line of the grid that starts at
+		// Start, as Grid mode cuts it. Shares of the trimmed sample, counted from its end with Reverse like Start and
+		// End.
+		std::vector<double> transientMarkers(const Channel& channel, const processors::Sample& sample)
+		{
+			const processors::TrimmedFrames trim = trimmed(channel, sample.frames());
+			if (trim.frames <= 0)
+				return {};
+			const int channels = sample.right.empty() ? 1 : 2;
+			analysis::OnsetDetector detector(sample.sampleRate, channels);
+			constexpr int64_t block = 4096;
+			std::vector<float> interleaved;
+			for (int64_t at = 0; at < trim.frames; at += block)
+			{
+				const int64_t count = std::min(block, trim.frames - at);
+				interleaved.clear();
+				for (int64_t frame = 0; frame < count; ++frame)
+				{
+					interleaved.push_back(sample.left[static_cast<size_t>(trim.from + at + frame)]);
+					if (channels > 1)
+						interleaved.push_back(sample.right[static_cast<size_t>(trim.from + at + frame)]);
+				}
+				detector.feed(interleaved.data(), static_cast<size_t>(count));
+			}
+			const double frames = static_cast<double>(trim.frames);
+			const bool reverse = parameter(channel, Sampler::Reverse, 0.0) >= 0.5;
+			const double start = parameter(channel, Sampler::Start, 0.0);
+			const double end = parameter(channel, Sampler::End, 1.0);
+			const double threshold = parameter(channel, Sampler::SliceThreshold, -40.0);
+			const double shortest =
+				parameter(channel, Sampler::SliceMinLength, 50.0) / 1000.0 * sample.sampleRate / frames;
+			const bool onGrid = std::lround(parameter(channel, Sampler::SliceMode, 0.0)) == 4;
+			const auto& notes = dsp::Delay::noteValues();
+			const int note = std::clamp(static_cast<int>(std::lround(parameter(channel, Sampler::Grid, 4.0))), 0,
+				static_cast<int>(notes.size()) - 1);
+			const double step = notes[static_cast<size_t>(note)].quarters * 60.0 /
+				parameter(channel, Sampler::SampleTempo, 120.0) * sample.sampleRate / frames;
+			const double caught = parameter(channel, Sampler::SliceGridCatch, 25.0) / 100.0 * step;
+			std::vector<double> shares;
+			for (const analysis::Onset& onset : detector.finish())
+				if (onset.peak >= threshold)
+					shares.push_back(reverse ? 1.0 - (static_cast<double>(onset.frame) / frames)
+											 : static_cast<double>(onset.frame) / frames);
+			std::sort(shares.begin(), shares.end());
+			std::vector<double> markers;
+			double before = start;
+			for (const double share : shares)
+			{
+				if (share <= start || share >= end || share - before < shortest || end - share < shortest ||
+					(onGrid && step > 0.0 &&
+						std::abs(((share - start) / step) - std::round((share - start) / step)) * step > caught))
+					continue;
+				markers.push_back(share);
+				before = share;
+				if (markers.size() >= static_cast<size_t>(processors::g_samplerMaxSliceMarkers))
+					break;
+			}
+			return markers;
 		}
 
 		// Trims one of the sampler's settings (A or B) to the file's shares start to end: the positions stay where they
@@ -476,17 +568,27 @@ namespace gnubase::engine
 		const Json markerPositions = {{"type", "array"}, {"items", number}};
 		model.addEdit(engine,
 			{"sampler.slices", 1,
-				"Sets how the sampler of a sampler track slices its sample (reference manual p. 720): mode equal, grid "
-				"or manual (Slice mode), slices (the equal mode's slice count), tempo (the sample's tempo in BPM, "
-				"which grid mode sets the grid by, p. 714), grid (the grid mode's note value, as processor.list lists "
-				"the sampler's Grid) and markers (the manual mode's slice markers, shares of the sample from 0 to 1, "
-				"counted from its end while Reverse is on, as Start and End are). The positions between the markers "
-				"make the slices, up to 128. The midi phrase (sampler.slicePhrase) and the slice playback follow "
-				"them. Emits channel.changed. Returns the track and its channel.",
-				objectSchema({{"track", integer},
-								 {"mode", {{"type", "string"}, {"enum", Json::array({"equal", "grid", "manual"})}}},
-								 {"slices", integer}, {"tempo", number},
-								 {"grid", {{"type", "string"}, {"enum", noteNames()}}}, {"markers", markerPositions}},
+				"Sets how the sampler of a sampler track slices its sample (reference manual p. 720): mode equal, "
+				"grid, "
+				"manual, transient or transientGrid (Slice mode), slices (the equal mode's slice count), tempo (the "
+				"sample's tempo in BPM, which grid mode sets the grid by, p. 714), grid (the grid mode's note value, "
+				"as "
+				"processor.list lists the sampler's Grid) and markers (the slice markers, shares of the sample from 0 "
+				"to 1, counted from its end while Reverse is on, as Start and End are). The positions between the "
+				"markers make the slices, up to 128. In the transient modes the markers are where the sample's "
+				"transients are between Start and End: those whose peak reaches threshold (dBFS, -60 to 0), at least "
+				"minLength ms (20 to 2000) from the marker before and from End, and with transientGrid within "
+				"gridCatch percent (0 to 100) of the grid note value from a line of the grid that starts at Start. "
+				"They are found again whenever the mode, threshold, minLength, gridCatch, tempo or grid is given in "
+				"a transient mode, and with detect, e.g. after Start, End, Reverse or Trim Sample changed; markers "
+				"given with them are the user's edit and replace the transients. The midi phrase "
+				"(sampler.slicePhrase) and the slice playback follow them. Refused for a transient mode without a "
+				"sample or with a file that is missing. Emits channel.changed. Returns the track and its channel.",
+				objectSchema(
+					{{"track", integer}, {"mode", {{"type", "string"}, {"enum", slicingModeNames()}}},
+						{"slices", integer}, {"tempo", number}, {"grid", {{"type", "string"}, {"enum", noteNames()}}},
+						{"markers", markerPositions}, {"threshold", number}, {"minLength", number},
+						{"gridCatch", number}, {"detect", {{"type", "boolean"}}}},
 					{"track"}),
 				resultSchema, false},
 			"Set sampler slicing",
@@ -495,12 +597,13 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
 				bool given = false;
+				bool detect = parameters.value("detect", false);
 				if (parameters.contains("mode"))
 				{
 					const int mode = slicingMode(parameters.at("mode").get<std::string>());
-					require(mode >= 0, "mode must be equal, grid or manual");
+					require(mode >= 0, "mode must be equal, grid, manual, transient or transientGrid");
 					channel.instrumentParameters[Sampler::SliceMode] = mode;
-					given = true;
+					given = detect = true;
 				}
 				if (parameters.contains("slices"))
 				{
@@ -515,15 +618,28 @@ namespace gnubase::engine
 					const double tempo = parameters.at("tempo").get<double>();
 					require(tempo >= 10.0 && tempo <= 300.0, "tempo must be 10 to 300 BPM");
 					channel.instrumentParameters[Sampler::SampleTempo] = tempo;
-					given = true;
+					given = detect = true;
 				}
 				if (parameters.contains("grid"))
 				{
 					const int note = gridNote(parameters.at("grid").get<std::string>());
 					require(note >= 0, "grid must be one of the sampler's Grid note values");
 					channel.instrumentParameters[Sampler::Grid] = note;
-					given = true;
+					given = detect = true;
 				}
+				for (const auto& [key, id, low, high] :
+					{std::make_tuple("threshold", Sampler::SliceThreshold, -60.0, 0.0),
+						std::make_tuple("minLength", Sampler::SliceMinLength, 20.0, 2000.0),
+						std::make_tuple("gridCatch", Sampler::SliceGridCatch, 0.0, 100.0)})
+					if (parameters.contains(key))
+					{
+						const double value = parameters.at(key).get<double>();
+						require(value >= low && value <= high,
+							std::string(key) + " must be " + std::to_string(static_cast<int>(low)) + " to " +
+								std::to_string(static_cast<int>(high)));
+						channel.instrumentParameters[id] = value;
+						given = detect = true;
+					}
 				if (parameters.contains("markers"))
 				{
 					std::vector<double> markers;
@@ -537,23 +653,21 @@ namespace gnubase::engine
 					}
 					require(markers.size() <= static_cast<size_t>(processors::g_samplerMaxSliceMarkers),
 						"at most " + std::to_string(processors::g_samplerMaxSliceMarkers) + " markers");
-					std::sort(markers.begin(), markers.end());
-					markers.erase(std::unique(markers.begin(), markers.end(),
-									  [](double x, double y) { return std::abs(x - y) <= 1e-9; }),
-						markers.end());
-					for (int index = 0; index < processors::g_samplerMaxSliceMarkers; ++index)
-					{
-						const uint32_t id = processors::samplerSliceMarker(index);
-						if (index < static_cast<int>(markers.size()))
-							channel.instrumentParameters[id] = markers[static_cast<size_t>(index)];
-						else
-							channel.instrumentParameters.erase(id);
-					}
-					channel.instrumentParameters[processors::g_samplerSliceMarkerCount] =
-						static_cast<double>(markers.size());
+					setSliceMarkers(channel, std::move(markers));
 					given = true;
+					detect = false; // the user's markers
 				}
-				require(given, "give mode, slices, tempo, grid or markers");
+				require(given || detect,
+					"give mode, slices, tempo, grid, markers, threshold, minLength, gridCatch or detect");
+				const bool transient = std::lround(parameter(channel, Sampler::SliceMode, 0.0)) >= 3;
+				if (detect && transient)
+				{
+					require(channel.sample != 0, "the sampler has no sample");
+					const std::string& path = project.media.at(project.clips.at(channel.sample).media).path;
+					const std::shared_ptr<const processors::Sample> sample = processors::sharedSample(path);
+					require(sample->frames() > 0, "the sample's file " + path + " is missing or can't be read");
+					setSliceMarkers(channel, transientMarkers(channel, *sample));
+				}
 				return result(project, channel, context);
 			});
 
@@ -564,9 +678,13 @@ namespace gnubase::engine
 				"100% at the sample's tempo), instead of speed, a percentage of the sample's own rate. tempo is the "
 				"sample's own tempo in BPM (10 to 300) that sync measures against, speed is 12.5 to 400%. The stretch "
 				"ratio is the sample's tempo over the project's with sync, else the inverse of speed, clamped to the "
-				"stretcher's range of 0.1 to 10. Emits channel.changed. Returns the track and its channel.",
+				"stretcher's range of 0.1 to 10. mode is the warp mode (p. 718): music, solo, spectral, spectralHd or "
+				"spectralVocal (default spectral), which picks the stretching algorithm, and formant (-24 to 24 "
+				"semitones, p. 719) shifts the sample's formants, in every mode but music. Emits channel.changed. "
+				"Returns the track and its channel.",
 				objectSchema({{"track", integer}, {"warp", {{"type", "boolean"}}}, {"sync", {{"type", "boolean"}}},
-								 {"tempo", number}, {"speed", number}},
+								 {"tempo", number}, {"speed", number},
+								 {"mode", {{"type", "string"}, {"enum", warpModeNames()}}}, {"formant", number}},
 					{"track"}),
 				resultSchema, false},
 			"Set sampler warp",
@@ -601,7 +719,22 @@ namespace gnubase::engine
 					channel.instrumentParameters[Sampler::WarpSpeed] = speed;
 					given = true;
 				}
-				require(given, "give warp, sync, tempo or speed");
+				if (parameters.contains("mode"))
+				{
+					const Json& names = warpModeNames();
+					const auto found = std::find(names.begin(), names.end(), parameters.at("mode"));
+					require(found != names.end(), "mode must be music, solo, spectral, spectralHd or spectralVocal");
+					channel.instrumentParameters[Sampler::WarpMode] = static_cast<double>(found - names.begin());
+					given = true;
+				}
+				if (parameters.contains("formant"))
+				{
+					const double formant = parameters.at("formant").get<double>();
+					require(formant >= -24.0 && formant <= 24.0, "formant must be -24 to 24 semitones");
+					channel.instrumentParameters[Sampler::WarpFormant] = formant;
+					given = true;
+				}
+				require(given, "give warp, sync, tempo, speed, mode or formant");
 				return result(project, channel, context);
 			});
 
