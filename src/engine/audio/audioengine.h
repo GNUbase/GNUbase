@@ -221,6 +221,9 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
+		// Command thread: the slots whose editors closed since the last call, e.g. because their plugin was removed,
+		// replaced, failed or reloaded.
+		std::vector<ObjectId> takeClosedSlotEditors();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include <future>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -913,6 +915,46 @@ namespace gnubase::engine
 				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}}},
 			{"slot", "floating", "width", "height", "canResize"});
 		const Json editorSlotSchema = objectSchema({{"slot", idSchema}}, {"slot"});
+		// The jobs of the editor commands for one slot run one after the other, in the order the commands were sent:
+		// each waits for the one before it to be done, so a close and an open sent without waiting announce
+		// plugin.editorClosed and plugin.editorOpened in that order, whichever job thread gets there first.
+		struct EditorTurn
+		{
+			std::shared_future<void> previous;
+			std::shared_ptr<std::promise<void>> done;
+			void begin() const
+			{
+				if (previous.valid())
+					previous.wait();
+			}
+			void finish()
+			{
+				std::call_once(finished, [this] { done->set_value(); });
+			}
+			std::once_flag finished;
+			// A job that never ran still lets the next one go on.
+			~EditorTurn() { finish(); }
+		};
+		// Ends its turn when the job's function ends, however it does.
+		struct EditorTurnEnd
+		{
+			const std::shared_ptr<EditorTurn>& turn;
+			~EditorTurnEnd() { turn->finish(); }
+		};
+		const auto takeTurn = [this](ObjectId slot)
+		{
+			for (auto turn = m_editorJobs.begin(); turn != m_editorJobs.end();)
+				turn =
+					turn->first != slot && turn->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready
+					? m_editorJobs.erase(turn)
+					: std::next(turn);
+			auto done = std::make_shared<std::promise<void>>();
+			std::shared_future<void> previous = std::exchange(m_editorJobs[slot], done->get_future().share());
+			auto turn = std::make_shared<EditorTurn>();
+			turn->previous = std::move(previous);
+			turn->done = std::move(done);
+			return turn;
+		};
 		addControl(engine,
 			{"plugin.openEditor", 1,
 				"Opens a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
@@ -921,14 +963,14 @@ namespace gnubase::engine
 				"scale "
 				"(1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, its "
 				"size "
-				"and whether it can be resized, and the job's result is the same editor. The job fails if the plugin "
-				"has "
-				"no editor or cannot open it.",
+				"and whether it can be resized, and the job's result is the same editor. If the slot's editor is "
+				"already open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the "
+				"job's result is the current editor. The job fails if the plugin has no editor or cannot open it.",
 				objectSchema({{"slot", idSchema}, {"floating", {{"type", "boolean"}}},
 								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
 					{"slot"}),
 				jobResult, false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const Slot& slot = findSlot(m_project, parameters);
@@ -940,15 +982,22 @@ namespace gnubase::engine
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
 				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale);
+				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("plugin.openEditor",
-					[slotId, plugin, generation = pending.generation, result](JobContext& job)
+					[slotId, plugin, generation = pending.generation, result, turn](JobContext& job)
 					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
 						const plugins::SlotInstances::EditorResult opened = result->get();
 						if (!opened.ok)
 							throw std::runtime_error(
 								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
+						Json editor = {{"slot", slotId}, {"floating", opened.floating}, {"width", opened.width},
+							{"height", opened.height}, {"canResize", opened.canResize}};
+						if (!opened.changed)
+							return editor;
 						return job.command("plugin.finishOpenEditor",
 							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
 								{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
@@ -986,11 +1035,12 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"plugin.closeEditor", 1,
-				"Closes a slot's plugin editor as a background job and returns its job. On success "
-				"plugin.editorClosed follows with the slot, and the job's result has the slot. The job fails if the "
-				"slot has no plugin with an editor.",
+				"Closes a slot's plugin editor as a background job and returns its job. If the slot has no editor open "
+				"this is a no-op that calls neither the plugin nor emits plugin.editorClosed, and the job's result "
+				"has the slot. On success plugin.editorClosed follows with the slot, and the job's result has the "
+				"slot.",
 				editorSlotSchema, jobResult, false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const Slot& slot = findSlot(m_project, parameters);
@@ -998,15 +1048,20 @@ namespace gnubase::engine
 				const auto close = m_slotEditors.close;
 				require(static_cast<bool>(close), "plugin editors are not available");
 				plugins::SlotInstances::PendingEditor pending = close(slotId);
+				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("plugin.closeEditor",
-					[slotId, result](JobContext& job)
+					[slotId, result, turn](JobContext& job)
 					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
 						const plugins::SlotInstances::EditorResult closed = result->get();
 						if (!closed.ok)
 							throw std::runtime_error(
 								closed.error.empty() ? "the plugin cannot close its editor" : closed.error);
+						if (!closed.changed)
+							return Json{{"slot", slotId}};
 						return job.command("plugin.finishCloseEditor", {{"slot", slotId}});
 					});
 			});

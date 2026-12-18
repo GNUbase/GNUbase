@@ -256,6 +256,9 @@ namespace gnubase::plugin::remote
 		}
 		// [any] Bypasses the plugin for good; the first failure is kept. `caused` says the instance itself saw it.
 		void fail(Failure failure, bool caused = false) noexcept;
+		// [any] Changes whenever the plugin's instance is replaced: on a failure, a move to another host process or a
+		// reload. The engine closes open editors when it changes.
+		uint64_t epoch() const noexcept { return m_epoch.load(std::memory_order_acquire); }
 
 		// [main] Called when the proxy is destroyed, before it releases its instance, e.g. to unregister it.
 		void onDestroy(std::function<void()> callback) { m_onDestroy = std::move(callback); }
@@ -403,6 +406,7 @@ namespace gnubase::plugin::remote
 
 		// The first failure and whether this instance caused it: a Failure in the low bits, g_failureCaused above them.
 		std::atomic<uint8_t> m_failure{0};
+		std::atomic<uint64_t> m_epoch{0};
 
 		// The audio connection's traffic, counted on the audio thread (IpcStatistics).
 		std::atomic<uint64_t> m_messagesSent{0};
