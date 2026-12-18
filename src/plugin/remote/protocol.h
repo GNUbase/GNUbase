@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 7;
+	inline constexpr uint32_t g_protocolVersion = 8;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -65,6 +65,7 @@ namespace gnubase::plugin::remote
 		GuiSetTransient = 33,     // WindowHandle; Reply: 1 if the plugin took the owner, 0 if not
 		GuiShow = 34,             // Reply: 1 if the editor is shown, 0 if not
 		GuiHide = 35,             // Reply: 1 if the editor is hidden, 0 if not
+		SetLowLatency = 36,       // enabled; Reply: 1 if the plugin took the mode, 0 if not. Only while inactive
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -266,6 +267,7 @@ namespace gnubase::plugin::remote
 		bool audioPortsActivatable = false; // AudioPortsActivation::audioPortsActivatableWhileProcessing
 		bool hasVoices = false;             // Voices::voiceInfo, only while active
 		VoiceInfo voices;
+		bool lowLatency = false; // LowLatency::lowLatency
 	};
 
 	// [main] Collects a plugin's info through its extensions. `active` reads the latency, which is only valid then.

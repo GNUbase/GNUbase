@@ -15,6 +15,7 @@
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1546,6 +1547,55 @@ TEST_CASE("a press in the list editor ends a gesture whose mouseup never came, w
 	CHECK(std::abs(f.event("controllers", f.events[0]).at("value").get<double>() - controller(100)) < 1e-9);
 	CHECK(std::abs(f.bar(volume) - controller(100)) < 0.05);
 	CHECK(f.steps() == before);
+}
+
+TEST_CASE("a gesture on the list editor released or pressed over another document of the window ends there", "[ui]")
+{
+	// #864: a floating panel is a document of its own in the window's context. The list editor hears the mouseup and
+	// the press that ends a gesture in every document of the window, not only in its own.
+	Fixture f;
+	const std::string volume = row("controller", f.events[0]);
+	const std::string values = volume + " .list-value-lane";
+	const int y = f.middle(values);
+	const int from = f.xAt(values, 0.5);
+	const int to = f.xAt(values, 0.75);
+	const int spare = f.spare();
+	const int toolbar = f.middle(".midi-editor-toolbar");
+	ui::Window* window = f.window ? f.app.shell().find(*f.window) : nullptr;
+	REQUIRE(window != nullptr);
+	Rml::ElementDocument* panel = window->context().LoadDocumentFromMemory(
+		"<rml><head><style>body { position: absolute; left: " + std::to_string(spare - 20) +
+		"px; top: " + std::to_string(toolbar - 8) +
+		"px; width: 40px; height: 16px; z-index: 100; }</style></head>"
+		"<body id=\"floating-panel\"/></rml>");
+	REQUIRE(panel != nullptr);
+	panel->Show();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const ui::Target over{"", 0, ui::Point{spare, toolbar}};
+	REQUIRE(f.app.ui().move(f.window, over).at("element").at("id") == "floating-panel");
+	const size_t before = f.steps();
+	const auto value = [&] { return f.event("controllers", f.events[0]).at("value").get<double>(); };
+
+	// A value drag released over the panel commits the value it set in the editor.
+	f.press(from, y);
+	f.moveTo(f.xAt(values, 0.25), y);
+	REQUIRE(std::abs(f.bar(volume) - 0.25) < 0.05);
+	f.app.ui().release(f.window, over, ui::MouseButton::Left);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(value() - 0.25) < 0.02; }));
+	CHECK(f.steps() == before + 1);
+
+	// A value drag whose mouseup never came ends without its effect at a press over the panel; the release in the
+	// editor then sets nothing.
+	f.press(from, y);
+	f.moveTo(to, y);
+	REQUIRE(std::abs(f.bar(volume) - 0.75) < 0.05);
+	f.app.ui().press(f.window, over, ui::MouseButton::Left);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.bar(volume) - 0.25) < 0.05; }));
+	f.app.ui().release(f.window, Fixture::point(to, y), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(std::abs(value() - 0.25) < 0.02);
+	CHECK(f.steps() == before + 1);
+	window->context().UnloadDocument(panel);
 }
 
 TEST_CASE("a value display drag whose release was lost ends without its effect as the mouse leaves the window", "[ui]")

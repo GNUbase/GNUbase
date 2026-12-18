@@ -249,7 +249,19 @@ namespace gnubase::ui
 					return;
 				m_plugins = result.value;
 				fillSelector();
+				show();
 			});
+	}
+
+	std::string InstrumentRack::displayName(const std::string& id) const
+	{
+		if (const auto found = m_names.find(id); found != m_names.end())
+			return found->second;
+		if (m_plugins.is_object())
+			for (const Json& plugin : m_plugins.value("plugins", Json::array()))
+				if (plugin.value("id", std::string()) == id)
+					return plugin.value("name", id);
+		return id;
 	}
 
 	void InstrumentRack::fillSelector()
@@ -272,23 +284,43 @@ namespace gnubase::ui
 				text += (text.empty() ? "" : "|") + feature.get<std::string>();
 			return text;
 		};
-		// An offered built-in instrument's item, which channel.set can load; empty for any other plugin. The search
-		// matches its name and category, as text rather than RML, where & < > are entities.
+		// An offered instrument's item, which channel.set can load: a built-in instrument processor.list marks
+		// offered, or a third-party instrument plugins.get lists as an instrument that is not hidden or blocklisted.
+		// Empty for any other plugin. The search matches its name and category, as text rather than RML, where & < >
+		// are entities.
 		const auto item = [&](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
-			const auto info =
-				id.rfind(prefix, 0) == 0 ? m_processorInfo.find(id.substr(prefix.size())) : m_processorInfo.end();
-			if (info == m_processorInfo.end() || info->second.at("instrument") != true ||
-				info->second.at("offered") != true)
-				return std::string();
-			const auto name = info->second.at("name").get<std::string>();
-			const auto plugin = plugins.find(id);
-			const std::string match = name + "\n" + (plugin == plugins.end() ? "" : category(*plugin->second));
-			return R"(<menuitem class="instrument-choice" instrument=")" +
-				Rml::StringUtilities::EncodeRml(info->first) + R"(" match=")" +
-				Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
-				(info->first == loaded ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+			std::string value;
+			std::string name;
+			std::string categoryText;
+			if (id.rfind(prefix, 0) == 0)
+			{
+				const auto info = m_processorInfo.find(id.substr(prefix.size()));
+				if (info == m_processorInfo.end() || info->second.at("instrument") != true ||
+					info->second.at("offered") != true)
+					return std::string();
+				value = info->first;
+				name = info->second.at("name").get<std::string>();
+				const auto plugin = plugins.find(id);
+				if (plugin != plugins.end())
+					categoryText = category(*plugin->second);
+			}
+			else
+			{
+				const auto plugin = plugins.find(id);
+				if (plugin == plugins.end() || plugin->second->value("format", std::string()) == "builtin" ||
+					plugin->second->value("kind", std::string()) != "instrument" ||
+					plugin->second->value("hidden", false) || plugin->second->value("blocklisted", false))
+					return std::string();
+				value = id;
+				name = plugin->second->at("name").get<std::string>();
+				categoryText = category(*plugin->second);
+			}
+			const std::string match = name + "\n" + categoryText;
+			return R"(<menuitem class="instrument-choice" instrument=")" + Rml::StringUtilities::EncodeRml(value) +
+				R"(" match=")" + Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
+				(value == loaded ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 		};
 		const auto header = [](const std::string& name)
 		{
@@ -424,8 +456,7 @@ namespace gnubase::ui
 				if (entry.at("kind") != kind)
 					continue;
 				const auto instrument = entry.at("instrument").get<std::string>();
-				const auto name = m_names.find(instrument);
-				const std::string instrumentName = name == m_names.end() ? instrument : name->second;
+				const std::string instrumentName = displayName(instrument);
 				rml += R"(<div class="instrument-entry)" +
 					std::string(entry.at("track") == m_located ? " located" : "") + R"(" id="instrument-)" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +

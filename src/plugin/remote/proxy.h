@@ -76,8 +76,8 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls and Gui, for the ids the remote
-	// plugin has, and TrackInfoListener for the engine. The others come with their tickets.
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui and LowLatency, for the
+	// ids the remote plugin has, and TrackInfoListener for the engine. The others come with their tickets.
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -95,7 +95,8 @@ namespace gnubase::plugin::remote
 							   public ContextMenu,
 							   public RemoteControls,
 							   public Gui,
-							   public TrackInfoListener
+							   public TrackInfoListener,
+							   public LowLatency
 	{
 	public:
 		// The plugin `id` in the file `path`, to create in `host` on init(). `engineHost` is what the plugin asks of
@@ -177,10 +178,12 @@ namespace gnubase::plugin::remote
 		std::vector<PresetInfo> presets() override;
 		bool loadPreset(const PresetInfo& preset) override;
 
-		// Latency, Tail, Render
+		// Latency, Tail, Render, LowLatency
 		uint32_t latency() const override;
 		uint32_t tail() const noexcept override { return m_tail.load(std::memory_order_relaxed); }
 		bool hasHardRealtimeRequirement() const override;
+		bool setLowLatency(bool enabled) override;
+		bool lowLatency() const override;
 
 		// NoteNames: asks the instance each time, so they are those of the preset it has now; none if the host
 		// doesn't answer.

@@ -68,14 +68,15 @@ namespace
 		return found[0].value("attributes", Json::object()).contains("checked");
 	}
 
-	// The copy jobs (audioFile.import's) among all jobs: importing also starts a clip.detectHitpoints job when
-	// editing.automaticHitpointDetection is on, which these tests don't count.
+	// The copy jobs (audioFile.import's) among all jobs: importing also runs its own audioFile.import job and starts
+	// a clip.detectHitpoints job when editing.automaticHitpointDetection is on, which these tests don't count.
 	size_t copyJobs(test::UiApp& app)
 	{
 		const Json list = app.call("job.list");
 		size_t count = 0;
 		for (const Json& job : list.at("jobs"))
-			if (job.at("kind") == "audioFile.import")
+			if (job.at("kind") == "audioFile.import" && job.at("result").is_object() &&
+				job.at("result").contains("copied"))
 				++count;
 		return count;
 	}

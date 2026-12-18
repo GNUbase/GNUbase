@@ -88,9 +88,11 @@ namespace gnubase::ui
 		// name as audioEvent.setFades takes it) or its points (points, see parsePoints) and interpolation, the points
 		// as handles. A press on a point grabs it, elsewhere it adds one there; a drag moves it between its neighbours,
 		// and a release outside the display removes it. Each change sets points and sends a "change" event with them
-		// as "value". A disabled display takes no edits. The curve and the handles are <curve> elements, which the
-		// themes style. Behind them, peaks (see parsePeaks) are the waveform of the fade's stretch: as it is in a
-		// <waveform class="unfaded">, which the style sheets draw lighter, and as the fade plays it in a
+		// as "value". A disabled display takes no edits. With splice, the splice point of a crossfade's fade: where
+		// its curve is halfway, the curve and faded waveform stretch around it as the engine plays them, and a dashed
+		// <curve class="splice"> marks it (reference manual pp. 390-392). The curve and the handles are <curve>
+		// elements, which the themes style. Behind them, peaks (see parsePeaks) are the waveform of the fade's stretch:
+		// as it is in a <waveform class="unfaded">, which the style sheets draw lighter, and as the fade plays it in a
 		// <waveform class="faded"> (p. 386).
 		class FadeDisplay final : public Rml::Element
 		{
@@ -99,8 +101,9 @@ namespace gnubase::ui
 			{
 				m_unfaded = appendWaveform("unfaded");
 				m_faded = appendWaveform("faded");
-				m_line = appendCurve();
-				m_handles = appendCurve();
+				m_spliceLine = appendCurve("splice");
+				m_line = appendCurve("line");
+				m_handles = appendCurve("handles");
 				if (m_handles != nullptr)
 					m_handles->setVirginTerritory(true); // no line from the first handle or after the last one
 				for (const Rml::EventId id : g_events)
@@ -127,6 +130,12 @@ namespace gnubase::ui
 					return;
 				if (changed.count("peaks") != 0)
 					showPeaks();
+				if (changed.count("splice") != 0)
+				{
+					readSplice();
+					show();
+					return;
+				}
 				for (const char* name : {"fade", "shape", "points", "interpolation"})
 					if (changed.count(name) != 0)
 					{
@@ -140,11 +149,12 @@ namespace gnubase::ui
 			static constexpr std::array<Rml::EventId, 3> g_events = {
 				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
 
-			Curve* appendCurve()
+			Curve* appendCurve(const char* name)
 			{
 				Rml::XMLAttributes attributes;
 				attributes["start"] = 0;
 				attributes["end"] = 1;
+				attributes["class"] = name;
 				return dynamic_cast<Curve*>(
 					AppendChild(Rml::Factory::InstanceElement(this, "curve", "curve", attributes)));
 			}
@@ -169,6 +179,20 @@ namespace gnubase::ui
 
 			bool in() const { return GetAttribute<Rml::String>("fade", "in") != "out"; }
 
+			// The splice point from the splice attribute, between 0 and 1; none without it or with another.
+			void readSplice()
+			{
+				m_splice.reset();
+				if (!HasAttribute("splice"))
+					return;
+				std::istringstream in(GetAttribute<Rml::String>("splice", ""));
+				in.imbue(std::locale::classic());
+				double value = 0.0;
+				char extra = 0;
+				if ((in >> value) && !(in >> extra) && value > 0.0 && value < 1.0)
+					m_splice = value;
+			}
+
 			// The fade from the attributes; points that aren't valid are none.
 			void read()
 			{
@@ -192,6 +216,39 @@ namespace gnubase::ui
 				m_grabbed.reset();
 			}
 
+			// Where a fade's curve is at x through its stretch: straight, or with its two halves stretched from its
+			// splice point as the engine plays it (GainRamp::splice).
+			double through(double x) const
+			{
+				x = std::clamp(x, 0.0, 1.0);
+				if (!m_splice)
+					return x;
+				const double splice = *m_splice;
+				if (x < splice)
+					return 0.5 * x / splice;
+				return 0.5 + (0.5 * (x - splice) / (1.0 - splice));
+			}
+
+			// The inverse of through: where a curve's position is in the display.
+			double atThrough(double position) const
+			{
+				position = std::clamp(position, 0.0, 1.0);
+				if (!m_splice)
+					return position;
+				const double splice = *m_splice;
+				if (position <= 0.5)
+					return 2.0 * position * splice;
+				return splice + (2.0 * (position - 0.5) * (1.0 - splice));
+			}
+
+			// The curve's argument at x through the display, left to right: the fade in's or, backwards, the fade
+			// out's.
+			double argument(double x) const
+			{
+				const double curvePosition = through(x);
+				return in() ? curvePosition : 1.0 - curvePosition;
+			}
+
 			// The points as they play now: without a grabbed one that is outside the display.
 			engine::Fade playing() const
 			{
@@ -204,7 +261,13 @@ namespace gnubase::ui
 			// A point in the display, from 0 to 1 left to right and bottom to top, as the fade's position and gain.
 			engine::FadePoint shown(const engine::FadePoint& point) const
 			{
-				return {in() ? point.position : 1.0 - point.position, point.gain};
+				return {atThrough(in() ? point.position : 1.0 - point.position), point.gain};
+			}
+
+			// A point in the display as the curve's position and gain.
+			engine::FadePoint curvePosition(const engine::FadePoint& point) const
+			{
+				return {argument(point.position), point.gain};
 			}
 
 			void show()
@@ -220,13 +283,23 @@ namespace gnubase::ui
 				for (int i = 0; i <= g_curvePieces; ++i)
 				{
 					const double x = static_cast<double>(i) / g_curvePieces;
-					const double gain = engine::fadeGain(fade, in() ? x : 1.0 - x);
+					const double gain = engine::fadeGain(fade, argument(x));
 					line.push_back({x, gain, engine::AutomationShape::Linear, 0.0, false, false});
 					volume.points.push_back({static_cast<time::Samples>(i) * g_curvePieces, gain, 0.0});
 				}
 				m_line->setPoints(std::move(line));
 				if (m_faded != nullptr)
 					m_faded->setVolume(std::move(volume));
+				if (m_spliceLine != nullptr)
+				{
+					std::vector<CurvePoint> splice;
+					if (m_splice)
+					{
+						splice.push_back({*m_splice, 0.0, engine::AutomationShape::Linear, 0.0, false, false});
+						splice.push_back({*m_splice, 1.0, engine::AutomationShape::Linear, 0.0, false, false});
+					}
+					m_spliceLine->setPoints(std::move(splice), false, true);
+				}
 				std::vector<CurvePoint> handles;
 				for (size_t i = 0; i < fade.points.size(); ++i)
 				{
@@ -297,8 +370,7 @@ namespace gnubase::ui
 				}
 				if (!m_grabbed && inside && m_fade.points.size() < engine::g_maxFadePoints)
 				{
-					const double position =
-						std::clamp(in() ? at.position : 1.0 - at.position, g_pointGap, 1.0 - g_pointGap);
+					const double position = std::clamp(curvePosition(at).position, g_pointGap, 1.0 - g_pointGap);
 					auto next = std::lower_bound(m_fade.points.begin(), m_fade.points.end(), position,
 						[](const engine::FadePoint& point, double p) { return point.position < p; });
 					const bool clear = (next == m_fade.points.end() || next->position - position >= g_pointGap) &&
@@ -322,8 +394,8 @@ namespace gnubase::ui
 				std::vector<engine::FadePoint>& points = m_fade.points;
 				const double low = (index > 0 ? points[index - 1].position : 0.0) + g_pointGap;
 				const double high = (index + 1 < points.size() ? points[index + 1].position : 1.0) - g_pointGap;
-				points[index] = {std::clamp(in() ? at.position : 1.0 - at.position, low, std::max(low, high)),
-					std::clamp(at.gain, 0.0, 1.0)};
+				points[index] = {
+					std::clamp(curvePosition(at).position, low, std::max(low, high)), std::clamp(at.gain, 0.0, 1.0)};
 				m_outside = !inside;
 				change();
 			}
@@ -344,9 +416,11 @@ namespace gnubase::ui
 			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
 			Waveform* m_unfaded = nullptr;
 			Waveform* m_faded = nullptr;
+			Curve* m_spliceLine = nullptr;
 			Curve* m_line = nullptr;
 			Curve* m_handles = nullptr;
 			engine::Fade m_fade;
+			std::optional<double> m_splice;  // where the curve is halfway, from the splice attribute
 			std::optional<size_t> m_grabbed; // the point the mouse holds
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
 			bool m_changing = false;         // the widget sets its own points attribute

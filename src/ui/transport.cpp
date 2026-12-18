@@ -106,10 +106,10 @@ namespace gnubase::ui
 		}
 	}
 
-	TransportControls::TransportControls(engine::Engine& engine, EngineBinding& binding, Rml::Element& root,
-		RunCommand run, ReleaseCommand release, const CheckCommand& check)
-		: m_engine(engine), m_binding(binding), m_run(std::move(run)), m_release(std::move(release)),
-		  m_root(root.GetObserverPtr()),
+	TransportControls::TransportControls(engine::Engine& engine, EngineBinding& binding, const StringTable& strings,
+		Rml::Element& root, RunCommand run, ReleaseCommand release, const CheckCommand& check)
+		: m_engine(engine), m_binding(binding), m_strings(strings), m_run(std::move(run)),
+		  m_release(std::move(release)), m_root(root.GetObserverPtr()),
 		  m_formats{{"primary", TimeFormat::BarsBeats}, {"secondary", TimeFormat::Timecode},
 			  {"timeDisplay", TimeFormat::BarsBeats}}
 	{

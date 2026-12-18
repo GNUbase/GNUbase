@@ -52,10 +52,10 @@ none) and like an effect slot's (#71). Until the plugin is active, the track pla
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
 `plugin.changed` event yet: only a channel's insert slots are announced.
 
-`channel.set` and `track.add` accept a plugin instrument id only if the plugin manager knows it, it is an instrument
-and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert` does; in the safe mode
-no third-party instrument loads at all. An id a project file names but this build can't make stays a failed slot, which
-isn't retried until the instrument changes.
+`channel.set`, `track.add` and `instrument.createRack` accept a plugin instrument id only if the plugin manager knows
+it, it is an instrument and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert`
+does; in the safe mode no third-party instrument loads at all. An id a project file names but this build can't make
+stays a failed slot, which isn't retried until the instrument changes.
 
 If the channel's track is frozen, the freeze file replaces the instrument too, as for a built-in instrument.
 
@@ -113,15 +113,20 @@ of processing threads.
 factory programs and format-native preset files, such as CLAP preset discovery providers and VST3 program lists) and
 GNUbase user presets (source `user`) saved with `plugin.savePreset` in `Plugin Presets/<safe plugin id>/<name>` in the
 settings folder, with the format's own preset file extension (`.clap-preset`, `.vstpreset`, `.aupreset`, `.fxp`,
-`.state`). Each has its name, location, key, category and factory, user and favorite flags. Presets belong to the
-plugin, so a plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size:
-the first `plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it
-knows already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin
-instance or loading a state into it never starts a discovery.
+`.state`). Each has its name, location, key, category, its factory, user and favorite flags, and the attributes it was
+saved with (empty for plugin presets and for user presets saved without any). Presets belong to the plugin, so a
+plugin's list is discovered once and cached by plugin id and the plugin file's modification time and size: the first
+`plugin.presets` for a plugin starts a background job and answers `pending: true` with the user presets it knows
+already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
+or loading a state into it never starts a discovery.
 
-`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; its completion
-command, `plugin.finishSavePreset`, announces `plugin.presetsChanged` with the slot and name, and the job's result has
-`name` and `file`. `plugin.removePreset` deletes a user preset and emits `plugin.presetsChanged` with the slot and name.
+`plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
+`attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
+and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
+name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
+Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
+slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
+attributes and emits `plugin.presetsChanged` with the slot and name.
 `plugin.loadPreset` loads either a user preset by `name` or a plugin preset by `name`, `location`, `key` and `category`,
 as a background job: the command starts the slot instance's load on the command thread, the job waits for it, and
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
@@ -247,6 +252,11 @@ the divider is after every slot.
   renders the sine through it 6 dB lower. It then automates the Gain through a lane made with `automationLane.add` on
   the slot's target, with a step from 0 dB to -12 dB, and checks that the playback render follows the lane. At last it
   removes the slot with `plugin.remove` and undoes and redoes the removal.
+- `tests/mcptools_tests.cpp` (`MCP clients scan a hosted test plugin, use its presets and editor, and automate it`):
+  an MCP client scans a test format plugin file through `plugins.scan` and waits for `plugins.scanned`, inserts
+  `test:gain` into a slot and waits until it is active, sets its reported Gain with `parameter.set` and renders the sine
+  6 dB lower, lists and loads its factory presets and saves and loads a user preset through jobs, automates the Gain
+  through a lane, and opens and closes the plugin host's fake editor through jobs and checks their events.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
@@ -254,7 +264,9 @@ the divider is after every slot.
   instrument through the test plugin host, and checks that an instrument channel reports its instrument's latency, that
   a hosted instrument is initialized once, that `channel.set` and `track.add` refuse an unknown, effect or hidden plugin
   instrument, that a project save and load round trip keeps a plugin instrument id, and that exporting and freezing a
-  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot.
+  hosted instrument track render its audio through the remote factory, and that freezing unloads its instrument slot;
+  `instrument.createRack` accepts an offered plugin instrument, names the return after it, and refuses an effect, an
+  unknown plugin and a hidden one.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.
@@ -293,7 +305,8 @@ the divider is after every slot.
   creating them nor loading a state discovers presets, a scanned plugin's discovery is cached by its file's modification
   time and size so unchanged stamps reuse it while a changed size or modification time discovers again, and
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
-  refused.
+  refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
+  unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -321,8 +334,8 @@ the divider is after every slot.
   third-party effect has no parameter controls in its panel yet.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- FX chain presets, default effect presets, copying and pasting presets between effects, the preset browser UI and
-  preset attributes are not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+- FX chain presets, default effect presets, copying and pasting presets between effects and the preset browser UI are
+  not in this slice; the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
   `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
