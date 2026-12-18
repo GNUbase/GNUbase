@@ -327,6 +327,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+      # Report-only (#76): deterministic IPC counts are asserted in tests; timings are kept as artifacts, never budgeted.
+      - name: Plugin host benchmark (Linux, report only)
+        if: matrix.name == 'linux-x64-gcc'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: >-
+          build/${{ matrix.preset }}/bin/Release/gnubase-bench --quick --case pluginHosts
+          --json pluginhosts-benchmark-linux.json 2>&1 | tee pluginhosts-benchmark-linux.txt
+
+      - name: Upload plugin host benchmark (Linux)
+        if: ${{ always() && matrix.name == 'linux-x64-gcc' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pluginhosts-benchmark-linux
+          path: |
+            pluginhosts-benchmark-linux.json
+            pluginhosts-benchmark-linux.txt
+          if-no-files-found: ignore
+          retention-days: 90
+
       - name: Upload app
         uses: actions/upload-artifact@v7
         with:
