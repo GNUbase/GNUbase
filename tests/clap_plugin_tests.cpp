@@ -752,7 +752,7 @@ TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to
 		INFO("plugin " << name);
 		const ClapLibrary library(name);
 		TestHost host;
-		ClapInstance plugin(library, host);
+		const ClapInstance plugin(library, host);
 		const auto& gui = plugin.extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
 
 		CHECK(gui.is_api_supported(plugin.get(), CLAP_WINDOW_API_WIN32, true));
@@ -795,7 +795,7 @@ TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to
 
 		clap_window_t window{};
 		window.api = CLAP_WINDOW_API_WIN32;
-		window.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(0x1234));
+		window.win32 = &host;
 		CHECK(!gui.set_parent(plugin.get(), &window)); // floating
 		CHECK(gui.set_transient(plugin.get(), &window));
 		window.api = CLAP_WINDOW_API_COCOA;
@@ -816,13 +816,13 @@ TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to
 		// Embedded windows and Wayland floating windows of the fake editor.
 		REQUIRE(gui.create(plugin.get(), CLAP_WINDOW_API_WIN32, false));
 		window.api = CLAP_WINDOW_API_WIN32;
-		window.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(0x1234));
+		window.win32 = &host;
 		CHECK(gui.set_parent(plugin.get(), &window));
 		CHECK(!gui.set_transient(plugin.get(), &window));
 		gui.destroy(plugin.get());
 		REQUIRE(gui.create(plugin.get(), CLAP_WINDOW_API_WAYLAND, true));
 		window.api = CLAP_WINDOW_API_WAYLAND;
-		window.ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678));
+		window.ptr = &host;
 		CHECK(gui.set_transient(plugin.get(), &window));
 		gui.destroy(plugin.get());
 		CHECK(!gui.set_size(plugin.get(), 100, 100));

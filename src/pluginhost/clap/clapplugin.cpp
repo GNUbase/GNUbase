@@ -111,11 +111,13 @@ namespace gnubase::pluginhost::clap
 			case plugin::WindowApi::Win32:
 				if (from.handle == 0)
 					return false;
+				// NOLINTNEXTLINE(performance-no-int-to-ptr): native window handles cross processes as integers
 				to.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(from.handle));
 				return true;
 			case plugin::WindowApi::Cocoa:
 				if (from.handle == 0)
 					return false;
+				// NOLINTNEXTLINE(performance-no-int-to-ptr): native window handles cross processes as integers
 				to.cocoa = reinterpret_cast<clap_nsview>(static_cast<uintptr_t>(from.handle));
 				return true;
 			case plugin::WindowApi::X11:

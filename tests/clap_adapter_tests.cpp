@@ -28,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -879,12 +880,8 @@ namespace
 		{
 			if (api == nullptr)
 				return false;
-			for (const char* each : g_windowApis)
-			{
-				if (std::strcmp(api, each) == 0)
-					return true;
-			}
-			return false;
+			return std::any_of(std::begin(g_windowApis), std::end(g_windowApis),
+				[api](const char* each) { return std::strcmp(api, each) == 0; });
 		}
 
 		uint64_t windowHandle(const clap_window_t* window)
@@ -1602,7 +1599,7 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	CHECK(!gui->guiCanResize());
 
 	// A plugin without clap.gui has no Gui extension through the adapter.
-	plugin.reset();
+	plugin = nullptr;
 	struct NoGui
 	{
 		NoGui() { recorder::g_offerGui = false; }

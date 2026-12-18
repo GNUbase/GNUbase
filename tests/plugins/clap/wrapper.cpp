@@ -502,7 +502,7 @@ namespace gnubase::testplugins
 
 			static bool guiGetSize(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
+				const ClapPlugin* self = ClapPlugin::self(plugin);
 				if (!self->m_guiCreated || width == nullptr || height == nullptr)
 					return false;
 				*width = self->m_guiWidth;
@@ -546,13 +546,13 @@ namespace gnubase::testplugins
 
 			static bool guiSetParent(const clap_plugin_t* plugin, const clap_window_t* window)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
+				const ClapPlugin* self = ClapPlugin::self(plugin);
 				return self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
 			}
 
 			static bool guiSetTransient(const clap_plugin_t* plugin, const clap_window_t* window)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
+				const ClapPlugin* self = ClapPlugin::self(plugin);
 				return self->m_guiCreated && self->m_guiFloating && self->validWindow(window);
 			}
 
@@ -565,7 +565,7 @@ namespace gnubase::testplugins
 
 			static bool guiShow(const clap_plugin_t* plugin)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
+				const ClapPlugin* self = ClapPlugin::self(plugin);
 				if (!self->m_guiCreated)
 					return false;
 				// The test editor reports the request so tests can see it reach the host.
@@ -576,7 +576,7 @@ namespace gnubase::testplugins
 
 			static bool guiHide(const clap_plugin_t* plugin)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
+				const ClapPlugin* self = ClapPlugin::self(plugin);
 				if (!self->m_guiCreated)
 					return false;
 				if (self->m_hostGui != nullptr)
