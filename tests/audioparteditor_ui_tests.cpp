@@ -3768,9 +3768,28 @@ TEST_CASE(
 	f.app.call("snap.set", {{"type", "cursor"}, {"format", "seconds"}, {"grid", "10ms"}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Cursor"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "10ms"; }));
-	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-grid-type=10ms]", "checked"); }));
 	CHECK(f.has("menuitem[ape-snap-type=cursor]", "checked"));
 	CHECK(!f.has("menuitem[ape-snap-type=eventsGridCursor]", "checked"));
+	// The menu lists the grids of the editor's ruler format (p. 697), here Bars+Beats, not those of the snap
+	// settings' format; the button still shows the chosen grid.
+	CHECK(f.elements("menuitem[ape-grid-type=bar]").size() == 1);
+	CHECK(f.elements("menuitem[ape-grid-type=10ms]").empty());
+	CHECK(f.elements("menuitem[ape-grid-type]").size() == 4);
+
+	// The editor's ruler on Seconds while the project stays on Bars+Beats: the menu lists the time-based grids.
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=seconds]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=10ms]").size() == 1; }));
 	CHECK(f.elements("menuitem[ape-grid-type=bar]").empty());
 	CHECK(f.elements("menuitem[ape-grid-type]").size() == 4);
+	CHECK(f.has("menuitem[ape-grid-type=10ms]", "checked"));
+
+	// With the snap settings on Bars+Beats again, the menu keeps the ruler's grids, and a pick sends its format.
+	f.app.call("snap.set", {{"format", "barsBeats"}, {"grid", "beat"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Beat"; }));
+	CHECK(f.elements("menuitem[ape-grid-type=100ms]").size() == 1);
+	f.click(of(".ape-grid-type"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=100ms]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-grid-type=100ms]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("grid") == "100ms" && snap().at("format") == "seconds"; }));
 }

@@ -178,10 +178,11 @@ it, which may be older than it, leaves that selection as it is.
 - **Snap** (pp. 62, 105, 696-697): Snap On/Off and Snap to Zero Crossing on the toolbar are the project's snap switches
   (`snap.set` with `on` and `zeroCrossing`, [snap.md](snap.md)), shown as icons like the project window's: they follow
   the project, also when MCP, Lua or the other windows change it. Snap Type and Grid Type are menus of the project's
-  snap settings too: Snap Type lists the snap types and Grid Type the grid types of the settings' time format, filled
-  from the engine's table (`engine::gridTypes`), the chosen one checked and shown on its button. Picking one sends
-  `snap.set` with the type, or the grid type with the format the menu shows; both menus follow `snap.changed` from MCP,
-  Lua or the other windows and add no undo step. The display's moves, splits and resizes snap by the project's snap
+  snap settings too: Snap Type lists the snap types and Grid Type the grid types of the editor's ruler format
+  (musical for Bars+Beats, time-based for Seconds; p. 697), filled from the engine's table (`engine::gridTypes`) and
+  rebuilt when the ruler format changes, the chosen one checked and shown on its button, also when it is not in the
+  menu. Picking one sends `snap.set` with the type, or the grid type with the ruler's format; both menus follow
+  `snap.changed` from MCP, Lua or the other windows and add no undo step. The display's moves, splits and resizes snap by the project's snap
   settings: grid relative keeps the distance to the grid, events magnets the other events' edges and snap points, and
   the cursor attracts when near, as `snap.position` does; with Snap Type Shuffle, which trades places with neighbouring
   events in the project window, they go unsnapped. Splits and the mouse's and the nudge buttons' resizes (and the

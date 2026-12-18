@@ -1349,13 +1349,16 @@ namespace gnubase::ui
 					setInner(button, item->GetInnerRML());
 			}
 		}
-		const engine::GridFormat format = snap.format;
+		// The grid types of the editor's ruler format (p. 697), as the project window's menu lists them.
+		const engine::GridFormat format =
+			engine::gridFormatFromName(timeFormatName(rulerFormat())).value_or(snap.format);
 		if (!m_gridMenuFormat || *m_gridMenuFormat != format)
 			rebuildGridTypeMenu(format);
 		button = root->QuerySelector(".ape-grid-type");
 		if (const Rml::Element* menu = m_gridTypeMenu.get())
 		{
 			const engine::GridType chosen = snap.grid();
+			bool listed = false;
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = menu->GetChild(i);
@@ -1364,8 +1367,23 @@ namespace gnubase::ui
 				const bool is = type && *type == chosen;
 				setChecked(item, is);
 				if (is)
+				{
 					setInner(button, item->GetInnerRML());
+					listed = true;
+				}
 			}
+			// A grid of another format stays on the button, as in the project window.
+			if (!listed && button != nullptr)
+				for (const auto& [name, item] : g_gridTypeItems)
+					if (name == engine::gridTypeName(chosen))
+					{
+						std::string text = item;
+						for (size_t at; (at = text.find("menuitem")) != std::string::npos;)
+							text.replace(at, 8, "span");
+						setInner(button, text);
+						localize(*button, m_strings);
+						break;
+					}
 		}
 	}
 
