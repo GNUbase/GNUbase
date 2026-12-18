@@ -819,6 +819,18 @@ TEST_CASE("the start screen and the Windows dialog have no untranslated text in 
 	REQUIRE(app.waitUntil([&app] { return shown(app, "windows"); }));
 	waitForElement(app, std::nullopt, "#windows-list listitem");
 	const ui::WindowId windows = audit(app, "windows");
+	// The rows are user data for the audit, but the windows' names come from their documents' titles, which are
+	// translated: the project window's and the script console's rows are checked here.
+	const Json rows = app.ui().dom(windows, "#windows-list", 32).at("elements").at(0).at("children");
+	size_t named = 0;
+	for (const Json& row : rows)
+		if (row.contains("tag") && row.at("tag") == "listitem")
+		{
+			INFO(row.dump());
+			CHECK(test::translated(row.value("text", std::string())));
+			++named;
+		}
+	CHECK(named >= 2);
 	click(app, windows, "#windows-ok");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "windows"); }));
 }
@@ -834,6 +846,7 @@ TEST_CASE("the transport controls and the time display have no untranslated text
 	REQUIRE(app.waitUntil([&app] { return app.appUi().transportPanel() != nullptr; }));
 	const ui::WindowId panel = app.appUi().transportPanel()->id();
 	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "transport-panel").second));
 	const auto auditPanel = [&app, panel](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(panel, selector, 32).at("elements");
@@ -872,6 +885,7 @@ TEST_CASE("the transport controls and the time display have no untranslated text
 	REQUIRE(app.waitUntil([&app] { return app.appUi().timeDisplay() != nullptr; }));
 	const ui::WindowId display = app.appUi().timeDisplay()->id();
 	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "time-display").second));
 	app.ui().click(display, {"#time-display", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
 	const Json menu = app.ui().dom(display, "#time-display-menu", 32).at("elements");
@@ -886,6 +900,10 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	app.appUi().showProject();
 	app.appUi().docking().setVisible("project", "transportBar", true);
 	app.appUi().docking().setVisible("project", "statusLine", true);
+	// A global and a project workspace, so that the Workspaces menu lists items with their type badges.
+	app.call("workspace.add", {{"name", "Two Monitors"}, {"type", "global"}});
+	app.call("workspace.add", {{"name", "Mixing"}, {"type", "project"}});
+	waitForElement(app, std::nullopt, "#workspaces-menu menuitem[workspace-type=project]");
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// A strip's contents; the grip that docking.cpp adds, with its tooltip, isn't migrated yet.

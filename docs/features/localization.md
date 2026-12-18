@@ -141,13 +141,19 @@ migrated. The rest of the UI follows in later slices of #52.
   header, the status line's tooltips, the Workspaces, Window and window layout menus and the setup panes take their
   text from the table (`menu.*`, `toolbar.*`, `workspaces.*`, `windowMenu.*`, `windowLayout.*`, `statusLine.*` and
   `setup.*`). `ui::StatusLine` writes the record format with named arguments and `ui::WorkspacesMenu` takes the table
-  for No Workspace, keeping workspace names as user data. The main menus' items (File to Studio), the menus that
+  for No Workspace and the G and P type badges, keeping workspace names as user data in a span of their own. The
+  Audio Device Lost and Audio Device Silent messages come from the table with the device name as a `data-i18n-user`
+  argument (`ui::localizedRml`). The zoom presets, ruler format and nudge settings menus take their fixed items from it
+  too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`); the project window's document title is `project.window`. The main menus' items (File to Studio), the menus that
   supply a toolbar button's text (Snap Type, Automation Mode, the grid and root key), the track visibility
   configurations, the quantize section and the strip grips and Dock at Top and Bottom items that `ui::Docking` writes
   still use English and migrate in later slices. A menu item that holds a submenu cannot take `data-i18n`, which
   replaces the item's children: those items need their label in an element of its own first.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
-  (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data.
+  (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
+  window, the transport panel and the time display give their documents a translated title
+  (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
+  rows of the project window and the script console and the titles of the transport panel and the time display.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused

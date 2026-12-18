@@ -89,7 +89,7 @@
 		}
 	</style>
 </head>
-<body class="docking" focuszone="project">
+<body class="docking" focuszone="project" data-i18n-document-title="project.window">
 	<!-- The main menus (reference manual p. 55, docs/features/main-menu.md): an item with a command attribute runs that
 	     engine or UI command, with the JSON object in its parameters attribute, and shows its key. -->
 	<menubar id="menu-bar" strip="menuBar">
@@ -852,14 +852,14 @@
 		<menuitem format="samples" data-i18n="timeFormat.samples"/>
 		<menuitem format="userFrames" data-i18n="timeFormat.userFrames"/>
 		<menuseparator/>
-		<menuitem click-emphasis="">Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>
+		<menuitem click-emphasis="" data-i18n="timeFormat.clickEmphasis"/>
 	</menu>
 	<!-- The presets come before Zoom Full, the project's cycle markers after it. -->
 	<menu id="zoom-presets-menu">
-		<menuitem id="zoom-full">Zoom Full</menuitem>
+		<menuitem id="zoom-full" data-i18n="zoomPresets.full"/>
 		<menuseparator/>
-		<menuitem id="zoom-preset-add">Add...</menuitem>
-		<menuitem id="zoom-presets-organize" data-i18n="workspaces.organize"/>
+		<menuitem id="zoom-preset-add" data-i18n="zoomPresets.add"/>
+		<menuitem id="zoom-presets-organize" data-i18n="zoomPresets.organize"/>
 	</menu>
 	<!-- The Global Automation Mode pop-up menu (reference manual p. 885): the write mode of automation.set -->
 	<menu id="automation-mode-menu">
@@ -898,8 +898,8 @@
 	     ui::EventDisplay checks them and appends the step of the format the nudge grid follows after the last
 	     separator -->
 	<menu id="nudge-settings-menu">
-		<menuitem nudge-link="grid">Link to Grid</menuitem>
-		<menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format</menuitem>
+		<menuitem nudge-link="grid" data-i18n="nudge.linkGrid"/>
+		<menuitem nudge-link="primaryTimeFormat" data-i18n="nudge.linkPrimaryTimeFormat"/>
 		<menuseparator/>
 		<menuitem nudge-format="barsBeats" data-i18n="timeFormat.barsBeats"/>
 		<menuitem nudge-format="seconds" data-i18n="timeFormat.seconds"/>
