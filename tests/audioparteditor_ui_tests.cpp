@@ -3475,3 +3475,123 @@ TEST_CASE("the audio part editor's Activate Part menu searches parts and key com
 	REQUIRE(
 		f.app.waitUntil([&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("activePart") == f.other; }));
 }
+
+TEST_CASE("the audio part editor's Snap button switches snap and follows it", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto snapOn = [&] { return f.app.call("snap.get").at("on").get<bool>(); };
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-snap", "checked"); }));
+	f.click(of(".ape-snap"));
+	REQUIRE(f.app.waitUntil([&] { return !snapOn() && !f.has(".ape-snap", "checked"); }));
+	// Off, a move goes where the mouse is.
+	f.drag(f.at(0.25, 0), f.at(0.52, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+	CHECK(f.event(f.first).at("position").get<int64_t>() % (g_second / 8) != 0);
+	f.click(of(".ape-snap"));
+	REQUIRE(f.app.waitUntil([&] { return snapOn() && f.has(".ape-snap", "checked"); }));
+	// A change from MCP or Lua shows too.
+	f.app.call("snap.set", {{"on", false}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-snap", "checked"); }));
+	// J (Snap On/Off) works with the focus in the editor window.
+	f.click(of(eventSelector(f.second)));
+	f.app.ui().key(f.window, "J");
+	REQUIRE(f.app.waitUntil([&] { return snapOn() && f.has(".ape-snap", "checked"); }));
+}
+
+TEST_CASE("Snap to Zero Crossing of the audio part editor moves splits and nudged ends to zero crossings", "[ui]")
+{
+	Fixture f;
+	f.open();
+	CHECK(!f.has(".ape-snap-zero", "checked"));
+	f.tool("split");
+	f.click(f.at(1.125, 0)); // clip frame 54000, off the sine's crossings (every 314.16 frames)
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.ran("event.split").at(0).at("parameters").at("zeroCrossing") == false);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 2; }));
+	f.click(of(".ape-snap-zero"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-snap-zero", "checked"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("zeroCrossing").get<bool>(); }));
+	f.click(f.at(1.125, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.ran("event.split").at(1).at("parameters").at("zeroCrossing") == true);
+	int64_t cut = 0;
+	for (const Json& each : f.events())
+		if (each.at("position").get<int64_t>() > g_second && each.at("position").get<int64_t>() < g_second * 3 / 2)
+			cut = each.at("position").get<int64_t>();
+	CHECK(std::abs(static_cast<double>(cut) - (172.0 * 314.159265)) < 1.5); // the crossing nearest to frame 54000
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 2; }));
+
+	// The nudge buttons resize to a crossing too.
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.tool("objectSelection");
+	f.click(of(".ape-nudge-toggle"));
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-nudge[ape-nudge=endRight]"));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") != g_second / 2; }));
+	const Json grown = f.event(f.second);
+	CHECK(std::abs(grown.at("position").get<double>() + grown.at("length").get<double>() - (244.0 * 314.159265)) < 1.5);
+}
+
+TEST_CASE("the Audition button plays the selected events' section or the active part from the cursor", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1; }));
+	const Json started = f.ran("audition.start").at(0).at("parameters");
+	CHECK(started.at("track") == f.track);
+	CHECK(started.at("position") == g_second);
+	CHECK(started.at("end") == g_second * 3 / 2);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition", "checked"); }));
+	// It goes on until a second click stops it.
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.stop").size() == 1 && !f.has(".ape-audition", "checked"); }));
+	// Without a selection: from the project cursor to the end of the active part (p. 700).
+	f.click(f.at(1.75, 0));
+	f.selects({});
+	f.app.call("transport.locate", {{"position", g_second / 2}});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 2; }));
+	const Json fromCursor = f.ran("audition.start").at(1).at("parameters");
+	CHECK(fromCursor.at("position") == g_second / 2);
+	CHECK(fromCursor.at("end") == 2 * g_second);
+	// The play tool's audition replaces it, and the button shows that.
+	f.tool("play");
+	f.click(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition", "checked"); }));
+}
+
+TEST_CASE("the nudge key commands act on the audio part editor's selected events", "[ui]")
+{
+	Fixture f;
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.open();
+	// No event selected: the keys nudge nothing, not the audio part the project window has selected.
+	f.click(f.at(1.75, 0));
+	f.selects({});
+	const size_t moves = f.ran("event.move").size();
+	const size_t resizes = f.ran("event.resize").size();
+	f.app.ui().key(f.window, "Mod+Right");
+	f.app.ui().key(f.window, "Alt+Right");
+	f.app.call("engine.version");
+	CHECK(f.ran("event.move").size() == moves);
+	CHECK(f.ran("event.resize").size() == resizes);
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	const size_t before = f.steps();
+	f.app.ui().key(f.window, "Mod+Right"); // Move Right
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 4800; }));
+	f.app.ui().key(f.window, "Alt+Right"); // Nudge End Right
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("length") == (g_second / 2) + 4800; }));
+	f.app.ui().key(f.window, "Alt+Shift+Right"); // Nudge Start Right
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 9600; }));
+	CHECK(f.steps() == before + 3);
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
+}
