@@ -145,7 +145,7 @@ namespace gnubase::engine
 					};
 					for (const RenderSlot& slot : channel.slots)
 						keep(slot.sideChain);
-					if (channel.instrumentSlot)
+					if (channel.instrumentSlot.has_value())
 						keep(channel.instrumentSlot->sideChain);
 				}
 			}

@@ -920,7 +920,7 @@ namespace gnubase::engine
 		return json;
 	}
 
-	Json sideChainToJson(const std::vector<SideChainSource>& sources)
+	static Json sideChainToJson(const std::vector<SideChainSource>& sources)
 	{
 		Json list = Json::array();
 		for (const SideChainSource& source : sources)
@@ -2005,7 +2005,9 @@ namespace gnubase::engine
 					}
 					else
 					{
-						throw std::invalid_argument(name + " has a side-chain source with unknown via " + via);
+						std::string message = name + " has a side-chain source with unknown via ";
+						message += via;
+						throw std::invalid_argument(message);
 					}
 				}
 				sources.push_back(read);

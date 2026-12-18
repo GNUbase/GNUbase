@@ -259,7 +259,7 @@ namespace gnubase::engine
 					}
 					else
 					{
-						throw CommandError("a side-chain source via must be \"send\" or \"output\"");
+						throw CommandError(R"(a side-chain source via must be "send" or "output")");
 					}
 				}
 				require(source.input < g_maxSideChainInputs,

@@ -1214,7 +1214,7 @@ TEST_CASE("a side-chain source via a send or an output route plays that route's 
 		{{"channel", source.channel}, {"sends", Json::array({{{"send", 1}, {"level", -6.0206}}})}});
 	const float half = exportedPeak("send-half");
 	CHECK(half > 0.1f);
-	CHECK(std::abs(half / full - 0.5f) < 0.01f);
+	CHECK(std::abs((half / full) - 0.5f) < 0.01f);
 
 	// The channel's output route directly into the side-chain carries its post-fader audio, at the send level or not.
 	run(client, "channel.set", {{"channel", source.channel}, {"output", sent.channel}});
@@ -1224,7 +1224,7 @@ TEST_CASE("a side-chain source via a send or an output route plays that route's 
 				Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false},
 					{"via", "output"}, {"output", sent.channel}}})}});
 	const float routed = exportedPeak("output-route");
-	CHECK(std::abs(routed / full - 1.0f) < 0.01f);
+	CHECK(std::abs((routed / full) - 1.0f) < 0.01f);
 	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
 	CHECK(exportedPeak("route-off") == 0.0f);
 }
