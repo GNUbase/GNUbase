@@ -838,7 +838,8 @@ TEST_CASE("the start screen and the Windows dialog have no untranslated text in 
 
 TEST_CASE("the transport controls and the time display have no untranslated text in pseudo mode", "[ui]")
 {
-	test::UiApp app({1280, 700}, true);
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F); // the panel's sections, longer in pseudo mode, still fit the smallest runner window
 	app.appUi().showProject();
 
 	// The panel's controls with the menus of the primary time format and of Tap Tempo, and the setup pane that lists
