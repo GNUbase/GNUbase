@@ -58,6 +58,7 @@ namespace gnubase::testformat
 			uint32_t contextValueParam = 0;          // ContextMenu: the parameter its actions change
 			uint32_t sidechainParam = 0;             // AudioPortsActivation: 1 while the side-chain is active
 			bool sideChainInput = false;             // a second input port, a side-chain input
+			uint32_t lowLatencyParam = 0;            // LowLatency: 1 while the low-latency mode is on
 		};
 
 		// test:stall's parameters.
@@ -71,6 +72,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_voiceCountId = 8;    // Voices: how many voices the plugin reports
 		constexpr uint32_t g_trackChannelsId = 9; // Track Channels: what its TrackInfoListener read
 		constexpr uint32_t g_sidechainId = 10;    // Side-chain: 1 while its side-chain is active
+		constexpr uint32_t g_lowLatencyId = 11;   // Low Latency: 1 while its low-latency mode is on
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -86,7 +88,8 @@ namespace gnubase::testformat
 					  param(g_notePortNameId, "Note Port Name", 1.0, "", 0.0),
 					  param(g_voiceCountId, "Voices", 32.0, "", 16.0),
 					  param(g_trackChannelsId, "Track Channels", 32.0, "", 0.0),
-					  param(g_sidechainId, "Side-chain", 1.0, "", 0.0)}),
+					  param(g_sidechainId, "Side-chain", 1.0, "", 0.0),
+					  param(g_lowLatencyId, "Low Latency", 1.0, "", 0.0)}),
 				  m_host(host)
 			{
 			}
@@ -161,7 +164,7 @@ namespace gnubase::testformat
 			Entry{"hang", testplugins::hangPluginDescriptor, testplugins::hangCreatePlugin},
 			Entry{"stateblob", testplugins::stateblobPluginDescriptor, testplugins::stateblobCreatePlugin},
 			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
-				g_sidechainId},
+				g_sidechainId, false, g_lowLatencyId},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
@@ -301,7 +304,9 @@ namespace gnubase::testformat
 								 public Latency,
 								 public Tail,
 								 public Render,
+								 public KeySwitches,
 								 public Voices,
+								 public LowLatency,
 								 public ContextMenu,
 								 public RemoteControls,
 								 public Gui,
@@ -391,8 +396,8 @@ namespace gnubase::testformat
 				if (id == Presets::extensionId() && m_core->presets().empty())
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(
-					this, id);
+					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui,
+					TrackInfoListener, LowLatency>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -727,6 +732,20 @@ namespace gnubase::testformat
 			// Render
 			bool hasHardRealtimeRequirement() const override { return m_hardRealtime; }
 
+			// KeySwitches: none, but the extension is there for the coverage tests.
+			std::vector<KeySwitch> keySwitches() override { return {}; }
+
+			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter for tests.
+			bool setLowLatency(bool enabled) override
+			{
+				m_lowLatency = enabled;
+				if (m_entry.lowLatencyParam != 0)
+					m_core->setParam(m_entry.lowLatencyParam, enabled ? 1.0 : 0.0);
+				return true;
+			}
+
+			bool lowLatency() const override { return m_lowLatency; }
+
 			void onMainThread() override
 			{
 				if (m_rescanValues.exchange(false) && m_hostParams != nullptr)
@@ -770,6 +789,7 @@ namespace gnubase::testformat
 			Entry m_entry;
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
+			bool m_lowLatency = false;
 			bool m_triggerOnScan = false;
 			plugin::Host& m_host;
 			HostLatency* m_hostLatency = nullptr;

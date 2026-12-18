@@ -4,6 +4,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/time/tempomap.h"
 #include "mcp/server.h"
 #include "ui/automation.h"
@@ -18,9 +19,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 using namespace gnubase;
 using Catch::Matchers::ContainsSubstring;
@@ -582,6 +589,113 @@ TEST_CASE(
 			const std::vector<std::string> shown = options();
 			return std::find(shown.begin(), shown.end(), "testSynth") != shown.end();
 		}));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+}
+
+TEST_CASE("the add track dialog offers scanned third-party instruments from the active collection", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const auto writePlugin = [&dir](const std::string& name)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+		return file.u8string();
+	};
+	app.call("plugins.scan",
+		{{"paths", Json::array({writePlugin("gain.test"), writePlugin("synth.test")})}, {"timeout", 30000}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json plugins = app.call("plugins.get");
+			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
+				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
+		}));
+	app.appUi().showProject();
+	const auto options = [&app]
+	{
+		std::vector<std::string> values;
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			values.push_back(option.at("value").get<std::string>());
+		return values;
+	};
+
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> listed = options();
+			return std::find(listed.begin(), listed.end(), "test:synth") != listed.end();
+		}));
+	std::vector<std::string> listed = options();
+	CHECK(std::find(listed.begin(), listed.end(), "test:gain") == listed.end()); // an effect stays out
+
+	// Choosing it adds an instrument track with the plugin instrument.
+	const size_t selected = static_cast<size_t>(std::find(listed.begin(), listed.end(), "test:synth") - listed.begin());
+	click(app, "#track-instrument");
+	for (size_t option = 0; option < selected; ++option)
+		app.ui().key(std::nullopt, "Down");
+	click(app, "#track-instrument");
+	setName(app, "Hosted");
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	const Json project = app.call("project.get");
+	bool created = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "instrument" && track.at("name") == "Hosted")
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == track.at("channel"))
+					created = channel.at("instrument") == "test:synth";
+	CHECK(created);
+
+	// Hidden through the plugin manager, a newly opened dialog leaves it out; shown again, it lists it again.
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "testSynth") != shown.end() &&
+				std::find(shown.begin(), shown.end(), "test:synth") == shown.end();
+		}));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", false}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "test:synth") != shown.end();
+		}));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+
+	// Only the active collection's instruments show.
+	app.call("plugins.collectionAdd", {{"kind", "instrument"}, {"name", "Few"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few"},
+			{"entries", Json::array({{{"type", "plugin"}, {"id", "builtin:noteProbe"}}})}});
+	app.call("plugins.collectionActivate", {{"kind", "instrument"}, {"name", "Few"}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "noteProbe") != shown.end();
+		}));
+	listed = options();
+	CHECK(std::find(listed.begin(), listed.end(), "test:synth") == listed.end());
 	click(app, "#add-track-cancel");
 	REQUIRE(app.waitUntil([&app] { return !open(app); }));
 }

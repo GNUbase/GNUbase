@@ -63,16 +63,16 @@ their values without a project read.
 
 ## Instrument selector
 
-The instrument selector (reference manual p. 984) lists No Instrument, then the built-in instruments of the plugin
-manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` marks
-`offered`, in the collection's order, with its folders as headers and its separators; the loaded one is checked.
-Third-party plugins in a collection are left out until they can be loaded (M05). The search field keeps the
-instruments whose name or category (the plugin's features from `plugins.get`) has the text, in any case, and the
-headers with a kept instrument under them; the collection's separators show only without a search. Plug-in
-Collections and Options lists the instrument collections and activates the one chosen
-(`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group its
-instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting is
-local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
+The instrument selector (reference manual p. 984) lists No Instrument, then the offered instruments of the plugin
+manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
+name, in the collection's order, with its folders as headers and its separators; the loaded one is checked. Built-in
+instruments come from `processor.list`; third-party instruments come from `plugins.get` and must be instruments that
+are not hidden or blocklisted. The search field keeps the instruments whose name or category (the plugin's features
+from `plugins.get`) has the text, in any case, and the headers with a kept instrument under them; the collection's
+separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
+the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
+its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
+is local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
 Collapse are left out: its folders and groups are flat headers.
 
 ## Adding tracks
@@ -260,10 +260,12 @@ and track settings.
 Right-click an empty area of the docked or floating rack and choose Add Rack Instrument to open the instrument and name
 dialog in that window (reference manual p. 981). The toolbar button is retained as an additional shortcut. Create MIDI
 Track starts checked. Create calls `instrument.createRack`, then opens the instrument panel. Cancel adds nothing. The
-dialog's instruments are the offered built-in instruments from `processor.list`, sorted by name.
+dialog's instruments are the offered built-in and third-party instruments from `processor.list` and `plugins.get`,
+sorted by name.
 
-`instrument.createRack` takes `instrument`, optional `name` (default the processor's name), optional audio `output` and
-`midiTrack` (default true). It reuses the first top-level folder named Rack Instruments, or creates one, and adds a
+`instrument.createRack` takes `instrument` (a built-in instrument or a plugin instrument id the selectors offer, as
+`channel.set` takes), optional `name` (default the instrument's name), optional audio `output` and `midiTrack` (default
+true). It reuses the first top-level folder named Rack Instruments, or creates one, and adds a
 named instance folder with the return inside it. The return owns both its instrument and synth-channel automation lanes
 in the existing model. The optional MIDI source is a separate top-level track, named after and routed to the return. All
 additions are one undo step; failure leaves the project unchanged. The result has `track`, `channel`, the instance
@@ -300,16 +302,16 @@ lane and creating lanes on first write remain, as does automation recording thro
 controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
 this slice; #122, #123 and #195 remain open with partial work merged.
 
-Third-party instrument selection and native editors are waiting on M05 plugin core (#64–#76, #282, #283) and are outside
-the first-release delegation. The current engine accepts built-in instruments and instrument plugin ids in
-`channel.set` (#73), and built-in effects in the slot API.
-
-Built-in instruments expose one output and no side-chain input, so the conditional Activate Outputs and Side-Chaining
-controls (reference manual pp. 987–988) do not apply to them; a hosted instrument's side-chain sources are set with
-`instrument.setSideChain` through the engine API ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global
-quick controls are the instrument's own and shown on each loaded instrument; MIDI Channel follows track selection
-(p. 986) is not in the rack because it has no MIDI channel selector yet. Preset attributes are the instrument presets'
-own; track presets don't have them yet, and nothing searches or filters by them before the media browser.
+Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
+the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73). Native editors,
+generic control panels and presets for third-party instruments are still to come, as are the conditional Activate
+Outputs and Side-Chaining controls (reference manual pp. 987–988) for instruments with extra outputs or side-chain
+inputs; built-in instruments expose one output and no side-chain input, while a hosted instrument's side-chain sources
+are set with `instrument.setSideChain` through the engine API
+([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global quick controls are the instrument's own and shown on
+each loaded instrument; MIDI Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel
+selector yet. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing searches
+or filters by them before the media browser.
 
 ## Checks
 
@@ -416,3 +418,9 @@ note-on and a controller, off 100 ms of audio later and after a note-off, and fa
 light the slot's Input Options light and the panel's indicator for both instrument types, leave another instrument's
 light dark, and put them out again, rendering the audio offline, so no wall-clock time decides. The Window menu test
 hides, shows and closes two panels through the menu commands and checks their checked and disabled states.
+
+The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the test plugins and check that the
+selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
+`channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
+return with it. `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin
+instrument and refuses an effect, an unknown plugin and a hidden one.

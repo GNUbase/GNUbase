@@ -149,14 +149,17 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   while the track has one, the attribute `color`; the themes do the rest. An Alt-click on the row left of the name
   opens the Choose Track Color pane for the track ([colors.md](colors.md)). The default theme, after the mockup
   (`art/mockups/main-window.webp`), draws the strip as a 5 dp bar at the row's left edge, tints a folder's row in its
-  color and lights the selected row in its track's color with an outline in it: the strip stretches across the row,
-  and a nine-patch skin in the row's color (`track-row-folder`, `track-row-selected`) lets the color through. The
-  strip is positioned, so it paints over the row's background; the name, its field, the versions arrow and the
-  controls are positioned too and come after it, so they paint over it, and the folder's toggle, which comes before
-  it, is lifted with `z-index: 1`. No row is a stacking context of its own: one would keep a drop-down list in the
-  controls under the rows below it. A track without a color keeps the theme's selection. The default theme's names
-  are medium weight and Record Enable's icon is in the record color while it is off. The other themes keep the 4 dp
-  strip.
+  color and lights the selected row in its track's color with an outline in it: the strip stretches across the row, and
+  a nine-patch skin in the row's color (`track-row-folder`, `track-row-selected`, and `track-row-folder-hover` and
+  `track-row-selected-hover` under the mouse) lets the color through. A selected folder row takes the selected row's
+  skin. The strip is positioned, so it paints over the row's background; the name, its field, the versions arrow and the
+  controls are positioned too and come after it, so they paint over it, and the folder's toggle, which comes before it,
+  is lifted with `z-index: 0.5`, below the `z-index: 1` RmlUi gives the controls' select boxes, so an open drop-down
+  list lies above the toggle. No row is a stacking context of its own: one would keep a drop-down list in the controls
+  under the rows below it. A track without a color keeps the theme's selection. The default theme's names are medium
+  weight, its row buttons are compact at 20 × 18 dp, and Record Enable's icon is in the record color while it is off, on
+  audio tracks and on the chord track's Record Enable too. The other themes keep the 4 dp strip and the larger row
+  buttons.
 - **Rows and lanes.** The event display has a lane per track that isn't hidden, each as high as its track
   (`EventDisplay::trackHeight`, `g_trackHeight` (40 dp) until set, 20 to 400 dp, times vertical zoom), and tells the
   track list when its lanes or view change (`onLayout`). The list sets each row's height from its lane and moves the
@@ -407,8 +410,10 @@ events refresh the choices, without adding project reads on level changes. The c
   the engine's layout meanwhile; Write Automation on a track and its automation tracks enabled, writing, writing only
   plugin parameters, and a click while it writes punching out and keeping write on (#122); and the default theme's rows
   in their tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open
-  over the rows below it for the mouse, the strip back to a bar when the selected track's color is removed, and the 4 dp
-  strip in the other themes and the default theme's look again after switching back.
+  over the rows below it for the mouse, including a folder row's toggle under an open list, the hover skins on colored
+  folder and selected rows and a selected folder row's selected skin, the compact row buttons in the default theme, the
+  strip back to a bar when the selected track's color is removed, and the 4 dp strip in the other themes and the default
+  theme's look again after switching back.
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
   while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
   checks that it is a preference, off by default.

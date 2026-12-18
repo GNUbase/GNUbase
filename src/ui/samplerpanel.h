@@ -76,6 +76,11 @@ namespace gnubase::ui
 		// and returns true.
 		bool dropEvent(uint64_t event, const Rml::Element& target);
 
+		// Tells of Drag MIDI Phrase to Project (reference manual pp. 720, 735-736) dropped outside the panel's window,
+		// e.g. on the project window's event display when the panel is in a window of its own: the sampler track and
+		// where the mouse is, in the panel window's pixels (AppUi).
+		void onPhraseDrop(std::function<void(uint64_t, float, float)> drop) { m_phraseDrop = std::move(drop); }
+
 		// The display's zoom by key command (p. 717): in, out, inVertically, outVertically or full. It can while the
 		// panel shows a sample.
 		void zoomBy(const std::string& action);
@@ -136,6 +141,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		std::function<void(uint64_t track, bool keepSettings)> m_importSample;
+		std::function<void(uint64_t track, float x, float y)> m_phraseDrop;
 		const std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Parameter> m_parameters; // the sampler's, from processor.list
