@@ -2190,9 +2190,10 @@ namespace gnubase::engine
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
 			// the source's index in it.
 			for (const RenderChannel& destination : snapshot.channels)
-				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
+			{
+				const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+				const auto addSideChain = [&](const RenderSlot& slot, size_t slotIndex)
 				{
-					const RenderSlot& slot = destination.slots[slotIndex];
 					for (size_t sourceIndex = 0;
 						sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
 					{
@@ -2206,7 +2207,6 @@ namespace gnubase::engine
 						}
 						while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 							++sendNode;
-						const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
 						const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
 						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
 						const bool fromSilence =
@@ -2215,7 +2215,12 @@ namespace gnubase::engine
 						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
 							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
 					}
-				}
+				};
+				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
+					addSideChain(destination.slots[slotIndex], slotIndex);
+				if (destination.instrumentSlot)
+					addSideChain(*destination.instrumentSlot, g_maxSlots);
+			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =

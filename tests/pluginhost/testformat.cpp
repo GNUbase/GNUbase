@@ -35,6 +35,8 @@ namespace gnubase::testplugins
 	std::unique_ptr<TestPlugin> stateblobCreatePlugin(Host& host);
 	const Descriptor& sidechainPluginDescriptor();
 	std::unique_ptr<TestPlugin> sidechainCreatePlugin(Host& host);
+	const Descriptor& sidechaininstrumentPluginDescriptor();
+	std::unique_ptr<TestPlugin> sidechaininstrumentCreatePlugin(Host& host);
 }
 
 namespace gnubase::testformat
@@ -227,6 +229,8 @@ namespace gnubase::testformat
 			Entry{"textstall", textStallDescriptor, createTextStall},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
+			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
+				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -429,10 +433,14 @@ namespace gnubase::testformat
 				{
 					block.inputs = process.audioInputs[0].channels;
 					block.inputChannels = process.audioInputs[0].channelCount;
-					if (m_entry.sideChainInput && process.audioInputCount > 1)
+				}
+				if (m_entry.sideChainInput)
+				{
+					const uint32_t port = m_instrument ? 0 : 1;
+					if (process.audioInputCount > port)
 					{
-						block.sidechain = process.audioInputs[1].channels;
-						block.sidechainChannels = process.audioInputs[1].channelCount;
+						block.sidechain = process.audioInputs[port].channels;
+						block.sidechainChannels = process.audioInputs[port].channelCount;
 					}
 				}
 				block.outputs = process.audioOutputs[0].channels;
@@ -459,7 +467,7 @@ namespace gnubase::testformat
 			uint32_t audioPortCount(bool input) const override
 			{
 				if (input && m_instrument)
-					return 0;
+					return m_entry.sideChainInput ? 1 : 0;
 				return input && m_entry.sideChainInput ? 2 : 1;
 			}
 
@@ -470,11 +478,14 @@ namespace gnubase::testformat
 				info = AudioPortInfo{};
 				if (!input)
 					info.name = "Main Out";
+				else if (m_instrument)
+					info.name = "Side-chain In";
 				else
 					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
-				info.flags = index == 0 ? AudioPortInfo::Main : AudioPortInfo::Optional;
+				const bool main = index == 0 && (!input || !m_instrument);
+				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
 			}
 
@@ -483,9 +494,13 @@ namespace gnubase::testformat
 			{
 				for (const AudioPortRequest& request : requests)
 				{
-					if (request.input && m_instrument)
+					if (request.input && m_instrument && !m_entry.sideChainInput)
 						return false;
-					const uint32_t inputs = m_entry.sideChainInput ? 2 : 1;
+					uint32_t inputs = 1;
+					if (m_instrument)
+						inputs = m_entry.sideChainInput ? 1U : 0U;
+					else if (m_entry.sideChainInput)
+						inputs = 2;
 					if (request.index >= (request.input ? inputs : 1) || request.channelCount == 0 ||
 						request.channelCount > 2)
 						return false;

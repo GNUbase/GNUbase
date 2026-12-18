@@ -13,6 +13,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | hang | `org.gnubase.test.hang` | Stops responding forever as soon as Hang is set to On, on whichever thread sets it, or when it loads a state saved with Hang on load On. | Hang, Hang on load (Off, On) |
 | stateblob | `org.gnubase.test.stateblob` | Saves "Size" bytes of pseudo-random data generated from "Seed", with a header and a checksum, and refuses to load a state whose length or checksum is wrong. | Seed, Size (0 to 16 MiB, default 64 KiB) |
 | sidechain | `org.gnubase.test.sidechain` | Adds its side-chain input to its main input; the test format gives it a side-chain input port. | none |
+| sidechaininstrument | `org.gnubase.test.sidechaininstrument` | Instrument: outputs its side-chain input; the test format gives it one side-chain input port and no other audio input. | none |
 
 Every plugin has a stereo output port; all but the synth have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 

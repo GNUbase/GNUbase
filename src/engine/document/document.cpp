@@ -589,12 +589,18 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 			if (bus.direction == BusDirection::Output && bus.parent != 0)
 				recorded[bus.id].push_back(bus.parent);
-		// A side-chain source's channel feeds the channel whose slot it feeds (#74), so the source is upstream of
-		// it.
+		// A side-chain source's channel feeds the channel whose slot or instrument it feeds (#74), so the source is
+		// upstream of it.
 		std::map<ObjectId, std::vector<ObjectId>> sideChained;
 		for (const auto& [slotId, slot] : project.slots)
 			for (const SideChainSource& source : slot.sideChain)
 				sideChained[source.channel].push_back(slot.channel);
+		for (const auto& [id, each] : project.channels)
+		{
+			const Channel& sideChainedChannel = changed != nullptr && changed->id == id ? *changed : each;
+			for (const SideChainSource& source : sideChainedChannel.instrumentSideChain)
+				sideChained[source.channel].push_back(id);
+		}
 		std::vector<ObjectId> pending{to};
 		std::set<ObjectId> seen;
 		while (!pending.empty())

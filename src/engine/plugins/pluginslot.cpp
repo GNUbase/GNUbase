@@ -243,11 +243,13 @@ namespace gnubase::engine::plugins
 		}
 		if (input)
 		{
-			// The node's side-chain buses go to the other input ports, in their order.
+			// The node's side-chain buses go to the other input ports, in their order. A plugin without a main input
+			// (an instrument) has only side-chain inputs, in port order.
 			m_inputSideChain.assign(count, -1);
+			m_hasMainInput = foundMain;
 			uint32_t sideChain = 0;
 			for (uint32_t i = 0; i < count; ++i)
-				if (i != main)
+				if (!foundMain || i != main)
 					m_inputSideChain[i] = static_cast<int>(sideChain++);
 		}
 	}
@@ -610,7 +612,7 @@ namespace gnubase::engine::plugins
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];
-				if (port == m_mainInput)
+				if (m_hasMainInput && port == m_mainInput)
 				{
 					const int source = context.channels == 1 ? 0 : static_cast<int>(c);
 					if (source < context.channels)
