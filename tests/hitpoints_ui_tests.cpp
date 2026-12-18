@@ -200,8 +200,36 @@ TEST_CASE("the Beats filter's pop-up and tolerance slider filter the shown hitpo
 	CHECK(f.has("#se-beats-menu menuitem[beats=off]", "checked"));
 	CHECK(filter().at("beats") == "off");
 	CHECK(filter().at("beatsTolerance") == 25.0);
+	// The pop-up offers Off, the straight note values from 1/1 to 1/32 and the quarter to sixteenth triplets.
+	const Json items = f.elements("#se-beats-menu menuitem");
+	std::vector<std::string> values;
+	std::vector<std::string> labels;
+	for (const Json& item : items)
+	{
+		values.push_back(item.at("attributes").at("beats").get<std::string>());
+		labels.push_back(item.value("text", ""));
+	}
+	CHECK(
+		values == std::vector<std::string>{"off", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4T", "1/8T", "1/16T"});
+	CHECK(labels.front() == "Off");
+	CHECK(labels.back() == "1/16 Triplet");
 	f.edit();
 	f.shown(g_bursts.size());
+
+	// A triplet is named as such on the pop-up. The bursts play at project frames 54000, 66000, 78000 and 90000; a
+	// quarter triplet is 16000 frames, so the middle two are 2000 frames (12.5 %) off its lines at 64000 and 80000 and
+	// the others 6000 (37.5 %).
+	f.click(of("#se-beats"));
+	f.click(of("#se-beats-menu menuitem[beats=\"1/4T\"]"));
+	REQUIRE(f.app.waitUntil([&] { return filter().at("beats") == "1/4T"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-beats") == "1/4 Triplet"; }));
+	CHECK(!f.has("#se-beats-tolerance-row", "off"));
+	const Json triplets = f.shown(2);
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const int64_t position = std::stoll(triplets.at(i).at("attributes").at("hitpoint").get<std::string>());
+		CHECK(std::abs(position - g_bursts.at(i + 1)) < 48);
+	}
 
 	// The bursts are every eighth note; half notes keep the first and the last of them at 25 %.
 	const size_t steps = f.app.call("history.get").at("steps").size();
