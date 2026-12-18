@@ -84,7 +84,7 @@ namespace gnubase::ui
 		void showError(WindowId window, const std::string& error);
 		// Shows a message in the same dialog under another title, for a command that worked but left something out,
 		// such as File > Export > Selected Tracks.
-		void showNotice(WindowId window, const std::string& title, const std::string& message);
+		void showNotice(WindowId window, const std::string& titleId, const std::string& message);
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer (AppUi's
 		// revealWith).
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal) { m_reveal = std::move(reveal); }

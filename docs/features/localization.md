@@ -156,8 +156,8 @@ migrated. The rest of the UI follows in later slices of #52.
   user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from the
   table (`statistics.*`), with each clip's name as user data; `analysis-job.lua` takes its progress and cancelled text
   from it too (`analysis.*`). The project error dialog takes its title and OK button from the table
-  (`projectError.*`), its message is a `data-i18n-user` element, and a notice's caller-supplied title is marked as user
-  data. Auto Fades takes its titles, labels, curve and mode options and length message from the table (`autoFades.*`),
+  (`projectError.*`), its message is a `data-i18n-user` element, and a notice's title is a string id the caller passes
+  (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table (`autoFades.*`),
   keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events and Import MIDI File
   take their titles, labels, question and buttons from the table (`repeatEvents.*`, `importMidi.*`), as do the
   controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`, `preset.renameDialogTitle`).

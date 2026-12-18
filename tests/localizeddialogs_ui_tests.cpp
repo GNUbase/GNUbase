@@ -1076,7 +1076,7 @@ TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]
 
 	run(app, "project.autoFades");
 	const ui::WindowId projectDialog = audit(app, "auto-fades", "#auto-fades");
-	typeText(app, projectDialog, "#auto-fades-length", "900");
+	typeText(app, projectDialog, "#auto-fades-length", "abc");
 	click(app, projectDialog, "#auto-fades-ok");
 	REQUIRE(app.waitUntil(
 		[&]

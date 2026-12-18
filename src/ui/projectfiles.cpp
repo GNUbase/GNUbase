@@ -2037,7 +2037,7 @@ namespace gnubase::ui
 			if (!result.ok())
 				showError(id, result.error);
 			else if (const std::string missing = missingMedia(result.value); !missing.empty())
-				showNotice(id, "Missing Media Files", missing);
+				showNotice(id, "notices.missingMedia", missing);
 		};
 	}
 
@@ -2047,12 +2047,12 @@ namespace gnubase::ui
 		openError(window, error, false);
 	}
 
-	void ProjectFiles::showNotice(WindowId window, const std::string& title, const std::string& message)
+	void ProjectFiles::showNotice(WindowId window, const std::string& titleId, const std::string& message)
 	{
 		// The dialog that asked may still be closing.
 		m_shell.post(
 			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
-			[this, window, title, message]
+			[this, window, title = m_strings.text(titleId), message]
 			{
 				openDialog(
 					window, g_errorDialog,
@@ -2063,7 +2063,6 @@ namespace gnubase::ui
 						if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
 						{
 							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
-							heading->SetAttribute("data-i18n-user", "");
 						}
 						if (Rml::Element* text = dialog->GetElementById("project-error-message"))
 							text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
