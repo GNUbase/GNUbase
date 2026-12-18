@@ -2061,7 +2061,10 @@ namespace gnubase::ui
 						if (dialog == nullptr)
 							return;
 						if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
+						{
 							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
+							heading->SetAttribute("data-i18n-user", "");
+						}
 						if (Rml::Element* text = dialog->GetElementById("project-error-message"))
 							text->SetInnerRML(Rml::StringUtilities::EncodeRml(message));
 					},

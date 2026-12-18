@@ -33,20 +33,20 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="repeatEvents.title">
 	<dialog id="repeat-events-dialog">
-		<div class="dialog-titlebar">Repeat Events</div>
+		<div class="dialog-titlebar" data-i18n="repeatEvents.title">Repeat Events</div>
 		<div class="row">
-			<label for="repeat-count">Count</label>
+			<label for="repeat-count" data-i18n="repeatEvents.count">Count</label>
 			<valuefield id="repeat-count" value="1" min="1" max="1000" step="1" decimals="0" autofocus="autofocus"/>
 		</div>
 		<div class="row">
-			<label for="repeat-shared">Shared Copies</label>
+			<label for="repeat-shared" data-i18n="repeatEvents.sharedCopies">Shared Copies</label>
 			<input type="checkbox" id="repeat-shared"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

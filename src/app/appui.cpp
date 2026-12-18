@@ -2886,7 +2886,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the markers window from " + file.u8string());
 		}
 		document->Show();
-		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, *document);
+		m_markers = std::make_unique<ui::MarkersWindow>(m_engine, m_binding, m_projectReads, m_strings, *document);
 		// Sync Selection: the markers window's selection is the project window's.
 		m_markers->onSelect(
 			[this](const std::vector<uint64_t>& selection)
