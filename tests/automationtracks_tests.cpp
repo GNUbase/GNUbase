@@ -1428,6 +1428,78 @@ TEST_CASE(
 	CHECK(markers.selection() == std::vector<uint64_t>{marker});
 }
 
+// #122: Freeze Trim in the parameter selector freezes that parameter's trim curve (reference manual p. 889).
+TEST_CASE("Freeze Trim in the parameter selector freezes the parameter's trim curve in one undo step", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	f.app.call(
+		"automationPoint.add", {{"lane", volume}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	f.app.call(
+		"automationLane.set", {{"lane", volume}, {"trim", {{{"position", 0}, {"value", -3.0}, {"shape", "step"}}}}});
+	f.settle(volume);
+	const uint64_t other = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherLane = f.app.call("automationLane.add", {{"track", other}, {"target", {{"type", "volume"}}}})
+								   .at("lane")
+								   .at("id")
+								   .get<uint64_t>();
+	f.app.call("automationPoint.add",
+		{{"lane", otherLane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	f.app.call(
+		"automationLane.set", {{"lane", otherLane}, {"trim", {{{"position", 0}, {"value", -3.0}, {"shape", "step"}}}}});
+
+	// The parameter's menu has Freeze Trim while its lane keeps a trim curve.
+	const std::string item = "#automation-parameter-menu menuitem[automation-function=\"freezeTrim\"]";
+	const auto openMenu = [&f]
+	{
+		f.click(".automation-row .automation-parameter");
+		REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
+	};
+	openMenu();
+	REQUIRE(elements(f.app, item).size() == 1);
+	CHECK(elements(f.app, item).at(0).value("text", "") == "Freeze Trim");
+	CHECK(!elements(f.app, item).at(0).at("attributes").contains("disabled"));
+
+	// Freezing renders the trim into the lane's curve, in one undo step, and leaves another lane's trim alone.
+	f.click(item);
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("trim").empty(); }));
+	// Freezing makes a jump at the trim curve's first point, so the trimmed value is its last point there.
+	CHECK(f.lane(volume).at("points").back().at("value") == -9.0);
+	const Json otherLanes = f.app.call("automationLane.list", {{"track", other}}).at("lanes");
+	REQUIRE(otherLanes.size() == 1);
+	CHECK(otherLanes.at(0).at("trim").size() == 1);
+	f.app.call("history.undo");
+	REQUIRE(!f.lane(volume).at("trim").empty());
+	CHECK(f.lane(volume).at("points").back().at("value") == -6.0);
+
+	// Without a trim curve the item is disabled and a click changes nothing.
+	f.app.call("automation.freezeTrim", {{"lane", volume}});
+	f.settle(volume);
+	openMenu();
+	CHECK(elements(f.app, item).at(0).at("attributes").contains("disabled"));
+	const Json history = f.app.call("history.get");
+	f.click(item);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.call("history.get") == history);
+}
+
+TEST_CASE("Freeze Trim in the parameter selector is disabled on an unadded lane", "[ui]")
+{
+	Automation f;
+	const Json fresh = f.showVolume();
+	f.click(".automation-row .automation-parameter");
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
+	const std::string item = "#automation-parameter-menu menuitem[automation-function=\"freezeTrim\"]";
+	REQUIRE(elements(f.app, item).size() == 1);
+	CHECK(elements(f.app, item).at(0).at("attributes").contains("disabled"));
+	const Json history = f.app.call("history.get");
+	f.click(item);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.call("history.get") == history);
+	CHECK(f.lanes().empty());
+	CHECK(f.display.unaddedLane(fresh.get<uint64_t>()) != nullptr);
+}
+
 // #122: a volume lane with a trim curve kept apart shows its curve lighter and the curve it plays, with the trim added,
 // darker over it (reference manual p. 888).
 TEST_CASE("an automation track shows the trimmed curve over its curve while the lane keeps a trim curve", "[ui]")

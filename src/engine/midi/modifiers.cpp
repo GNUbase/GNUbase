@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gnubase::engine::midi
 {
@@ -84,35 +85,82 @@ namespace gnubase::engine::midi
 		return mix(mix(part) ^ note) * 2; // two generators: seed and seed + 1
 	}
 
-	bool modifyNote(const Modifiers& modifiers, uint64_t seed, uint8_t& pitch, uint16_t& velocity) noexcept
+	VelocityChain makeVelocityChain(const Modifiers& modifiers, uint64_t seed, uint16_t baseVelocity, bool slot,
+		int slotPercent, int slotMinimum, int slotMaximum) noexcept
+	{
+		VelocityChain chain;
+		chain.base = baseVelocity;
+		chain.slot = slot;
+		if (slot)
+		{
+			chain.slotPercent = slotPercent;
+			chain.slotMinimum =
+				slotMinimum > 1 ? velocityFromMidi1(static_cast<uint8_t>(slotMinimum)) : static_cast<uint16_t>(1);
+			chain.slotMaximum = slotMaximum < 127 ? velocityFromMidi1(static_cast<uint8_t>(slotMaximum))
+												  : std::numeric_limits<uint16_t>::max();
+		}
+		if (modifiers.bypass)
+			return chain;
+		chain.changes = changesVelocity(modifiers);
+		if (chain.changes)
+		{
+			const auto [numerator, denominator] = modifiers.velocityCompression;
+			chain.compressionNumerator = static_cast<uint8_t>(numerator);
+			chain.compressionDenominator = static_cast<uint8_t>(denominator);
+			chain.shift = static_cast<int16_t>(modifiers.velocityShift);
+			chain.random = static_cast<int16_t>(randomOffset(modifiers, RandomTarget::Velocity, seed));
+		}
+		for (const RangeModifier& range : modifiers.range)
+		{
+			if (range.target != RangeTarget::VelocityLimit && range.target != RangeTarget::VelocityFilter)
+				continue;
+			chain.ranges[chain.rangeCount++] = {range.target, range.minimum, range.maximum};
+		}
+		return chain;
+	}
+
+	bool applyVelocityChain(const VelocityChain& chain, uint16_t variedVelocity, uint16_t& velocity) noexcept
+	{
+		uint16_t v = variedVelocity;
+		if (chain.slot)
+			v = static_cast<uint16_t>(
+				std::clamp<int64_t>((int64_t{v} * chain.slotPercent) / 100, chain.slotMinimum, chain.slotMaximum));
+		// ponytail: velocity modifiers work in MIDI 1.0 velocities; 16-bit steps when MIDI 2.0 instruments need them.
+		int value = velocityToMidi1(v);
+		if (chain.changes)
+		{
+			value = static_cast<int>(std::lround(
+						static_cast<double>(value) * chain.compressionNumerator / chain.compressionDenominator)) +
+				chain.shift + chain.random;
+			value = std::clamp(value, 1, 127);
+		}
+		bool plays = true;
+		for (uint8_t i = 0; i < chain.rangeCount; ++i)
+		{
+			const VelocityChain::Range& range = chain.ranges[i];
+			if (range.target == RangeTarget::VelocityLimit)
+				value = std::clamp(value, std::max<int>(range.minimum, 1), std::max<int>(range.maximum, 1));
+			else if (value < range.minimum || value > range.maximum)
+				plays = false;
+		}
+		velocity = chain.changes ? velocityFromMidi1(static_cast<uint8_t>(value)) : v;
+		return plays;
+	}
+
+	bool modifyPitch(const Modifiers& modifiers, uint64_t seed, uint8_t& pitch) noexcept
 	{
 		if (modifiers.bypass)
 			return true;
 		int key = pitch + modifiers.transpose + static_cast<int>(randomOffset(modifiers, RandomTarget::Pitch, seed));
 		if (key < 0 || key > 127)
 			return false;
-		const bool changes = changesVelocity(modifiers);
-		// ponytail: velocity modifiers work in MIDI 1.0 velocities; 16-bit steps when MIDI 2.0 instruments need them.
-		int value = velocityToMidi1(velocity);
-		if (changes)
-		{
-			const auto [numerator, denominator] = modifiers.velocityCompression;
-			value = static_cast<int>(std::lround(static_cast<double>(value) * numerator / denominator)) +
-				modifiers.velocityShift + static_cast<int>(randomOffset(modifiers, RandomTarget::Velocity, seed));
-			value = std::clamp(value, 1, 127);
-		}
 		for (const RangeModifier& range : modifiers.range)
 		{
 			switch (range.target)
 			{
 			case RangeTarget::Off:
-				break;
 			case RangeTarget::VelocityLimit:
-				value = std::clamp(value, std::max(range.minimum, 1), std::max(range.maximum, 1));
-				break;
 			case RangeTarget::VelocityFilter:
-				if (value < range.minimum || value > range.maximum)
-					return false;
 				break;
 			case RangeTarget::NoteLimit:
 				while (key < range.minimum)
@@ -128,9 +176,17 @@ namespace gnubase::engine::midi
 			}
 		}
 		pitch = static_cast<uint8_t>(key);
-		if (changes)
-			velocity = velocityFromMidi1(static_cast<uint8_t>(value));
 		return true;
+	}
+
+	bool modifyNote(const Modifiers& modifiers, uint64_t seed, uint8_t& pitch, uint16_t& velocity) noexcept
+	{
+		if (modifiers.bypass)
+			return true;
+		if (!modifyPitch(modifiers, seed, pitch))
+			return false;
+		const VelocityChain chain = makeVelocityChain(modifiers, seed, velocity);
+		return applyVelocityChain(chain, velocity, velocity);
 	}
 
 	int64_t modifyLength(const Modifiers& modifiers, uint64_t seed, int64_t length) noexcept

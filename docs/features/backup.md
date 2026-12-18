@@ -11,7 +11,12 @@ A project that is moved or archived needs its media with it (#170). `src/engine/
   true`. Tracks whose freeze or picture paths changed meanwhile are listed once in `changedTracks`, keep their edited
   paths, and unused copies are removed. With `media`, only the given media files are copied, without freezes or
   pictures. Save again without embedding to keep the relative paths, so the folder can move.
-- The first save of a project that had no file copies the files it recorded, converted on import, rendered, flattened and froze meanwhile, which went into a folder outside any project (`unsavedMediaFolder`: `Recordings` in the settings folder, or the temporary folder), into its media and `Freeze` folders in the same way (#611): `project.save` returns that copy's job as `job` (null without one) and points the project at the copies as an undo step of its own. One save's copies run at a time: a save while they run starts none, and the next save copies what is left.
+- The first save of a project that had no file copies the files it recorded, converted on import, rendered, flattened
+  and froze meanwhile, which went into a folder outside any project (`unsavedMediaFolder`: `Recordings` in the settings
+  folder, or the temporary folder), into its media and `Freeze` folders in the same way (#611): `project.save` returns
+  that copy's job as `job` (null without one) and points the project at the copies as an undo step of its own. One
+  save's copies run at a time: a save while they run starts none, and the next save copies what is left. When the
+  project is closed without saving, those files stay in the folder.
 - The copy jobs (`startMediaCopy`: the first save's, `media.prepareArchive`'s, `media.add`'s and the import's) copy into
   the media folder that the project has when the copies are done: if it was saved under another name in another folder
   meanwhile, they remove their copies and copy the files again into that folder's `Audio`, `Freeze` and `Track Pictures`

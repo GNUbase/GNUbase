@@ -477,7 +477,8 @@ namespace gnubase::engine
 
 	void Recorder::process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, const float* const* graph,
-		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs) noexcept
+		size_t graphSources, const std::bitset<g_graphChannels>& graphInputs,
+		const std::array<uint32_t, g_graphChannels>* graphLatencies) noexcept
 	{
 		if (!m_filled)
 			return;
@@ -485,6 +486,10 @@ namespace gnubase::engine
 		// back, except for processed input-bus feeds, which already incurred the device latency.
 		m_sendDelay = std::clamp<int64_t>(offset, 0, g_graphDelay);
 		m_graphInputs = graphInputs;
+		if (graphLatencies != nullptr)
+			m_graphLatencies = *graphLatencies;
+		else
+			m_graphLatencies.fill(0);
 		keepGraph(block.position, block.frames, graph, graphSources);
 		processMidi(
 			block, played, sequencers, allInputs); // first: a MIDI recording ends before the audio one it goes with
@@ -534,7 +539,10 @@ namespace gnubase::engine
 				chunk->samples[n + static_cast<size_t>(c)] = block.inputs[c][offset + i];
 			for (int g = 0; g < g_graphChannels; ++g)
 			{
-				const int64_t delay = m_graphInputs.test(static_cast<size_t>(g)) ? 0 : m_sendDelay;
+				int64_t delay = 0;
+				if (!m_graphInputs.test(static_cast<size_t>(g)))
+					delay = std::max<int64_t>(
+						m_sendDelay - static_cast<int64_t>(m_graphLatencies[static_cast<size_t>(g)]), 0);
 				const int64_t kept = static_cast<int64_t>(chunk->deviceFrame + i) - delay;
 				const auto to = n + static_cast<size_t>(m_channels) + static_cast<size_t>(g);
 				chunk->samples[to] = kept < 0 || m_graphStride == 0

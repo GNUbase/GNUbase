@@ -1812,7 +1812,7 @@ TEST_CASE("audioFile.import with clipsOnly adds files to the pool without tracks
 	SavedProject song;
 	writeFile(song.library / "a.wav", 480);
 	writeFile(song.library / "b.wav", 480);
-	const Json result = run(song.client, "audioFile.import",
+	const Json result = runJob(song.client, "audioFile.import",
 		{{"files", {utf8(song.library / "a.wav"), utf8(song.library / "b.wav")}}, {"clipsOnly", true}});
 	CHECK(result.at("tracks").empty());
 	CHECK(result.at("events").empty());

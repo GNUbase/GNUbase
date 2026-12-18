@@ -819,3 +819,17 @@ TEST_CASE("a MIDI effect parameter's context menu adds it to the quick controls"
 			window.app.waitUntil([&] { return window.find("tracks", keys).at("quickControls").at(slot) == target; }));
 	}
 }
+
+TEST_CASE("the quick controls' remote control focuses the track selected in the project window", "[ui]")
+{
+	// Reference manual p. 1088: the remote device drives the track selected in the track list.
+	Window window;
+	const uint64_t first = window.addTrack({{"type", "audio"}, {"name", "First"}});
+	const uint64_t second = window.addTrack({{"type", "audio"}, {"name", "Second"}});
+	window.list.select({first});
+	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track") == first; }));
+	window.list.select({second});
+	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track") == second; }));
+	window.list.select({});
+	REQUIRE(window.app.waitUntil([&] { return window.call("quickControl.remote").at("track").is_null(); }));
+}

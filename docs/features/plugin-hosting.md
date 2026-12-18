@@ -54,5 +54,10 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   every `Gui` call in process and through the test plugin host in every hosting mode, drives the test format's fake
   editor with `plugin.openEditor` and `plugin.closeEditor` and checks their events, and checks that a host crash while
   an editor is open leaves GNUbase running.
+- `tests/pluginhost_tests.cpp` ("low-latency mode passes through a host process in every hosting mode"): compares
+  the low-latency mode in process and through a host process in every hosting mode, checks that it moves with a
+  plugin to another host process, and checks the `CheckedPlugin` rules.
+- `tests/pluginhost_tests.cpp` ("the remote proxy covers every plugin extension id of the API"): checks that every
+  plugin extension in the plugin API is present in process and through the proxy.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.

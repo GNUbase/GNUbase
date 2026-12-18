@@ -438,6 +438,9 @@ TEST_CASE("MIDI > Merge MIDI in Loop merges between the locators, and Bounce MID
 {
 	Fixture f;
 	f.app.call("transport.set", {{"left", 0}, {"right", 480000}});
+	// The MIDI track plays to a MIDI output port, so that it is heard without an instrument.
+	const Json keys = f.app.call("project.get").at("tracks")[0].at("channel");
+	f.app.call("channel.set", {{"channel", keys}, {"midiPort", "dummy/out/Synth"}});
 
 	// Without a selected track, onto a new MIDI track.
 	f.dialog("midi.mergeInLoop", "MIDI Merge Options");

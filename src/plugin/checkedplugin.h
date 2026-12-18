@@ -13,22 +13,29 @@
 // A Plugin that checks every call against the thread tags and the lifecycle of plugin.h before passing it on. Hosts
 // wrap plugins in it in debug builds: the engine around every plugin of a slot, the plugin host process around every
 // adapter (docs/plugin-api.md, "Threading rules"). A call on the wrong thread or in the wrong state is reported and
-// not passed on: it returns false, ProcessStatus::Error or nullptr instead. The extensions NotePorts, NoteNames,
-// Render, ConfigurableAudioPorts, AudioPortsActivation, Voices, ContextMenu, RemoteControls, Gui and TrackInfoListener
-// are checked the same way and returned from extension() in place of the plugin's own.
+// not passed on: it returns false, ProcessStatus::Error or nullptr instead. Every extension of the API is checked the
+// same way and returned from extension() in place of the plugin's own.
 namespace gnubase::plugin
 {
 	class CheckedPlugin final : public Plugin,
-								public NotePorts,
-								public NoteNames,
-								public Render,
+								public AudioPorts,
 								public ConfigurableAudioPorts,
 								public AudioPortsActivation,
+								public NotePorts,
+								public NoteNames,
+								public Params,
+								public State,
+								public Presets,
+								public Latency,
+								public Tail,
+								public Render,
+								public KeySwitches,
 								public Voices,
 								public ContextMenu,
 								public RemoteControls,
 								public Gui,
-								public TrackInfoListener
+								public TrackInfoListener,
+								public LowLatency
 	{
 	public:
 		enum class Lifecycle : uint8_t
@@ -162,10 +169,25 @@ namespace gnubase::plugin
 			void* wrapped = m_plugin->extension(id);
 			if (wrapped == nullptr)
 				return nullptr;
-			if (void* checked = provide<NotePorts, NoteNames, Render, ConfigurableAudioPorts, AudioPortsActivation,
-					Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener>(this, id))
+			if (void* checked = provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames,
+					Params, State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls,
+					Gui, TrackInfoListener, LowLatency>(this, id))
 				return checked;
 			return wrapped;
+		}
+
+		// AudioPorts
+		uint32_t audioPortCount(bool input) const override
+		{
+			const auto* ports =
+				checked<AudioPorts>("AudioPorts::audioPortCount: not on the main thread or before init");
+			return ports != nullptr ? ports->audioPortCount(input) : 0;
+		}
+
+		bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override
+		{
+			const auto* ports = checked<AudioPorts>("AudioPorts::audioPortInfo: not on the main thread or before init");
+			return ports != nullptr && ports->audioPortInfo(input, index, info);
 		}
 
 		// NotePorts
@@ -194,6 +216,110 @@ namespace gnubase::plugin
 			const auto* render =
 				checked<Render>("Render::hasHardRealtimeRequirement: not on the main thread or before init");
 			return render != nullptr && render->hasHardRealtimeRequirement();
+		}
+
+		// Params
+		uint32_t paramCount() const override
+		{
+			const auto* params = checked<Params>("Params::paramCount: not on the main thread or before init");
+			return params != nullptr ? params->paramCount() : 0;
+		}
+
+		bool paramInfo(uint32_t index, ParamInfo& info) const override
+		{
+			const auto* params = checked<Params>("Params::paramInfo: not on the main thread or before init");
+			return params != nullptr && params->paramInfo(index, info);
+		}
+
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			const auto* params = checked<Params>("Params::paramValue: not on the main thread or before init");
+			return params != nullptr && params->paramValue(param, value);
+		}
+
+		bool paramValueToText(uint32_t param, double value, std::string& text) const override
+		{
+			const auto* params = checked<Params>("Params::paramValueToText: not on the main thread or before init");
+			return params != nullptr && params->paramValueToText(param, value, text);
+		}
+
+		bool paramTextToValue(uint32_t param, std::string_view text, double& value) const override
+		{
+			const auto* params = checked<Params>("Params::paramTextToValue: not on the main thread or before init");
+			return params != nullptr && params->paramTextToValue(param, text, value);
+		}
+
+		void flushParams(const EventList& in, EventList& out) noexcept override
+		{
+			const Lifecycle lifecycle = m_lifecycle.load();
+			if (lifecycle == Lifecycle::Processing)
+			{
+				if (!onAudio("Params::flushParams: not on an audio thread") ||
+					!initialized("Params::flushParams: before init"))
+					return;
+			}
+			else if (!onMain("Params::flushParams: not on the main thread") ||
+				!initialized("Params::flushParams: before init"))
+			{
+				return;
+			}
+			if (auto* params = plugin::extension<Params>(*m_plugin))
+				params->flushParams(in, out);
+		}
+
+		// State
+		bool saveState(std::vector<uint8_t>& data, StateContext context) override
+		{
+			auto* state = checked<State>("State::saveState: not on the main thread or before init");
+			return state != nullptr && state->saveState(data, context);
+		}
+
+		bool loadState(const uint8_t* data, size_t size, StateContext context) override
+		{
+			auto* state = checked<State>("State::loadState: not on the main thread or before init");
+			return state != nullptr && state->loadState(data, size, context);
+		}
+
+		// Presets
+		std::vector<PresetInfo> presets() override
+		{
+			auto* presets = checked<Presets>("Presets::presets: not on the main thread or before init");
+			return presets != nullptr ? presets->presets() : std::vector<PresetInfo>{};
+		}
+
+		bool loadPreset(const PresetInfo& preset) override
+		{
+			auto* presets = checked<Presets>("Presets::loadPreset: not on the main thread or before init");
+			return presets != nullptr && presets->loadPreset(preset);
+		}
+
+		// Latency, Tail
+		uint32_t latency() const override
+		{
+			const auto* extension =
+				activeChecked<Latency>("Latency::latency: not on the main thread, not active or before init");
+			return extension != nullptr ? extension->latency() : 0;
+		}
+
+		uint32_t tail() const noexcept override
+		{
+			const char* message = "Tail::tail: not on the main or audio thread, or before init";
+			if (!m_threads.isMainThread() && !m_threads.isAudioThread())
+			{
+				violation(message);
+				return 0;
+			}
+			if (!initialized(message))
+				return 0;
+			const auto* extension = plugin::extension<Tail>(*m_plugin);
+			return extension != nullptr ? extension->tail() : 0;
+		}
+
+		// KeySwitches
+		std::vector<KeySwitch> keySwitches() override
+		{
+			auto* keys = checked<KeySwitches>("KeySwitches::keySwitches: not on the main thread or before init");
+			return keys != nullptr ? keys->keySwitches() : std::vector<KeySwitch>{};
 		}
 
 		// ConfigurableAudioPorts
@@ -236,7 +362,7 @@ namespace gnubase::plugin
 		bool voiceInfo(VoiceInfo& info) const override
 		{
 			const auto* voices =
-				activeVoices<Voices>("Voices::voiceInfo: not on the main thread, not active or before init");
+				activeChecked<Voices>("Voices::voiceInfo: not on the main thread, not active or before init");
 			return voices != nullptr && voices->voiceInfo(info);
 		}
 
@@ -346,6 +472,22 @@ namespace gnubase::plugin
 				listener->trackInfoChanged();
 		}
 
+		// LowLatency
+		bool setLowLatency(bool enabled) override
+		{
+			if (!onMain("LowLatency::setLowLatency: not on the main thread") ||
+				!in(Lifecycle::Inactive, "LowLatency::setLowLatency: not inactive"))
+				return false;
+			auto* low = plugin::extension<LowLatency>(*m_plugin);
+			return low != nullptr && low->setLowLatency(enabled);
+		}
+
+		bool lowLatency() const override
+		{
+			const auto* low = checked<LowLatency>("LowLatency::lowLatency: not on the main thread or before init");
+			return low != nullptr && low->lowLatency();
+		}
+
 		void onMainThread() override
 		{
 			if (!onMain("Plugin::onMainThread: not on the main thread") ||
@@ -363,14 +505,11 @@ namespace gnubase::plugin
 			return plugin::extension<Ext>(*m_plugin);
 		}
 
-		// The wrapped plugin's extension, if the call is on the main thread and the plugin is active.
-		template <typename Ext> Ext* activeVoices(const char* message) const
+		// The wrapped plugin's extension, if the call is on the main thread, after init and while active.
+		template <typename Ext> Ext* activeChecked(const char* message) const
 		{
-			if (!m_threads.isMainThread())
-			{
-				violation(message);
+			if (!onMain(message) || !initialized(message))
 				return nullptr;
-			}
 			return isActive(message) ? plugin::extension<Ext>(*m_plugin) : nullptr;
 		}
 

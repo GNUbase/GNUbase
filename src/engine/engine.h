@@ -300,6 +300,9 @@ namespace gnubase::engine
 		Json modifySetting(
 			CommandContext& context, std::string_view key, const std::function<Json(const Json& value)>& change);
 
+		// The current value of a user setting, as settings.get returns it. Command thread only.
+		const Json& setting(std::string_view key) const;
+
 		// Changes several user settings as part of a command, values by key, in one write of the settings file
 		// (settings::Store::set): all of them or none. If any changed, emits settings.changed with those and applies
 		// the settings, as settings.set does. Throws like settings.set. Command thread only.

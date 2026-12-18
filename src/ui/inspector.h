@@ -220,6 +220,7 @@ namespace gnubase::ui
 		void readColorSettings(const engine::Json& values);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Rml::ObserverPtr<Rml::Element> m_root;
 		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
@@ -320,7 +321,7 @@ namespace gnubase::ui
 		uint64_t m_metronomeHanded = 0;
 		engine::metronome::MetronomeSettings m_metronome;
 		Subscription m_metronomeChanged;
-		ClickPatternEditor m_clickEditor{m_binding};
+		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::string m_signatureRows; // the Signature Track section's rows, rebuilt only when they change
 		std::unique_ptr<InsertRack> m_insertRack;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

@@ -21,6 +21,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Property.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -2996,6 +2997,53 @@ TEST_CASE(
 	}
 	test::UiApp::checkGolden("track-list-rows", rows);
 
+	// The colored rows' skins, a selected folder row where the selected skin wins, and the hover skins.
+	const auto findElement = [&app](const std::string& selector) -> Rml::Element*
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* element = context.GetDocument(i)->QuerySelector(selector))
+				return element;
+		return nullptr;
+	};
+	const auto decorator = [&findElement](const std::string& selector)
+	{
+		Rml::Element* element = findElement(selector);
+		REQUIRE(element != nullptr);
+		const Rml::Property* property = element->GetProperty("decorator");
+		return property != nullptr ? property->ToString() : std::string();
+	};
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder.svg") != std::string::npos);
+	CHECK(decorator(row(lead) + " .track-color").find("track-row-selected.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {row(folder) + " .track-name", 0, std::nullopt});
+	settle();
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder-hover.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {row(lead) + " .track-name", 0, std::nullopt});
+	settle();
+	CHECK(decorator(row(lead) + " .track-color").find("track-row-selected-hover.svg") != std::string::npos);
+	app.ui().move(std::nullopt, {"#track-list .track-list-header", 0, std::nullopt});
+	settle();
+	list.select({folder});
+	REQUIRE(app.waitUntil([&] { return list.selection() == std::vector<uint64_t>{folder}; }));
+	settle();
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-selected.svg") != std::string::npos);
+	CHECK(decorator(row(folder) + " .track-color").find("track-row-folder.svg") == std::string::npos);
+	list.select({lead});
+	REQUIRE(app.waitUntil([&] { return list.selection() == std::vector<uint64_t>{lead}; }));
+	settle();
+
+	// A folder row deep in the list, below the open list, puts its toggle under an option: a narrow name column
+	// brings its toggle to the controls' column.
+	uint64_t deep = add({{"type", "folder"}, {"name", "Deep 0"}});
+	for (int level = 1; level <= 4; ++level)
+		deep = add({{"type", "folder"}, {"name", "Deep " + std::to_string(level)}, {"parent", deep}});
+	add({{"type", "audio"}, {"name", "Deep leaf"}, {"parent", deep}});
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 11; }));
+	app.call("settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 20}}}});
+	REQUIRE(app.waitUntil([&] { return box(row(drums) + " .track-name").at("width") == 20; }));
+	settle();
+
 	// A drop-down list in a row's controls opens over the rows below it: no row keeps it under the next ones, for the
 	// eye or the mouse.
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
@@ -3030,12 +3078,10 @@ TEST_CASE(
 		const Rml::Vector2f to = from + element.GetBox().GetSize(Rml::BoxArea::Border);
 		return point.x >= from.x && point.x < to.x && point.y >= from.y && point.y < to.y;
 	};
-	// It stays open while the test looks at it. RmlUi lays an open list out when it draws it, and the shell doesn't
-	// draw a hidden window on every step everywhere (Linux CI): a screenshot draws it.
+	// RmlUi lays an open list out when it draws it, and the shell doesn't draw a hidden window on every step everywhere
+	// (Linux CI): a screenshot draws it.
 	const auto keepOpen = [&]
 	{
-		if (!select->IsSelectBoxVisible())
-			select->ShowSelectBox();
 		context.Update();
 		app.screenshot("rows-select-open", {200, 200});
 	};
@@ -3074,11 +3120,50 @@ TEST_CASE(
 	while (hit != nullptr && hit != option)
 		hit = hit->GetParentNode();
 	CHECK(hit == option);
+	// The folder toggle under the open list stays under it: an option over the toggle takes the mouse.
+	Rml::Element* folderToggle = findElement(row(deep) + " .tree-toggle");
+	REQUIRE(folderToggle != nullptr);
+	const auto optionOverToggle = [&]() -> std::pair<Rml::Element*, Rml::Vector2f>
+	{
+		keepOpen();
+		const Rml::Vector2f toggleFrom = folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const Rml::Vector2f toggleTo = toggleFrom + folderToggle->GetBox().GetSize(Rml::BoxArea::Border);
+		for (int i = 0; i < select->GetNumOptions(); ++i)
+		{
+			Rml::Element* candidate = select->GetOption(i);
+			const Rml::Vector2f from = candidate->GetAbsoluteOffset(Rml::BoxArea::Border);
+			const Rml::Vector2f to = from + candidate->GetBox().GetSize(Rml::BoxArea::Border);
+			const Rml::Vector2f low{std::max(from.x, toggleFrom.x), std::max(from.y, toggleFrom.y)};
+			const Rml::Vector2f high{std::min(to.x, toggleTo.x), std::min(to.y, toggleTo.y)};
+			if (low.x < high.x && low.y < high.y)
+				return {candidate, (low + high) / 2.0F};
+		}
+		return {nullptr, {}};
+	};
+	Rml::Element* covered = nullptr;
+	Rml::Vector2f coveredAt;
+	const bool overlapped = app.waitUntil(
+		[&]
+		{
+			std::tie(covered, coveredAt) = optionOverToggle();
+			return covered != nullptr;
+		});
+	INFO("folder toggle at " << folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border).x << " "
+							 << folderToggle->GetAbsoluteOffset(Rml::BoxArea::Border).y << " "
+							 << folderToggle->GetBox().GetSize(Rml::BoxArea::Border).x << " x "
+							 << folderToggle->GetBox().GetSize(Rml::BoxArea::Border).y);
+	REQUIRE(overlapped);
+	REQUIRE(covered != nullptr);
+	keepOpen();
+	const Rml::Element* coveredHit = context.GetElementAtPoint(coveredAt);
+	while (coveredHit != nullptr && coveredHit != covered)
+		coveredHit = coveredHit->GetParentNode();
+	CHECK(coveredHit == covered);
 	select->CancelSelectBox();
 	settle();
 
 	// Every theme: the 4 dp strip on every row, also the selected one and the folder's; and back to the default
-	// theme's.
+	// theme's. The default theme's row buttons are compact, the others' as before.
 	std::vector<std::string> themes = test::themes(GNUBASE_RESOURCES_DIR);
 	themes.emplace_back(ui::g_defaultTheme);
 	for (const std::string& theme : themes)
@@ -3090,6 +3175,8 @@ TEST_CASE(
 		const bool flat = theme == ui::g_defaultTheme;
 		CHECK(std::abs(width(row(lead) + " .track-color") - (flat ? width(row(lead)) : 4.0)) <= 1.0);
 		CHECK(std::abs(width(row(folder) + " .track-color") - (flat ? width(row(folder)) : 4.0)) <= 1.0);
+		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == (flat ? 20.0 : 22.0));
+		CHECK(box(row(drums) + " button.mute").at("height").get<double>() == 18.0);
 	}
 
 	// At twice the dp ratio: the bar twice as wide, the selected row's color still across it.

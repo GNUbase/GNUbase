@@ -3,6 +3,7 @@
 // lane's takes to the front in a range, and what plays follows. docs/features/comping.md describes them.
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -66,6 +67,15 @@ namespace
 			const gnubase::engine::Result result = client.call(command, parameters);
 			REQUIRE(!result.ok());
 			return result.error;
+		}
+
+		Json importAudio(const Json& parameters)
+		{
+			const Json started = call("audioFile.import", parameters);
+			const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			return job.at("result");
 		}
 
 		int64_t track(const char* type, const char* timeBase = "linear")
@@ -665,13 +675,13 @@ TEST_CASE("audioEvent.add, audioPart.add, midiPart.add and audioFile.import put 
 	audio.samples.assign(4800, 0.25f);
 	const std::filesystem::path file = dir.path() / "take.wav";
 	gnubase::test::writeWav(file, audio);
-	const Json imported = f.call("audioFile.import",
+	const Json imported = f.importAudio(
 		{{"files", {file.u8string(), file.u8string()}}, {"track", audioTrack}, {"position", 0}, {"lane", 4}});
 	REQUIRE(imported.at("events").size() == 2);
 	CHECK(f.object("audioEvents", imported.at("events").at(0)).at("lane") == 4);
 	CHECK(f.object("audioEvents", imported.at("events").at(0)).at("track") == audioTrack);
 	CHECK(f.object("audioEvents", imported.at("events").at(1)).at("lane") == 0);
-	const Json together = f.call("audioFile.import",
+	const Json together = f.importAudio(
 		{{"files", {file.u8string(), file.u8string()}}, {"track", audioTrack}, {"oneTrack", true}, {"lane", 1}});
 	for (const Json& id : together.at("events"))
 		CHECK(f.object("audioEvents", id).at("lane") == 1);

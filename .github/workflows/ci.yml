@@ -499,8 +499,10 @@ jobs:
   clang-tidy:
     # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). The build step has its own limit,
     # below the job's, so that a build cut off at it still saves the passes it finished on main and the next run
-    # continues from there instead of starting over and being cut off again (Dec 2026: four main runs in a row).
-    timeout-minutes: 150
+    # continues from there instead of starting over and being cut off again (Dec 2026: four main runs in a row). A cold
+    # run after a change to a widely included header needs more than 135 min (main run 50046217804 was cut off at that
+    # limit, and pull requests restore only what main saved), so the limits are 225 and 240 min.
+    timeout-minutes: 240
     runs-on: ubuntu-24.04
     env:
       # 400M held only 58 % of a build: a pull request that changed no compiled code missed 548 of 1309 compiles.
@@ -539,7 +541,7 @@ jobs:
       # Keeps only the passes this build used, so the cache doesn't grow with every push. The folder is missing when no
       # file had a key (tools/clang-tidy-cache.sh).
       - name: Build with clang-tidy
-        timeout-minutes: 135
+        timeout-minutes: 225
         run: |
           touch "$RUNNER_TEMP/build-start"
           ccache --zero-stats

@@ -197,6 +197,8 @@ namespace gnubase::engine
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
 		m_audio->registerCommands(*this);
+		m_project->setQuickControlRemoteInput(
+			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
@@ -410,6 +412,11 @@ namespace gnubase::engine
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
+	}
+
+	const Json& Engine::setting(std::string_view key) const
+	{
+		return m_settings->value(key);
 	}
 
 	Json Engine::modifySetting(
