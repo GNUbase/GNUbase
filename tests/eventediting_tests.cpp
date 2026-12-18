@@ -4258,6 +4258,14 @@ TEST_CASE("fade handles at the top corners of audio events drag the selected eve
 	f.automation.move(std::nullopt, f.at(201, 3), {"ctrl"});
 	f.step();
 	CHECK(area->GetAttribute<std::string>("pointer", "") == "objectSelection");
+	// With a tool modifier held there (Alt, the copy modifier), a press drags a copy of the event rather than the fade
+	// (#709); the handles are at the top corners, so it doesn't resize either.
+	f.automation.move(std::nullopt, f.at(200, 3), {"alt"});
+	f.step();
+	CHECK(area->GetAttribute<std::string>("pointer", "") == "copy");
+	f.automation.move(std::nullopt, f.at(201, 3));
+	f.step();
+	CHECK(area->GetAttribute<std::string>("pointer", "") == "objectSelection");
 	f.automation.move(std::nullopt, f.at(200, 35));
 	f.step();
 	CHECK(area->GetAttribute<std::string>("pointer", "") == "resize");
