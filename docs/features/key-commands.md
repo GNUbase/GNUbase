@@ -149,6 +149,11 @@ Activate Next Part and Activate Previous Part (`editor.activateNextPart` and `ed
 have no default keys: bound by the user, they cycle the parts the focused editor shows, going round at the ends
 ([midi-editors.md](midi-editors.md)).
 
+The audio part editor is the focus zone `audioPartEditor` ([audio-part-editor.md](audio-part-editor.md)): the Nudge
+commands (`edit.nudgeLeft` and the five others) and Snap On/Off have their keys there too, and the nudge commands act on
+the editor's selected events instead of the project window's. A command bound everywhere that asks which editor, such
+as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`), as for the key editor below.
+
 The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-editor.md), #679), in the editor window,
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
@@ -209,8 +214,9 @@ user settings ([settings.md](settings.md)), so MCP and Lua change them with `set
   (left out for none) and all its keys (left out for none), which replace its default keys. Keys are written as in the
   default key map, with `Mod` for Ctrl (Cmd on macOS), so a file from Windows works on macOS: `ui::keySetting` writes
   them, modifiers in the order Mod, Ctrl, Alt, Shift, Meta. `KeyCommands::customize` puts them over the default
-  bindings (those `bind` made, which stay as they are): a command's keys go into the zone of its first default
-  binding, everywhere if it has none, and win over another command's same keys there. An entry whose command doesn't
+  bindings (those `bind` made, which stay as they are): a command's keys go into every zone that its default bindings
+  use (Mute in the project window and the key editor, the nudge commands there and in the audio part editor),
+  everywhere if it has none, and win over another command's same keys there. An entry whose command doesn't
   exist (a macro deleted, a command of another GNUbase) or whose keys can't be read is left out and logged, and stays
   in the setting.
 - **`ui.macros`** lists the macros: each a name and the commands it runs one after the other, with their parameters.
