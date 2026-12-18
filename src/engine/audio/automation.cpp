@@ -667,6 +667,18 @@ namespace gnubase::engine
 	{
 		automation->revision = ++m_revision;
 		const ChannelAutomation& old = m_automation.latest();
+		// What the audio thread heard last (m_heardPlayed), or may hear last before it plays this automation: the
+		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and the
+		// newest, which it may still take; no other.
+		const ChannelAutomation* used = m_automation.used();
+		const uint64_t heard = m_heardPlayed.load();
+		const auto heardSet = std::find_if(m_heardLanes.begin(), m_heardLanes.end(),
+			[heard](const HeardLanes& set) { return heard != 0 && set.revision == heard; });
+		const std::vector<PlayedLane>* heardLast = heardSet != m_heardLanes.end() ? &heardSet->lanes : nullptr;
+		std::array<const ChannelAutomation*, 2> mayHear{used, &old};
+		for (const ChannelAutomation*& other : mayHear)
+			if (other != nullptr && (other->silent || other->revision <= heard))
+				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
 				automation->silent == old.silent
 			? old.content
@@ -686,7 +698,11 @@ namespace gnubase::engine
 				return found != lanes.end() ? &*found : nullptr;
 			};
 			const PlayedLane* previous = same(old.lanes);
-			const PlayedLane* kept = previous != nullptr ? previous : same(m_heardLanes);
+			const PlayedLane* kept = previous;
+			if (kept == nullptr && heardLast != nullptr &&
+				std::all_of(mayHear.begin(), mayHear.end(), [&same](const ChannelAutomation* other)
+					{ return other == nullptr || same(other->lanes) != nullptr; }))
+				kept = same(*heardLast);
 			lane.revision = kept != nullptr ? kept->revision : automation->revision;
 			if (lane.points.empty())
 				continue;
@@ -706,11 +722,19 @@ namespace gnubase::engine
 			if (match != old.lanes.end() && match->kind == Kind::Midi)
 				lane.replaced = match->points;
 		}
+		// The ones the audio thread may have heard last once it plays this one.
+		m_heardLanes.erase(std::remove_if(m_heardLanes.begin(), m_heardLanes.end(),
+							   [&](const HeardLanes& set)
+							   {
+								   return set.revision != heard && set.revision != old.revision &&
+									   (used == nullptr || set.revision != used->revision);
+							   }),
+			m_heardLanes.end());
 		if (!automation->silent)
 		{
-			m_heardLanes.clear();
-			std::copy_if(
-				automation->lanes.begin(), automation->lanes.end(), std::back_inserter(m_heardLanes), revisioned);
+			HeardLanes& set = m_heardLanes.emplace_back();
+			set.revision = automation->revision;
+			std::copy_if(automation->lanes.begin(), automation->lanes.end(), std::back_inserter(set.lanes), revisioned);
 		}
 		m_automation.publish(std::move(automation));
 	}
@@ -774,6 +798,7 @@ namespace gnubase::engine
 				m_heard = automation.revision;
 			else if (moved || newProcessors)
 				m_heard = 0;
+			m_heardPlayed.store(m_heard);
 			if (!absent)
 			{
 				m_missed = HeardAgain::No;

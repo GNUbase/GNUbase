@@ -656,6 +656,67 @@ TEST_CASE("a MIDI pan, program and bank changed and changed back while the track
 	CHECK(play() == 0);
 }
 
+TEST_CASE("a MIDI value changed, the track muted before a block played the change, and the value set back sends "
+		  "nothing again once it is heard",
+	"[unit]")
+{
+	using Type = graph::ProcessEvent::Type;
+	RenderChannel channel;
+	channel.type = TrackType::Midi;
+	channel.format = ChannelFormat::None;
+	channel.midiVolume = 100;
+	channel.program = 5;
+	AutomationPlayer player;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	int64_t position = 0;
+	const auto play = [&]
+	{
+		source.clear();
+		fader.clear();
+		const graph::TransportSegment segment{0, 64, position};
+		player.play({true, position, &segment, 1}, {}, {}, source, fader, plugins);
+		position += 64;
+	};
+	play();
+	CHECK(source.size() == 2);
+	// A new MIDI volume and program, then muted by the button before (or after) a block plays them, set back while
+	// muted, and unmuted: only what the instrument doesn't have goes out.
+	const bool played = GENERATE(false, true);
+	CAPTURE(played);
+	channel.midiVolume = 90;
+	channel.program = 6;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	if (played)
+	{
+		play();
+		CHECK(source.size() == 2);
+	}
+	channel.muted = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.midiVolume = 100;
+	channel.program = 5;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	channel.muted = false;
+	channel.silent = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play();
+	if (!played)
+	{
+		CHECK(source.empty());
+		return;
+	}
+	REQUIRE(source.size() == 2);
+	CHECK(source[0].type == Type::Program);
+	CHECK(source[0].key == 5);
+	CHECK(source[1].type == Type::Controller);
+	CHECK(source[1].key == 7);
+	CHECK(source[1].value == midi::controllerFromMidi1(100));
+}
+
 TEST_CASE("volume ramps, curves, steps and pan render as their golden file", "[integration]")
 {
 	Mixer mixer(128);

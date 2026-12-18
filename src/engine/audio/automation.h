@@ -196,10 +196,18 @@ namespace gnubase::engine
 	private:
 		rt::SnapshotPublisher<ChannelAutomation> m_automation;
 		uint64_t m_revision = 0; // command thread: the last revision given
-		// Command thread: the program lanes and the MIDI lanes of the last automation set that isn't silent, with their
-		// revisions. A lane set back to one of them while the track is silent keeps its revision, as nothing changed
-		// since the track was last heard.
-		std::vector<PlayedLane> m_heardLanes;
+		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
+		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still
+		// play: the one it plays now and the newest. A lane set back to one that all of them have while the track is
+		// silent keeps the revision of the one played last, as nothing changed since the track was last heard.
+		struct HeardLanes
+		{
+			uint64_t revision = 0;
+			std::vector<PlayedLane> lanes;
+		};
+		std::vector<HeardLanes> m_heardLanes;
+		// The audio thread's m_heard, for the command thread.
+		std::atomic<uint64_t> m_heardPlayed{0};
 		std::shared_ptr<std::atomic<HeardAgain>> m_heardAgain =
 			std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);

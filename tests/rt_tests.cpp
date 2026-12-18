@@ -278,6 +278,20 @@ TEST_CASE("SnapshotPublisher hands the newest snapshot to the reader", "[unit]")
 	CHECK(publisher.acquire().value == 3);
 }
 
+TEST_CASE("SnapshotPublisher tells the writer which snapshot the reader uses", "[unit]")
+{
+	SnapshotPublisher<Snapshot> publisher(std::make_unique<Snapshot>(1));
+	CHECK(publisher.used() == nullptr);
+	const Snapshot& first = publisher.acquire();
+	publisher.publish(std::make_unique<Snapshot>(2));
+	CHECK(publisher.used() == &first); // still valid: the reader may go on with it
+	const Snapshot& second = publisher.acquire();
+	CHECK(second.value == 2);
+	CHECK(publisher.used() == &second);
+	publisher.release();
+	CHECK(publisher.used() == nullptr);
+}
+
 TEST_CASE("SnapshotPublisher frees a snapshot once the reader has moved on", "[unit]")
 {
 	g_liveSnapshots = 0;

@@ -40,7 +40,10 @@ the project (#491).
   else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
   does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
   those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
-  compares with the lanes of the automation last heard. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
+  compares with the lanes of the automation that the audio thread played last while the track was heard, and with
+  those of the automation it plays now and the newest, which it may still hear before the new one
+  (`AutomationPlayer::setAutomation`), so a value changed and muted before any block played the change, then set back,
+  doesn't go out either. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
   once it is heard again they are chased as the jump would have with the chase settings: in that block its automation
   raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
   instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event of
@@ -358,7 +361,7 @@ events refresh the choices, without adding project reads on level changes. The c
   leaves a track out of its chase in the blocks whose automation its mute button mutes; `tests/automation_tests.cpp`
   has the strip forget what the mute kept of the kinds chased for a track heard again, of a soloed-out track's whole
   chase and of an unrouted track's chase in its events, the player hand the mute button to the instrument's chase with
-  the automation it plays;
+  the automation it plays, a value changed, muted before a block played it and set back, sending nothing again;
   `tests/transport_tests.cpp` has the jumps that the sequencer, the automation and the mute find;
   `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
