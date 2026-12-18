@@ -34,7 +34,8 @@ line, the Channel zone, the left zone, the main zone with the track list and the
 zones, the status line and the transport bar, which come in that order in the reference (pp. 54–56). The Channel zone (p. 73) has the panel
 Channel, empty until the channel strip fills it with the selected track's channel (#107). The lower zone has
 its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other zones have theirs
-at the top. Its toolbar has Show/Hide Channel, Show/Hide Left, Lower and Right Zone and the Set up Window Layout menu,
+at the top. In every theme the active tab of tabs at the bottom has its marker on its top edge, next to the panels, with
+its own skin `tab-active-bottom` (`[tabbar=bottom]`, #521). Its toolbar has Show/Hide Channel, Show/Hide Left, Lower and Right Zone and the Set up Window Layout menu,
 which shows or hides the menu bar (the reference's Show Menu Bar, p. 55), the zones and the info line, overview line,
 status line and transport bar (p. 65). The overview line is
 part of the event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to
@@ -333,8 +334,7 @@ Double-click opens Editor in a Window the last two open the editor window instea
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
 (p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
 transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
-then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a
-tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport bar
+then; dragging a tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport bar
 and its sections, the event display, the mixer, editor and transport panel windows) stays empty until GNUbase opens
 again. Of the movable strips (#1322): dragging a strip out of its window to float it; docking a strip inside a zone
 (left, right, lower).

@@ -517,6 +517,10 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(last(bar).find("border-radius") != std::string::npos);
 			CHECK(last(menu).find("dropdown-button-normal.svg") != std::string::npos);
 			CHECK(last("tabset tab").find("decorator: none") != std::string::npos);
+			// A tab bar below its panels (#521): the selected tab's accent line at the top, next to them
+			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "decorator") == "none");
+			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "border-top-color") == token("accent"));
+			CHECK(value(last("[tabbar=bottom] tabset tab"), "border-bottom-width") == "0");
 			CHECK(last(header).find("disclosure-open.svg") != std::string::npos);
 			CHECK(last(collapsed).find("disclosure-closed.svg") != std::string::npos);
 			// Bar buttons: a soft fill under the mouse, the accent when checked.
@@ -659,6 +663,8 @@ TEST_CASE("the default theme's bars, tabs and inspector headers are flat, the ot
 			CHECK(value(last(".track-list listitem > .tree-toggle"), "z-index").empty());
 			CHECK(last(bar).find("button-normal.svg") != std::string::npos);
 			CHECK(last("tabset tab").find("tab-normal.svg") != std::string::npos);
+			CHECK(value(last("[tabbar=bottom] tabset tab:selected"), "decorator").find("tab-active-bottom.svg") !=
+				std::string::npos);
 			CHECK(last(".toolbar").find("toolbar.svg") != std::string::npos);
 			// The bar rules outrank the general button rules, so each state of a button in a bar, plain or a menu
 			// button, gives what the general rule of that state gives: its skin (a drop-down button's skin is the
