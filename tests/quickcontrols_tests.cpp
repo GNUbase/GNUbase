@@ -105,7 +105,7 @@ namespace
 	}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
-	void registerTestEffect(Engine& engine, const std::string& name)
+	void registerTestEffect(Engine& engine, const std::string& name, const char* feature = "audio-effect")
 	{
 		gnubase::plugin::Descriptor descriptor;
 		descriptor.id = "test:" + name;
@@ -114,7 +114,7 @@ namespace
 		descriptor.name = "GNUbase Test " + name;
 		descriptor.vendor = "GNUbase";
 		descriptor.version = "1";
-		descriptor.features = {"audio-effect"};
+		descriptor.features = {feature};
 		engine.pluginManager().noteLoaded({"test:" + name, "", "GNUbase"}, descriptor);
 	}
 
@@ -914,12 +914,6 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 				announced || (event->name == "track.changed" && event->data.at("track").at("id") == audio.track);
 	CHECK(announced);
 
-	// The rack's global quick controls use the same defaults.
-	const Json globals = run(client, "quickControl.globalList", {{"track", audio.track}}).at("quickControls");
-	CHECK(slot(globals, 0).at("target") == gainTarget);
-	CHECK(slot(globals, 0).at("name") == "Gain");
-	CHECK(slot(globals, 1).at("target").is_null());
-
 	// One undo step takes the replacement back; redo brings the defaults back; they are saved with the project.
 	run(client, "history.undo");
 	CHECK(slot(list(client, audio.track), 0).at("target").is_null());
@@ -954,6 +948,41 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 		CHECK(slot(many, index).at("target") ==
 			Json{{"type", "plugin"}, {"slot", stressSlot}, {"parameter", 100 + ((index - 1) * 7)}});
 	}
+
+	// Only the first hosted insert, in slot order, that has such parameters supplies the defaults.
+	const TestTrack two = addTrack(client, "audio");
+	const ObjectId firstSlot = run(client, "plugin.insert", {{"channel", two.channel}, {"plugin", "test:gain"}})
+								   .at("slot")
+								   .at("id")
+								   .get<ObjectId>();
+	const ObjectId secondSlot = run(client, "plugin.insert", {{"channel", two.channel}, {"plugin", "test:paramstress"}})
+									.at("slot")
+									.at("id")
+									.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, firstSlot);
+	gnubase::test::waitForPlugin(client, secondSlot);
+	REQUIRE(until([&] { return !parameterNamed(client, two.channel, "Gain").is_null(); }));
+	REQUIRE(until([&] { return !parameterNamed(client, two.channel, "Parameter 1").is_null(); }));
+	const Json first = run(client, "quickControl.loadDefaults", {{"track", two.track}}).at("quickControls");
+	CHECK(slot(first, 0).at("target") == Json{{"type", "plugin"}, {"slot", firstSlot}, {"parameter", 1}});
+	for (int index = 1; index < 8; ++index)
+		CHECK(slot(first, index).at("target").is_null());
+
+	// The instrument a track plays decides first: a hosted instrument gives no defaults until #73, whatever hosted
+	// effects the track has.
+	registerTestEffect(engine, "synth", "instrument");
+	const TestTrack synth = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "test:synth"}});
+	const ObjectId insertSlot = run(client, "plugin.insert", {{"channel", synth.channel}, {"plugin", "test:gain"}})
+									.at("slot")
+									.at("id")
+									.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, insertSlot);
+	REQUIRE(until([&] { return !parameterNamed(client, synth.channel, "Gain").is_null(); }));
+	assign(client, synth.track, 5, {{"type", "volume"}});
+	const Json played = run(client, "quickControl.loadDefaults", {{"track", synth.track}}).at("quickControls");
+	for (int index = 0; index < 8; ++index)
+		CHECK(slot(played, index).at("target").is_null());
 }
 #endif
 

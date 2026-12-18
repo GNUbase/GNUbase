@@ -2289,11 +2289,12 @@ namespace gnubase::engine
 	// and the instrument channel a MIDI track plays (#639); none for other tracks and a MIDI track routed elsewhere.
 	const Channel* instrumentChannelOf(const Project& project, const Track& track);
 
-	// Gives a track the default quick controls in place of its assignments (reference manual pp. 1007-1010): a
-	// built-in instrument's parameters (processors::defaultQuickControls) for the instrument track or rack return that
-	// plays it, a MIDI track's those of the instrument track it plays with that track, or for a track whose channel
-	// has a hosted effect insert that plug-in's first 8 automatable, non-hidden parameters in its reported order.
-	// False, and nothing changed, for a track that has neither. Defined with the quickControl.* commands.
+	// Gives a track the default quick controls of the instrument it plays in place of its assignments (reference manual
+	// pp. 1007-1010, processors::defaultQuickControls): an instrument track's or rack return's own instrument's
+	// parameters, a MIDI track's those of the instrument track it plays, with that track; a hosted instrument's are
+	// none yet (#73). A track that plays no instrument gets its channel's first hosted effect insert's first 8
+	// automatable, non-hidden, writable parameters. False, and nothing changed, for a track that has neither. Defined
+	// with the quickControl.* commands.
 	bool assignDefaultQuickControls(const Project& project, Track& track);
 
 	// The VCA faders that control a channel, nearest first: the one of its link group, the one of that VCA fader's

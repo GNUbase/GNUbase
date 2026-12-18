@@ -214,31 +214,32 @@ namespace gnubase::engine
 			return parameters;
 		}
 
-		// The first 8 automatable, non-hidden, writable parameters that the hosted (non-built-in) plug-ins in a
-		// channel's slots reported, in slot order and in the order each plug-in reported them (plugin.parameters).
-		// They are a hosted effect's default quick controls: plugin targets of the insert's slot. Built-in plugins are
-		// left out, their parameters are the processor's own.
+		// A hosted effect's default quick controls: the first 8 automatable, non-hidden, writable parameters, in the
+		// order the plug-in reported them (plugin.parameters), of the first hosted (non-built-in) insert in a channel's
+		// slot order that has any, as plugin targets of that insert's slot. Built-in plugins are left out, their
+		// parameters are the processor's own.
 		std::vector<AutomationTarget> hostedEffectQuickControlTargets(const Project& project, const Channel& channel)
 		{
-			std::vector<AutomationTarget> targets;
 			for (const ObjectId slotId : channel.slots)
 			{
 				const auto slot = project.slots.find(slotId);
-				if (slot == project.slots.end() || processors::findBuiltinPlugin(slot->second.plugin) != nullptr)
-					continue;
 				const auto reported = project.pluginParameters.find(slotId);
-				if (reported == project.pluginParameters.end())
+				if (slot == project.slots.end() || processors::findBuiltinPlugin(slot->second.plugin) != nullptr ||
+					reported == project.pluginParameters.end())
 					continue;
+				std::vector<AutomationTarget> targets;
 				for (const PluginParameter& parameter : reported->second)
 				{
 					if (!parameter.automatable || parameter.hidden || parameter.readOnly)
 						continue;
 					targets.push_back({AutomationTargetType::Plugin, parameter.id, 0, 0, slotId});
 					if (targets.size() == g_maxQuickControls)
-						return targets;
+						break;
 				}
+				if (!targets.empty())
+					return targets;
 			}
-			return targets;
+			return {};
 		}
 
 		// The target a command names, which must be one parameter.list can return.
@@ -949,28 +950,22 @@ namespace gnubase::engine
 		Track& globalQuickControlTrack(Project& project, const Json& parameters)
 		{
 			Track& track = quickControlTrack(project, parameters);
-			const Channel& channel = project.channels.at(track.channel);
-			require(!channel.instrument.empty() || !hostedEffectQuickControlTargets(project, channel).empty(),
+			require(!project.channels.at(track.channel).instrument.empty(),
 				"track " + idText(track.id) + " plays no instrument");
 			return track;
 		}
 
-		// The targets of the default global quick controls, in slot order (reference manual pp. 243-244, 1089-1090). A
-		// built-in instrument keeps its default quick controls, what processors::defaultQuickControls gives: its main
-		// sound parameters, or else its first 8. Otherwise the channel's hosted effect inserts provide their first 8
-		// automatable, non-hidden parameters in the order their plug-ins reported them. A plugin instrument provides
-		// its remote controls page, or its first 8 automatable parameters when it has none, once its parameters are
-		// wired (#73, #283).
-		std::vector<AutomationTarget> globalQuickControlTargets(const Project& project, const Channel& channel)
+		// The targets of the instrument's own default global quick controls, in slot order (reference manual pp.
+		// 243-244, 1089-1090). A built-in instrument keeps its default quick controls, what
+		// processors::defaultQuickControls gives: its main sound parameters, or else its first 8. A plugin instrument
+		// provides its remote controls page, or its first 8 automatable parameters when it has none, once this build
+		// can host one (#283).
+		std::vector<AutomationTarget> globalQuickControlTargets(const Channel& channel)
 		{
 			std::vector<AutomationTarget> targets;
-			if (processors::findBuiltin(channel.instrument) != nullptr)
-			{
-				for (const uint32_t id : processors::defaultQuickControls(channel.instrument))
-					targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
-				return targets;
-			}
-			return hostedEffectQuickControlTargets(project, channel);
+			for (const uint32_t id : processors::defaultQuickControls(channel.instrument))
+				targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
+			return targets;
 		}
 
 		// What quickControl.globalList reports for one slot, as describeQuickControl does for a track's own. The
@@ -996,7 +991,7 @@ namespace gnubase::engine
 
 		Json globalQuickControlSlots(const ProjectModel& model, const Project& project, const Channel& channel)
 		{
-			const std::vector<AutomationTarget> targets = globalQuickControlTargets(project, channel);
+			const std::vector<AutomationTarget> targets = globalQuickControlTargets(channel);
 			SlotTexts texts(model);
 			Json slots = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
@@ -1187,31 +1182,24 @@ namespace gnubase::engine
 		const Channel* played = instrumentChannelOf(project, track);
 		std::vector<AutomationTarget> targets;
 		ObjectId owner = 0;
-		bool hasDefaults = false;
-		if (played != nullptr && processors::findBuiltin(played->instrument) != nullptr)
+		if (played != nullptr && !played->instrument.empty())
 		{
-			for (const uint32_t id : processors::defaultQuickControls(played->instrument))
-				targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
+			// The instrument the track plays decides. A hosted one has no defaults until its parameters are wired
+			// (#73).
+			if (processors::findBuiltin(played->instrument) != nullptr)
+				for (const uint32_t id : processors::defaultQuickControls(played->instrument))
+					targets.push_back({AutomationTargetType::Instrument, id, 0, 0, 0});
 			owner = played->track == track.id ? 0 : played->track;
-			hasDefaults = true;
 		}
-		else if (track.channel != 0 && project.channels.count(track.channel) != 0)
+		else
 		{
-			targets = hostedEffectQuickControlTargets(project, project.channels.at(track.channel));
-			hasDefaults = !targets.empty();
+			// A track that plays no instrument takes the defaults of its own hosted effect insert.
+			const auto channel = project.channels.find(track.channel);
+			if (channel != project.channels.end())
+				targets = hostedEffectQuickControlTargets(project, channel->second);
+			if (targets.empty())
+				return false;
 		}
-		if (!hasDefaults && played != nullptr && played->track != track.id)
-		{
-			// A MIDI track routed to an instrument track with a hosted effect insert gets the insert's defaults, with
-			// that track in their targets, as it gets the instrument's.
-			targets = hostedEffectQuickControlTargets(project, *played);
-			owner = played->track;
-			hasDefaults = !targets.empty();
-		}
-		if (!hasDefaults && played != nullptr && !played->instrument.empty())
-			hasDefaults = true; // a hosted instrument's parameters aren't wired yet (#73)
-		if (!hasDefaults)
-			return false;
 		track.quickControls = {};
 		track.quickControlTracks = {};
 		for (size_t slot = 0; slot < targets.size() && slot < g_maxQuickControls; ++slot)
@@ -1672,18 +1660,18 @@ namespace gnubase::engine
 
 		add(engine,
 			{"quickControl.loadDefaults", 1,
-				"Gives a track the default quick controls in place of its assignments (Get Default QCs from Plug-in, "
-				"reference manual p. 1010), as a new track gets them (p. 1007): a built-in instrument's main "
-				"parameters "
-				"(the sampler's sound parameters, the drum machine's global ones, another instrument's first 8), a "
-				"MIDI "
-				"track's those of the instrument track it plays, with that track in the targets. A track whose channel "
-				"has a hosted (non-built-in) effect insert gets that plug-in's first 8 automatable, non-hidden "
-				"parameters in the order the plug-in reported them, with plugin targets of the insert's slot; slots "
-				"past the parameters stay empty. Existing assignments are replaced, one undo step. Emits "
-				"track.changed. "
-				"Refused for a track that plays no instrument and has no hosted effect insert with parameters. Returns "
-				"the track's quick controls as quickControl.list does.",
+				"Gives a track the default quick controls of the instrument it plays in place of its assignments (Get "
+				"Default QCs from Plug-in, reference manual p. 1010), as a new track gets them (p. 1007): a built-in "
+				"instrument's main parameters (the sampler's sound parameters, the drum machine's global ones, another "
+				"instrument's first 8), a MIDI track's those of the instrument track it plays, with that track in the "
+				"targets; a hosted instrument gives none until its parameters are wired (#73). A track that plays no "
+				"instrument gets the defaults of its channel's first hosted (non-built-in) effect insert that has "
+				"parameters (GNUbase's choice): that plug-in's first 8 automatable, non-hidden, writable parameters in "
+				"the "
+				"order it reported them, as plugin targets of the insert's slot, the slots past them empty. One undo "
+				"step. "
+				"Emits track.changed. Refused for a track that plays no instrument and has no such insert. Returns the "
+				"track's quick controls as quickControl.list does.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -1698,10 +1686,8 @@ namespace gnubase::engine
 			{"quickControl.globalList", 1,
 				"A track's global (VST) quick controls (reference manual pp. 243-244, 1089-1090), the up to 8 the "
 				"rack shows for each loaded instrument. They are the instrument's own default quick controls, which "
-				"the instrument provides; the user doesn't assign them, and they aren't saved with the project. A "
-				"track that plays an instrument — an instrument track or a rack return — has them, as does a track "
-				"whose channel has a hosted (non-built-in) effect insert: its first 8 automatable, non-hidden "
-				"parameters in the order the plug-in reported them. Each slot has "
+				"the instrument provides; the user doesn't assign them, and they aren't saved with the project. Only "
+				"the track that plays the instrument has them: an instrument track or a rack return. Each slot has "
 				"its index (slot, 0 to 7) and its target, the instrument parameter the instrument puts there, or "
 				"null; a target also has the parameter as parameter.list describes it, with its slot. Change a "
 				"value with parameter.set, its target the slot's.",
