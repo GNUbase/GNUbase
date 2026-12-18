@@ -202,6 +202,7 @@ TEST_CASE("the Beats filter's pop-up and tolerance slider filter the shown hitpo
 	CHECK(filter().at("beatsTolerance") == 25.0);
 	// The pop-up offers Off, the straight note values from 1/1 to 1/32 and the quarter to sixteenth triplets.
 	const Json items = f.elements("#se-beats-menu menuitem");
+	REQUIRE(items.size() == 10);
 	std::vector<std::string> values;
 	std::vector<std::string> labels;
 	for (const Json& item : items)
