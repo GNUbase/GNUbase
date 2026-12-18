@@ -212,7 +212,7 @@ the range selection tool selects ranges around with the Audio Segment Editing mo
 ## Not yet
 
 The detection is checked on synthesized loops only; recorded drum loops with hand-annotated onsets (room sound, bleed,
-flams) are yet to come.
+flams) are yet to come (#753). They need recordings under a GPL-compatible license.
 
 ## Checks
 
@@ -297,10 +297,13 @@ flams) are yet to come.
 - `tests/hitpoints_tests.cpp`: the Beats filter's beat values, tolerance bounds and default off, its effect on active
   hitpoints on the project grid (tempo and signature changes, whole notes restarting at bars) and on a musical clip's
   definition through warp markers, locked and disabled hitpoints, that it never removes hitpoints and Remove All still
-  does, undo/redo and the project file.
+  does, undo/redo and the project file. For every beat value, hitpoints exactly the tolerance from a grid line count
+  and a frame farther don't; at 1 % and 50 %, the tolerance's ends, too, where 50 % keeps every position; a clip no
+  event plays follows the project grid from the project's start at its own sample rate.
 
 - `tests/hitpoints_ui_tests.cpp`: the Beats pop-up and tolerance slider in the Hitpoints section, Off shown with the
-  tolerance row hidden, choosing a beat value filtering the shown hitpoints, the tolerance drag as one undo step and
+  tolerance row hidden, the pop-up offering Off and the nine beat values in order, a triplet named on it, choosing a
+  beat value filtering the shown hitpoints, the tolerance drag as one undo step and
   undo, and Off again showing every hitpoint.
 - `tests/hitpoints_tests.cpp`: an event-following client gets `clip.changed` with updated counts when a tempo, signature
   or event move changes a Beats filter's grid, also on undo, matching `project.get`, and once for a hitpoint
