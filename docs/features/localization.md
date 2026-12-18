@@ -2,8 +2,9 @@ The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs, the export and render dialogs, the mixer dialogs and the recording and click dialogs are migrated. The rest
-of the UI follows in later slices of #52.
+bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the start screen, the
+transport controls and time display, the Windows dialog and the project window's menu bar, toolbar and layout menus are
+migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -39,8 +40,11 @@ of the UI follows in later slices of #52.
   their `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an
   element's plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
   `data-i18n-document-title="console.title"` its document title. Text is inserted as a text node, so a catalog value
-  cannot inject markup or data-binding expressions. These attributes use plain messages without arguments; dynamic
-  messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves.
+  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the
+  `label` attribute that docking reads for a section. These attributes use plain messages without arguments; dynamic
+  messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML that C++ inserts after
+  its document loaded is translated with `ui::localize(element, strings)` (`localization.h`), which the plugin itself
+  uses for a document.
 - **Lua and C++.** `gnubase.ui.translate{id="common.save"}` returns a string; its optional `arguments` table supplies
   named strings. Supplying a nonnegative integer `count` selects plural lookup, for example
   `gnubase.ui.translate{id="selection.tracks", count=2}`. Dynamic RML must escape the returned text as any other text.
@@ -125,6 +129,33 @@ of the UI follows in later slices of #52.
   MIDI ports, instrument tracks, preset names and an unavailable destination as `data-i18n-user` options, and translates
   its grid, preset lists and validation messages in `resources/ui/metronome-patterns.lua`. Engine errors stay as the
   engine words them.
+- **Start screen.** The Projects window takes its titles, column headings, buttons, Sorting Options, template category
+  filter, audio and location fields and context menus from the table (`start.*`, `files.category*` and `common.*`).
+  `ui::ProjectFiles` writes the columns, so they use the table directly; the Show in File Explorer item has its own
+  text per platform (`start.revealWindows`, `start.revealMac`, `start.revealLinux`). The rows of the lists, a user
+  location's heading, and the audio driver and stereo output options are user data (`data-i18n-user`).
+- **Transport and time display.** `resources/ui/transport.rml`, the fragment `app::AppUi` fills into the transport bar
+  and the transport panel, and `time-display.rml` take their section labels and tooltips, button texts, setup pane
+  buttons and the Tap Tempo and time format menus from the table (`transport.*`, `timeFormat.*`, `timeDisplay.*` and
+  `setup.*`); the two windows' native titles come from `transport.window` and `timeDisplay.window`. The Tap Tempo
+  message `ui::tapTempoMessage` still writes English.
+- **Project window.** The menu bar's buttons, the toolbar's section labels, tooltips and button texts, the track list
+  header, the status line's tooltips, the Workspaces, Window and window layout menus and the setup panes take their
+  text from the table (`menu.*`, `toolbar.*`, `workspaces.*`, `windowMenu.*`, `windowLayout.*`, `statusLine.*` and
+  `setup.*`). `ui::StatusLine` writes the record format with named arguments and `ui::WorkspacesMenu` takes the table
+  for No Workspace and the G and P type badges, keeping workspace names as user data in a span of their own. The
+  Audio Device Lost and Audio Device Silent messages come from the table with the device name as a `data-i18n-user`
+  argument (`ui::localizedRml`). The zoom presets, ruler format and nudge settings menus take their fixed items from it
+  too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`); the project window's document title is `project.window`. The main menus' items (File to Studio), the menus that
+  supply a toolbar button's text (Snap Type, Automation Mode, the grid and root key), the track visibility
+  configurations, the quantize section and the strip grips and Dock at Top and Bottom items that `ui::Docking` writes
+  still use English and migrate in later slices. A menu item that holds a submenu cannot take `data-i18n`, which
+  replaces the item's children: those items need their label in an element of its own first.
+- **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
+  (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
+  window, the transport panel and the time display give their documents a translated title
+  (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
+  rows of the project window and the script console and the titles of the transport panel and the time display.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -145,6 +176,11 @@ of the UI follows in later slices of #52.
   test covers the VCA fader list, the VCA Fader Automation question, the snapshot warning and the latency overview's
   rows and title with the channel's name; the recording and click test covers both Lock Record questions, the remaining
   time, the click pattern heading, stored message, count error and user data in its list, and every Metronome Setup tab
-  with an output bus, instrument track, unavailable port, saved pattern and validation message. Existing font tests
+  with an output bus, instrument track, unavailable port, saved pattern and validation message. The start screen test
+  opens it with a template, a recent project, a user location and the Project Location fields, and opens each list's
+  context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup pane and the time
+  display window; the project window test audits the menu bar, the migrated toolbar sections, the status line, the
+  transport bar and the Workspaces, Window, window layout and toolbar setup menus; the Windows dialog is audited with
+  the script console open. Existing font tests
   remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
   `tests/lua/ui/scripts.lua`.
