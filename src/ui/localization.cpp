@@ -29,40 +29,46 @@ namespace gnubase::ui
 				if (document->HasAttribute("data-i18n-document-title"))
 					document->SetTitle(
 						m_strings.text(document->GetAttribute<std::string>("data-i18n-document-title", "")));
-				Rml::ElementList elements;
-				document->QuerySelectorAll(elements, "[data-i18n], [data-i18n-title]");
-				// A drop-down list's options aren't DOM children once the list took them in, which it may do while the
-				// document loads, so the query doesn't find them: they come through the list.
-				Rml::ElementList selects;
-				document->GetElementsByTagName(selects, "select");
-				for (Rml::Element* select : selects)
-					if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
-						for (int i = 0; i < list->GetNumOptions(); ++i)
-						{
-							const Rml::Element* option = list->GetOption(i);
-							if (option != nullptr && option->HasAttribute("data-i18n") &&
-								std::find(elements.begin(), elements.end(), option) == elements.end())
-								elements.push_back(list->GetOption(i));
-						}
-				// Replacing a parent's contents removes its children, so handle descendants first.
-				for (auto it = elements.rbegin(); it != elements.rend(); ++it)
-				{
-					Rml::Element* element = *it;
-					if (element->HasAttribute("data-i18n"))
-					{
-						const std::string text = m_strings.text(element->GetAttribute<std::string>("data-i18n", ""));
-						element->SetInnerRML("");
-						element->AppendChild(document->CreateTextNode(text));
-					}
-					if (element->HasAttribute("data-i18n-title"))
-						element->SetAttribute(
-							"title", m_strings.text(element->GetAttribute<std::string>("data-i18n-title", "")));
-				}
+				localize(*document, m_strings);
 			}
 
 		private:
 			const StringTable& m_strings;
 		};
+	}
+
+	void localize(Rml::Element& root, const StringTable& strings)
+	{
+		Rml::ElementList elements;
+		root.QuerySelectorAll(elements, "[data-i18n], [data-i18n-title], [data-i18n-label]");
+		// A drop-down list's options aren't DOM children once the list took them in, which it may do while the
+		// document loads, so the query doesn't find them: they come through the list.
+		Rml::ElementList selects;
+		root.GetElementsByTagName(selects, "select");
+		for (Rml::Element* select : selects)
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(select))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+				{
+					const Rml::Element* option = list->GetOption(i);
+					if (option != nullptr && option->HasAttribute("data-i18n") &&
+						std::find(elements.begin(), elements.end(), option) == elements.end())
+						elements.push_back(list->GetOption(i));
+				}
+		// Replacing a parent's contents removes its children, so handle descendants first.
+		for (auto it = elements.rbegin(); it != elements.rend(); ++it)
+		{
+			Rml::Element* element = *it;
+			if (element->HasAttribute("data-i18n"))
+			{
+				const std::string text = strings.text(element->GetAttribute<std::string>("data-i18n", ""));
+				element->SetInnerRML("");
+				element->AppendChild(root.GetOwnerDocument()->CreateTextNode(text));
+			}
+			if (element->HasAttribute("data-i18n-title"))
+				element->SetAttribute("title", strings.text(element->GetAttribute<std::string>("data-i18n-title", "")));
+			if (element->HasAttribute("data-i18n-label"))
+				element->SetAttribute("label", strings.text(element->GetAttribute<std::string>("data-i18n-label", "")));
+		}
 	}
 
 	void registerLocalization(RmlUi& rmlui, const StringTable& strings)

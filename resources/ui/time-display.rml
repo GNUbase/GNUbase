@@ -25,18 +25,18 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="timeDisplay.window">
 	<div id="time-display" class="display time-display" time="position" format="timeDisplay" contextmenu="time-display-menu"/>
 	<menu id="time-display-menu">
-		<menuitem slot="timeDisplay" format="barsBeats">Bars+Beats</menuitem>
-		<menuitem slot="timeDisplay" format="seconds">Seconds</menuitem>
-		<menuitem slot="timeDisplay" format="timecode">Timecode</menuitem>
-		<menuitem slot="timeDisplay" format="samples">Samples</menuitem>
-		<menuitem slot="timeDisplay" format="userFrames">fps (User)</menuitem>
+		<menuitem slot="timeDisplay" format="barsBeats" data-i18n="timeFormat.barsBeats"/>
+		<menuitem slot="timeDisplay" format="seconds" data-i18n="timeFormat.seconds"/>
+		<menuitem slot="timeDisplay" format="timecode" data-i18n="timeFormat.timecode"/>
+		<menuitem slot="timeDisplay" format="samples" data-i18n="timeFormat.samples"/>
+		<menuitem slot="timeDisplay" format="userFrames" data-i18n="timeFormat.userFrames"/>
 		<menuseparator/>
-		<menuitem id="beat-count-only" option="beatCountOnly" command="timeDisplay.beatCountOnly">Show Beat Count Only</menuitem>
-		<menuitem id="increase-size" command="timeDisplay.increaseSize">Increase Window Size</menuitem>
-		<menuitem id="decrease-size" command="timeDisplay.decreaseSize">Decrease Window Size</menuitem>
+		<menuitem id="beat-count-only" option="beatCountOnly" command="timeDisplay.beatCountOnly" data-i18n="timeDisplay.beatCountOnly"/>
+		<menuitem id="increase-size" command="timeDisplay.increaseSize" data-i18n="timeDisplay.increaseSize"/>
+		<menuitem id="decrease-size" command="timeDisplay.decreaseSize" data-i18n="timeDisplay.decreaseSize"/>
 	</menu>
 </body>
 </rml>

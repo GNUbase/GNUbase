@@ -41,6 +41,22 @@ namespace gnubase::tests::vst3adapter
 		ParamCount = 17,
 	};
 
+	// Channel context facts the controller received through IInfoListener, reported as read-only parameter texts. The
+	// ids start above the parameters above so the two groups can grow separately.
+	enum ContextParam : uint8_t
+	{
+		ContextName = 128,       // the channel name, or "unset"
+		ContextNameLength = 129, // kChannelNameLengthKey in characters, or "unset"
+		ContextColor = 130,      // kChannelColorKey as 8 hex digits of ARGB, or "unset"
+		ContextIndex = 131,      // kChannelIndexKey, or "unset"
+		ContextCalls = 132,      // how many times setChannelContextInfos was called
+		ContextParamEnd = 133,
+	};
+
+	inline constexpr uint32_t g_contextParamCount =
+		static_cast<uint32_t>(ContextParamEnd) - static_cast<uint32_t>(ContextName);
+	inline constexpr uint32_t g_paramCount = static_cast<uint32_t>(ParamCount) + g_contextParamCount;
+
 	inline constexpr uint32_t g_maxLatency = 1000;
 	inline constexpr uint32_t g_tail = 4800;
 	inline constexpr uint8_t g_gainController = 7; // MIDI CC 7 controls Gain

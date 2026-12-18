@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -22,11 +23,11 @@ namespace gnubase::ui
 	// and an item per workspace from workspace.get, global ones (G) then project ones (P): menuitem[workspace-type]
 	// [workspace=<name>], checked for the active one, No Workspace with an empty workspace-type. A click activates it
 	// with workspace.activate. It follows workspace.changed and a new project. Use it on the UI thread; the binding
-	// must outlive it.
+	// and the string table must outlive it. The workspaces' names are user data (data-i18n-user).
 	class WorkspacesMenu final : private Rml::EventListener
 	{
 	public:
-		WorkspacesMenu(EngineBinding& binding, Rml::Element& menu);
+		WorkspacesMenu(EngineBinding& binding, const StringTable& strings, Rml::Element& menu);
 		~WorkspacesMenu() override;
 		WorkspacesMenu(const WorkspacesMenu&) = delete;
 		WorkspacesMenu& operator=(const WorkspacesMenu&) = delete;
@@ -42,6 +43,7 @@ namespace gnubase::ui
 		void show();
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		int m_fixed = 0;                                    // the menu's own items, before the workspaces
 		engine::Json m_workspaces = engine::Json::object(); // workspace.get's
