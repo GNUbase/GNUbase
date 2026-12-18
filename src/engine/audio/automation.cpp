@@ -745,6 +745,7 @@ namespace gnubase::engine
 		bool chaseSendLevels) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
+		m_quiet = automation.quiet;
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
@@ -1622,9 +1623,12 @@ namespace gnubase::engine
 			}
 			return false;
 		};
-		// A soloed-out or disabled track (m_silent) sends nothing: what its mute dropped waits until it is heard again.
+		// A soloed-out or disabled track sends nothing: what its mute dropped waits until it is heard again. That is
+		// when its automation says so, in the block in which its automation raises the heard-again flag for the chase,
+		// also where a strip of the graph from before, which is silent (m_silent), still runs.
+		const bool quiet = state.automation.quietNow();
 		jumpsUntil(0);
-		if (!state.midiMuted && !m_silent)
+		if (!state.midiMuted && !quiet)
 			resendAt = 0;
 		const graph::ProcessEvent* mute = m_faderEvents.begin();
 		// Mutes or unmutes at the mute events up to offset. A mute ends the notes that sound and then releases the
@@ -1690,7 +1694,7 @@ namespace gnubase::engine
 				}
 				const bool unmutes = !muted && state.midiMuted;
 				state.midiMuted = muted;
-				if (unmutes && !m_silent)
+				if (unmutes && !quiet)
 					resendAt = mute->offset;
 			}
 			flush(offset);

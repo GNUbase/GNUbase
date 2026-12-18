@@ -2925,9 +2925,11 @@ namespace
 	class MidiStrip
 	{
 	public:
+		// silent: a soloed-out or disabled track's strip (RenderChannel::quiet).
 		explicit MidiStrip(const std::vector<std::pair<int64_t, double>>& steps,
-			const std::vector<RenderAutomationLane>& lanes = {}, std::shared_ptr<graph::Processor> source = nullptr)
-			: m_strip(m_state, std::move(source))
+			const std::vector<RenderAutomationLane>& lanes = {}, std::shared_ptr<graph::Processor> source = nullptr,
+			bool silent = false)
+			: m_strip(m_state, std::move(source), {}, std::nullopt, silent)
 		{
 			m_channel.type = TrackType::Midi;
 			m_channel.format = ChannelFormat::None;
@@ -3263,6 +3265,32 @@ TEST_CASE("values whose places a MIDI track's mute ends take in a full event buf
 		CHECK(full[i].type == Type::NoteOff);
 	CHECK(midiValuesOf(strip.play({})) ==
 		MidiValues{{g_controller, 10, 0, 0, 3}, {g_program, 10, 0, 6, 0xFFFFFFFFU}, {g_controller, 10, 0, 1, 90}});
+}
+
+TEST_CASE("a MIDI track heard again sends what its mute kept in the block whose automation hears it, whichever graph "
+		  "plays",
+	"[unit]")
+{
+	using Type = graph::ProcessEvent::Type;
+	// The automation comes a block before the graph with the new strips: the strip of the graph from before is silent
+	// where the track is heard again, the new one isn't where it is still soloed out.
+	const bool silentStrip = GENERATE(false, true);
+	CAPTURE(silentStrip);
+	MidiStrip strip({}, {}, nullptr, silentStrip);
+	RenderChannel channel = strip.channel();
+	channel.muted = true;
+	channel.silent = true;
+	channel.quiet = true;
+	strip.setChannel(channel);
+	CHECK(strip.play({midiEvent(Type::Controller, 10, 0, 1, 5)}).empty());
+	// Unmuted while still soloed out: it stays.
+	channel.muted = false;
+	strip.setChannel(channel);
+	CHECK(strip.play({}).empty());
+	channel.silent = false;
+	channel.quiet = false;
+	strip.setChannel(channel);
+	CHECK(midiValuesOf(strip.play({})) == MidiValues{{g_controller, 0, 0, 1, 5}});
 }
 
 TEST_CASE("a MIDI track of another project on the channel doesn't get what the old one's mute kept", "[unit]")

@@ -167,6 +167,9 @@ namespace gnubase::engine
 		std::shared_ptr<const std::atomic<HeardAgain>> heardAgain() const { return m_heardAgain; }
 		// Audio thread, after play: how the track is heard again in this block.
 		HeardAgain heardNow() const noexcept { return m_heardAgain->load(std::memory_order_relaxed); }
+		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
+		// (ChannelAutomation::quiet). It can come a block before or after the graph whose strips are silent.
+		bool quietNow() const noexcept { return m_quiet; }
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
 		// its button (ChannelAutomation::buttonMuted). The instrument that chases the track (ChaseTrack::buttonMuted),
 		// which runs after it in the block, leaves the track out of its chase while it is set: a mute button change
@@ -214,6 +217,7 @@ namespace gnubase::engine
 
 		// Audio thread.
 		uint64_t m_played = 0; // the revision played last
+		bool m_quiet = false;  // the quiet of the automation played last
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.

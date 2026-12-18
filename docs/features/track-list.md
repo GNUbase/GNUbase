@@ -361,8 +361,9 @@ events refresh the choices, without adding project reads on level changes. The c
   leaves a track out of its chase in the blocks whose automation its mute button mutes; `tests/automation_tests.cpp`
   has the strip forget what the mute kept of the kinds chased for a track heard again, of a soloed-out track's whole
   chase and of an unrouted track's chase in its events, the player hand the mute button to the instrument's chase with
-  the automation it plays, a value changed, muted before a block played it and set back, sending nothing again;
-  `tests/transport_tests.cpp` has the jumps that the sequencer, the automation and the mute find;
+  the automation it plays, a value changed, muted before a block played it and set back, sending nothing again, and a
+  track heard again sending what its mute kept in the block whose automation hears it, also from a strip of the graph
+  from before; `tests/transport_tests.cpp` has the jumps that the sequencer, the automation and the mute find;
   `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
   tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without tracks

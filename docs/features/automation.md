@@ -266,8 +266,9 @@ keeps ([track-list.md](track-list.md)). The strip gets that copy only on a MIDI 
 the only strip that reads it. The strip finds those values among what its source passes on at their sample, also when
 the source leaves one out. What doesn't fit into the block next to the block's own events follows at the start of the
 next block, after the values sent again there and unless an event of its kind came in between. A soloed-out or disabled
-track sends none of it: the values wait until it is heard again. Heard again after playback moved while it was muted or
-silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows
+track sends none of it: the values wait until it is heard again, as the automation of the block says
+(`AutomationPlayer::quietNow`): in the block in which the chase hears it too, also where a strip of the graph from
+before still runs. Heard again after playback moved while it was muted or silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows
 the channel's values, if the chase settings chase that kind, and the kinds of its track's own chase in that block, and
 forgets what the mute kept of them before it sends the rest, also a value that the track's MIDI input sent into the
 mute, as a jump does ([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the
