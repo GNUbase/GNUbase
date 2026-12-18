@@ -11,8 +11,8 @@ audio event at `position` (sample frames from the project start, rebased to the 
 track of its own: the first on `track` if given, the others on new audio tracks named after them with their channel
 format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go one after another on one track:
 `track`, or a new one. Files that are split (below) aren't placed by either: `track` takes the first file that isn't.
-Before #480, `track` alone put every file on that track; `oneTrack` with `track` does that now, so the command's
-version is 2.
+Before #480, `track` alone put every file on that track; `oneTrack` with `track` does that now. The command's result is
+the job (version 3, since #611), whose result has the tracks, media files and events.
 
 MP3 and Ogg Vorbis files are always converted, whatever the options say (reference manual p. 360): each is written as
 a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
@@ -45,10 +45,12 @@ The options of the reference's Import Options dialog:
   and `oneTrack` say.
 
 With **clipsOnly** the files only go into the pool, as clips without tracks or events (the pool's Import Medium,
-[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a saved project. Files are read, converted and split on
-the command thread, as `media.convert` does; the import is one undo step ("Import audio files") made of the `media.add`,
-`clip.add`, `track.add` and `audioEvent.add` a client would send, so it emits their events. If a file fails, nothing is
-imported and the files the import wrote are removed. Undo leaves written files on disk, as for `media.convert`.
+[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a saved project. Reads, conversions and splits run as a
+job, off the command thread, as `media.convert` does, and the command returns the job at once; `job.progress` says which
+file it works on and `job.cancel` stops it. Once the job finishes, the import is one undo step ("Import audio files")
+made of the `media.add`, `clip.add`, `track.add` and `audioEvent.add` a client would send, so it emits their events. A
+cancelled or failed job changes nothing and removes the files it wrote. Undo leaves written files on disk, as for
+`media.convert`, whose job removes only files it created and refuses a path a running conversion writes.
 
 ## MIDI files
 
@@ -193,9 +195,7 @@ Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs 
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
 instruments; the export options of the MIDI File page. Import of audio from video and REX files; audio CDs have their
-engine side only ([audio-cd-import.md](audio-cd-import.md)). Converting as a job: files are converted on the command
-thread, which waits for a long MP3 file (as for `media.convert`). Removing the files an unsaved project made
-(recordings and converted imports) when it is closed without saving.
+engine side only ([audio-cd-import.md](audio-cd-import.md)).
 
 ## Checks
 
@@ -204,12 +204,13 @@ MP3) onto new tracks at a position and undoes it in one step, lays files out one
 `track`, converts MP3 and Ogg Vorbis files without `convert` to WAV files with the signal they decode to (into the media
 folder, also with `copy` and `clipsOnly`, and in an unsaved project into `Recordings`, which the first save copies into
 the media folder as an undo step of its own, and removed again when a later file fails, refused without a folder to
-convert into) and leaves FLAC files as they are, converts a 44.1 kHz WAV file and an MP3 file into the media folder and
-leaves a 48 kHz file where it is, splits stereo and 5.1 files into mono files per speaker, splits and converts a 44.1
-kHz stereo file in one pass, which leaves only its two mono files in the media folder, names split files as each
-`nameFormat` says, copies with one job, puts the first file on a given track and the others on new tracks (one undo
-step), places only the files that aren't split with `track`, and rejects what it can't do, removing converted files when
-a later file fails.
+convert into, and which stay there when the unsaved project closes without saving), converts as a job that adds the
+import as one undo step when it finishes and, cancelled partway through, removes its partial file and adds no undo step,
+and leaves FLAC files as they are, converts a 44.1 kHz WAV file and an MP3 file into the media folder and leaves a 48
+kHz file where it is, splits stereo and 5.1 files into mono files per speaker, splits and converts a 44.1 kHz stereo
+file in one pass, which leaves only its two mono files in the media folder, names split files as each `nameFormat` says,
+copies with one job, puts the first file on a given track and the others on new tracks (one undo step), places only the
+files that aren't split with `track`, and rejects what it can't do, removing converted files when a later file fails.
 `tests/fileimport_tests.cpp` drives the app's UI through the automation API: the File > Import items, the Import Options
 dialog with its disabled options, Cancel and Import Files on One Track at the project cursor; File > Import > Audio File
 with the file dialog answered as the user would, onto the selected musical audio track (the first file, all of them with

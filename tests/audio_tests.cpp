@@ -689,6 +689,14 @@ TEST_CASE("audio.set changes the device's settings and keeps the others", "[unit
 	CHECK(device.at("blockSize") == 128);
 	CHECK(device.at("outputChannels") == 4); // the dummy device's own settings stay
 	CHECK(device.at("outputLatency") == 300);
+	CHECK(device.at("adjustRecordLatency") == true); // the reference's default
+
+	// Adjust for Record Latency is a device setting, kept by audio.set and audio.reset.
+	device = run(client, "audio.set", {{"adjustRecordLatency", false}}).at("device");
+	CHECK(device.at("adjustRecordLatency") == false);
+	device = run(client, "audio.set", {{"recordShift", 1}}).at("device");
+	CHECK(device.at("adjustRecordLatency") == false);
+	CHECK(run(client, "audio.reset").at("device").at("adjustRecordLatency") == false);
 
 	// A running device runs on with the new settings.
 	run(client, "audio.start");

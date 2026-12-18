@@ -213,8 +213,8 @@ namespace gnubase::ui
 		}
 	}
 
-	InfoLine::InfoLine(EventDisplay& display, EngineBinding& binding, Rml::Element& root)
-		: m_display(display), m_binding(binding), m_stepOwner(binding.stepOwner("info line")),
+	InfoLine::InfoLine(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+		: m_display(display), m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("info line")),
 		  m_root(root.GetObserverPtr()),
 		  // Another project ends the edits in progress without taking them: the ids may be the new project's too.
 		  m_reset(binding.on("project.reset",

@@ -44,9 +44,11 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void processors();
-		// The instrument selector (reference manual p. 984): the active collection's offered built-in instruments,
-		// its search field and the Plug-in Collections and Options submenu, for the slot it opened for.
+		// The instrument selector (reference manual p. 984): the active collection's offered built-in and third-party
+		// instruments, its search field and the Plug-in Collections and Options submenu, for the slot it opened for.
 		void fillSelector();
+		// The display name of an instrument id: a built-in's from processor.list, a plugin's from plugins.get.
+		std::string displayName(const std::string& id) const;
 		void request();
 		void read(const engine::Json& project);
 		void show();

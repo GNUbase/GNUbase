@@ -23,9 +23,11 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   SysEx aren't, nor are data entry (controllers 6 and 38) and the parameter numbers (98-101) on their own, which mean
   something only in their order; a registered or assignable controller is chased by its number instead, sent as the four
   control changes it plays as (#2331): the last value of each registered and assignable parameter the sequence has, one
-  compact chase slot each (`MidiSequence::parameters`), not one per channel and number. Controller events are chased
-  from the whole track, or with `midi.chaseBeyondParts` off only from the MIDI parts under the position; outside parts,
-  then, none, except a sound slot's output events, which are the track's and chased all the same
+  compact chase slot each (`MidiSequence::parameters`), not one per channel and number. The sequencer's chase state
+  (`ChaseScratch`) is sized in `setSequence` to the kinds its chase tracks use, its parameter slots included, so it
+  keeps no fixed table and chases however many parameters the sequence has. Controller events are chased from the whole
+  track, or with `midi.chaseBeyondParts` off only from the MIDI parts under the position; outside parts, then, none,
+  except a sound slot's output events, which are the track's and chased all the same
   ([articulation-maps.md](articulation-maps.md), #1521). Each controller event in the render snapshot knows its part
   (`RenderController::part`), so an overlapping part that ended before the position isn't chased. An instrument track
   chases the controller events of the MIDI tracks routed to it together with its own (`MidiSequence::chase`), so the
@@ -47,9 +49,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   however long the track. The engine hands the settings to every sequencer (`AudioEngine::setChase`) when it starts and
   whenever `settings.set` or `settings.reset` changes one; the audio thread reads them as one atomic byte. A chase that
   doesn't fit into the sequencer's event buffer goes on in the next blocks, each controller event once; the notes are
-  those that sound at the position where they fit. Not chased yet: an instrument that a running track gets anew (a new
-  instrument, a MIDI track routed to another one) waits for the next jump; a new sequencer (a loaded project, a new
-  track, an undo) chases once the cursor moves or playback starts, and editing a controller event before the cursor
-  while stopped doesn't chase again. The index is rebuilt with every graph rebuild; caching it per channel can come when
-  large projects need it.
+  those that sound at the position where they fit. If a new sequence arrives while a chase is still to send, the
+  sequencer chases the control changes, programs and pitch bends again there, holding the parameter entries back
+  (#2331). Not chased yet: an instrument that a running track gets anew (a new instrument, a MIDI track routed to
+  another one) waits for the next jump; a new sequencer (a loaded project, a new track, an undo) chases once the cursor
+  moves or playback starts, and editing a controller event before the cursor while stopped doesn't chase again. The
+  index is rebuilt with every graph rebuild; caching it per channel can come when large projects need it.
 - Processors that follow the tempo read it from the transport block: the audio engine sets `TransportBlock::tempo` from the project's tempo map, which the render snapshot carries, at each block's position.

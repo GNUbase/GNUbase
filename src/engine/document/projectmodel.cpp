@@ -1791,14 +1791,19 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(Project& project, CommandContext& context)
+		Json createRackInstrument(Project& project, CommandContext& context, const plugins::PluginManager& manager,
+			const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
-			require(info != nullptr && info->instrument, "select a built-in instrument");
-			const std::string name = parameters.value("name", std::string());
-			const std::string title = name.empty() ? info->name : name;
+			if (info != nullptr)
+				require(info->instrument, instrument + " is not an instrument");
+			else
+				requireInstrumentPlugin(manager, hosts, instrument);
+			std::string title = parameters.value("name", std::string());
+			if (title.empty())
+				title = info != nullptr ? std::string(info->name) : manager.entry(instrument).value("name", instrument);
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
@@ -3597,6 +3602,19 @@ namespace gnubase::engine
 				require(!sameFile(path, media.path), "path is media file " + idText(id) + "; choose a new file");
 		}
 
+		// Creates path if there is no file there yet and says whether it did; false if a file is already there.
+		// Throws CommandError if it can't be created for another reason.
+		bool createNewFile(const std::string& path)
+		{
+			if (detail::openFile(path, "wbx"))
+				return true;
+			const std::string problem = detail::lastError();
+			std::error_code error;
+			if (std::filesystem::exists(std::filesystem::u8path(path), error))
+				return false;
+			throw CommandError("can't create " + path + ": " + problem);
+		}
+
 		// media.relink; openedProject is the open project's ProjectModel::openedRevision.
 		Json relinkMedia(Project& project, CommandContext& context, uint64_t openedProject)
 		{
@@ -3668,18 +3686,70 @@ namespace gnubase::engine
 			return {{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
 
-		Json convertMedia(Project& project, CommandContext& context)
+		// media.convert's job: writes the converted file on the job's thread, then adds it as a media file in one
+		// undo step when it finishes. A cancelled or failed conversion removes the file it wrote.
+		Json startConvertMedia(const Project& project, Jobs& jobs, uint64_t opened, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			const MediaFile& source = find(project.media, parameters.at("media").get<ObjectId>(), "media file");
+			const std::string path = parameters.at("path").get<std::string>();
+			requireNewMediaPath(project, path);
+			require(!jobs.writesFile(std::filesystem::u8path(path)),
+				"path " + path + " is being written by another job; choose a new file");
+			const double sampleRate = parameters.value("sampleRate", project.sampleRate);
+			require(sampleRate > 0.0, "sampleRate must be positive");
+			const ObjectId mediaId = source.id;
+			const std::string from = source.path;
+			return Json{{"job",
+				jobs.start(
+					"media.convert",
+					[mediaId, from, path, sampleRate, opened](JobContext& job)
+					{
+						std::vector<std::string> written;
+						try
+						{
+							const std::string detail = std::filesystem::u8path(path).filename().u8string();
+							job.checkCancelled();
+							job.progress(0.0, detail);
+							job.checkCancelled();
+							// Only a file this job created is removed again if the conversion fails.
+							if (createNewFile(path))
+								written.push_back(path);
+							convertSampleRate(from, {path}, sampleRate,
+								[&](double fraction)
+								{
+									job.checkCancelled();
+									job.progress(fraction, detail);
+									job.checkCancelled();
+								});
+							job.checkCancelled();
+							if (!projectStillOpen(job, opened))
+								throw std::runtime_error("another project was opened meanwhile");
+							return job.command(
+								"media.finishConvert", {{"media", mediaId}, {"from", from}, {"path", path}});
+						}
+						catch (...)
+						{
+							removeFiles(written);
+							throw;
+						}
+					},
+					std::filesystem::u8path(path).parent_path(), nullptr, nullptr, std::filesystem::u8path(path))}};
+		}
+
+		Json finishConvertMedia(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const ObjectId id = parameters.at("media").get<ObjectId>();
+			const MediaFile& source = find(project.media, id, "media file");
+			require(source.path == parameters.at("from").get<std::string>(),
+				"media file " + idText(id) + " changed meanwhile");
 			MediaFile media;
 			media.path = parameters.at("path").get<std::string>();
 			requireNewMediaPath(project, media.path);
-			const double sampleRate = parameters.value("sampleRate", project.sampleRate);
-			require(sampleRate > 0.0, "sampleRate must be positive");
 			try
 			{
-				const AudioFileInfo info = convertSampleRate(source.path, {media.path}, sampleRate);
+				const AudioFileInfo info = AudioFileReader::open(media.path)->info();
 				media.sampleRate = info.sampleRate;
 				media.channels = info.channels;
 				media.length = info.frames;
@@ -6505,8 +6575,10 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"instrument.createRack", 1,
-				"Creates a built-in rack instrument in an instance folder under the top-level Rack Instruments folder, "
-				"reusing the first folder of that name or adding it. name defaults to the processor's name. output "
+				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
+				"reusing the first folder of that name or adding it. instrument is a built-in instrument (see "
+				"processor.list) or a plugin instrument id (\"<format>:<id>\", as channel.set takes). name defaults "
+				"to the instrument's name. output "
 				"is its audio destination, as in track.add. midiTrack (default true) also creates a MIDI track at the "
 				"top level, named after and routed to the instrument. All additions are one undo step; failure adds "
 				"nothing. The instrument starts with its default preset's sound (instrument.setDefaultPreset), and the "
@@ -6519,7 +6591,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", createRackInstrument);
+			"Add Rack Instrument", [&manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(project, context, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
@@ -7021,15 +7094,32 @@ namespace gnubase::engine
 				false},
 			[this](Project& project, CommandContext& context)
 			{ return relinkMedia(project, context, m_openedRevision); });
-		add(engine,
-			{"media.convert", 1,
+		addControl(engine,
+			{"media.convert", 2,
 				"Converts a media file to another sample rate (by default the project's), writes the result to path as "
 				"a 32-bit float WAV file and adds it as a new media file. path must not be one of the project's media "
-				"files.",
+				"files, nor one a running conversion writes. Runs as a job, off the command thread: returns the job at "
+				"once, job.progress says how far the conversion is, and job.cancel stops it. Once it finishes the "
+				"media file is added as one undo step (\"Convert media file\"); a cancelled or failed conversion "
+				"changes nothing and removes only a file it created. job.result is {media}.",
 				objectSchema(
 					{{"media", idSchema}, {"path", stringSchema}, {"sampleRate", numberSchema}}, {"media", "path"}),
+				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
+			[this, &jobs](CommandContext& context)
+			{ return startConvertMedia(project(), jobs, m_openedRevision, context); });
+		addEdit(engine,
+			{"media.finishConvert", 1,
+				"Internal Convert media job edit: adds the converted file as a media file, as one undo step named "
+				"Convert media file. Engine-posted work only; clients use media.convert.",
+				objectSchema(
+					{{"media", idSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"media", "from", "path"}),
 				resultSchema({"media"}), false},
-			convertMedia);
+			"Convert media file",
+			[](Project& project, CommandContext& context)
+			{
+				require(context.internal(), "only a Convert media job can finish it");
+				return finishConvertMedia(project, context);
+			});
 		add(engine,
 			{"media.stretch", 1,
 				"Time-stretches and pitch-shifts a media file, writes the result to path as a 32-bit float WAV file "

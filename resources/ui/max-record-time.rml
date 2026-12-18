@@ -26,7 +26,7 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="maxRecordTime.title">
 	<div id="record-time" class="display"/>
 </body>
 </rml>

@@ -70,12 +70,14 @@ emits `plugins.changed`; the plugin host manager calls it when a plugin fails tw
 ## What the selectors offer
 
 `plugin.insert` refuses a plugin that is hidden or outside its kind's active collection (`PluginManager::offered`).
-`processor.list` stays complete — the drum machine and sampler panels, the instruments' Programs and the control panels
-read parameters from it, also for plugins the selectors don't offer — but each processor has an `offered` flag saying
-whether the selectors offer it. The pickers that insert plugins list only the offered ones: the insert effect selector,
-which lists the offered built-in effects of `processor.list` and the offered third-party effects of `plugins.get`, and
-the add track dialog's instrument choice. A slot or track that already holds a plugin the manager no longer offers still
-shows its name and control panel.
+`processor.list` stays complete — the drum machine and sampler panels, the instruments' Programs and the control
+panels read parameters from it, also for plugins the selectors don't offer — but each processor has an `offered` flag
+saying whether the selectors offer it. The pickers that insert plugins list only the offered ones: the insert effect
+selector, which lists the offered built-in effects of `processor.list` and the offered third-party effects of
+`plugins.get`, and the instrument selector, the add track dialog's instrument choice and the Add Rack Instrument
+dialog, which list the offered built-in instruments of `processor.list` and the offered third-party instruments of
+`plugins.get`. A slot or track that already holds a plugin the manager no longer offers still shows its name and
+control panel.
 
 ## Collections
 
@@ -130,7 +132,8 @@ FST adapters do not exist yet, so only CLAP and VST3 files can be scanned.
 - `tests/addtrack_tests.cpp`: the add track dialog's instrument choice leaves out an instrument hidden through
   `plugins.setHidden`, and lists it again once it is shown.
 - `tests/mcptools_tests.cpp`: an MCP client lists the known plugins with `plugins.get` and inserts the built-in test
-  effect it finds; see [plugin-slots.md](plugin-slots.md).
+  effect it finds, and scans a test plugin file through `plugins.scan`, waiting for `plugins.scanned`; see
+  [plugin-slots.md](plugin-slots.md).
 - `tests/pluginhost_tests.cpp`: a plugin that fails twice in its host process is put on the blocklist with its reason
   (see [plugin-recovery.md](plugin-recovery.md)).
 - `tests/coverage_tests.cpp` covers every command's MCP tool and Lua binding.

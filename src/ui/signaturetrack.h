@@ -121,7 +121,7 @@ namespace gnubase::ui
 	class SignatureLane
 	{
 	public:
-		SignatureLane(EventDisplay& display, EngineBinding& binding);
+		SignatureLane(EventDisplay& display, EngineBinding& binding, const StringTable& strings);
 		SignatureLane(const SignatureLane&) = delete;
 		SignatureLane& operator=(const SignatureLane&) = delete;
 		SignatureLane(SignatureLane&&) = delete;
@@ -154,14 +154,15 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for the binding's answers after it went
 		SignatureRow m_row;
 		Rml::Element* m_bars = nullptr; // .signature-bars, behind the events
 		std::function<void()> m_onSelect;
-		uint64_t m_track = 0;                             // the signature track, 0 without one
-		bool m_showClickPatterns = false;                 // its Show Click Patterns
-		ClickPatternEditor m_clickEditor{m_binding};      // on a time signature event's own pattern
-		engine::metronome::MetronomeSettings m_metronome; // the project's click patterns, per signature
+		uint64_t m_track = 0;                                   // the signature track, 0 without one
+		bool m_showClickPatterns = false;                       // its Show Click Patterns
+		ClickPatternEditor m_clickEditor{m_binding, m_strings}; // on a time signature event's own pattern
+		engine::metronome::MetronomeSettings m_metronome;       // the project's click patterns, per signature
 		std::optional<std::pair<time::TimeSignature, std::vector<uint8_t>>> m_copiedPattern;
 		bool m_loading = false;
 		bool m_stale = false;
