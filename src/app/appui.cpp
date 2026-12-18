@@ -2232,23 +2232,24 @@ namespace gnubase::app
 		for (const engine::Json& macro : m_keySettings.at("ui.macros"))
 		{
 			const std::string name = macro.value("name", std::string());
-			items += "<menuitem command=\"macro." + Rml::StringUtilities::EncodeRml(name) + "\">" +
+			items += "<menuitem command=\"macro." + Rml::StringUtilities::EncodeRml(name) + "\" data-i18n-user=\"\">" +
 				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 		}
 		if (!items.empty())
 			items += "<menuseparator/>";
-		menu->SetInnerRML(items + "<menuitem command=\"window.keyCommands\">Key Commands...</menuitem>");
+		menu->SetInnerRML(items + "<menuitem command=\"window.keyCommands\">" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("menu.edit.keyCommands")) + "</menuitem>");
 		// Edit > Scripts: the user scripts, and the script console (docs/features/scripts.md).
 		if (Rml::Element* scripts = document->GetElementById("scripts-menu"))
 		{
 			items.clear();
 			for (const auto& [name, file] : m_scripts)
-				items += "<menuitem command=\"script." + Rml::StringUtilities::EncodeRml(name) + "\">" +
-					Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+				items += "<menuitem command=\"script." + Rml::StringUtilities::EncodeRml(name) +
+					"\" data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 			if (!items.empty())
 				items += "<menuseparator/>";
 			scripts->SetInnerRML(items + "<menuitem command=\"window.scriptConsole\">" +
-				Rml::StringUtilities::EncodeRml(m_strings.text("console.title")) + "</menuitem>");
+				Rml::StringUtilities::EncodeRml(m_strings.text("menu.edit.scriptConsole")) + "</menuitem>");
 		}
 		m_menu.reset(); // its items are gone
 		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);

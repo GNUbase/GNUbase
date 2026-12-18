@@ -257,7 +257,7 @@ namespace gnubase::ui
 				const std::string id = std::to_string(version.at("id").get<int>());
 				rml += R"(<menuitem class="track-version)";
 				rml += version.at("id") == track.at("activeVersion") ? " checked" : "";
-				rml += R"(" version=")";
+				rml += R"(" data-i18n-user="" version=")";
 				rml += id;
 				rml += R"(">)";
 				rml += Rml::StringUtilities::EncodeRml(version.at("name").get<std::string>());
