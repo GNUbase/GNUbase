@@ -164,9 +164,11 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   come and go, go through `Docking::arrangeSections(element)` once they are in the document: the element and the
   containers and setup panes in it get the user's order and hidden sections at once. A set that has no container yet,
   such as on a project without channels, is learned from the first one that comes this way, which fills its setup
-  panes too. Containers in a docked panel's content are arranged, and their set learned, when the panel shows. The code
-  that adds containers asks for this, rather than the docking system looking for new ones: RmlUi reports no changes to
-  the document, and searching every document in each frame would cost time on a large mixer.
+  panes too. Containers in a docked panel's content are arranged, and their set learned, when its tab group is built;
+  what a panel adds later, such as a new channel in the lower-zone mixer, and what it fills only once it starts to
+  show, goes through `arrangeSections` too. The code that adds containers asks for this, rather than the docking
+  system looking for new ones: RmlUi reports no changes to the document, and searching every document in each frame
+  would cost time on a large mixer.
 
 The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
 `transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
@@ -187,8 +189,9 @@ only come after `attach`.
 Dragging a zone's splitter sizes the zone, between its `min-width` or `min-height` and what leaves the flexible
 elements of its row or column, such as the column with the main zone, their minimums: zones have at least 120 by 80 dp,
 the column with the main zone 200 dp wide (base.rcss). So the Channel zone takes its room from the main zone, not from
-the left zone next to it, whether that shows or not. The size is saved when
-the drag ends. A double click on a splitter collapses its zone; showing the zone again restores its size.
+the left zone next to it, whether that shows or not. When the window is too narrow for every zone, the side zones shrink
+toward those minimums before the window's content is pushed out. The size is saved when the drag ends. A double click on
+a splitter collapses its zone; showing the zone again restores its size.
 
 A splitter also sizes a resizable element inside a zone, which isn't a zone itself: the project window's track list,
 whose divider sits between it and the event display in the main zone ([track-list.md](track-list.md)). Its size goes
@@ -329,12 +332,12 @@ Double-click opens Editor in a Window the last two open the editor window instea
 
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
 (p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
-transport bar has. Sections in a panel that shows in a window of its own keep the document's order; the Channel zone's
-contents (p. 73) with the channel strip (#107), shown as its zone's one tab until then; a theme look for tabs at the
-bottom, whose active tab has its marker on the side away from the panels; dragging a tab out of its zone to open it in a
-window; and after live reload, what the app fills outside panels (the transport bar and its sections, the event display,
-the mixer, editor and transport panel windows) stays empty until GNUbase opens again. Of the movable strips (#1322):
-dragging a strip out of its window to float it; docking a strip inside a zone (left, right, lower).
+transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
+then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a
+tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport bar
+and its sections, the event display, the mixer, editor and transport panel windows) stays empty until GNUbase opens
+again. Of the movable strips (#1322): dragging a strip out of its window to float it; docking a strip inside a zone
+(left, right, lower).
 
 ## Checks
 
@@ -415,6 +418,10 @@ presets, new strips, live reload, redocking and the F3 window's independent layo
 and 1024x684 in Debug and Release. The existing floating-panel Tab test checks ordinary focus navigation. Section
 documents discover definitions once before applying the shared layout; the apply loop does not repeat discovery.
 
+`tests/docking_tests.cpp` also checks a setup pane beside the arranged element and a setup pane added later getting
+their buttons in the user's order and checked, a container or setup pane with an empty set name being ignored, a Close
+button in a zone with tabs at the top sitting in its tab row, side zones shrinking toward their minimums in a narrow
+window, and the app's panel commands and pool command results raising a floating panel's window.
 `tests/shell_tests.cpp` checks on the fake window system that closing the focused window gives the focus to the
 frontmost window that isn't minimized. In the app's UI, `tests/historypanel_tests.cpp`,
 `tests/mixerwindow_tests.cpp` and `tests/poolpanel_tests.cpp` check that `window.history`, `window.lowerZoneMixer`,
