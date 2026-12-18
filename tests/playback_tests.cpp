@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "engine/graph/events.h"
 #include "engine/graph/processor.h"
+#include "testutils/heldcuethread.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1570,6 +1571,43 @@ TEST_CASE(
 	CHECK(transport.at("playing") == true);
 	CHECK(transport.at("countingIn") == false);
 	CHECK(transport.at("position").get<int64_t>() > 36000);
+	run(song.client, "transport.stop");
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+}
+
+TEST_CASE("a locate while the audio thread plays on after the command thread stopped it keeps the voice it reads",
+	"[integration][realtime]")
+{
+	// The command thread takes playback for stopped while the audio thread still plays: until it applies a stop, or
+	// here after a record off that only punches out, as the count-in has ended before the command thread saw it (the
+	// cue thread, held, doesn't post transport.update). A locate's exact cue meanwhile must leave the voice the audio
+	// thread reads alone: playback plays on from it until it goes there.
+	const gnubase::test::TempDir dir;
+	Song song(256);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 96000));
+	song.add({track.id, 0, 0, 96000, 2}, clip);
+	run(song.client, "metronome.set",
+		{{"countIn",
+			{{"enabled", true}, {"bars", 1}, {"signature", "custom"},
+				{"customSignature", {{"numerator", 1}, {"denominator", 16}}}}}}); // 6000 frames
+	gnubase::test::HeldCueThread held(song.engine);
+	run(song.client, "audio.start");
+	REQUIRE(held.waitUntilHeld());
+	run(song.client, "transport.locate", {{"position", 24000}});
+	run(song.client, "transport.record");
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (song.engine.playbackPosition() < 24000 + 512 && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	REQUIRE(song.engine.playbackPosition() >= 24000 + 512);
+	run(song.client, "transport.record", {{"record", false}});
+	// Several blocks between the locate's cue and sending it, for the audio thread to play on meanwhile.
+	song.engine.setLocateCuedHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); });
+	run(song.client, "transport.locate", {{"position", 60000}});
+	song.engine.setLocateCuedHook({});
+	playUntil(song, played(song) + 4800);
+	CHECK(held.release());
 	run(song.client, "transport.stop");
 	run(song.client, "audio.stop");
 	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);

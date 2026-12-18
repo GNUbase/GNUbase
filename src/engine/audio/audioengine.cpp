@@ -385,7 +385,6 @@ namespace gnubase::engine
 							const std::scoped_lock lock(m_cueMutex);
 							return m_cueState; // keeps the arranger plans alive while it cues
 						}();
-						cue.playing = state.playing;
 						cue.settings = state.settings;
 						// The plan of the generation the transport's published state walks, not the newest one: a
 						// chain edit the audio thread hasn't played yet must not make this cue walk the new plan
@@ -396,15 +395,19 @@ namespace gnubase::engine
 						// Read first: a request seen applied then shows where the audio thread went (transport.h). The
 						// count-in comes before the cursor because it ends after the cursor has moved.
 						const uint64_t applied = m_transport.appliedRequests();
+						const bool rolling = m_transport.rolling();
 						const time::Samples countInStart = m_transport.countInStart();
 						cue.position = m_transport.position();
+						// As playing while the audio thread still plays, as until it applies a stop: an exact cue
+						// would take the voices it reads (CueState::playsOn).
+						cue.playing = state.playing || rolling;
 						// At a locate the command thread has cued and not sent yet, as its cue did but over this
 						// window: exactly there, keeping the voices the transport plays on from (#1136). At a start the
 						// command thread cued, until the audio thread plays from there, and while it counts in, where
 						// playback starts after it; either may begin while this cues: the voice it reads stays.
 						if (state.locate >= 0)
 						{
-							cue.playsOn = state.playsOn(applied, countInStart, cue.position);
+							cue.playsOn = state.playsOn(applied, countInStart, cue.position, rolling);
 							cue.position = state.locate;
 							cue.playing = false;
 						}
@@ -465,6 +468,19 @@ namespace gnubase::engine
 		const std::scoped_lock order(m_cueOrderMutex); // after a cue the cue thread may be making for the old position
 		const std::scoped_lock lock(m_cueMutex);
 		m_cueState.locate = position;
+	}
+
+	time::Samples AudioEngine::playsOn()
+	{
+		const CueState state = [this]
+		{
+			const std::scoped_lock lock(m_cueMutex);
+			return m_cueState;
+		}();
+		const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
+		const bool rolling = m_transport.rolling();
+		const time::Samples countInStart = m_transport.countInStart();
+		return state.playsOn(applied, countInStart, m_transport.position(), rolling);
 	}
 
 	void AudioEngine::rotatePlans(const std::shared_ptr<const ArrangerPlan>& newest)
@@ -4569,9 +4585,10 @@ namespace gnubase::engine
 		}
 		if (m_device && !m_transport.playing())
 		{
+			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
 			cueStart(m_transport.startPosition(from), m_transport.playStart(from));
-			cue(m_transport.startPosition(from), false, m_device->format().blockSize, true,
-				m_transport.playStart(from));
+			cue(m_transport.startPosition(from), false, m_device->format().blockSize, true, m_transport.playStart(from),
+				on);
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
 		}
@@ -4619,8 +4636,9 @@ namespace gnubase::engine
 		const time::Samples from = m_transport.startPosition();
 		if (m_device)
 		{
+			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
 			cueStart(from, -1);
-			cue(from, false, m_device->format().blockSize, true);
+			cue(from, false, m_device->format().blockSize, true, -1, on);
 		}
 		return countInAt(from);
 	}
@@ -5016,15 +5034,7 @@ namespace gnubase::engine
 			cueLocate(position);
 			try
 			{
-				const CueState state = [this]
-				{
-					const std::scoped_lock lock(m_cueMutex);
-					return m_cueState;
-				}();
-				const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
-				const time::Samples countInStart = m_transport.countInStart();
-				cue(position, false, m_device->format().blockSize, true, -1,
-					state.playsOn(applied, countInStart, m_transport.position()));
+				cue(position, false, m_device->format().blockSize, true, -1, playsOn());
 				std::function<void()> hook;
 				{
 					const std::scoped_lock lock(m_locateCuedHookMutex);
