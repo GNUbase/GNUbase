@@ -477,6 +477,7 @@ namespace gnubase::engine
 		// its mute still ends the notes that sound.
 		automation->silent = channel.type == TrackType::Midi && channel.silent;
 		automation->quiet = (channel.type == TrackType::Midi || channel.type == TrackType::Instrument) && channel.quiet;
+		automation->buttonMuted = channel.type == TrackType::Midi && channel.muted;
 		for (const auto& [number, value] :
 			{std::pair{uint8_t{7}, channel.midiVolume}, std::pair{uint8_t{10}, channel.midiPan}})
 			if (value)
@@ -666,6 +667,18 @@ namespace gnubase::engine
 	{
 		automation->revision = ++m_revision;
 		const ChannelAutomation& old = m_automation.latest();
+		// What the audio thread heard last (m_heardPlayed), or may hear last before it plays this automation: the
+		// automation it plays now, read first, so that one it moved on from since is m_heardPlayed by then, and the
+		// newest, which it may still take; no other.
+		const ChannelAutomation* used = m_automation.used();
+		const uint64_t heard = m_heardPlayed.load();
+		const auto heardSet = std::find_if(m_heardLanes.begin(), m_heardLanes.end(),
+			[heard](const HeardLanes& set) { return heard != 0 && set.revision == heard; });
+		const std::vector<PlayedLane>* heardLast = heardSet != m_heardLanes.end() ? &heardSet->lanes : nullptr;
+		std::array<const ChannelAutomation*, 2> mayHear{used, &old};
+		for (const ChannelAutomation*& other : mayHear)
+			if (other != nullptr && (other->silent || other->revision <= heard))
+				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
 				automation->silent == old.silent
 			? old.content
@@ -685,7 +698,11 @@ namespace gnubase::engine
 				return found != lanes.end() ? &*found : nullptr;
 			};
 			const PlayedLane* previous = same(old.lanes);
-			const PlayedLane* kept = previous != nullptr ? previous : same(m_heardLanes);
+			const PlayedLane* kept = previous;
+			if (kept == nullptr && heardLast != nullptr &&
+				std::all_of(mayHear.begin(), mayHear.end(), [&same](const ChannelAutomation* other)
+					{ return other == nullptr || same(other->lanes) != nullptr; }))
+				kept = same(*heardLast);
 			lane.revision = kept != nullptr ? kept->revision : automation->revision;
 			if (lane.points.empty())
 				continue;
@@ -705,11 +722,19 @@ namespace gnubase::engine
 			if (match != old.lanes.end() && match->kind == Kind::Midi)
 				lane.replaced = match->points;
 		}
+		// The ones the audio thread may have heard last once it plays this one.
+		m_heardLanes.erase(std::remove_if(m_heardLanes.begin(), m_heardLanes.end(),
+							   [&](const HeardLanes& set)
+							   {
+								   return set.revision != heard && set.revision != old.revision &&
+									   (used == nullptr || set.revision != used->revision);
+							   }),
+			m_heardLanes.end());
 		if (!automation->silent)
 		{
-			m_heardLanes.clear();
-			std::copy_if(
-				automation->lanes.begin(), automation->lanes.end(), std::back_inserter(m_heardLanes), revisioned);
+			HeardLanes& set = m_heardLanes.emplace_back();
+			set.revision = automation->revision;
+			std::copy_if(automation->lanes.begin(), automation->lanes.end(), std::back_inserter(set.lanes), revisioned);
 		}
 		m_automation.publish(std::move(automation));
 	}
@@ -720,6 +745,7 @@ namespace gnubase::engine
 		bool chaseSendLevels) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire();
+		m_quiet = automation.quiet;
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
@@ -773,6 +799,7 @@ namespace gnubase::engine
 				m_heard = automation.revision;
 			else if (moved || newProcessors)
 				m_heard = 0;
+			m_heardPlayed.store(m_heard);
 			if (!absent)
 			{
 				m_missed = HeardAgain::No;
@@ -789,6 +816,7 @@ namespace gnubase::engine
 		};
 		// Heard again after playback moved while it was absent: its parts are chased after what it sends here.
 		m_heardAgain->store(absent ? HeardAgain::No : m_missed, std::memory_order_relaxed);
+		m_buttonMuted->store(automation.buttonMuted, std::memory_order_relaxed);
 		// New static values glide, unless they are the first ones.
 		const bool revised = automation.revision != m_played && m_played != 0;
 		const auto glide = [revised, smoothing](const PlayedLane& lane)
@@ -819,7 +847,8 @@ namespace gnubase::engine
 		{
 			// A stop where playback ended isn't a move, as for the sequencer and a MIDI track's mute: the values
 			// stay as playback left them, also those a part played.
-			const bool moved = transport.position != (m_next >= 0 ? m_next : m_stoppedAt);
+			// The first block of all is one: the values go out at the cursor.
+			const bool moved = m_jumps.stopped(transport.position, true);
 			if (changed || moved || chaseSendLevels)
 				for (const PlayedLane& lane : automation.lanes)
 				{
@@ -834,16 +863,13 @@ namespace gnubase::engine
 						emit(lane, 0, *value, glide(lane), *out, !renewed(lane, transport.position));
 				}
 			hear(moved, false);
-			m_stoppedAt = transport.position;
-			m_next = -1;
 			return;
 		}
-		m_stoppedAt = -1;
 		bool first = true;
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
-			const bool moved = segment.position != m_next;
+			const bool moved = m_jumps.plays(segment);
 			for (const PlayedLane& lane : automation.lanes)
 				if (const std::optional<Outputs> out = outputs(lane); out && !(silent && midi(lane)))
 					playLane(lane, segment, moved || (first && again(lane)),
@@ -853,7 +879,6 @@ namespace gnubase::engine
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.
 			hear(moved || automation.quiet, true);
-			m_next = segment.position + segment.frames;
 		}
 	}
 
@@ -1472,26 +1497,21 @@ namespace gnubase::engine
 				if (segment > 0)
 					return;
 				segment = 1;
-				if (state.midiNext >= 0)
-					state.midiCursor = state.midiNext; // where playback stopped
-				state.midiNext = -1;
-				if (state.midiCursor >= 0 && transport.position != state.midiCursor) // a locate while stopped
+				if (state.midiJumps.stopped(transport.position)) // a locate while stopped
 				{
 					state.midiDropped.clear();
 					jumped = 0;
 				}
-				state.midiCursor = transport.position;
 				return;
 			}
 			for (; segment < transport.segmentCount && transport.segments[segment].offset <= offset; ++segment)
 			{
 				const graph::TransportSegment& at = transport.segments[segment];
-				if (at.position != state.midiNext)
+				if (state.midiJumps.plays(at))
 				{
 					state.midiDropped.clear();
 					jumped = at.offset;
 				}
-				state.midiNext = at.position + at.frames;
 			}
 		};
 		if (!release && !state.midiMuted && !state.midiDropped.waiting() && chased == nullptr &&
@@ -1603,9 +1623,12 @@ namespace gnubase::engine
 			}
 			return false;
 		};
-		// A soloed-out or disabled track (m_silent) sends nothing: what its mute dropped waits until it is heard again.
+		// A soloed-out or disabled track sends nothing: what its mute dropped waits until it is heard again. That is
+		// when its automation says so, in the block in which its automation raises the heard-again flag for the chase,
+		// also where a strip of the graph from before, which is silent (m_silent), still runs.
+		const bool quiet = state.automation.quietNow();
 		jumpsUntil(0);
-		if (!state.midiMuted && !m_silent)
+		if (!state.midiMuted && !quiet)
 			resendAt = 0;
 		const graph::ProcessEvent* mute = m_faderEvents.begin();
 		// Mutes or unmutes at the mute events up to offset. A mute ends the notes that sound and then releases the
@@ -1671,7 +1694,7 @@ namespace gnubase::engine
 				}
 				const bool unmutes = !muted && state.midiMuted;
 				state.midiMuted = muted;
-				if (unmutes && !m_silent)
+				if (unmutes && !quiet)
 					resendAt = mute->offset;
 			}
 			flush(offset);

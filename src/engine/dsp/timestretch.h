@@ -58,7 +58,10 @@ namespace gnubase::engine::dsp
 		double semitones = 0.0;        // pitch shift; cents add to it
 		double cents = 0.0;            //
 		bool preserveFormants = false; // keeps the spectral envelope when shifting the pitch, e.g. for voices
-		size_t maxBlockFrames = 4096;  // the most input frames one process call gets
+		// Shifts the spectral envelope by this many semitones whatever the pitch shift does (0: as preserveFormants
+		// says). Only the high-quality engine does it (the Quality and Efficient presets).
+		double formantShift = 0.0;
+		size_t maxBlockFrames = 4096; // the most input frames one process call gets
 	};
 
 	// The frequency factor of a pitch shift: 2^((semitones + cents / 100) / 12).

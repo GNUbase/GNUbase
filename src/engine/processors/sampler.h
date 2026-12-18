@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -34,9 +35,34 @@ namespace gnubase::engine::processors
 	// real-time safe; thread-safe.
 	std::shared_ptr<const Sample> sharedSample(const std::string& path);
 
-	// The sample time-stretched by ratio through the engine's offline stretcher (p. 718), the same input and settings
+	// How warped playback stretches a sample (p. 718): by ratio, in the algorithm of the warp mode (Music, Solo,
+	// Spectral, Spectral HD, Spectral Vocal, as the sampler's Warp mode lists them) and, in the modes that have it,
+	// with the formants shifted by formant semitones.
+	struct WarpStyle
+	{
+		double ratio = 1.0;
+		int mode = 2;
+		double formant = 0.0;
+
+		bool operator==(const WarpStyle& other) const noexcept
+		{
+			return std::abs(ratio - other.ratio) <= 1e-9 && mode == other.mode &&
+				std::abs(formant - other.formant) <= 1e-9;
+		}
+		bool operator!=(const WarpStyle& other) const noexcept { return !(*this == other); }
+		bool operator<(const WarpStyle& other) const noexcept
+		{
+			return std::tie(ratio, mode, formant) < std::tie(other.ratio, other.mode, other.formant);
+		}
+		// Whether nothing is stretched or shifted, so that the sample plays as it is whatever the mode.
+		bool plain() const noexcept { return std::abs(ratio - 1.0) <= 1e-6 && std::abs(formant) <= 1e-6; }
+		// Whether both play the same sample: the same stretch, or both none.
+		bool sameAs(const WarpStyle& other) const noexcept { return (plain() && other.plain()) || *this == other; }
+	};
+
+	// The sample time-stretched in style through the engine's offline stretcher (p. 718), the same input and settings
 	// giving the same output. Mono samples keep their right channel empty. Not real-time safe.
-	std::shared_ptr<const Sample> stretchedSample(const Sample& source, double ratio);
+	std::shared_ptr<const Sample> stretchedSample(const Sample& source, const WarpStyle& style);
 
 	// Background time stretching for warped playback (#1122): the command thread asks for a stretch and goes on, and
 	// keeps playing the sample before until the command thread publishes the stretched one. The engine's WarpLoader
@@ -46,11 +72,11 @@ namespace gnubase::engine::processors
 	public:
 		virtual ~WarpWorker() = default;
 
-		// Command thread: asks for source stretched by ratio and returns at once. The same request is made once.
-		virtual void request(std::shared_ptr<const Sample> source, double ratio) = 0;
-		// Command thread: the finished stretch of source by ratio, null until it is ready. A source that the
+		// Command thread: asks for source stretched in style and returns at once. The same request is made once.
+		virtual void request(std::shared_ptr<const Sample> source, const WarpStyle& style) = 0;
+		// Command thread: the finished stretch of source in style, null until it is ready. A source that the
 		// stretcher refuses comes back as it is.
-		virtual std::shared_ptr<const Sample> result(const Sample* source, double ratio) const = 0;
+		virtual std::shared_ptr<const Sample> result(const Sample* source, const WarpStyle& style) const = 0;
 	};
 
 	inline constexpr int g_samplerVoices = 128;
@@ -96,8 +122,8 @@ namespace gnubase::engine::processors
 
 	// The slices' boundaries from start to end, shares of the sample in playback order, into boundaries, with room for
 	// g_samplerMaxSlices + 1: equal parts with mode 0, a grid of quarters notes at the sample's tempo with mode 1, or
-	// the manual markers with mode 2, sorted. seconds is the sample's length. Returns the slices' count, at least 1.
-	// Real-time safe.
+	// the markers with mode 2 and above (manual, or where the transients were found), sorted. seconds is the sample's
+	// length. Returns the slices' count, at least 1. Real-time safe.
 	inline int samplerSliceBoundaries(int mode, int slices, double quarters, double tempo, const double* markers,
 		int markerCount, double start, double end, double seconds, double* boundaries) noexcept
 	{
@@ -127,7 +153,7 @@ namespace gnubase::engine::processors
 					push(at);
 				}
 		}
-		else if (mode == 2)
+		else if (mode >= 2)
 		{
 			// The markers come from the channel's values, which a hand-edited project may leave unsorted: sort a copy,
 			// which fits on the stack.
@@ -296,13 +322,18 @@ namespace gnubase::engine::processors
 			Turntable,           // 33, 45, 78 rpm: the speed Vintage's sample was recorded at (p. 718)
 			SliceFadeIn,         // ms, every slice's (p. 720)
 			SliceFadeOut,        // ms
-			SliceMode,           // Equal, Grid, Manual (p. 720)
+			SliceMode,           // Equal, Grid, Manual, Transient, Transient + Grid (p. 720)
 			Grid,                // index into dsp::Delay::noteValues(), Grid mode's note value (p. 720)
 			SampleTempo,         // BPM, Grid mode's tempo of the sample (p. 714)
 			Warp,                // plays the sample time-stretched (p. 718)
 			WarpSync,            // Sync: the stretch follows the project tempo instead of Speed (p. 718)
 			WarpTempo,           // BPM, the sample's own tempo with Sync (p. 718)
 			WarpSpeed,           // %, the playback speed with Sync off (p. 718)
+			WarpMode,            // Music, Solo, Spectral, Spectral HD, Spectral Vocal (p. 718)
+			WarpFormant,         // st, shifts the formants in the modes but Music (p. 719)
+			SliceThreshold,      // dBFS, the lowest peak a transient needs to become a slice marker (p. 720)
+			SliceMinLength,      // ms, the shortest slice transient slicing leaves
+			SliceGridCatch,      // %, how close to the grid a transient must be in Transient + Grid mode
 		};
 
 		// A LFO's parameters (pp. 728-729), at Lfo1 + lfo * g_lfoStride + field.
@@ -357,7 +388,7 @@ namespace gnubase::engine::processors
 		// stretch still missing. The audio thread plays the sample before until then.
 		void publishWarpedSample();
 		// Command thread: the stretch this sampler waits for, or null when it plays what the warp settings ask.
-		std::optional<std::pair<const Sample*, double>> pendingWarp() const;
+		std::optional<std::pair<const Sample*, WarpStyle>> pendingWarp() const;
 		// Command thread: the envelopes' node values (those not given: their defaults), from the next block on. Like
 		// the drum machine's pads, the nodes have more parameters than a block's events can hold, so they come with
 		// the channel's values instead of parameter events, and aren't automatable. The warp settings come with them
@@ -456,9 +487,9 @@ namespace gnubase::engine::processors
 		double lfoFrequency(int lfo, double bpm) const noexcept;
 		double lfoWave(int lfo, double phase) const noexcept;
 		void retriggerLfo(int lfo, uint8_t note, bool firstNote) noexcept;
-		// The stretch ratio the warp settings ask for (p. 718): the sample's tempo over the project's with Sync, else
-		// the inverse of Speed; 1 without Warp. Real-time safe.
-		static double warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept;
+		// The stretch the warp settings ask for (p. 718): the ratio is the sample's tempo over the project's with Sync,
+		// else the inverse of Speed, 1 without Warp. Real-time safe.
+		static WarpStyle warpStyle(const std::map<uint32_t, double>& values, double tempo) noexcept;
 		// The sample the audio thread plays: the source itself or its stretch, and the source it was made from, so
 		// that a new stretch of the same source keeps the voices' place in it.
 		struct PlayedSample
@@ -470,13 +501,13 @@ namespace gnubase::engine::processors
 		// Command thread: publishes the played sample the warp settings ask for, stretching it through the worker or
 		// else here, and keeps the one before until a worker's stretch is ready.
 		void publishPlayed();
-		void publishPlayedSample(std::shared_ptr<const Sample> played, double ratio);
+		void publishPlayedSample(std::shared_ptr<const Sample> played, const WarpStyle& style);
 
 		rt::SnapshotPublisher<PlayedSample> m_sample;
 		std::shared_ptr<const Sample> m_source;          // the file's sample before warping
 		std::shared_ptr<const Sample> m_publishedSource; // the source the played sample was made from
-		double m_publishedRatio = 1.0;                   // the ratio it was stretched by, 1 when it plays as it is
-		double m_warpRatio = 1.0;                        // the ratio the warp settings ask for
+		WarpStyle m_publishedStyle;                      // how it was stretched, a ratio of 1 when it plays as it is
+		WarpStyle m_warp;                                // the stretch the warp settings ask for
 		bool m_published = false;
 		// Changes with the source, so a new stretch of the same one keeps the voices' place.
 		uint64_t m_sourceSerial = 0;

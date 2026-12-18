@@ -115,8 +115,8 @@ namespace gnubase::engine::dsp
 		{
 			RubberBandStretcher::Options result = presetOptions(settings.preset) |
 				RubberBandStretcher::OptionThreadingNever |
-				(settings.preserveFormants ? RubberBandStretcher::OptionFormantPreserved
-										   : RubberBandStretcher::OptionFormantShifted);
+				(settings.preserveFormants || settings.formantShift != 0.0 ? RubberBandStretcher::OptionFormantPreserved
+																		   : RubberBandStretcher::OptionFormantShifted);
 			// In real time the pitch may change while playing, without clicks when it crosses no shift.
 			if (settings.mode == StretchMode::RealTime)
 				result |= RubberBandStretcher::OptionProcessRealTime | RubberBandStretcher::OptionPitchHighConsistency;
@@ -220,6 +220,8 @@ namespace gnubase::engine::dsp
 			scale);
 		RubberBandStretcher& stretcher = *m_impl->stretcher;
 		stretcher.setMaxProcessSize(settings.maxBlockFrames);
+		if (settings.formantShift != 0.0)
+			stretcher.setFormantScale(pitchScale(settings.formantShift, 0.0));
 		if (settings.mode == StretchMode::RealTime)
 		{
 			// The faster engine grows some buffers, such as its output buffer, the first time ratio and pitch reach
