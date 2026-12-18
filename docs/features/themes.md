@@ -40,7 +40,7 @@ how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/ui/theme
   position displays' height following their font size (#1342); a larger one would push the transport bar's last controls
   out of 1280 dp (#1450, #1315). The menu bar and toolbars are in the window's dark tone. Menu buttons that show a value
   look like drop-down fields with an arrow, pressed a step toward the accent and dimmed when disabled (#1342), tabs are
-  names over an accent line, zones are rounded panels over the window's background, the zone with the keyboard focus
+  names over an accent line (above the name in a tab bar at the bottom, #521), zones are rounded panels over the window's background, the zone with the keyboard focus
   framed by a hairline in the accent, the event display's lanes are on the panels' surface with the track list a step
   lighter, track list rows are raised with the track's color a bar at their left edge, a folder's row tinted and the
   selected row lit and outlined in its track's color, hover skins for colored folder and selected rows, names in medium
