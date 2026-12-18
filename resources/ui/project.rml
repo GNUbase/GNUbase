@@ -93,103 +93,103 @@
 	<!-- The main menus (reference manual p. 55, docs/features/main-menu.md): an item with a command attribute runs that
 	     engine or UI command, with the JSON object in its parameters attribute, and shows its key. -->
 	<menubar id="menu-bar" strip="menuBar">
-		<button menu="file-menu">File</button>
-		<button menu="edit-menu">Edit</button>
-		<button menu="media-menu">Media</button>
-		<button menu="project-menu">Project</button>
-		<button menu="audio-menu">Audio</button>
-		<button menu="midi-menu">MIDI</button>
-		<button menu="transport-menu">Transport</button>
-		<button menu="studio-menu">Studio</button>
-		<button menu="workspaces-menu">Workspaces</button>
-		<button menu="window-menu">Window</button>
+		<button menu="file-menu" data-i18n="menu.file"/>
+		<button menu="edit-menu" data-i18n="menu.edit"/>
+		<button menu="media-menu" data-i18n="menu.media"/>
+		<button menu="project-menu" data-i18n="menu.project"/>
+		<button menu="audio-menu" data-i18n="menu.audio"/>
+		<button menu="midi-menu" data-i18n="menu.midi"/>
+		<button menu="transport-menu" data-i18n="menu.transport"/>
+		<button menu="studio-menu" data-i18n="menu.studio"/>
+		<button menu="workspaces-menu" data-i18n="menu.workspaces"/>
+		<button menu="window-menu" data-i18n="menu.window"/>
 	</menubar>
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
-		<div class="toolbar-section" section="tools" label="Tool Buttons">
-			<button id="combine-selection-tools" type="toggle" class="icon-only" title="Combine Selection Tools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
-			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" title="Object Selection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
-			<button tool="rangeSelection" class="icon-only" title="Range Selection"><svg class="icon" src="../icons/tool-range.svg"/></button>
-			<button tool="comp" class="icon-only" title="Comp"><svg class="icon" src="../icons/tool-comp.svg"/></button>
-			<button tool="draw" class="icon-only" title="Draw"><svg class="icon" src="../icons/tool-draw.svg"/></button>
-			<button tool="erase" class="icon-only" title="Erase"><svg class="icon" src="../icons/tool-erase.svg"/></button>
-			<button tool="split" class="icon-only" title="Split"><svg class="icon" src="../icons/tool-split.svg"/></button>
-			<button tool="glue" class="icon-only" title="Glue"><svg class="icon" src="../icons/tool-glue.svg"/></button>
-			<button tool="mute" class="icon-only" title="Mute"><svg class="icon" src="../icons/tool-mute.svg"/></button>
-			<button tool="zoom" class="icon-only" title="Zoom"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
-			<button tool="line" tool-menu="line-menu" class="icon-only" title="Line"><svg class="icon" src="../icons/tool-line.svg"/></button>
-			<button tool="play" tool-menu="play-menu" class="icon-only" title="Play"><svg class="icon" src="../icons/tool-audition.svg"/></button>
-			<button tool="timeWarp" tool-menu="time-warp-toolbar-menu" class="icon-only" title="Time Warp"><svg class="icon" src="../icons/tool-timewarp.svg"/></button>
-			<button tool="color" class="icon-only" title="Color"><svg class="icon" src="../icons/tool-color.svg"/><span class="tool-color"/></button>
+		<div class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
+			<button id="combine-selection-tools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
+			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
+			<button tool="rangeSelection" class="icon-only" data-i18n-title="toolbar.rangeSelection"><svg class="icon" src="../icons/tool-range.svg"/></button>
+			<button tool="comp" class="icon-only" data-i18n-title="toolbar.comp"><svg class="icon" src="../icons/tool-comp.svg"/></button>
+			<button tool="draw" class="icon-only" data-i18n-title="toolbar.draw"><svg class="icon" src="../icons/tool-draw.svg"/></button>
+			<button tool="erase" class="icon-only" data-i18n-title="toolbar.erase"><svg class="icon" src="../icons/tool-erase.svg"/></button>
+			<button tool="split" class="icon-only" data-i18n-title="toolbar.split"><svg class="icon" src="../icons/tool-split.svg"/></button>
+			<button tool="glue" class="icon-only" data-i18n-title="toolbar.glue"><svg class="icon" src="../icons/tool-glue.svg"/></button>
+			<button tool="mute" class="icon-only" data-i18n-title="toolbar.mute"><svg class="icon" src="../icons/tool-mute.svg"/></button>
+			<button tool="zoom" class="icon-only" data-i18n-title="toolbar.zoom"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
+			<button tool="line" tool-menu="line-menu" class="icon-only" data-i18n-title="toolbar.line"><svg class="icon" src="../icons/tool-line.svg"/></button>
+			<button tool="play" tool-menu="play-menu" class="icon-only" data-i18n-title="toolbar.play"><svg class="icon" src="../icons/tool-audition.svg"/></button>
+			<button tool="timeWarp" tool-menu="time-warp-toolbar-menu" class="icon-only" data-i18n-title="toolbar.timeWarp"><svg class="icon" src="../icons/tool-timewarp.svg"/></button>
+			<button tool="color" class="icon-only" data-i18n-title="toolbar.color"><svg class="icon" src="../icons/tool-color.svg"/><span class="tool-color"/></button>
 		</div>
 		<!-- The Automation Mode section (reference manual p. 59): Automation Follows Events and the Global Automation Mode
 		     pop-up menu #automation-mode-menu (p. 885), which ui::EventDisplay sets with automation.set and shows from
 		     automation.changed, and Open Automation Panel (p. 882), which runs window.automation, as F6 does
 		     (docs/features/automation-panel.md). -->
-		<div class="toolbar-section" section="automationMode" label="Automation Mode" default="hidden">
-			<button id="automation-follows-events" type="toggle" class="icon-only" title="Automation Follows Events"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
-			<button id="global-automation-mode" menu="automation-mode-menu" title="Global Automation Mode">Auto-Latch</button>
-			<button id="open-automation-panel" class="icon-only" title="Open Automation Panel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
+		<div class="toolbar-section" section="automationMode" data-i18n-label="toolbar.section.automationMode" default="hidden">
+			<button id="automation-follows-events" type="toggle" class="icon-only" data-i18n-title="toolbar.automationFollowsEvents"><svg class="icon" src="../icons/automation-follows-events.svg"/></button>
+			<button id="global-automation-mode" menu="automation-mode-menu" data-i18n-title="toolbar.globalAutomationMode">Auto-Latch</button>
+			<button id="open-automation-panel" class="icon-only" data-i18n-title="toolbar.openAutomationPanel" onclick="gnubase.ui.command{command = 'window.automation'}"><svg class="icon" src="../icons/layout-automation.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="autoScroll" label="Auto-Scroll">
-			<button id="auto-scroll" type="toggle" title="Auto-Scroll">Auto-Scroll</button>
-			<button id="auto-scroll-settings" class="icon-only" menu="auto-scroll-menu" title="Select Auto-Scroll Settings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+		<div class="toolbar-section" section="autoScroll" data-i18n-label="toolbar.section.autoScroll">
+			<button id="auto-scroll" type="toggle" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll"/>
+			<button id="auto-scroll-settings" class="icon-only" menu="auto-scroll-menu" data-i18n-title="toolbar.autoScrollSettings"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="zoomPresets" label="Zoom Presets">
-			<button id="zoom-presets" class="icon-only" menu="zoom-presets-menu" title="Horizontal Zoom Presets"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
+		<div class="toolbar-section" section="zoomPresets" data-i18n-label="toolbar.section.zoomPresets">
+			<button id="zoom-presets" class="icon-only" menu="zoom-presets-menu" data-i18n-title="toolbar.zoomPresets"><svg class="icon" src="../icons/tool-zoom.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="snap" label="Snap">
-			<button id="snap" type="toggle" class="icon-only" title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>
-			<button id="snap-type" menu="snap-type-menu" title="Snap Type">Grid</button>
-			<button id="snap-zero-crossing" type="toggle" class="icon-only" title="Snap to Zero Crossing"><svg class="icon" src="../icons/general-zero-crossing.svg"/></button>
+		<div class="toolbar-section" section="snap" data-i18n-label="toolbar.section.snap">
+			<button id="snap" type="toggle" class="icon-only" data-i18n-title="toolbar.snap"><svg class="icon" src="../icons/general-snap.svg"/></button>
+			<button id="snap-type" menu="snap-type-menu" data-i18n-title="toolbar.snapType">Grid</button>
+			<button id="snap-zero-crossing" type="toggle" class="icon-only" data-i18n-title="toolbar.snapZeroCrossing"><svg class="icon" src="../icons/general-zero-crossing.svg"/></button>
 		</div>
-		<div class="toolbar-section" section="gridType" label="Grid Type">
-			<button id="grid-type" menu="grid-type-menu" title="Grid Type">Bar</button>
+		<div class="toolbar-section" section="gridType" data-i18n-label="toolbar.section.gridType">
+			<button id="grid-type" menu="grid-type-menu" data-i18n-title="toolbar.gridType">Bar</button>
 		</div>
-		<div class="toolbar-section" section="quantize" label="Quantize">
+		<div class="toolbar-section" section="quantize" data-i18n-label="toolbar.section.quantize">
 			<!-- Apply Quantize, the quantize presets, Soft Quantize and Open Quantize Panel (reference manual p. 368), which
 			     ui::QuantizePanel fills (docs/features/quantize.md) -->
 			<div id="toolbar-quantize" class="toolbar-quantize"/>
 		</div>
-		<div class="toolbar-section" section="color" label="Color Menu">
-			<button id="select-color" class="icon-only" menu="color-menu" title="Select Color for Selected Tracks or Events"><svg class="icon" src="../icons/general-color.svg"/></button>
+		<div class="toolbar-section" section="color" data-i18n-label="toolbar.section.colorMenu">
+			<button id="select-color" class="icon-only" menu="color-menu" data-i18n-title="toolbar.selectColor"><svg class="icon" src="../icons/general-color.svg"/></button>
 		</div>
 		<!-- Nudge (reference manual pp. 62-63, 257-258, 267): the Nudge Settings, whose menu #nudge-settings-menu gives
 		     the nudges a snap grid of their own (docs/features/snap.md, ui::EventDisplay), the points beside them that
 		     show the buttons, and the nudges of the selected events or the selection range, which ui::EventDisplay
 		     runs; Mod and Move Left or Move Right nudge what lies in the range instead -->
-		<div class="toolbar-section" section="nudge" label="Nudge" default="hidden">
-			<button id="nudge-settings" menu="nudge-settings-menu" title="Nudge Settings">Nudge Settings</button>
-			<button id="nudge-show-buttons" class="icon-only" title="Show Nudge Buttons"><svg class="icon" src="../icons/general-more.svg"/></button>
+		<div class="toolbar-section" section="nudge" data-i18n-label="toolbar.section.nudge" default="hidden">
+			<button id="nudge-settings" menu="nudge-settings-menu" data-i18n-title="toolbar.nudgeSettings" data-i18n="toolbar.nudgeSettings"/>
+			<button id="nudge-show-buttons" class="icon-only" data-i18n-title="toolbar.showNudgeButtons"><svg class="icon" src="../icons/general-more.svg"/></button>
 			<div id="nudge-commands" class="nudge-commands hidden">
-				<button nudge="edit.nudgeStartLeft" class="icon-only" title="Nudge Start Left"><svg class="icon" src="../icons/nudge-start-left.svg"/></button>
-				<button nudge="edit.nudgeStartRight" class="icon-only" title="Nudge Start Right"><svg class="icon" src="../icons/nudge-start-right.svg"/></button>
-				<button nudge="edit.nudgeLeft" nudge-contents="edit.nudgeContentsLeft" class="icon-only" title="Move Left"><svg class="icon" src="../icons/nudge-move-left.svg"/></button>
-				<button nudge="edit.nudgeRight" nudge-contents="edit.nudgeContentsRight" class="icon-only" title="Move Right"><svg class="icon" src="../icons/nudge-move-right.svg"/></button>
-				<button nudge="edit.nudgeEndLeft" class="icon-only" title="Nudge End Left"><svg class="icon" src="../icons/nudge-end-left.svg"/></button>
-				<button nudge="edit.nudgeEndRight" class="icon-only" title="Nudge End Right"><svg class="icon" src="../icons/nudge-end-right.svg"/></button>
+				<button nudge="edit.nudgeStartLeft" class="icon-only" data-i18n-title="toolbar.nudgeStartLeft"><svg class="icon" src="../icons/nudge-start-left.svg"/></button>
+				<button nudge="edit.nudgeStartRight" class="icon-only" data-i18n-title="toolbar.nudgeStartRight"><svg class="icon" src="../icons/nudge-start-right.svg"/></button>
+				<button nudge="edit.nudgeLeft" nudge-contents="edit.nudgeContentsLeft" class="icon-only" data-i18n-title="toolbar.moveLeft"><svg class="icon" src="../icons/nudge-move-left.svg"/></button>
+				<button nudge="edit.nudgeRight" nudge-contents="edit.nudgeContentsRight" class="icon-only" data-i18n-title="toolbar.moveRight"><svg class="icon" src="../icons/nudge-move-right.svg"/></button>
+				<button nudge="edit.nudgeEndLeft" class="icon-only" data-i18n-title="toolbar.nudgeEndLeft"><svg class="icon" src="../icons/nudge-end-left.svg"/></button>
+				<button nudge="edit.nudgeEndRight" class="icon-only" data-i18n-title="toolbar.nudgeEndRight"><svg class="icon" src="../icons/nudge-end-right.svg"/></button>
 			</div>
 		</div>
-		<div class="toolbar-section" section="trackVisibility" label="Track Visibility Configurations">
-			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" title="Track Visibility Configurations">Configurations</button>
+		<div class="toolbar-section" section="trackVisibility" data-i18n-label="toolbar.section.trackVisibility">
+			<button id="track-visibility-configurations" menu="track-visibility-configurations-menu" data-i18n-title="toolbar.trackVisibility">Configurations</button>
 		</div>
 		<!-- Deactivate All Mute, Solo and Listen States (reference manual p. 58), which ui::EventDisplay shows -->
-		<div class="toolbar-section" section="states" label="State Buttons">
-			<button class="toggle mute" deactivate="mute" title="Deactivate All Mute States">M</button>
-			<button class="toggle solo" deactivate="solo" title="Deactivate All Solo States">S</button>
-			<button class="toggle listen" deactivate="listen" title="Deactivate All Listen States">L</button>
+		<div class="toolbar-section" section="states" data-i18n-label="toolbar.section.states">
+			<button class="toggle mute" deactivate="mute" data-i18n-title="toolbar.deactivateMute" data-i18n="toolbar.muteShort"/>
+			<button class="toggle solo" deactivate="solo" data-i18n-title="toolbar.deactivateSolo" data-i18n="toolbar.soloShort"/>
+			<button class="toggle listen" deactivate="listen" data-i18n-title="toolbar.deactivateListen" data-i18n="toolbar.listenShort"/>
 		</div>
-		<div class="toolbar-section" section="rootKey" label="Project Root Key">
+		<div class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
-			<button id="root-key" menu="root-key-menu" title="Project Root Key">-</button>
+			<button id="root-key" menu="root-key-menu" data-i18n-title="toolbar.rootKey">-</button>
 		</div>
 		<div class="spacer"/>
-		<div class="toolbar-section" section="zones" label="Window Zone Controls">
-			<button id="show-channel-zone" type="toggle" toggle="channel" class="icon-only" title="Show/Hide Channel"><svg class="icon" src="../icons/layout-channel-zone.svg"/></button>
-			<button id="show-left-zone" type="toggle" toggle="left" class="icon-only" title="Show/Hide Left Zone"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>
-			<button id="show-lower-zone" type="toggle" toggle="lower" class="icon-only" title="Show/Hide Lower Zone"><svg class="icon" src="../icons/layout-lower-zone.svg"/></button>
-			<button id="show-right-zone" type="toggle" toggle="right" class="icon-only" title="Show/Hide Right Zone"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>
-			<button id="window-layout" class="icon-only" menu="window-layout-menu" title="Set up Window Layout"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+		<div class="toolbar-section" section="zones" data-i18n-label="toolbar.section.zones">
+			<button id="show-channel-zone" type="toggle" toggle="channel" class="icon-only" data-i18n-title="toolbar.showChannel"><svg class="icon" src="../icons/layout-channel-zone.svg"/></button>
+			<button id="show-left-zone" type="toggle" toggle="left" class="icon-only" data-i18n-title="toolbar.showLeft"><svg class="icon" src="../icons/layout-left-zone.svg"/></button>
+			<button id="show-lower-zone" type="toggle" toggle="lower" class="icon-only" data-i18n-title="toolbar.showLower"><svg class="icon" src="../icons/layout-lower-zone.svg"/></button>
+			<button id="show-right-zone" type="toggle" toggle="right" class="icon-only" data-i18n-title="toolbar.showRight"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>
+			<button id="window-layout" class="icon-only" menu="window-layout-menu" data-i18n-title="toolbar.windowLayout"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 		</div>
 	</div>
 	<div id="info-line" class="strip info-line" strip="infoLine" default="hidden" sections="infoLine" contextmenu="info-line-setup"/>
@@ -203,13 +203,13 @@
 				<div id="track-list" class="track-list" contextmenu="track-list-menu" resizable="trackList" size="280">
 					<!-- The global track controls (reference manual p. 67) -->
 					<div class="track-list-header">
-						<button id="add-track" class="icon-only" title="Add Track" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
-						<button id="track-controls-settings" class="icon-only" title="Open Track Controls Settings Dialog" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
+						<button id="add-track" class="icon-only" data-i18n-title="toolbar.addTrack" onclick="gnubase.ui.command{command = 'project.addTrack'}"><svg class="icon" src="../icons/general-add.svg"/></button>
+						<button id="track-controls-settings" class="icon-only" data-i18n-title="toolbar.trackControlsSettings" onclick="gnubase.ui.command{command = 'track.controlsSettings'}"><svg class="icon" src="../icons/general-settings.svg"/></button>
 					</div>
 				</div>
 				<splitter for="trackList"/>
 				<div id="event-display" class="event-display">
-					<button class="ruler-format icon-only" menu="ruler-format-menu" title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+					<button class="ruler-format icon-only" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					<notification id="tool-notification" class="tool-notification tooltip"/>
 					<notification id="tap-tempo-message" class="tap-tempo-message tool-notification tooltip" duration="2"/>
 					<notification id="edit-refused" class="edit-refused tool-notification tooltip" duration="4"/>
@@ -218,15 +218,15 @@
 			<splitter for="lower" resize="next"/>
 			<!-- Its tabs are at its bottom, with Close Lower Zone to their left (reference manual p. 83). -->
 			<div id="lower-zone" zone="lower" focuszone="lower" size="240" default="hidden" tabbar="bottom">
-				<button id="close-lower-zone" class="zone-close icon-only" hide="lower" title="Close Lower Zone"><svg class="icon" src="../icons/general-close.svg"/></button>
+				<button id="close-lower-zone" class="zone-close icon-only" hide="lower" data-i18n-title="toolbar.closeLowerZone"><svg class="icon" src="../icons/general-close.svg"/></button>
 			</div>
 		</div>
 		<splitter for="right" resize="next"/>
 		<div id="right-zone" zone="right" focuszone="right" size="240" default="hidden"/>
 	</div>
 	<div id="status-line" class="strip status-line" strip="statusLine" default="hidden">
-		<span id="record-format" class="status-field" title="Record Format" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
-		<span id="record-time" class="status-field" title="Max. Record Time"/>
+		<span id="record-format" class="status-field" data-i18n-title="toolbar.recordFormat" onclick="gnubase.ui.command{command = 'window.projectSetup'}"/>
+		<span id="record-time" class="status-field" data-i18n-title="toolbar.maxRecordTime"/>
 		<span id="lost-device" class="status-field hidden"/>
 		<span id="silent-device" class="status-field hidden"/>
 	</div>
@@ -796,61 +796,61 @@
 
 	<!-- docs/features/workspaces.md: ui::WorkspacesMenu adds No Workspace and the workspaces after these -->
 	<menu id="workspaces-menu">
-		<menuitem command="window.addWorkspace">Add Workspace...</menuitem>
-		<menuitem command="window.updateWorkspace">Update Workspace</menuitem>
-		<menuitem command="window.workspaces">Organize...</menuitem>
+		<menuitem command="window.addWorkspace" data-i18n="workspaces.add"/>
+		<menuitem command="window.updateWorkspace" data-i18n="workspaces.update"/>
+		<menuitem command="window.workspaces" data-i18n="workspaces.organize"/>
 	</menu>
 
 	<menu id="window-menu">
-		<menuitem command="window.hidePluginWindows">Hide Plug-in Windows</menuitem>
-		<menuitem command="window.closePluginWindows">Close All Plug-in Windows</menuitem>
+		<menuitem command="window.hidePluginWindows" data-i18n="windowMenu.hidePlugins"/>
+		<menuitem command="window.closePluginWindows" data-i18n="windowMenu.closePlugins"/>
 		<menuseparator/>
-		<menuitem command="window.windows">Windows...</menuitem>
+		<menuitem command="window.windows" data-i18n="windowMenu.windows"/>
 	</menu>
 
 	<!-- Set up Window Layout (reference manual p. 65), and Show Menu Bar (p. 55) -->
 	<menu id="window-layout-menu">
-		<menuitem type="toggle" toggle="menuBar">Menu Bar</menuitem>
+		<menuitem type="toggle" toggle="menuBar" data-i18n="windowLayout.menuBar"/>
 		<menuseparator/>
-		<menuitem type="toggle" toggle="channel">Channel</menuitem>
-		<menuitem type="toggle" toggle="left">Left Zone</menuitem>
-		<menuitem type="toggle" toggle="lower">Lower Zone</menuitem>
-		<menuitem type="toggle" toggle="right">Right Zone</menuitem>
+		<menuitem type="toggle" toggle="channel" data-i18n="windowLayout.channel"/>
+		<menuitem type="toggle" toggle="left" data-i18n="windowLayout.leftZone"/>
+		<menuitem type="toggle" toggle="lower" data-i18n="windowLayout.lowerZone"/>
+		<menuitem type="toggle" toggle="right" data-i18n="windowLayout.rightZone"/>
 		<menuseparator/>
-		<menuitem type="toggle" toggle="infoLine">Info Line</menuitem>
-		<menuitem type="toggle" toggle="overviewLine">Overview Line</menuitem>
-		<menuitem type="toggle" toggle="statusLine">Status Line</menuitem>
-		<menuitem type="toggle" toggle="transportBar">Transport Bar</menuitem>
+		<menuitem type="toggle" toggle="infoLine" data-i18n="windowLayout.infoLine"/>
+		<menuitem type="toggle" toggle="overviewLine" data-i18n="windowLayout.overviewLine"/>
+		<menuitem type="toggle" toggle="statusLine" data-i18n="windowLayout.statusLine"/>
+		<menuitem type="toggle" toggle="transportBar" data-i18n="windowLayout.transportBar"/>
 	</menu>
 	<!-- The toolbar's and the info line's setup panes (reference manual p. 1575), their context menus -->
 	<menu id="toolbar-setup" class="setup-pane">
 		<div setup-presets="toolbar"/>
-		<button setup-preset-save="toolbar">Save Preset</button>
-		<button setup-all="toolbar">Show All</button>
-		<button setup-reset="toolbar">Reset All</button>
+		<button setup-preset-save="toolbar" data-i18n="setup.savePreset"/>
+		<button setup-all="toolbar" data-i18n="setup.showAll"/>
+		<button setup-reset="toolbar" data-i18n="setup.resetAll"/>
 		<div setup="toolbar"/>
 	</menu>
 	<menu id="info-line-setup" class="setup-pane">
 		<div setup-presets="infoLine"/>
-		<button setup-preset-save="infoLine">Save Preset</button>
-		<button setup-all="infoLine">Show All</button>
-		<button setup-reset="infoLine">Reset All</button>
+		<button setup-preset-save="infoLine" data-i18n="setup.savePreset"/>
+		<button setup-all="infoLine" data-i18n="setup.showAll"/>
+		<button setup-reset="infoLine" data-i18n="setup.resetAll"/>
 		<div setup="infoLine"/>
 	</menu>
 	<!-- The inspector's Set up Sections pane (reference manual p. 167), its context menu -->
 	<menu id="inspector-setup" class="setup-pane">
 		<div setup-presets="inspector"/>
-		<button setup-preset-save="inspector">Save Preset</button>
-		<button setup-all="inspector">Show All</button>
-		<button setup-reset="inspector">Reset All</button>
+		<button setup-preset-save="inspector" data-i18n="setup.savePreset"/>
+		<button setup-all="inspector" data-i18n="setup.showAll"/>
+		<button setup-reset="inspector" data-i18n="setup.resetAll"/>
 		<div setup="inspector"/>
 	</menu>
 	<menu id="ruler-format-menu">
-		<menuitem format="barsBeats">Bars+Beats</menuitem>
-		<menuitem format="seconds">Seconds</menuitem>
-		<menuitem format="timecode">Timecode</menuitem>
-		<menuitem format="samples">Samples</menuitem>
-		<menuitem format="userFrames">fps (User)</menuitem>
+		<menuitem format="barsBeats" data-i18n="timeFormat.barsBeats"/>
+		<menuitem format="seconds" data-i18n="timeFormat.seconds"/>
+		<menuitem format="timecode" data-i18n="timeFormat.timecode"/>
+		<menuitem format="samples" data-i18n="timeFormat.samples"/>
+		<menuitem format="userFrames" data-i18n="timeFormat.userFrames"/>
 		<menuseparator/>
 		<menuitem click-emphasis="">Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>
 	</menu>
@@ -859,7 +859,7 @@
 		<menuitem id="zoom-full">Zoom Full</menuitem>
 		<menuseparator/>
 		<menuitem id="zoom-preset-add">Add...</menuitem>
-		<menuitem id="zoom-presets-organize">Organize...</menuitem>
+		<menuitem id="zoom-presets-organize" data-i18n="workspaces.organize"/>
 	</menu>
 	<!-- The Global Automation Mode pop-up menu (reference manual p. 885): the write mode of automation.set -->
 	<menu id="automation-mode-menu">
@@ -901,11 +901,11 @@
 		<menuitem nudge-link="grid">Link to Grid</menuitem>
 		<menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format</menuitem>
 		<menuseparator/>
-		<menuitem nudge-format="barsBeats">Bars+Beats</menuitem>
-		<menuitem nudge-format="seconds">Seconds</menuitem>
-		<menuitem nudge-format="timecode">Timecode</menuitem>
-		<menuitem nudge-format="samples">Samples</menuitem>
-		<menuitem nudge-format="userFrames">fps (User)</menuitem>
+		<menuitem nudge-format="barsBeats" data-i18n="timeFormat.barsBeats"/>
+		<menuitem nudge-format="seconds" data-i18n="timeFormat.seconds"/>
+		<menuitem nudge-format="timecode" data-i18n="timeFormat.timecode"/>
+		<menuitem nudge-format="samples" data-i18n="timeFormat.samples"/>
+		<menuitem nudge-format="userFrames" data-i18n="timeFormat.userFrames"/>
 		<menuseparator/>
 	</menu>
 	<!-- The tools' modes, which a second click on the tool's button opens (reference manual pp. 252, 265, 873) -->
@@ -933,19 +933,19 @@
 	<!-- A right click in the event lanes opens the toolbox or, with a modifier key, the context menu, or the other way
 	     round (reference manual pp. 65, 1602) -->
 	<menu id="toolbox" class="toolbox">
-		<menuitem tool="objectSelection" title="Object Selection"><svg class="icon" src="../icons/tool-pointer.svg"/></menuitem>
-		<menuitem tool="rangeSelection" title="Range Selection"><svg class="icon" src="../icons/tool-range.svg"/></menuitem>
-		<menuitem tool="comp" title="Comp"><svg class="icon" src="../icons/tool-comp.svg"/></menuitem>
-		<menuitem tool="draw" title="Draw"><svg class="icon" src="../icons/tool-draw.svg"/></menuitem>
-		<menuitem tool="erase" title="Erase"><svg class="icon" src="../icons/tool-erase.svg"/></menuitem>
-		<menuitem tool="split" title="Split"><svg class="icon" src="../icons/tool-split.svg"/></menuitem>
-		<menuitem tool="glue" title="Glue"><svg class="icon" src="../icons/tool-glue.svg"/></menuitem>
-		<menuitem tool="mute" title="Mute"><svg class="icon" src="../icons/tool-mute.svg"/></menuitem>
-		<menuitem tool="zoom" title="Zoom"><svg class="icon" src="../icons/tool-zoom.svg"/></menuitem>
-		<menuitem tool="line" title="Line"><svg class="icon" src="../icons/tool-line.svg"/></menuitem>
-		<menuitem tool="play" title="Play"><svg class="icon" src="../icons/tool-audition.svg"/></menuitem>
-		<menuitem tool="timeWarp" title="Time Warp"><svg class="icon" src="../icons/tool-timewarp.svg"/></menuitem>
-		<menuitem tool="color" title="Color"><svg class="icon" src="../icons/tool-color.svg"/></menuitem>
+		<menuitem tool="objectSelection" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></menuitem>
+		<menuitem tool="rangeSelection" data-i18n-title="toolbar.rangeSelection"><svg class="icon" src="../icons/tool-range.svg"/></menuitem>
+		<menuitem tool="comp" data-i18n-title="toolbar.comp"><svg class="icon" src="../icons/tool-comp.svg"/></menuitem>
+		<menuitem tool="draw" data-i18n-title="toolbar.draw"><svg class="icon" src="../icons/tool-draw.svg"/></menuitem>
+		<menuitem tool="erase" data-i18n-title="toolbar.erase"><svg class="icon" src="../icons/tool-erase.svg"/></menuitem>
+		<menuitem tool="split" data-i18n-title="toolbar.split"><svg class="icon" src="../icons/tool-split.svg"/></menuitem>
+		<menuitem tool="glue" data-i18n-title="toolbar.glue"><svg class="icon" src="../icons/tool-glue.svg"/></menuitem>
+		<menuitem tool="mute" data-i18n-title="toolbar.mute"><svg class="icon" src="../icons/tool-mute.svg"/></menuitem>
+		<menuitem tool="zoom" data-i18n-title="toolbar.zoom"><svg class="icon" src="../icons/tool-zoom.svg"/></menuitem>
+		<menuitem tool="line" data-i18n-title="toolbar.line"><svg class="icon" src="../icons/tool-line.svg"/></menuitem>
+		<menuitem tool="play" data-i18n-title="toolbar.play"><svg class="icon" src="../icons/tool-audition.svg"/></menuitem>
+		<menuitem tool="timeWarp" data-i18n-title="toolbar.timeWarp"><svg class="icon" src="../icons/tool-timewarp.svg"/></menuitem>
+		<menuitem tool="color" data-i18n-title="toolbar.color"><svg class="icon" src="../icons/tool-color.svg"/></menuitem>
 	</menu>
 	<menu id="event-display-menu">
 		<menuitem id="tools-submenu">Tools

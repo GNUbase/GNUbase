@@ -91,8 +91,10 @@ namespace gnubase::ui
 			std::snprintf(rate.data(), rate.size(), "%g", status.at("projectSampleRate").get<double>() / 1000.0);
 			const std::string depth = status.at("recordBitDepth").get<std::string>();
 			const bool floating = depth.rfind("float", 0) == 0;
-			m_recordFormat->SetInnerRML(Rml::StringUtilities::EncodeRml("Record: " + std::string(rate.data()) +
-				" kHz - " + depth.substr(floating ? 5 : 3) + (floating ? " bit float" : " bit")));
+			const std::string bits = m_strings.text(
+				floating ? "statusLine.bitsFloat" : "statusLine.bits", {{"bits", depth.substr(floating ? 5 : 3)}});
+			m_recordFormat->SetInnerRML(Rml::StringUtilities::EncodeRml(
+				m_strings.text("statusLine.recordFormat", {{"rate", rate.data()}, {"depth", bits}})));
 			const engine::Json& device = status.at("device");
 			m_recordFormat->SetClass("mismatch", !device.is_null() && device.value("sampleRateMismatch", false));
 		}

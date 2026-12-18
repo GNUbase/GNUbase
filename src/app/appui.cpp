@@ -2402,6 +2402,7 @@ namespace gnubase::app
 	{
 		if (fill)
 			root.SetInnerRML(readText(m_resources / "ui" / "transport.rml"));
+		ui::localize(root, m_strings);
 		// The dividers only count where sections go for lack of room, the transport bar (reference manual p. 307);
 		// the transport panel takes its sections' width and has none.
 		if (fill && !root.HasAttribute("fit"))
@@ -2430,7 +2431,7 @@ namespace gnubase::app
 		return controls;
 	}
 
-	void AppUi::toggle(TransportWindow& shown, const char* name, const char* file, const char* title, ui::Size size)
+	void AppUi::toggle(TransportWindow& shown, const char* name, const char* file, const char* titleId, ui::Size size)
 	{
 		if (const ui::Window* window = shown.shown(m_shell))
 		{
@@ -2442,7 +2443,7 @@ namespace gnubase::app
 		}
 		shown.controls.reset(); // its window was closed
 		ui::WindowSpec spec;
-		spec.title = title;
+		spec.title = m_strings.text(titleId);
 		spec.size = size;
 		spec.bounds = m_docking.bounds(name);
 		spec.hidden = m_hidden;
@@ -2501,7 +2502,7 @@ namespace gnubase::app
 
 	void AppUi::toggleTransportPanel()
 	{
-		toggle(m_transportPanel, "transportPanel", "transport-panel.rml", "Transport", g_transportPanelSize);
+		toggle(m_transportPanel, "transportPanel", "transport-panel.rml", "transport.window", g_transportPanelSize);
 		m_docking.saveWindows();
 	}
 
@@ -2591,7 +2592,7 @@ namespace gnubase::app
 				value.is_object() && found != value.end() && found->is_number_integer())
 				size = std::clamp(found->get<int>(), 0, 4);
 		}
-		toggle(m_timeDisplay, "timeDisplay", "time-display.rml", "Time Display",
+		toggle(m_timeDisplay, "timeDisplay", "time-display.rml", "timeDisplay.window",
 			timeDisplaySize(m_shell, m_main, size, m_main.dpRatio()));
 		if (const ui::Window* window = timeDisplay(); opens && window != nullptr)
 		{
@@ -2734,7 +2735,7 @@ namespace gnubase::app
 		applyKeySettings(); // Edit > Macros
 		m_workspacesMenu.reset();
 		if (Rml::Element* workspaces = document->GetElementById("workspaces-menu"))
-			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, *workspaces);
+			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
