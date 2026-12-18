@@ -179,6 +179,77 @@ TEST_CASE("the CC Automation Setup dialog has no untranslated text in pseudo mod
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "cc-automation-setup"); }));
 }
 
+TEST_CASE("the workspace and zoom preset dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+
+	// New Workspace from its command, then the Workspaces organizer, whose Add opens New Workspace again.
+	run(app, "window.addWorkspace");
+	auditAndCancel(app, "add-workspace");
+
+	app.call("workspace.add", {{"name", "Editing"}, {"type", "global"}});
+	run(app, "window.workspaces");
+	const ui::WindowId workspaces = audit(app, "workspaces");
+	click(app, workspaces, "#workspaces-add");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "add-workspace"); }));
+	auditAndCancel(app, "add-workspace");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "workspaces"); }));
+	click(app, workspaces, "#workspaces-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "workspaces"); }));
+
+	// Save Preset and Organize Presets from the zoom presets menu, with presets so Organize's rows are there.
+	app.call("settings.set",
+		{{"key", "ui.zoomPresets"},
+			{"value",
+				Json::array({{{"name", "Detail"}, {"seconds", 4.0}}, {{"name", "Overview"}, {"seconds", 120.0}}})}});
+	REQUIRE(app.waitUntil([&display] { return display.zoomPresets().size() == 2; }));
+	click(app, std::nullopt, "#zoom-presets");
+	click(app, std::nullopt, "#zoom-preset-add");
+	auditAndCancel(app, "zoom-preset");
+	click(app, std::nullopt, "#zoom-presets");
+	click(app, std::nullopt, "#zoom-presets-organize");
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, "#zoom-presets-dialog .preset", 0).at("elements").size() == 2; }));
+	const ui::WindowId organize = audit(app, "zoom-presets");
+	click(app, organize, "#zoom-presets-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "zoom-presets"); }));
+
+	// The controller lanes' Organize Presets opens the same dialog, with rows only it fills.
+	app.call("settings.set",
+		{{"key", "ui.controllerLanePresets"},
+			{"value", Json::array({{{"name", "Expressive"}, {"lanes", {{{"type", "velocity"}}}}}})}});
+	const uint64_t track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 3840}}).at("part").at("id");
+	app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId editor = app.appUi().editorWindowId();
+	REQUIRE(app.waitUntil(
+		[&app, editor] { return !app.ui().dom(editor, ".controller-lane-area", 0).at("elements").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&app, editor]
+		{
+			const Json items =
+				app.ui().dom(editor, "#controller-setup-menu menuitem[lane-preset=Expressive]", 0).at("elements");
+			return !items.empty();
+		}));
+	click(app, editor, "#controller-lane-setup");
+	REQUIRE(app.waitUntil(
+		[&app, editor]
+		{
+			const Json items =
+				app.ui().dom(editor, "#controller-setup-menu menuitem[lane-action=organizePresets]", 0).at("elements");
+			return !items.empty() && items[0].at("visible") == true;
+		}));
+	click(app, editor, "#controller-setup-menu menuitem[lane-action=organizePresets]");
+	REQUIRE(app.waitUntil(
+		[&app, editor] { return app.ui().dom(editor, "#zoom-presets-dialog .preset", 0).at("elements").size() == 1; }));
+	const ui::WindowId lanesOrganize = audit(app, "zoom-presets");
+	click(app, lanesOrganize, "#zoom-presets-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "zoom-presets"); }));
+}
+
 TEST_CASE("the tempo, signature, bar and track dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

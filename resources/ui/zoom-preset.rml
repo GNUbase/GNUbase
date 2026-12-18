@@ -32,13 +32,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="zoomPreset.title">
 	<dialog id="zoom-preset-dialog">
-		<div class="dialog-titlebar">Save Preset</div>
+		<div class="dialog-titlebar" data-i18n="zoomPreset.title"/>
 		<div class="row"><input type="text" id="zoom-preset-name" autofocus="autofocus"/></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

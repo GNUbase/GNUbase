@@ -33,6 +33,8 @@ namespace gnubase::time
 // The controller lanes (#128, reference manual pp. 1157-1188): docs/features/controller-lanes.md describes them.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The name a controller lane's header shows for a controller type and number, such as "Modulation (CC 1)" or
 	// "Pitchbend" (p. 1161); the key editor's info line's Type field shows it too (p. 1181).
 	std::string laneDisplayName(const std::string& type, int number);
@@ -64,7 +66,7 @@ namespace gnubase::ui
 	class ControllerLanes final : private Rml::EventListener
 	{
 	public:
-		ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view);
+		ControllerLanes(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view);
 		~ControllerLanes() override;
 		ControllerLanes(const ControllerLanes&) = delete;
 		ControllerLanes& operator=(const ControllerLanes&) = delete;
@@ -291,6 +293,7 @@ namespace gnubase::ui
 		static std::string smartMode(const std::string& handle, bool alt);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_headerHost; // the .track-lane-headers in the track list's row, if any
 		std::string m_headersRml;                    // the headers as last set into the host

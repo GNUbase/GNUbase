@@ -15,6 +15,7 @@
 #include "ui/cursors.h"
 #include "ui/docking.h"
 #include "ui/mixer.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
 #include "ui/widgetutils.h"
@@ -373,8 +374,9 @@ namespace gnubase::ui
 		return suffix;
 	}
 
-	KeyEditor::KeyEditor(EngineBinding& binding, Rml::Element& root, std::string view, bool drum)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)),
+	KeyEditor::KeyEditor(
+		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view, bool drum)
+		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
 		  m_menuSuffix(menuIdSuffix(m_name)), m_drum(drum)
 	{
 		// The tools' buttons and the toolbox's items: icons with their titles, as the project window's toolbar and
@@ -545,7 +547,8 @@ namespace gnubase::ui
 			buildKeys(*keysElement);
 			m_keys = keysElement->GetObserverPtr();
 		}
-		m_lanes = std::make_unique<ControllerLanes>(binding, *root.QuerySelector(".controller-lanes"), m_name);
+		m_lanes =
+			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");

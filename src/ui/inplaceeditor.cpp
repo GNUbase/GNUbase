@@ -3,6 +3,7 @@
 
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/tracklist.h"
 
@@ -60,9 +61,9 @@ namespace gnubase::ui
 		}
 	}
 
-	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks,
-		std::function<int64_t()> playbackPosition)
-		: m_display(display), m_binding(binding), m_tracks(std::move(tracks)),
+	InPlaceEditors::InPlaceEditors(EventDisplay& display, EngineBinding& binding, const StringTable& strings,
+		std::function<TrackList*()> tracks, std::function<int64_t()> playbackPosition)
+		: m_display(display), m_binding(binding), m_strings(strings), m_tracks(std::move(tracks)),
 		  m_playbackPosition(std::move(playbackPosition))
 	{
 		Rml::Element& area = display.eventArea();
@@ -173,7 +174,7 @@ namespace gnubase::ui
 			element->SetInnerRML(R"(<div class="key-editor"/>)");
 			Rml::Element* added = area->AppendChild(std::move(element));
 			editor.element = added->GetObserverPtr();
-			editor.keys = std::make_unique<KeyEditor>(m_binding, *added->GetFirstChild(), name);
+			editor.keys = std::make_unique<KeyEditor>(m_binding, m_strings, *added->GetFirstChild(), name);
 			editor.keys->setPlaybackPosition(m_playbackPosition);
 			addPartControls(track, editor);
 			m_display.setInPlaceTracks(tracks());
