@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/processors/builtin.h"
 
+#include "engine/dsp/dsp.h"
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
 #include "engine/plugins/pluginmanager.h"
@@ -510,7 +511,7 @@ namespace gnubase::engine::processors
 		}
 		std::ostringstream stream;
 		stream.imbue(std::locale::classic());
-		stream << std::fixed << std::setprecision(parameter.stepped ? 0 : 2) << value;
+		stream << std::fixed << std::setprecision(parameter.stepped && parameter.stepCount == 0 ? 0 : 2) << value;
 		std::string text = stream.str();
 		// Values that round to zero show no sign.
 		if (text.front() == '-' && text.find_first_not_of("-0.") == std::string::npos)
@@ -539,8 +540,8 @@ namespace gnubase::engine::processors
 		const std::string_view rest = trimmed(text.substr(length));
 		if (!rest.empty() && !sameIgnoringCase(rest, parameter.unit))
 			return std::nullopt;
-		value = std::clamp(value, parameter.minimum, parameter.maximum);
-		return parameter.stepped ? std::round(value) : value;
+		return dsp::clampParameterStep(
+			value, parameter.minimum, parameter.maximum, parameter.stepCount, parameter.stepped);
 	}
 
 	void registerCommands(Engine& engine)

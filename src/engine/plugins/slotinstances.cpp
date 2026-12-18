@@ -460,6 +460,24 @@ namespace gnubase::engine::plugins
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
 	}
 
+	ParameterText SlotInstances::parameterValueToText(uint64_t slot, uint32_t parameter, double value) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->paramValueToText(parameter, value) : ParameterText{};
+	}
+
+	ParameterNumber SlotInstances::parameterTextToValue(uint64_t slot, uint32_t parameter, std::string_view text) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->paramTextToValue(parameter, text) : ParameterNumber{};
+	}
+
 	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
 	{
 		const auto found = m_instances.find(slot);

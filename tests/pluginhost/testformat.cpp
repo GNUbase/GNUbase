@@ -152,6 +152,67 @@ namespace gnubase::testformat
 			return std::make_unique<Stall>(host);
 		}
 
+		// test:textstall's parameters.
+		constexpr uint32_t g_textHangId = 1; // Hang texts, 0 off, 1 on
+		constexpr uint32_t g_textHangCount = 12;
+
+		// test:textstall, only in this format: reports parameters with value texts, and once Hang texts is set it
+		// stops answering value-text queries on the host's main thread for good. Tests use it to hold a host while a
+		// command asks its plugin for the texts of its reported parameters.
+		class TextStall final : public testplugins::TestPlugin
+		{
+		public:
+			TextStall() : TestPlugin(params()) {}
+
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				double hang = 0.0;
+				if (paramValue(g_textHangId, hang) && hang >= 0.5)
+					testplugins::hangNow();
+				return TestPlugin::valueToText(id, value, text, size);
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				static const std::vector<std::string> names = []
+				{
+					std::vector<std::string> list;
+					list.reserve(g_textHangCount);
+					for (uint32_t i = 0; i < g_textHangCount; ++i)
+						list.push_back("Parameter " + std::to_string(i + 1));
+					return list;
+				}();
+				std::vector<testplugins::ParamInfo> list;
+				testplugins::ParamInfo hang;
+				hang.id = g_textHangId;
+				hang.name = "Hang texts";
+				hang.maxValue = 1.0;
+				list.push_back(hang);
+				for (uint32_t i = 0; i < g_textHangCount; ++i)
+				{
+					testplugins::ParamInfo info;
+					info.id = 2 + i;
+					info.name = names[i].c_str();
+					info.maxValue = 1.0;
+					list.push_back(info);
+				}
+				return list;
+			}
+		};
+
+		const testplugins::Descriptor& textStallDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.textstall", "GNUbase Test Text Stall",
+				"Holds its value-text queries on demand", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createTextStall(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<TextStall>();
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -163,6 +224,7 @@ namespace gnubase::testformat
 			Entry{"stateblob", testplugins::stateblobPluginDescriptor, testplugins::stateblobCreatePlugin},
 			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
 				g_sidechainId, false, g_lowLatencyId},
+			Entry{"textstall", textStallDescriptor, createTextStall},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
 		};
