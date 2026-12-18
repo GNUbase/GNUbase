@@ -122,6 +122,7 @@ namespace gnubase::plugin::remote
 			m_hostTail = plugin::extension<HostTail>(*m_host);
 			m_hostVoices = plugin::extension<HostVoices>(*m_host);
 			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
+			m_hostGui = plugin::extension<HostGui>(*m_host);
 		}
 	}
 
@@ -175,8 +176,8 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		binding.instance = binding.host->newInstance();
-		binding.host->listen(
-			binding.instance, [this](Notification notification, uint32_t detail) { notified(notification, detail); });
+		binding.host->listen(binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
+			{ notified(notification, detail, extra); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -431,7 +432,7 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail)
+	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
 	{
 		if (notification == Notification::RequestRestart)
 		{
@@ -440,9 +441,22 @@ namespace gnubase::plugin::remote
 			return;
 		}
 		if (notification == Notification::RescanParams)
+		{
 			m_paramRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
 		else if (notification == Notification::RescanNotePorts)
+		{
 			m_notePortRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
+		else if (notification == Notification::GuiRequestResize)
+		{
+			m_guiResizeWidth.store(detail, std::memory_order_relaxed);
+			m_guiResizeHeight.store(extra, std::memory_order_relaxed);
+		}
+		else if (notification == Notification::GuiClosed)
+		{
+			m_guiClosedDestroyed.store(detail != 0, std::memory_order_relaxed);
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		std::function<void()> callback;
 		{
@@ -512,6 +526,15 @@ namespace gnubase::plugin::remote
 			m_hostVoices->voiceInfoChanged();
 		if (has(Notification::StateDirty) && m_hostState != nullptr)
 			m_hostState->markStateDirty();
+		if (has(Notification::GuiRequestResize) && m_hostGui != nullptr)
+			m_hostGui->guiRequestResize(m_guiResizeWidth.exchange(0, std::memory_order_relaxed),
+				m_guiResizeHeight.exchange(0, std::memory_order_relaxed));
+		if (has(Notification::GuiRequestShow) && m_hostGui != nullptr)
+			m_hostGui->guiRequestShow();
+		if (has(Notification::GuiRequestHide) && m_hostGui != nullptr)
+			m_hostGui->guiRequestHide();
+		if (has(Notification::GuiClosed) && m_hostGui != nullptr)
+			m_hostGui->guiClosed(m_guiClosedDestroyed.exchange(false, std::memory_order_relaxed));
 		return ok;
 	}
 

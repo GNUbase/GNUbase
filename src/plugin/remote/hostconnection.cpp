@@ -252,12 +252,13 @@ namespace gnubase::plugin::remote
 			Reader notifyReader(message.body);
 			const uint32_t notification = notifyReader.u32();
 			const uint32_t detail = notifyReader.u32();
+			const uint32_t extra = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
 			// Notifications of a newer minor version are ignored.
 			if (!notifyReader.ok() || notification < 1 || notification > g_lastNotification)
 				return;
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
-				found->second(static_cast<Notification>(notification), detail);
+				found->second(static_cast<Notification>(notification), detail, extra);
 		}
 		// Other types are from a newer minor version: ignored.
 	}

@@ -54,33 +54,77 @@ namespace gnubase::plugin::remote
 	void PluginStub::notify(Notification notification, uint32_t detail) noexcept
 	{
 		if (notification == Notification::RescanParams)
+		{
 			m_paramRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
 		else if (notification == Notification::RescanNotePorts)
+		{
 			m_notePortRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 	}
 
-	std::vector<std::pair<Notification, uint32_t>> PluginStub::idle()
+	std::vector<PluginNotification> PluginStub::idle()
 	{
 		if (m_callback.exchange(false, std::memory_order_acq_rel) && m_plugin)
 			m_plugin->onMainThread();
 		serveTimers();
 		serveFileDescriptors();
-		std::vector<std::pair<Notification, uint32_t>> notifications;
+		std::vector<PluginNotification> notifications;
 		const uint32_t bits = m_notifications.exchange(0, std::memory_order_acq_rel);
 		for (uint32_t bit = 1; bit <= g_lastNotification; ++bit)
 		{
 			if ((bits & (uint32_t{1} << bit)) == 0)
 				continue;
-			const auto notification = static_cast<Notification>(bit);
-			uint32_t detail = 0;
-			if (notification == Notification::RescanParams)
-				detail = m_paramRescan.exchange(0, std::memory_order_acq_rel);
-			else if (notification == Notification::RescanNotePorts)
-				detail = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
-			notifications.emplace_back(notification, detail);
+			PluginNotification pending;
+			pending.notification = static_cast<Notification>(bit);
+			if (pending.notification == Notification::RescanParams)
+			{
+				pending.detail = m_paramRescan.exchange(0, std::memory_order_acq_rel);
+			}
+			else if (pending.notification == Notification::RescanNotePorts)
+			{
+				pending.detail = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
+			}
+			else if (pending.notification == Notification::GuiRequestResize)
+			{
+				pending.detail = m_guiResizeWidth.exchange(0, std::memory_order_relaxed);
+				pending.extra = m_guiResizeHeight.exchange(0, std::memory_order_relaxed);
+			}
+			else if (pending.notification == Notification::GuiClosed)
+			{
+				pending.detail =
+					m_guiClosedDestroyed.exchange(false, std::memory_order_relaxed) ? uint32_t{1} : uint32_t{0};
+			}
+			notifications.push_back(pending);
 		}
 		return notifications;
+	}
+
+	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
+	{
+		m_guiResizeWidth.store(width, std::memory_order_relaxed);
+		m_guiResizeHeight.store(height, std::memory_order_relaxed);
+		notify(Notification::GuiRequestResize);
+		return true;
+	}
+
+	bool PluginStub::guiRequestShow()
+	{
+		notify(Notification::GuiRequestShow);
+		return true;
+	}
+
+	bool PluginStub::guiRequestHide()
+	{
+		notify(Notification::GuiRequestHide);
+		return true;
+	}
+
+	void PluginStub::guiClosed(bool destroyed)
+	{
+		m_guiClosedDestroyed.store(destroyed, std::memory_order_relaxed);
+		notify(Notification::GuiClosed);
 	}
 
 	// ---- Timers and file descriptor watches ----

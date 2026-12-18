@@ -47,11 +47,18 @@ namespace
 
 	void countLatencyChange(const clap_host_t* host);
 	void countRescan(const clap_host_t* host, clap_param_rescan_flags flags);
+	void guiResizeHintsChanged(const clap_host_t* host);
+	bool guiRequestResize(const clap_host_t* host, uint32_t width, uint32_t height);
+	bool guiRequestShow(const clap_host_t* host);
+	bool guiRequestHide(const clap_host_t* host);
+	void guiClosed(const clap_host_t* host, bool destroyed);
 
 	// The host extensions TestHost offers: they count the plugin's calls.
 	const clap_host_latency_t g_hostLatency = {countLatencyChange};
 	const clap_host_params_t g_hostParams = {
 		countRescan, [](const clap_host_t*, clap_id, clap_param_clear_flags) {}, [](const clap_host_t*) {}};
+	const clap_host_gui_t g_hostGui = {
+		guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, guiClosed};
 
 	// A minimal host that counts the plugin's requests.
 	struct TestHost
@@ -70,6 +77,8 @@ namespace
 					return &g_hostLatency;
 				if (std::strcmp(id, CLAP_EXT_PARAMS) == 0)
 					return &g_hostParams;
+				if (std::strcmp(id, CLAP_EXT_GUI) == 0)
+					return &g_hostGui;
 				return nullptr;
 			};
 			host.request_restart = [](const clap_host_t* h) { ++static_cast<TestHost*>(h->host_data)->restarts; };
@@ -86,6 +95,13 @@ namespace
 		int restarts = 0;
 		int latencyChanges = 0; // host_latency->changed()
 		int valueRescans = 0;   // host_params->rescan(CLAP_PARAM_RESCAN_VALUES)
+		int guiResizeRequests = 0;
+		uint32_t guiResizeWidth = 0;
+		uint32_t guiResizeHeight = 0;
+		int guiShowRequests = 0;
+		int guiHideRequests = 0;
+		int guiClosedCalls = 0;
+		bool guiClosedDestroyed = false;
 	};
 
 	void countLatencyChange(const clap_host_t* host)
@@ -97,6 +113,38 @@ namespace
 	{
 		if ((flags & CLAP_PARAM_RESCAN_VALUES) != 0)
 			++static_cast<TestHost*>(host->host_data)->valueRescans;
+	}
+
+	void guiResizeHintsChanged(const clap_host_t* /*host*/)
+	{
+	}
+
+	bool guiRequestResize(const clap_host_t* host, uint32_t width, uint32_t height)
+	{
+		TestHost& self = *static_cast<TestHost*>(host->host_data);
+		++self.guiResizeRequests;
+		self.guiResizeWidth = width;
+		self.guiResizeHeight = height;
+		return true;
+	}
+
+	bool guiRequestShow(const clap_host_t* host)
+	{
+		++static_cast<TestHost*>(host->host_data)->guiShowRequests;
+		return true;
+	}
+
+	bool guiRequestHide(const clap_host_t* host)
+	{
+		++static_cast<TestHost*>(host->host_data)->guiHideRequests;
+		return true;
+	}
+
+	void guiClosed(const clap_host_t* host, bool destroyed)
+	{
+		TestHost& self = *static_cast<TestHost*>(host->host_data);
+		++self.guiClosedCalls;
+		self.guiClosedDestroyed = destroyed;
 	}
 
 	// A loaded plugin file: clap_entry initialized, the plugin factory found.
@@ -482,6 +530,7 @@ TEST_CASE("every safe CLAP test plugin loads through clap_entry and its factory 
 		CHECK(port.channel_count == 2);
 		CHECK(plugin.extension<clap_plugin_params_t>(CLAP_EXT_PARAMS).count(plugin.get()) > 0);
 		plugin.extension<clap_plugin_state_t>(CLAP_EXT_STATE);
+		plugin.extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
 
 		plugin.activate();
 		Block block(256);
@@ -694,6 +743,90 @@ TEST_CASE("the CLAP state blob test plugin round-trips its state byte for byte",
 	corrupt = state;
 	corrupt.pop_back();
 	CHECK(!loadState(copy, corrupt, 1 << 20));
+}
+
+TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to resize and close", "[integration]")
+{
+	for (const char* name : g_safePluginNames)
+	{
+		INFO("plugin " << name);
+		const ClapLibrary library(name);
+		TestHost host;
+		ClapInstance plugin(library, host);
+		const auto& gui = plugin.extension<clap_plugin_gui_t>(CLAP_EXT_GUI);
+
+		CHECK(gui.is_api_supported(plugin.get(), CLAP_WINDOW_API_WIN32, true));
+		CHECK(gui.is_api_supported(plugin.get(), CLAP_WINDOW_API_WIN32, false));
+		CHECK(gui.is_api_supported(plugin.get(), CLAP_WINDOW_API_WAYLAND, true));
+		CHECK(!gui.is_api_supported(plugin.get(), CLAP_WINDOW_API_WAYLAND, false));
+		CHECK(!gui.is_api_supported(plugin.get(), "unknown", true));
+
+		uint32_t width = 0;
+		uint32_t height = 0;
+		CHECK(!gui.get_size(plugin.get(), &width, &height));
+		REQUIRE(gui.create(plugin.get(), CLAP_WINDOW_API_WIN32, true));
+		CHECK(!gui.create(plugin.get(), CLAP_WINDOW_API_WIN32, true));
+		REQUIRE(gui.get_size(plugin.get(), &width, &height));
+		CHECK(width == 640);
+		CHECK(height == 480);
+		CHECK(gui.can_resize(plugin.get()));
+		clap_gui_resize_hints_t hints{};
+		REQUIRE(gui.get_resize_hints(plugin.get(), &hints));
+		CHECK(hints.can_resize_horizontally);
+		CHECK(hints.can_resize_vertically);
+		CHECK(!hints.preserve_aspect_ratio);
+		width = 101;
+		height = 37;
+		REQUIRE(gui.adjust_size(plugin.get(), &width, &height));
+		CHECK(width == 112);
+		CHECK(height == 48);
+		REQUIRE(gui.set_size(plugin.get(), 800, 600));
+		width = 0;
+		height = 0;
+		REQUIRE(gui.get_size(plugin.get(), &width, &height));
+		CHECK(width == 800);
+		CHECK(height == 600);
+		CHECK(host.guiResizeRequests == 1);
+		CHECK(host.guiResizeWidth == 800);
+		CHECK(host.guiResizeHeight == 600);
+		CHECK(!gui.set_size(plugin.get(), 0, 600));
+		CHECK(gui.set_scale(plugin.get(), 1.5));
+		CHECK(!gui.set_scale(plugin.get(), 0.0));
+
+		clap_window_t window{};
+		window.api = CLAP_WINDOW_API_WIN32;
+		window.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(0x1234));
+		CHECK(!gui.set_parent(plugin.get(), &window)); // floating
+		CHECK(gui.set_transient(plugin.get(), &window));
+		window.api = CLAP_WINDOW_API_COCOA;
+		CHECK(!gui.set_transient(plugin.get(), &window));
+		window.api = CLAP_WINDOW_API_WIN32;
+		window.win32 = nullptr;
+		CHECK(!gui.set_transient(plugin.get(), &window));
+		gui.suggest_title(plugin.get(), "Title");
+		REQUIRE(gui.show(plugin.get()));
+		CHECK(host.guiShowRequests == 1);
+		REQUIRE(gui.hide(plugin.get()));
+		CHECK(host.guiHideRequests == 1);
+		CHECK(host.guiClosedCalls == 1);
+		CHECK(!host.guiClosedDestroyed);
+		gui.destroy(plugin.get());
+		CHECK(!gui.get_size(plugin.get(), &width, &height));
+
+		// Embedded windows and Wayland floating windows of the fake editor.
+		REQUIRE(gui.create(plugin.get(), CLAP_WINDOW_API_WIN32, false));
+		window.api = CLAP_WINDOW_API_WIN32;
+		window.win32 = reinterpret_cast<clap_hwnd>(static_cast<uintptr_t>(0x1234));
+		CHECK(gui.set_parent(plugin.get(), &window));
+		CHECK(!gui.set_transient(plugin.get(), &window));
+		gui.destroy(plugin.get());
+		REQUIRE(gui.create(plugin.get(), CLAP_WINDOW_API_WAYLAND, true));
+		window.api = CLAP_WINDOW_API_WAYLAND;
+		window.ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(0x5678));
+		CHECK(gui.set_transient(plugin.get(), &window));
+		gui.destroy(plugin.get());
+		CHECK(!gui.set_size(plugin.get(), 100, 100));
+	}
 }
 
 TEST_CASE("the CLAP crash and hang test plugins have their trigger parameters, off by default", "[integration]")

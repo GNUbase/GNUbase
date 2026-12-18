@@ -273,7 +273,7 @@ namespace gnubase::plugin::remote
 		void publish(Binding* binding);
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
-		void notified(Notification notification, uint32_t detail);
+		void notified(Notification notification, uint32_t detail, uint32_t extra);
 		void applyInfo(PluginInfo info, bool keepValues);
 		void setParams(const PluginInfo& info);
 		void rescanValues(const std::vector<double>& values);
@@ -316,6 +316,7 @@ namespace gnubase::plugin::remote
 		HostTail* m_hostTail = nullptr;
 		HostVoices* m_hostVoices = nullptr;
 		HostTrackInfo* m_hostTrackInfo = nullptr;
+		HostGui* m_hostGui = nullptr;
 		std::function<void()> m_onDestroy;
 
 		// Serializes the slow main-thread calls, which are never meant to overlap.
@@ -364,6 +365,9 @@ namespace gnubase::plugin::remote
 		std::atomic<uint32_t> m_notifications{0};
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
+		std::atomic<uint32_t> m_guiResizeWidth{0};
+		std::atomic<uint32_t> m_guiResizeHeight{0};
+		std::atomic<bool> m_guiClosedDestroyed{false};
 
 		// The binding the audio thread uses: m_busy is set while it does, so the main thread knows when an old
 		// binding is free. m_idled counts the blocks that ended, so a wait can't miss the short pause between two.

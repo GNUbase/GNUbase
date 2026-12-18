@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace gnubase::testplugins
@@ -229,6 +230,7 @@ namespace gnubase::testplugins
 				m_hostLatency =
 					static_cast<const clap_host_latency_t*>(m_host->get_extension(m_host, CLAP_EXT_LATENCY));
 				m_hostParams = static_cast<const clap_host_params_t*>(m_host->get_extension(m_host, CLAP_EXT_PARAMS));
+				m_hostGui = static_cast<const clap_host_gui_t*>(m_host->get_extension(m_host, CLAP_EXT_GUI));
 				return true;
 			}
 
@@ -458,14 +460,168 @@ namespace gnubase::testplugins
 				return true;
 			}
 
+			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
+			// window. Wayland is floating-only, as the wrapper's Gui says.
+			static bool guiIsApiSupported(const clap_plugin_t* /*plugin*/, const char* api, bool floating)
+			{
+				if (!knownWindowApi(api))
+					return false;
+				return std::strcmp(api, CLAP_WINDOW_API_WAYLAND) != 0 || floating;
+			}
+
+			static bool guiGetPreferredApi(const clap_plugin_t* /*plugin*/, const char** /*api*/, bool* /*floating*/)
+			{
+				return false;
+			}
+
+			static bool guiCreate(const clap_plugin_t* plugin, const char* api, bool floating)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (self->m_guiCreated || !guiIsApiSupported(plugin, api, floating))
+					return false;
+				self->m_guiCreated = true;
+				self->m_guiFloating = floating;
+				self->m_guiApi = api != nullptr ? api : "";
+				self->m_guiWidth = 640;
+				self->m_guiHeight = 480;
+				return true;
+			}
+
+			static void guiDestroy(const clap_plugin_t* plugin)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				self->m_guiCreated = false;
+				self->m_guiApi.clear();
+				self->m_guiTitle.clear();
+			}
+
+			static bool guiSetScale(const clap_plugin_t* plugin, double scale)
+			{
+				return ClapPlugin::self(plugin)->m_guiCreated && scale > 0.0;
+			}
+
+			static bool guiGetSize(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (!self->m_guiCreated || width == nullptr || height == nullptr)
+					return false;
+				*width = self->m_guiWidth;
+				*height = self->m_guiHeight;
+				return true;
+			}
+
+			static bool guiCanResize(const clap_plugin_t* plugin) { return ClapPlugin::self(plugin)->m_guiCreated; }
+
+			static bool guiGetResizeHints(const clap_plugin_t* plugin, clap_gui_resize_hints_t* hints)
+			{
+				if (!ClapPlugin::self(plugin)->m_guiCreated || hints == nullptr)
+					return false;
+				*hints = clap_gui_resize_hints_t{};
+				hints->can_resize_horizontally = true;
+				hints->can_resize_vertically = true;
+				return true;
+			}
+
+			static bool guiAdjustSize(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height)
+			{
+				if (!ClapPlugin::self(plugin)->m_guiCreated || width == nullptr || height == nullptr)
+					return false;
+				*width = ((*width + 15) / 16) * 16;
+				*height = ((*height + 15) / 16) * 16;
+				return true;
+			}
+
+			static bool guiSetSize(const clap_plugin_t* plugin, uint32_t width, uint32_t height)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (!self->m_guiCreated || width == 0 || height == 0)
+					return false;
+				self->m_guiWidth = width;
+				self->m_guiHeight = height;
+				// The plugin tells the host its new size, as a floating editor whose user resized it would.
+				if (self->m_hostGui != nullptr && self->m_hostGui->request_resize != nullptr)
+					self->m_hostGui->request_resize(self->m_host, width, height);
+				return true;
+			}
+
+			static bool guiSetParent(const clap_plugin_t* plugin, const clap_window_t* window)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				return self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
+			}
+
+			static bool guiSetTransient(const clap_plugin_t* plugin, const clap_window_t* window)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				return self->m_guiCreated && self->m_guiFloating && self->validWindow(window);
+			}
+
+			static void guiSuggestTitle(const clap_plugin_t* plugin, const char* title)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (self->m_guiCreated && title != nullptr)
+					self->m_guiTitle = title;
+			}
+
+			static bool guiShow(const clap_plugin_t* plugin)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (!self->m_guiCreated)
+					return false;
+				// The test editor reports the request so tests can see it reach the host.
+				if (self->m_hostGui != nullptr && self->m_hostGui->request_show != nullptr)
+					self->m_hostGui->request_show(self->m_host);
+				return true;
+			}
+
+			static bool guiHide(const clap_plugin_t* plugin)
+			{
+				ClapPlugin* self = ClapPlugin::self(plugin);
+				if (!self->m_guiCreated)
+					return false;
+				if (self->m_hostGui != nullptr)
+				{
+					if (self->m_hostGui->request_hide != nullptr)
+						self->m_hostGui->request_hide(self->m_host);
+					if (self->m_guiFloating && self->m_hostGui->closed != nullptr)
+						self->m_hostGui->closed(self->m_host, false); // as when the user closes a floating window
+				}
+				return true;
+			}
+
 		private:
+			static bool knownWindowApi(const char* api)
+			{
+				if (api == nullptr)
+					return false;
+				return std::strcmp(api, CLAP_WINDOW_API_WIN32) == 0 || std::strcmp(api, CLAP_WINDOW_API_COCOA) == 0 ||
+					std::strcmp(api, CLAP_WINDOW_API_X11) == 0 || std::strcmp(api, CLAP_WINDOW_API_WAYLAND) == 0;
+			}
+
+			bool validWindow(const clap_window_t* window) const
+			{
+				if (window == nullptr || window->api == nullptr || m_guiApi != window->api)
+					return false;
+				if (std::strcmp(window->api, CLAP_WINDOW_API_X11) == 0)
+					return window->x11 != 0;
+				return window->ptr != nullptr;
+			}
+
 			clap_plugin_t m_plugin{};
 			const clap_host_t* m_host;
 			const clap_host_latency_t* m_hostLatency = nullptr;
 			const clap_host_params_t* m_hostParams = nullptr;
+			const clap_host_gui_t* m_hostGui = nullptr;
 			uint32_t m_reportedLatency = 0; // a CLAP host assumes no latency until it is told
 			double m_sampleRate = 0.0;
 			std::unique_ptr<TestPlugin> m_core;
+			// The fake editor.
+			bool m_guiCreated = false;
+			bool m_guiFloating = false;
+			std::string m_guiApi;
+			std::string m_guiTitle;
+			uint32_t m_guiWidth = 640;
+			uint32_t m_guiHeight = 480;
 		};
 
 		const clap_plugin_audio_ports_t g_audioPorts = {ClapPlugin::audioPortCount, ClapPlugin::audioPortInfo};
@@ -480,6 +636,11 @@ namespace gnubase::testplugins
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
+		const clap_plugin_gui_t g_gui = {ClapPlugin::guiIsApiSupported, ClapPlugin::guiGetPreferredApi,
+			ClapPlugin::guiCreate, ClapPlugin::guiDestroy, ClapPlugin::guiSetScale, ClapPlugin::guiGetSize,
+			ClapPlugin::guiCanResize, ClapPlugin::guiGetResizeHints, ClapPlugin::guiAdjustSize, ClapPlugin::guiSetSize,
+			ClapPlugin::guiSetParent, ClapPlugin::guiSetTransient, ClapPlugin::guiSuggestTitle, ClapPlugin::guiShow,
+			ClapPlugin::guiHide};
 
 		const void* ClapPlugin::extension(const char* id)
 		{
@@ -503,6 +664,8 @@ namespace gnubase::testplugins
 				return &g_tail;
 			if (std::strcmp(id, CLAP_EXT_RENDER) == 0)
 				return &g_render;
+			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
+				return &g_gui;
 			return nullptr;
 		}
 
