@@ -295,8 +295,7 @@ namespace gnubase::ui
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
 			if (!hasChannel)
-				return control == "trim" ||
-					(control == "timeBase" && type != "folder" && type != "ruler" && type != "signature");
+				return control == "timeBase" && type != "folder" && type != "ruler" && type != "signature";
 			if (control == "record" || control == "monitor")
 				return type == "audio" || type == "instrument" || type == "midi";
 			// Channel Configuration (reference manual p. 209): the audio, group and effect channels.
@@ -1746,10 +1745,10 @@ namespace gnubase::ui
 					setClass(*button, "writing", writing);
 					setClass(*button, "writing-plugin", writing && plugins);
 				}
-				// Read needs automation lanes to read; Trim Automation needs a channel; a freeze locks Record
-				// Enable and Monitor (reference manual p. 220).
-				const bool disabled = (name == "read" && lanes.empty()) || (name == "trim" && row.channel == 0) ||
-					((name == "record" || name == "monitor") && locked);
+				// Read needs automation lanes to read; a freeze locks Record Enable and Monitor (reference manual
+				// p. 220).
+				const bool disabled =
+					(name == "read" && lanes.empty()) || ((name == "record" || name == "monitor") && locked);
 				if (disabled != button->HasAttribute("disabled"))
 				{
 					if (disabled)
@@ -2663,7 +2662,7 @@ namespace gnubase::ui
 		}
 		if (name == "trim")
 		{
-			// The track's own trim mode (reference manual p. 888), which needs a channel.
+			// The track's own trim mode (reference manual p. 888); only tracks with a channel show it.
 			m_binding.send(
 				"track.set", {{"track", row.id}, {"trimAutomation", !on}}, showClick(button, row.id, name, !on));
 			return;

@@ -3559,8 +3559,8 @@ TEST_CASE("Write Automation is left out of a folder track's default controls", "
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(withChannel).at("writeAutomation") == true; }));
 }
 
-// #122: Trim Automation is opt-in, switches track.set's trimAutomation, and is disabled on a track without a
-// channel.
+// #122: Trim Automation is opt-in, switches track.set's trimAutomation, and is left out of a track without a
+// channel, as Read and Write are.
 TEST_CASE("Trim Automation in the track list switches a track's trim mode", "[ui]")
 {
 	Tracks tracks;
@@ -3596,12 +3596,9 @@ TEST_CASE("Trim Automation in the track list switches a track's trim mode", "[ui
 
 	const std::string plainTrim = row(plain) + " button.trim";
 	const std::string groupTrim = row(withChannel) + " button.trim";
-	REQUIRE(
-		app.waitUntil([&] { return elements(app, plainTrim).size() == 1 && elements(app, groupTrim).size() == 1; }));
-	CHECK(disabled(plainTrim));
+	REQUIRE(app.waitUntil([&] { return elements(app, groupTrim).size() == 1; }));
+	CHECK(elements(app, plainTrim).empty());
 	CHECK(!disabled(groupTrim));
-	tracks.click(plainTrim);
-	CHECK(tracks.track(plain).at("trimAutomation") == false);
 	tracks.click(groupTrim);
 	REQUIRE(app.waitUntil([&] { return tracks.track(withChannel).at("trimAutomation") == true; }));
 	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, groupTrim).at(0), "checked"); }));
