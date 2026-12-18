@@ -173,6 +173,71 @@ TEST_CASE("a write-enabled track writes its parameters into lanes it creates on 
 	}
 }
 
+TEST_CASE("enabling a track's Write Automation turns reading on for its lanes in the same undo step", "[unit]")
+{
+	Offline offline;
+	const ObjectId volume = run(
+		offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"read", false}})
+								.at("lane")
+								.at("id")
+								.get<ObjectId>();
+	const ObjectId pan = run(offline.client, "automationLane.add",
+		{{"track", offline.track}, {"target", {{"type", "pan"}}}, {"read", false}})
+							 .at("lane")
+							 .at("id")
+							 .get<ObjectId>();
+	CHECK(offline.lane(volumeTarget()).at("read") == false);
+	CHECK(offline.lane({{"type", "pan"}}).at("read") == false);
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	CHECK(offline.lane(volumeTarget()).at("read") == true);
+	CHECK(offline.lane({{"type", "pan"}}).at("read") == true);
+	run(offline.client, "history.undo");
+	CHECK(run(offline.client, "project.get").at("tracks").at(0).at("writeAutomation") == false);
+	CHECK(offline.lane(volumeTarget()).at("read") == false);
+	CHECK(offline.lane({{"type", "pan"}}).at("read") == false);
+	CHECK(volume != 0);
+	CHECK(pan != 0);
+}
+
+TEST_CASE("enabling a track's Write Automation passes reading on to linked tracks' lanes", "[unit]")
+{
+	Offline offline;
+	const Json added = run(offline.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const ObjectId otherTrack = added.at("id").get<ObjectId>();
+	const ObjectId otherChannel = added.at("channel").get<ObjectId>();
+	const ObjectId group = run(offline.client, "linkGroup.add", {{"channels", {offline.channel, otherChannel}}})
+							   .at("group")
+							   .at("id")
+							   .get<ObjectId>();
+	run(offline.client, "linkGroup.set", {{"group", group}, {"automation", true}});
+	const ObjectId lane = run(
+		offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"read", false}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	const ObjectId otherLane =
+		run(offline.client, "automationLane.add", {{"track", otherTrack}, {"target", volumeTarget()}, {"read", false}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	const auto readOf = [&offline](ObjectId id)
+	{
+		const Json listed = run(offline.client, "automationLane.list");
+		for (const Json& lane : listed.at("lanes"))
+			if (lane.at("id") == id)
+				return lane.at("read").get<bool>();
+		return false;
+	};
+	CHECK(readOf(lane) == false);
+	CHECK(readOf(otherLane) == false);
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	CHECK(readOf(lane) == true);
+	CHECK(readOf(otherLane) == true);
+	run(offline.client, "history.undo");
+	CHECK(readOf(lane) == false);
+	CHECK(readOf(otherLane) == false);
+}
+
 TEST_CASE("channel.set's pre, eq and strip keys write the section parameters they change", "[unit]")
 {
 	Offline offline;

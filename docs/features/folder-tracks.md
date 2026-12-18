@@ -53,7 +53,9 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 - **Data blocks** (p. 226): a folder's lane in the event display shows the events and parts of every track inside
   it as blocks (`event-lanes.folder-data`, under the events; `EventDisplay::folderData`), always, never, or only while
   the folder is folded, by `ui.folderData`.
-- A folder with a group channel shows the track controls of its channel (mute, solo, read), as a group track does.
+- A folder with a group channel shows the track controls of its channel (mute, solo and read), as a group track does.
+  Write Automation is not among a folder's default controls, since a folder without a group channel can't write, but a
+  folder with one can add `write` to its `ui.trackControls`.
 - **Group Editing** (`[control=groupEditing]`, `.checked` while on, p. 196): a folder's track control, with or
   without a group channel, in `ui.trackControls`' default folder controls and the track controls settings dialog. While
   it is on, the event display (`EventDisplay::select`) selects with an event or part on a track inside the folder,

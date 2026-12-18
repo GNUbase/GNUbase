@@ -110,6 +110,21 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The element itself when it has a control attribute, or the button around it that has one (a click on its
+		// icon), up to stop. Non-button controls, such as a quick control's value field, keep their own events.
+		Rml::Element* controlOf(Rml::Element* element, const Rml::Element* stop)
+		{
+			if (element == nullptr || element == stop)
+				return nullptr;
+			if (element->HasAttribute("control"))
+				return element;
+			for (Rml::Element* parent = element->GetParentNode(); parent != nullptr && parent != stop;
+				parent = parent->GetParentNode())
+				if (parent->GetTagName() == "button" && parent->HasAttribute("control"))
+					return parent;
+			return nullptr;
+		}
+
 		// The toolbar's Undo or Redo button the click landed on, also when it landed on the button's icon.
 		const Rml::Element* historyButton(const Rml::Element& target)
 		{
@@ -709,7 +724,7 @@ namespace gnubase::ui
 			for (const Json& bus : project.at("busses"))
 				if (bus.at("direction") == direction && bus.at("parent") == 0)
 					result.push_back({bus.at("id").get<uint64_t>(), 0, direction, bus.at("name").get<std::string>(),
-						nullptr, {}, {}, bus.value("volume", 0.0), false, &bus});
+						nullptr, {}, {}, bus.value("volume", 0.0), false, false, &bus});
 		};
 		busses("input");
 		std::map<uint64_t, const Json*> channels;
@@ -726,7 +741,7 @@ namespace gnubase::ui
 				track.value("picture", std::string()),
 				color.is_string() && relativeLuminance(color.get<std::string>()).has_value() ? color.get<std::string>()
 																							 : std::string(),
-				0.0, !track.value("frozen", Json()).is_null()});
+				0.0, !track.value("frozen", Json()).is_null(), track.value("writeAutomation", false)});
 		}
 		busses("output");
 		return result;
@@ -953,6 +968,7 @@ namespace gnubase::ui
 					{
 						m_sendSource.reset(); // a new project may reuse the same channel ids and rows
 						m_directSource.reset();
+						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
 						requestHistory();
@@ -1052,6 +1068,16 @@ namespace gnubase::ui
 			}));
 		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
 		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
+		// The lanes write passes run on: a W button shows writing while one of its lanes does (reference manual p.
+		// 871).
+		m_subscriptions.push_back(m_binding.on(
+			"automation.writing", [this](const engine::Event& event) { showWriting(event.data.at("writingLanes")); }));
+		m_binding.send("automation.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					showWriting(result.value.at("writingLanes"));
+			});
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
 			{
@@ -2172,6 +2198,17 @@ namespace gnubase::ui
 							  R"(title="Channel Configuration">2</button>)"
 							: "") +
 					"</div>";
+			if (channel->track != 0)
+			{
+				const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
+				rml += R"(<div class="mixer-automation">)"
+					   R"(<button class="toggle read" control="read" title=")" +
+					title("automation.read") +
+					R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+					R"(<button class="toggle write" control="write" title=")" +
+					title("automation.write") +
+					R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button></div>)";
+			}
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
@@ -2623,6 +2660,57 @@ namespace gnubase::ui
 			}
 		}
 		m_updating = false;
+		showAutomation(strip, channel);
+	}
+
+	void Mixer::showAutomation(Rml::Element& strip, const MixerChannel& channel)
+	{
+		if (channel.track == 0)
+			return;
+		const Json automation = m_project.value("automation", Json::array());
+		bool any = false;
+		bool allRead = true;
+		bool writing = false;
+		bool plugins = true;
+		for (const Json& lane : automation)
+			if (lane.value("track", uint64_t{0}) == channel.track)
+			{
+				any = true;
+				allRead = allRead && lane.value("read", false);
+				if (m_writing.count(lane.at("id").get<uint64_t>()) != 0)
+				{
+					writing = true;
+					plugins = plugins && lane.at("target").value("type", std::string()) == "plugin";
+				}
+			}
+		if (Rml::Element* read = strip.QuerySelector("button[control=read]"))
+		{
+			read->SetClass("checked", any && allRead);
+			setEnabled(*read, any);
+		}
+		if (Rml::Element* write = strip.QuerySelector("button[control=write]"))
+		{
+			write->SetClass("checked", channel.writeAutomation);
+			write->SetClass("writing", writing);
+			write->SetClass("writing-plugin", writing && plugins);
+		}
+	}
+
+	void Mixer::showWriting(const Json& writingLanes)
+	{
+		m_writing.clear();
+		for (const Json& lane : writingLanes)
+			m_writing.insert(lane.get<uint64_t>());
+		for (const auto& [id, strip] : m_stripOf)
+			if (strip != nullptr)
+				for (const MixerChannel& channel : m_channels)
+					if (channel.id == id)
+					{
+						showAutomation(*strip, channel);
+						break;
+					}
+		if (Rml::Context* context = m_strips.get() != nullptr ? m_strips->GetContext() : nullptr)
+			context->RequestNextUpdate(0);
 	}
 
 	void Mixer::showTrack(uint64_t track)
@@ -4163,18 +4251,52 @@ namespace gnubase::ui
 			{
 				m_binding.send("channel.deactivateAll", {{"state", attribute(*target, "deactivate")}});
 			}
-			else if (target->HasAttribute("control"))
+			else if (Rml::Element* controlElement = controlOf(target, m_root.get()))
 			{
-				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+				if (const MixerChannel* channel = channelOf(controlElement);
+					channel != nullptr && channel->channel != nullptr)
 				{
-					const std::string control = attribute(*target, "control");
+					const std::string control = attribute(*controlElement, "control");
 					if (control.rfind("inserts-", 0) == 0)
 						break; // the shared insert rack handles its own controls
+					if (control == "read" && channel->track != 0)
+					{
+						// Every lane of the track reads, or none does, in one undo step (reference manual p. 870).
+						const Json automation = m_project.value("automation", Json::array());
+						bool any = false;
+						bool allRead = true;
+						for (const Json& lane : automation)
+							if (lane.value("track", uint64_t{0}) == channel->track)
+							{
+								any = true;
+								allRead = allRead && lane.value("read", false);
+							}
+						if (any)
+						{
+							Json commands = Json::array();
+							for (const Json& lane : automation)
+								if (lane.value("track", uint64_t{0}) == channel->track)
+									commands.push_back({{"command", "automationLane.set"},
+										{"parameters", {{"lane", lane.at("id")}, {"read", !allRead}}}});
+							m_binding.send("history.transaction",
+								{{"description", "Read Automation"}, {"commands", std::move(commands)}});
+						}
+					}
+					// Write Automation (reference manual pp. 870-872): a click while a pass runs punches it out;
+					// otherwise W switches the track's write enable, which turns reading on for its lanes (p. 871).
+					else if (control == "write" && channel->track != 0)
+					{
+						if (controlElement->IsClassSet("writing"))
+							m_binding.send("automation.punchOut", {{"track", channel->track}});
+						else
+							m_binding.send("track.set",
+								{{"track", channel->track}, {"writeAutomation", !channel->writeAutomation}});
+					}
 					// Channel Configuration (reference manual p. 209) switches the channel between mono and
 					// stereo; the button is disabled where it can't.
-					if (control == "channelConfiguration")
+					else if (control == "channelConfiguration")
 					{
-						if (!target->HasAttribute("disabled"))
+						if (!controlElement->HasAttribute("disabled"))
 							m_binding.send("channel.switchMonoStereo", {{"channel", channel->id}});
 					}
 					// Freeze Channel (reference manual pp. 220, 991-993) goes to the strip's track, through the app's
@@ -4182,7 +4304,7 @@ namespace gnubase::ui
 					else if (control == "freeze")
 					{
 						if (channel->track != 0 && m_actions.freezeChannel)
-							m_actions.freezeChannel(*target, channel->track);
+							m_actions.freezeChannel(*controlElement, channel->track);
 					}
 					else
 					{
@@ -4195,13 +4317,13 @@ namespace gnubase::ui
 						bool defeated = false;
 						if (toggle)
 						{
-							const bool on = target->IsClassSet("checked");
+							const bool on = controlElement->IsClassSet("checked");
 							if (control == "solo")
 							{
-								const bool nowDefeated = target->IsClassSet("defeated");
+								const bool nowDefeated = controlElement->IsClassSet("defeated");
 								parameters = soloClick({{"solo", on}, {"soloDefeat", nowDefeated}},
 									held(event, "ctrl_key") || held(event, "meta_key"),
-									held(event, "alt_key") || m_soloHold.held(*target));
+									held(event, "alt_key") || m_soloHold.held(*controlElement));
 								checked = parameters.value("solo", on);
 								defeated = parameters.value("soloDefeat", nowDefeated);
 							}
@@ -4219,7 +4341,7 @@ namespace gnubase::ui
 						applyLinkModes(parameters);
 						std::function<void(const engine::Result&)> done;
 						if (toggle)
-							done = showClick(*target, channel->id, control, checked, defeated);
+							done = showClick(*controlElement, channel->id, control, checked, defeated);
 						m_binding.send("channel.set", std::move(parameters), std::move(done));
 					}
 				}

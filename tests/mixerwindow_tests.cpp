@@ -126,6 +126,15 @@ namespace
 		FAIL("no channel " << id);
 	}
 
+	Json projectTrack(test::UiApp& app, uint64_t id)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("tracks"))
+			if (item.at("id") == id)
+				return item;
+		FAIL("no track " << id);
+	}
+
 	// The element the selector finds in the window's documents.
 	Rml::Element* findElement(test::UiApp& app, Window window, const std::string& selector)
 	{
@@ -576,6 +585,142 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	app.ui().key(window, "F3");
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) == nullptr; }));
 	CHECK(app.shell().find(*window) == nullptr);
+}
+
+// #122: the mixer's R and W buttons, from track.set's writeAutomation, the lanes' read flags and
+// automation.writing, with the writing colors (reference manual pp. 870-871).
+TEST_CASE("mixer strips switch and show their track's automation read and write, and its write status", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Guitar");
+	const Added midi = addTrack(app, "midi", "Keys");
+	const uint64_t input = bus(app, "input");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return strips(app, window) == std::vector<uint64_t>{input, audio.channel, midi.channel, output}; }));
+	const std::string read = strip(audio.channel) + " button[control=read]";
+	const std::string write = strip(audio.channel) + " button[control=write]";
+	const auto shows = [&app, window](const std::string& selector, const char* state)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && has(found.at(0), state);
+	};
+	const auto disabled = [&app, window](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
+	};
+	// Busses have no automation buttons; track channels do, and R is disabled without lanes.
+	CHECK(elements(app, window, strip(input) + " button[control=read]").empty());
+	CHECK(elements(app, window, strip(output) + " button[control=write]").empty());
+	CHECK(elements(app, window, strip(midi.channel) + " button[control=read]").size() == 1);
+	CHECK(elements(app, window, strip(midi.channel) + " button[control=write]").size() == 1);
+	CHECK(disabled(read));
+	CHECK(!shows(read, "checked"));
+	CHECK(!disabled(write));
+	CHECK(!shows(write, "checked"));
+
+	// Read switches the track's lanes in one undo step.
+	const Json volume =
+		app.call("automationLane.add", {{"track", audio.track}, {"target", {{"type", "volume"}}}, {"read", false}})
+			.at("lane")
+			.at("id");
+	const Json pan =
+		app.call("automationLane.add", {{"track", audio.track}, {"target", {{"type", "pan"}}}, {"read", false}})
+			.at("lane")
+			.at("id");
+	REQUIRE(app.waitUntil([&] { return !disabled(read) && !shows(read, "checked"); }));
+	click(app, window, read);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json lanes = app.call("automationLane.list", {{"track", audio.track}}).at("lanes");
+			return lanes.at(0).at("read") == true && lanes.at(1).at("read") == true;
+		}));
+	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json lanes = app.call("automationLane.list", {{"track", audio.track}}).at("lanes");
+			return lanes.at(0).at("read") == false && lanes.at(1).at("read") == false;
+		}));
+	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
+	click(app, window, read);
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writingLanes").empty(); }));
+
+	// Enabling W turns reading on for the existing lanes (reference manual p. 871) and shows enabled.
+	app.call("automationLane.set", {{"lane", pan}, {"read", false}});
+	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("writeAutomation") == true; }));
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked") && shows(read, "checked"); }));
+	CHECK(app.call("automationLane.list", {{"track", audio.track}}).at("lanes").at(0).at("read") == true);
+	CHECK(app.call("automationLane.list", {{"track", audio.track}}).at("lanes").at(1).at("read") == true);
+	CHECK(!shows(write, "writing"));
+
+	// A fader move during playback writes a pass through the track's lanes: writing, not only plugin parameters.
+	app.call("transport.play");
+	app.call("channel.set", {{"channel", audio.channel}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "writing"); }));
+	CHECK(!shows(write, "writing-plugin"));
+	// A click while it writes punches the pass out and leaves W enabled (reference manual pp. 872, 885).
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing"); }));
+	CHECK(shows(write, "checked"));
+	CHECK(projectTrack(app, audio.track).at("writeAutomation") == true);
+	app.call("channel.set", {{"channel", audio.channel}, {"volume", -3.0}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "writing"); }));
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing"); }));
+
+	// Writing only plugin parameters shows the inverted writing color (reference manual p. 871).
+	const Json slot =
+		app.call("plugin.insert", {{"channel", audio.channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	app.call("transport.play");
+	app.call("parameter.set",
+		{{"channel", audio.channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+			{"value", -3.0}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "writing-plugin"); }));
+	CHECK(shows(write, "writing"));
+	app.call("channel.set", {{"channel", audio.channel}, {"volume", -6.0}});
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing-plugin"); }));
+	CHECK(shows(write, "writing"));
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&] { return !shows(write, "writing"); }));
+
+	// Not writing, a click turns track writing off, which punches nothing out and leaves reading as it was.
+	click(app, window, write);
+	REQUIRE(app.waitUntil([&] { return projectTrack(app, audio.track).at("writeAutomation") == false; }));
+	REQUIRE(app.waitUntil([&] { return !shows(write, "checked") && !shows(write, "writing"); }));
+	CHECK(shows(read, "checked"));
+	// Another client's changes show too.
+	app.call("track.set", {{"track", audio.track}, {"writeAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return shows(write, "checked"); }));
+	app.call("automationLane.set", {{"lane", volume}, {"read", false}});
+	REQUIRE(app.waitUntil([&] { return !shows(read, "checked"); }));
+	app.call("automationLane.set", {{"lane", volume}, {"read", true}});
+	REQUIRE(app.waitUntil([&] { return shows(read, "checked"); }));
+}
+
+TEST_CASE("the mixer's Read and Write Automation buttons have translated tooltips in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const Added audio = addTrack(app, "audio", "Guitar");
+	const Window window = openMixer(app, 1);
+	const std::string read = strip(audio.channel) + " button[control=read]";
+	const std::string write = strip(audio.channel) + " button[control=write]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, read).size() == 1; }));
+	for (const std::string& selector : {read, write})
+	{
+		INFO(selector);
+		const Json found = elements(app, window, selector);
+		REQUIRE(found.size() == 1);
+		CHECK(test::translatedTree(found.at(0)));
+	}
 }
 
 TEST_CASE("a channel strip's name shows its track's color, which the style sheets don't know", "[ui]")
@@ -2567,6 +2712,7 @@ TEST_CASE("a mixer control shows what another client sets at once, and during a 
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	addTrack(app, "effect", "Reverb");
 	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1000, 684}); // tall enough for the sends section and the strip
 	const std::string fader = strip(guitar.channel) + " fader";
 	const std::string pan = strip(guitar.channel) + " [param=pan]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, fader).size() == 1; }));

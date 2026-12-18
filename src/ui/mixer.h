@@ -48,6 +48,7 @@ namespace gnubase::ui
 		std::string color;                     // the track's, "#rrggbb", or empty for the theme's
 		double volume = 0.0;                   // a bus's fader, in dB
 		bool frozen = false;                   // the track's, while it plays its freeze file
+		bool writeAutomation = false;          // the track's W (track.set's writeAutomation)
 		const engine::Json* bus = nullptr;     // the bus's JSON in the project, null for track channels
 	};
 
@@ -271,6 +272,11 @@ namespace gnubase::ui
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		// The strip's Read and Write Automation buttons (reference manual pp. 870-871): R from its lanes' read flags,
+		// W from the track's writeAutomation and whether a pass runs on one of its lanes, only on plugin parameters
+		// when all of those are.
+		void showAutomation(Rml::Element& strip, const MixerChannel& channel);
+		void showWriting(const engine::Json& writingLanes);
 		// The strip's tint: its track's color, the name's attribute color, as background-color at the color strength,
 		// or none, the theme's look.
 		void tintStrip(Rml::Element& strip) const;
@@ -441,6 +447,7 @@ namespace gnubase::ui
 		};
 		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		std::vector<MixerChannel> m_channels;
+		std::set<uint64_t> m_writing; // the automation lanes write passes run on (automation.writing)
 		std::set<uint64_t> m_hidden;
 		std::set<std::string> m_hiddenTypes;
 		int m_channelWidth = engine::g_mixerZoomDefault; // the zoom palette's steps
