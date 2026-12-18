@@ -40,14 +40,14 @@ the project (#491).
   else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
   does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
   those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
-  compares with the lanes of the automation last heard. A soloed-out or disabled track's parts weren't in the snapshot
-  when playback moved or ran, so once it is heard again they are chased as the jump would have with the chase settings:
-  in that block its automation raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps
-  (`MidiSequencer`: its instrument's, or its own if it isn't routed to one) sends, after the channel's values, the
-  latest controller event of each kind before the position (stopped: up to and including the cursor) where that is the
-  track's, or where it is of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever
-  track it is on. A later event of another track on the instrument keeps its value: one the channel didn't touch isn't
-  sent again, one it overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
+  compares with the lanes of the automation last heard. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
+  once it is heard again they are chased as the jump would have with the chase settings: in that block its automation
+  raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
+  instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event of
+  each kind before the position (stopped: up to and including the cursor) where that is the track's, or where it is of
+  a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever track it is on. A later
+  event of another track on the instrument keeps its value: one the channel didn't touch isn't sent again, one it
+  overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
   program if that comes after it, or after the earlier of the two when both are chased, whichever track has it, as a
   jump sends them. After a move while only its mute button muted it, its parts played into the mute: the sequencer
   chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what the mute
@@ -354,10 +354,13 @@ events refresh the choices, without adding project reads on level changes. The c
   settings and after a chase that didn't fit, a bank select with another track's program, also between the select's MSB
   and LSB, its LSB alone, a program at the select's position on an earlier or a later track and a track muted by its
   button whose channel has a bank, a routed track's chase into its strip alone, in that block, and beyond a block, each
-  event once, and a track only its mute button muted chased in full after a chase that didn't fit;
-  `tests/automation_tests.cpp` has the strip forget what the mute kept of the kinds chased for a track heard again, of a
-  soloed-out track's whole chase and of an unrouted track's chase in its events; `tests/dawproject_tests.cpp` saves and
-  loads mute, solo and disabled tracks, also from `project.xml` alone.
+  event once, a track only its mute button muted chased in full after a chase that didn't fit, and an instrument that
+  leaves a track out of its chase in the blocks whose automation its mute button mutes; `tests/automation_tests.cpp`
+  has the strip forget what the mute kept of the kinds chased for a track heard again, of a soloed-out track's whole
+  chase and of an unrouted track's chase in its events, the player hand the mute button to the instrument's chase with
+  the automation it plays;
+  `tests/transport_tests.cpp` has the jumps that the sequencer, the automation and the mute find;
+  `tests/dawproject_tests.cpp` saves and loads mute, solo and disabled tracks, also from `project.xml` alone.
 - `tests/tracklayout_tests.cpp`: `trackLayout.set` setting heights and replacing the folded folders, refusing unknown
   tracks, folded tracks that aren't folders and heights out of range or not a number, not an undo step, without tracks
   that are gone, and saved and loaded with the project; a new project starts without; undo and redo announcing the

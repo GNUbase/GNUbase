@@ -4,6 +4,7 @@
 #include "engine/audio/heardagain.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/stripsections.h"
+#include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/graph.h"
 #include "engine/graph/processor.h"
@@ -116,11 +117,14 @@ namespace gnubase::engine
 		// button, or an instrument track that is soloed out or disabled: a MIDI track's or a disabled track's parts
 		// aren't in the snapshot, so they are chased once it is heard again after playback moved or ran meanwhile.
 		bool quiet = false;
+		// A MIDI track that its mute button mutes (RenderChannel::muted): its instrument leaves it out of its chase in
+		// the blocks that play this automation (AutomationPlayer::buttonMuted). The mute lane's static value has it.
+		bool buttonMuted = false;
 
 		bool sameContent(const ChannelAutomation& other) const
 		{
 			return instrument == other.instrument && lanes == other.lanes && silent == other.silent &&
-				quiet == other.quiet;
+				quiet == other.quiet && buttonMuted == other.buttonMuted;
 		}
 	};
 
@@ -163,6 +167,11 @@ namespace gnubase::engine
 		std::shared_ptr<const std::atomic<HeardAgain>> heardAgain() const { return m_heardAgain; }
 		// Audio thread, after play: how the track is heard again in this block.
 		HeardAgain heardNow() const noexcept { return m_heardAgain->load(std::memory_order_relaxed); }
+		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
+		// its button (ChannelAutomation::buttonMuted). The instrument that chases the track (ChaseTrack::buttonMuted),
+		// which runs after it in the block, leaves the track out of its chase while it is set: a mute button change
+		// takes effect there with the automation that mutes the track's strip, not with the instrument's sequence.
+		std::shared_ptr<const std::atomic<bool>> buttonMuted() const { return m_buttonMuted; }
 
 		// Audio thread: adds the block's events for the fader to fader, those for the plugins in the slots to plugins
 		// with the slot's index in slots as their key, and the others to source. processors are the source processor
@@ -193,6 +202,7 @@ namespace gnubase::engine
 		std::vector<PlayedLane> m_heardLanes;
 		std::shared_ptr<std::atomic<HeardAgain>> m_heardAgain =
 			std::make_shared<std::atomic<HeardAgain>>(HeardAgain::No);
+		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
 		uint64_t m_played = 0; // the revision played last
@@ -208,8 +218,7 @@ namespace gnubase::engine
 		// The processors played for last: the source and the slots' plugins.
 		std::array<const void*, g_maxSlots + 1> m_processors{};
 		size_t m_processorCount = 0;
-		int64_t m_next = -1;      // where playback goes on without a jump; -1 while stopped
-		int64_t m_stoppedAt = -1; // the cursor while stopped
+		TransportJumps m_jumps; // as the sequencer finds them, so that both chase where playback lands
 	};
 
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
@@ -401,11 +410,9 @@ namespace gnubase::engine
 		// values its mute kept are the old track's and are forgotten, and the pedals the old track held down are
 		// released, as a mute releases them.
 		uint64_t midiProject = 0;
-		// Audio thread, MIDI tracks: where playback goes on without a jump, -1 while stopped; while stopped, the
-		// position the strip saw last, -1 if unknown. A jump finds them as the track's sequencer does
-		// (MidiSequencer), so that what the mute dropped before it doesn't reach the instrument after it.
-		int64_t midiNext = -1;
-		int64_t midiCursor = -1;
+		// Audio thread, MIDI tracks: the jumps the strip finds, as the track's sequencer does (MidiSequencer), so that
+		// what the mute dropped before one doesn't reach the instrument after it. Kept across graphs.
+		TransportJumps midiJumps;
 		// The gain on its way to the listen bus after the last block (ListenStrip), written by the audio thread: the
 		// command thread keeps a channel that stopped listening on the listen bus while it is above 0.
 		std::atomic<float> listenGain{0.0f};
@@ -565,10 +572,7 @@ namespace gnubase::engine
 		// sequencer) fills in each block (MidiSequencer::stripChase). The strip doesn't send it on: its instrument
 		// chases the track with the others. It learns from it which pedals are down; where the track is muted at the
 		// position playback lands, by its button or its mute lane, its mute keeps the values for unmuting.
-		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased, bool /*keep*/)
-		{
-			m_chased = std::move(chased);
-		}
+		void chaseFrom(std::shared_ptr<const graph::EventBuffer> chased) { m_chased = std::move(chased); }
 		// Command thread, before the graph compiles, MIDI tracks: the kinds of controller events its channel sends
 		// again when it is heard again after playback moved while it was silent (channelChaseKinds, as
 		// chaseKindEvent), and the sequencer whose chase settings the one that chases the track has. In that block,

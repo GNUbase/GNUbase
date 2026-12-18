@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/transport.h"
+#include "engine/audio/transportjumps.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/processors/builtin.h"
@@ -142,6 +143,52 @@ TEST_CASE("a stopped transport has no segments and stays at the cursor", "[unit]
 	CHECK(block.position == 1234);
 	CHECK(transport.position() == 1234);
 	CHECK(!transport.playing());
+}
+
+TEST_CASE("the jumps that the sequencer, a channel's automation and a MIDI track's mute find", "[unit]")
+{
+	TransportJumps jumps;
+	const auto segment = [](uint32_t offset, uint32_t frames, int64_t position)
+	{
+		graph::TransportSegment played;
+		played.offset = offset;
+		played.frames = frames;
+		played.position = position;
+		return played;
+	};
+	// Before any block the cursor isn't known: the automation counts that as a move, the others don't.
+	SECTION("stopped first")
+	{
+		TransportJumps automation;
+		CHECK(automation.stopped(100, true));
+		CHECK(!jumps.stopped(100));
+		CHECK(!jumps.stopped(100));
+		CHECK(jumps.stopped(200)); // a locate while stopped
+		CHECK(!jumps.playing());
+		CHECK(jumps.plays(segment(0, 64, 200))); // a start where the cursor is
+	}
+	SECTION("playing first")
+	{
+		CHECK(jumps.plays(segment(0, 64, 0)));
+	}
+	CHECK(jumps.playing());
+	CHECK(jumps.plays(segment(0, 64, 1000))); // a locate while playing
+	CHECK(!jumps.plays(segment(0, 64, 1064)));
+	// A cycle jump within a block, back to the left locator, then on from there.
+	CHECK(!jumps.plays(segment(0, 16, 1128)));
+	CHECK(jumps.plays(segment(16, 48, 500)));
+	CHECK(!jumps.plays(segment(0, 64, 548)));
+	// A locate while playing, also to a position before the project's start.
+	CHECK(jumps.plays(segment(0, 64, -65)));
+	CHECK(!jumps.plays(segment(0, 64, -1)));
+	// A stop isn't a move: the cursor stays where playback ended, until a locate.
+	CHECK(!jumps.stopped(63));
+	CHECK(!jumps.playing());
+	CHECK(!jumps.stopped(63));
+	CHECK(jumps.stopped(-1));
+	// A stop that moves the cursor elsewhere at once (return to start on stop) is a move.
+	CHECK(jumps.plays(segment(0, 64, 0)));
+	CHECK(jumps.stopped(0));
 }
 
 TEST_CASE("the cursor shows a waiting locate until the audio thread applies it", "[unit]")

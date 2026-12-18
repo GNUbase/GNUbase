@@ -3244,7 +3244,7 @@ TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of t
 		kinds.push_back(chaseKindEvent(kind));
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
 	auto chased = std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock);
-	strip.strip().chaseFrom(chased, true);
+	strip.strip().chaseFrom(chased);
 	strip.setChannel(channel);
 	CHECK(!strip.play({}).empty());
 	channel.muted = true;
@@ -3681,7 +3681,7 @@ TEST_CASE(
 		kinds.push_back(chaseKindEvent(kind));
 	strip.strip().chasedWhenHeard(std::move(kinds), chaser);
 	auto chased = std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock);
-	strip.strip().chaseFrom(chased, true);
+	strip.strip().chaseFrom(chased);
 	strip.setChannel(channel);
 	CHECK(!strip.play({}).empty());
 	channel.muted = true;
@@ -4103,6 +4103,52 @@ TEST_CASE(
 	player.setAutomation(channelAutomation(channel, 6.0));
 	play(64, false);
 	CHECK(player.heardNow() == HeardAgain::Muted);
+}
+
+TEST_CASE(
+	"a MIDI track's mute button reaches its instrument's chase with the automation that its strip plays", "[unit]")
+{
+	const TrackType type = GENERATE(TrackType::Midi, TrackType::Instrument);
+	CAPTURE(type);
+	RenderChannel channel;
+	channel.type = type;
+	channel.format = type == TrackType::Midi ? ChannelFormat::None : ChannelFormat::Stereo;
+	AutomationPlayer player;
+	const std::shared_ptr<const std::atomic<bool>> buttonMuted = player.buttonMuted();
+	REQUIRE(buttonMuted);
+	graph::EventBuffer source(graph::g_maxEventsPerBlock);
+	graph::EventBuffer fader(graph::g_maxEventsPerBlock);
+	graph::EventBuffer plugins(graph::g_maxEventsPerBlock);
+	const auto play = [&](bool playing)
+	{
+		const graph::TransportSegment segment{0, 64, 0};
+		player.play({playing, 0, &segment, playing ? size_t{1} : size_t{0}}, {}, {}, source, fader, plugins);
+	};
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(true);
+	CHECK(!buttonMuted->load());
+
+	// Set while no block played: the flag changes in the block that plays the automation, not before.
+	channel.muted = true;
+	channel.silent = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	CHECK(!buttonMuted->load());
+	play(true);
+	CHECK(buttonMuted->load() == (type == TrackType::Midi)); // an instrument track's instrument chases itself
+	// Soloed out as well, also while stopped.
+	channel.quiet = true;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	play(false);
+	CHECK(buttonMuted->load() == (type == TrackType::Midi));
+
+	// Unmuted, as also where a mute lane takes over from the button (RenderChannel::muted is off while one plays).
+	channel.muted = false;
+	channel.quiet = false;
+	channel.silent = false;
+	player.setAutomation(channelAutomation(channel, 6.0));
+	CHECK(buttonMuted->load() == (type == TrackType::Midi));
+	play(false);
+	CHECK(!buttonMuted->load());
 }
 
 TEST_CASE("a MIDI track heard again after a move forgets what its mute kept of its channel's pitch bend lane and of a "
