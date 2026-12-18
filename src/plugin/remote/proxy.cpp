@@ -577,6 +577,7 @@ namespace gnubase::plugin::remote
 		}
 		m_tail = info.tail;
 		m_info.hardRealtime = info.hardRealtime;
+		m_info.paramChangesInterpolated = info.paramChangesInterpolated;
 		m_info.lowLatency = info.lowLatency;
 		if (sameParams(m_info.params, info.params))
 		{
@@ -1628,6 +1629,12 @@ namespace gnubase::plugin::remote
 			return false;
 		info = m_info.params[index];
 		return true;
+	}
+
+	bool RemotePlugin::paramChangesInterpolated() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		return m_info.paramChangesInterpolated;
 	}
 
 	bool RemotePlugin::paramValue(uint32_t param, double& value) const

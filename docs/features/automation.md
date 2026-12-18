@@ -300,12 +300,16 @@ the old track let through still end with their note-offs or a mute. It only know
 track playing the same instrument changed one of these controllers meanwhile, unmuting sets the muted track's value,
 where a chase would take the later of the two. Direct monitoring can't follow automation, so a track with mute
 automation is monitored through the graph instead ([latency-and-monitoring.md](latency-and-monitoring.md)). Processors
-that don't glide get the value of each grid point at that point: instrument and plugin parameters as parameter events,
-MIDI effect parameters as parameter events that the track's sequencer hands to the effect in the slot at their sample
-(`midi::g_effectEvents`), MIDI controller lanes as controller, pitch-bend, channel-pressure or poly-pressure events in
-the channel's event stream, only where the value changes at MIDI 1.0's resolution (7 bits, 14 for pitch bend). All of it
-renders the same for any block size, after cycle jumps and from any locate. A ramp's steps fill at most half of a
-block's events, so notes keep their room; the end of a ramp always arrives. A built-in plugin's static values reach it
+that don't glide get the value of each grid point at that point: instrument parameters and plugin parameters of formats
+without interpolated changes as parameter events, MIDI effect parameters as parameter events that the track's sequencer
+hands to the effect in the slot at their sample (`midi::g_effectEvents`), MIDI controller lanes as controller,
+pitch-bend, channel-pressure or poly-pressure events in the channel's event stream, only where the value changes at MIDI
+1.0's resolution (7 bits, 14 for pitch bend). A plugin whose `Params::paramChangesInterpolated()` is true (VST3) gets
+the engine's breakpoints instead: the start and end of each straight segment with their sample offsets, which the plugin
+interpolates linearly, and a point every 32 frames (`plugin::g_minParameterSubBlock`) along curved segments; other
+plugin formats get sampled values, with curves broken every 32 frames too. All of it renders the same for any block
+size, after cycle jumps and from any locate. A ramp's steps fill at most half of a block's events, so notes keep their
+room; the end of a ramp always arrives. A built-in plugin's static values reach it
 only through its lanes, not also through `PluginSlot::setParameters` (`SlotInstances` leaves them out), so a static
 value can't arrive a block before the automation that overrides it. On a channel with plugin slots the source node plays
 the automation and keeps the plugins' events, keyed by the slot's index, in the channel's state; each slot node's
@@ -482,3 +486,8 @@ static value, or the younger track's lane's value, and outside the range the lan
 `tests/monitoring_tests.cpp`: a directly monitored track with mute automation that mutes is silent. -
 `tests/dawproject_tests.cpp`: poly pressure lanes round-trip through `project.xml`; mute lanes round-trip through the
 project file and as `BoolPoint`s through `project.xml`; plugin lanes stay out of it and come back from GNUbase's entry.
+
+`tests/pluginautomationnull_tests.cpp`: the VST3 adapters report `Params::paramChangesInterpolated` and CLAP adapters
+don't; a linear automation segment from -12 dB to 0 dB rendered through the VST3 gain test plugin as breakpoints with
+linear interpolation follows the exact gain at every sample, and the same segment rendered through the CLAP gain test
+plugin with sampled values nulls with it within the sampled grid's tolerance.

@@ -512,6 +512,8 @@ namespace gnubase::engine
 		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
 		// to the plugin it came from (#70).
 		bool fromPlugin = true;
+		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated).
+		bool interpolates = false;
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.

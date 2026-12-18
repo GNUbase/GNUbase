@@ -201,6 +201,8 @@ namespace gnubase::engine
 		bool stepped = false;
 		// Whether value is the plugin's own report; the automation then doesn't send it back (#70).
 		bool fromPlugin = true;
+		// Whether the plugin interpolates between consecutive parameter changes, so automation uses breakpoints.
+		bool interpolates = false;
 	};
 
 	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.

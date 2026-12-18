@@ -7810,7 +7810,8 @@ namespace gnubase::engine
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
 				{"minimum", numberSchema}, {"maximum", numberSchema}, {"default", numberSchema},
 				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
-				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
+				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema},
+				{"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
@@ -7823,7 +7824,9 @@ namespace gnubase::engine
 				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
-				"changes do, and doesn't send them back to the plugin. A slot that is gone is skipped.",
+				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "
+				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
+				"is gone is skipped.",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7834,7 +7837,8 @@ namespace gnubase::engine
 					return a.id == b.id && a.name == b.name && a.module == b.module && a.minimum == b.minimum &&
 						a.maximum == b.maximum && a.defaultValue == b.defaultValue && a.stepCount == b.stepCount &&
 						a.stepped == b.stepped && a.automatable == b.automatable && a.hidden == b.hidden &&
-						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin;
+						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin &&
+						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
 				for (const Json& slot : context.parameters().at("slots"))
@@ -7859,6 +7863,7 @@ namespace gnubase::engine
 						parameter.hidden = each.at("hidden").get<bool>();
 						parameter.readOnly = each.at("readOnly").get<bool>();
 						parameter.value = each.at("value").get<double>();
+						parameter.interpolates = each.value("interpolated", false);
 						// A value the host set for the slot is the one to play and send, not the plugin's state value.
 						parameter.fromPlugin = project.slots.at(id).parameters.count(parameter.id) == 0;
 						const std::string name = "plugin parameter " + std::to_string(parameter.id);
