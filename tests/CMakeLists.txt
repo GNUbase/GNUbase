@@ -136,6 +136,7 @@ add_executable(gnubase-tests
 	mcp_tests.cpp
 	mcpevents_tests.cpp
 	mcptools_tests.cpp
+	menubaralt_tests.cpp
 	meter_tests.cpp
 	meterpanel_tests.cpp
 	metronome_tests.cpp

@@ -68,6 +68,10 @@ namespace gnubase::ui
 			Information,
 			Warning,
 		};
+		// Whether the keyboard layout in use has an AltGr key, the right Alt that types a third level of characters:
+		// on Windows, a layout where some character comes with Ctrl and Alt (AltGr sends both). Always false elsewhere.
+		static bool hasAltGr();
+
 		static int ask(const std::string& title, const std::string& message, const std::vector<std::string>& buttons,
 			Severity severity = Severity::Information);
 
