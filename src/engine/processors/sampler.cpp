@@ -224,7 +224,27 @@ namespace gnubase::engine::processors
 		}
 	}
 
-	std::shared_ptr<const Sample> stretchedSample(const Sample& source, double ratio)
+	namespace
+	{
+		// The stretcher's algorithm for a warp mode (p. 718). Music is the mixed-material preset of the faster engine;
+		// the other modes use the finer one, the only engine that shifts formants. Rubber Band has no separate
+		// resolution or vocal setting, so Spectral, Spectral HD and Spectral Vocal share its best preset, and Solo
+		// takes the one with the single short window, which costs a fraction of the CPU.
+		dsp::StretchPreset warpPreset(int mode)
+		{
+			switch (mode)
+			{
+			case 0:
+				return dsp::StretchPreset::Mix;
+			case 1:
+				return dsp::StretchPreset::Efficient;
+			default:
+				return dsp::StretchPreset::Quality;
+			}
+		}
+	}
+
+	std::shared_ptr<const Sample> stretchedSample(const Sample& source, const WarpStyle& style)
 	{
 		std::vector<std::vector<float>> input;
 		input.push_back(source.left);
@@ -234,8 +254,9 @@ namespace gnubase::engine::processors
 		settings.channels = static_cast<int>(input.size());
 		settings.sampleRate = source.sampleRate;
 		settings.mode = dsp::StretchMode::Offline;
-		settings.preset = dsp::StretchPreset::Quality;
-		settings.ratio = ratio;
+		settings.preset = warpPreset(style.mode);
+		settings.ratio = style.ratio;
+		settings.formantShift = style.mode == 0 ? 0.0 : style.formant;
 		const std::vector<std::vector<float>> output = dsp::stretch(input, settings);
 		auto sample = std::make_shared<Sample>();
 		sample->sampleRate = source.sampleRate;
@@ -332,40 +353,45 @@ namespace gnubase::engine::processors
 		auto modulations = std::make_shared<Modulations>(modulationsFrom(values));
 		if (!same(*m_modulations.latest(), *modulations))
 			m_modulations.publish(std::make_unique<const std::shared_ptr<const Modulations>>(std::move(modulations)));
-		m_warpRatio = warpRatio(values, tempo);
+		m_warp = warpStyle(values, tempo);
 		publishPlayed();
 	}
 
-	double Sampler::warpRatio(const std::map<uint32_t, double>& values, double tempo) noexcept
+	WarpStyle Sampler::warpStyle(const std::map<uint32_t, double>& values, double tempo) noexcept
 	{
+		WarpStyle style;
 		if (valueOr(values, Warp) < 0.5)
-			return 1.0;
+			return style;
 		const double ratio = valueOr(values, WarpSync) >= 0.5 ? valueOr(values, WarpTempo) / std::max(tempo, 1e-9)
 															  : 100.0 / std::max(valueOr(values, WarpSpeed), 1e-9);
-		return std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
+		style.ratio = std::clamp(ratio, dsp::g_minStretchRatio, dsp::g_maxStretchRatio);
+		style.mode = std::clamp(static_cast<int>(std::lround(valueOr(values, WarpMode))), 0, 4);
+		// Music has no formant settings (p. 719).
+		style.formant = style.mode == 0 ? 0.0 : std::clamp(valueOr(values, WarpFormant), -24.0, 24.0);
+		return style;
 	}
 
 	void Sampler::publishPlayed()
 	{
 		if (!m_source)
 			return;
-		const double ratio = m_warpRatio;
+		const WarpStyle style = m_warp;
 		const bool same = m_published && m_publishedSource == m_source;
-		if (same && std::abs(ratio - m_publishedRatio) <= 1e-9)
+		if (same && style.sameAs(m_publishedStyle))
 			return;
-		const bool warp = m_source->frames() > 0 && std::abs(ratio - 1.0) > 1e-6;
+		const bool warp = m_source->frames() > 0 && !style.plain();
 		if (warp && m_warps != nullptr)
 		{
 			// Off the command thread (#1122): keep playing the last sample until the stretch is ready. With none of
 			// this source yet, play the source as it is meanwhile; the voices keep their place when it replaces it.
-			if (std::shared_ptr<const Sample> ready = m_warps->result(m_source.get(), ratio))
+			if (std::shared_ptr<const Sample> ready = m_warps->result(m_source.get(), style))
 			{
-				publishPlayedSample(std::move(ready), ratio);
+				publishPlayedSample(std::move(ready), style);
 				return;
 			}
 			if (!same)
-				publishPlayedSample(m_source, 1.0);
-			m_warps->request(m_source, ratio);
+				publishPlayedSample(m_source, WarpStyle());
+			m_warps->request(m_source, style);
 			return;
 		}
 		if (warp)
@@ -374,15 +400,15 @@ namespace gnubase::engine::processors
 			// as it is, rather than failing the graph rebuild that asked.
 			try
 			{
-				publishPlayedSample(stretchedSample(*m_source, ratio), ratio);
+				publishPlayedSample(stretchedSample(*m_source, style), style);
 			}
 			catch (const std::exception&)
 			{
-				publishPlayedSample(m_source, ratio);
+				publishPlayedSample(m_source, style);
 			}
 			return;
 		}
-		publishPlayedSample(m_source, ratio);
+		publishPlayedSample(m_source, style);
 	}
 
 	void Sampler::publishWarpedSample()
@@ -390,19 +416,19 @@ namespace gnubase::engine::processors
 		publishPlayed();
 	}
 
-	std::optional<std::pair<const Sample*, double>> Sampler::pendingWarp() const
+	std::optional<std::pair<const Sample*, WarpStyle>> Sampler::pendingWarp() const
 	{
-		if (m_source == nullptr || m_warps == nullptr || m_source->frames() == 0 || std::abs(m_warpRatio - 1.0) <= 1e-6)
+		if (m_source == nullptr || m_warps == nullptr || m_source->frames() == 0 || m_warp.plain())
 			return std::nullopt;
-		if (m_published && m_publishedSource == m_source && std::abs(m_warpRatio - m_publishedRatio) <= 1e-9)
+		if (m_published && m_publishedSource == m_source && m_warp.sameAs(m_publishedStyle))
 			return std::nullopt;
-		return std::make_pair(m_source.get(), m_warpRatio);
+		return std::make_pair(m_source.get(), m_warp);
 	}
 
-	void Sampler::publishPlayedSample(std::shared_ptr<const Sample> played, double ratio)
+	void Sampler::publishPlayedSample(std::shared_ptr<const Sample> played, const WarpStyle& style)
 	{
 		m_publishedSource = m_source;
-		m_publishedRatio = ratio;
+		m_publishedStyle = style;
 		m_published = true;
 		m_sample.publish(
 			std::make_unique<const PlayedSample>(PlayedSample{std::move(played), m_sourceSerial, ++m_generation}));

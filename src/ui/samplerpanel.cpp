@@ -50,11 +50,13 @@ namespace gnubase::ui
 		{
 			static const std::vector<Section> list = {
 				{"playback", "Playback",
-					{"Playback mode", "Quality", "Turntable", "Warp", "Sync", "Original tempo", "Speed", "Loop mode",
-						"Start", "End", "Loop start", "Loop end", "Loop crossfade", "Fade in", "Fade out"}},
+					{"Playback mode", "Quality", "Turntable", "Warp", "Warp mode", "Sync", "Original tempo", "Speed",
+						"Formant", "Loop mode", "Start", "End", "Loop start", "Loop end", "Loop crossfade", "Fade in",
+						"Fade out"}},
 				{"voices", "",
 					{"Reverse", "One shot", "Monophonic", "Legato", "Slice mode", "Slices", "Sample tempo", "Grid",
-						"Slice fade in", "Slice fade out", "Sample gain"}},
+						"Slice threshold", "Slice min length", "Slice grid catch", "Slice fade in", "Slice fade out",
+						"Sample gain"}},
 				{"pitch", "Pitch",
 					{"Fixed pitch", "Octave", "Coarse", "Fine", "Glide", "Fingered", "Pitch envelope amount",
 						"Pitch envelope mode", "Pitch envelope velocity", "Pitch LFO", "Pitch LFO depth"}},
@@ -555,17 +557,22 @@ namespace gnubase::ui
 			}
 		}
 		// Quality and Turntable are only available while Warp is off (p. 718); with Warp on, the engine transposes
-		// the stretched sample with Standard.
+		// the stretched sample with Standard. The Formant setting needs Warp in a mode but Music (p. 719).
 		const bool warped = value("Warp") >= 0.5;
+		const bool formants = warped && std::lround(value("Warp mode")) != 0;
 		for (const Parameter& each : m_parameters)
-			if (each.name == "Quality" || each.name == "Turntable")
-				if (Rml::Element* control = find("sampler-parameter-" + std::to_string(each.id)))
-				{
-					if (warped)
-						control->SetAttribute("disabled", "");
-					else
-						control->RemoveAttribute("disabled");
-				}
+		{
+			const bool quality = each.name == "Quality" || each.name == "Turntable";
+			if (!quality && each.name != "Formant")
+				continue;
+			if (Rml::Element* control = find("sampler-parameter-" + std::to_string(each.id)))
+			{
+				if (quality ? warped : !formants)
+					control->SetAttribute("disabled", "");
+				else
+					control->RemoveAttribute("disabled");
+			}
+		}
 		setChecked(find("sampler-lock"), m_lock);
 		const bool settingsB = m_channel.is_object() && m_channel.value("settingsB", false);
 		setChecked(find("sampler-ab"), settingsB);
@@ -809,7 +816,7 @@ namespace gnubase::ui
 			setClass(selection, "off", !(m_selectedTo > m_selectedFrom));
 		}
 		// Manual slicing's markers (p. 720), where the user put them, while Manual mode makes them the slices.
-		const std::vector<double> manual = value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) == 2
+		const std::vector<double> manual = value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) >= 2
 			? sliceMarkers()
 			: std::vector<double>();
 		Rml::ElementList slices;
@@ -895,8 +902,17 @@ namespace gnubase::ui
 			{"parameters",
 				{{"channel", m_channel.at("id")}, {"target", {{"type", "instrument"}, {"parameter", id}}},
 					{"value", value}}}};
+		Json steps = Json::array({step});
+		// The transient slicing modes find their markers when the settings they follow change (p. 720), Start, End and
+		// Reverse among them: in the same undo step, sampler.slices finds them again.
+		const std::string name = found != m_parameters.end() ? found->name : "";
+		const bool slicing = name == "Slice mode" || name == "Sample tempo" || name == "Grid" ||
+			name == "Slice threshold" || name == "Slice min length" || name == "Slice grid catch" || name == "Start" ||
+			name == "End" || name == "Reverse";
+		if (slicing && std::lround(name == "Slice mode" ? value : this->value("Slice mode")) >= 3)
+			steps.push_back({{"command", "sampler.slices"}, {"parameters", {{"track", m_track}, {"detect", true}}}});
 		m_binding.sendStep(gesture, stepKey(id), "Change " + (found != m_parameters.end() ? found->name : "Sampler"),
-			Json::array({step}), {}, value);
+			steps, {}, value);
 	}
 
 	// The longest crossfade the sampler plays: no longer than the loop and than what lies between Start and the loop's
@@ -1134,8 +1150,11 @@ namespace gnubase::ui
 					{{"channel", m_channel.at("id")}, {"target", {{"type", "instrument"}, {"parameter", parameter}}},
 						{"value", share}}}};
 		};
-		m_binding.sendStep(gesture, barKey(bar->id), std::string("Move ") + bar->from + " and " + bar->to,
-			Json::array({command(from->id, first), command(to->id, second)}), {},
+		Json steps = Json::array({command(from->id, first), command(to->id, second)});
+		// The range's ends change where a transient mode finds its markers (p. 720).
+		if (bar->id == std::string("range") && std::lround(value("Slice mode")) >= 3)
+			steps.push_back({{"command", "sampler.slices"}, {"parameters", {{"track", m_track}, {"detect", true}}}});
+		m_binding.sendStep(gesture, barKey(bar->id), std::string("Move ") + bar->from + " and " + bar->to, steps, {},
 			Json{{bar->from, first}, {bar->to, second}});
 	}
 
@@ -1346,7 +1365,7 @@ namespace gnubase::ui
 				show();
 			}
 			else if (const Rml::Element* slice = withAttribute(target, "slice");
-				slice != nullptr && value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) == 2)
+				slice != nullptr && value("Playback mode") >= 0.5 && std::lround(value("Slice mode")) >= 2)
 			{
 				m_slice = slice->GetAttribute<int>("slice", -1);
 				--m_gesture;
@@ -1425,7 +1444,7 @@ namespace gnubase::ui
 				return;
 			// An Alt-click in the display adds a manual slice marker there, or takes one away (p. 720).
 			if (event.GetParameter<int>("alt_key", 0) != 0 && value("Playback mode") >= 0.5 &&
-				std::lround(value("Slice mode")) == 2 && within(target, find("sampler-display")))
+				std::lround(value("Slice mode")) >= 2 && within(target, find("sampler-display")))
 			{
 				addOrRemoveSlice(m_pressX);
 				return;

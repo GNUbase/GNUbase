@@ -26,9 +26,9 @@ namespace gnubase::engine
 			m_thread.join();
 	}
 
-	void WarpLoader::request(std::shared_ptr<const processors::Sample> source, double ratio)
+	void WarpLoader::request(std::shared_ptr<const processors::Sample> source, const processors::WarpStyle& style)
 	{
-		const Key key{source.get(), ratio};
+		const Key key{source.get(), style};
 		{
 			const std::scoped_lock lock(m_mutex);
 			if (const auto found = m_entries.find(key); found != m_entries.end())
@@ -45,10 +45,11 @@ namespace gnubase::engine
 		m_wake.notify_all();
 	}
 
-	std::shared_ptr<const processors::Sample> WarpLoader::result(const processors::Sample* source, double ratio) const
+	std::shared_ptr<const processors::Sample> WarpLoader::result(
+		const processors::Sample* source, const processors::WarpStyle& style) const
 	{
 		const std::scoped_lock lock(m_mutex);
-		const auto found = m_entries.find({source, ratio});
+		const auto found = m_entries.find({source, style});
 		if (found == m_entries.end() || !found->second.done)
 			return nullptr;
 		if (auto held = found->second.source.lock(); !held || held.get() != source)
@@ -56,7 +57,7 @@ namespace gnubase::engine
 		return found->second.result;
 	}
 
-	void WarpLoader::keepOnly(const std::set<std::pair<const processors::Sample*, double>>& wanted)
+	void WarpLoader::keepOnly(const std::set<std::pair<const processors::Sample*, processors::WarpStyle>>& wanted)
 	{
 		const std::scoped_lock lock(m_mutex);
 		for (auto entry = m_entries.begin(); entry != m_entries.end();)

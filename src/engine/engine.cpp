@@ -531,8 +531,8 @@ namespace gnubase::engine
 		m_audio->setSampleReader(std::move(read));
 	}
 
-	void Engine::setWarpStretcher(
-		std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+	void Engine::setWarpStretcher(std::function<std::shared_ptr<const processors::Sample>(
+			const processors::Sample& source, const processors::WarpStyle& style)>
 			stretch)
 	{
 		m_audio->setWarpStretcher(std::move(stretch));

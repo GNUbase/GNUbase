@@ -23,8 +23,8 @@ namespace gnubase::engine
 	class WarpLoader : public processors::WarpWorker
 	{
 	public:
-		using Stretch =
-			std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>;
+		using Stretch = std::function<std::shared_ptr<const processors::Sample>(
+			const processors::Sample& source, const processors::WarpStyle& style)>;
 
 		// stretched runs on the loader's thread after each stretch; stretch stretches one, processors::stretchedSample
 		// unless set.
@@ -33,13 +33,14 @@ namespace gnubase::engine
 		WarpLoader(const WarpLoader&) = delete;
 		WarpLoader& operator=(const WarpLoader&) = delete;
 
-		// Command thread: asks for source stretched by ratio and returns at once, unless it is asked for already.
-		void request(std::shared_ptr<const processors::Sample> source, double ratio) override;
-		// Command thread: the finished stretch of source by ratio, null until it is ready.
-		std::shared_ptr<const processors::Sample> result(const processors::Sample* source, double ratio) const override;
+		// Command thread: asks for source stretched in style and returns at once, unless it is asked for already.
+		void request(std::shared_ptr<const processors::Sample> source, const processors::WarpStyle& style) override;
+		// Command thread: the finished stretch of source in style, null until it is ready.
+		std::shared_ptr<const processors::Sample> result(
+			const processors::Sample* source, const processors::WarpStyle& style) const override;
 
 		// Lets go of the stretches no one asks for any more; the one being stretched can't be stopped.
-		void keepOnly(const std::set<std::pair<const processors::Sample*, double>>& wanted);
+		void keepOnly(const std::set<std::pair<const processors::Sample*, processors::WarpStyle>>& wanted);
 
 		// Waits until every request is stretched and announced, at most timeout; false if one isn't.
 		bool waitUntilStretched(std::chrono::milliseconds timeout);
@@ -49,7 +50,7 @@ namespace gnubase::engine
 		Stretch stretch() const;
 
 	private:
-		using Key = std::pair<const processors::Sample*, double>;
+		using Key = std::pair<const processors::Sample*, processors::WarpStyle>;
 		struct Entry
 		{
 			std::weak_ptr<const processors::Sample> source;
