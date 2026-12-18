@@ -2232,7 +2232,7 @@ namespace gnubase::app
 		for (const engine::Json& macro : m_keySettings.at("ui.macros"))
 		{
 			const std::string name = macro.value("name", std::string());
-			items += "<menuitem command=\"macro." + Rml::StringUtilities::EncodeRml(name) + "\" data-i18n-user=\"\">" +
+			items += "<menuitem command=\"macro." + Rml::StringUtilities::EncodeRml(name) + R"(" data-i18n-user="">)" +
 				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 		}
 		if (!items.empty())
@@ -2245,7 +2245,7 @@ namespace gnubase::app
 			items.clear();
 			for (const auto& [name, file] : m_scripts)
 				items += "<menuitem command=\"script." + Rml::StringUtilities::EncodeRml(name) +
-					"\" data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+					R"(" data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 			if (!items.empty())
 				items += "<menuseparator/>";
 			scripts->SetInnerRML(items + "<menuitem command=\"window.scriptConsole\">" +
