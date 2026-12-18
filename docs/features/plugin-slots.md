@@ -140,6 +140,28 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
 (generation). The slot's plugin instance keeps the state, so it is not made again.
 
+## Step presets and copy/paste settings (#72)
+
+`plugin.stepPreset` (`slot`, `direction` 1 or -1) loads the slot plugin's next or previous preset in the order
+`plugin.presets` lists them, wrapping at the ends: the plugin's own presets first, then GNUbase user presets. With no
+current preset, 1 loads the first and -1 the last; `plugin.loadPreset` and `plugin.stepPreset` make the preset they load
+the current one, kept by the engine per slot and not in the project. A step is a background job through the same path as
+`plugin.loadPreset` and finishes with `plugin.finishPresetLoad`, so it replaces the slot's state, parameter values and
+reported parameters in one undo step named Load plugin preset; it refuses a missing or empty slot and a plugin without
+presets.
+
+`plugin.copySettings` saves a slot's live plugin state with the duplicate state context as a background job into an
+engine-side clipboard, not the project or undo; the job's result has the plugin id. `plugin.pasteSettings` applies the
+copied state to another slot whose plugin is the same plugin, with the duplicate context, through
+`plugin.finishPresetLoad`'s path: one undo step named Load plugin preset. It refuses a missing or empty slot, a
+different plugin and an empty clipboard. Copying and pasting settings keeps no project or undo data of its own.
+
+Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
+wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
+in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
+`plugin.pasteSettings` copy a slot plugin's state into the clipboard and paste it into another slot of the same plugin
+in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin.
+
 ## Editors (#69)
 
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
