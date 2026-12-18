@@ -18,6 +18,15 @@ so they keep sounding the same; `pluginhost.changed` follows when the moves are 
 move in `errors`. Changing the settings with `settings.set` or `settings.reset` applies the same moves through
 `Engine::applySettings`, so settings files, MCP and Lua scripts all reach the host manager.
 
+## VST3 adapter
+
+The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
+controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
+host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping` and `IKeyswitchController`. It
+returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`,
+which are not used.
+
 ## Performance
 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
@@ -93,6 +102,9 @@ vendor's plugins while the number of processes stays small.
 - `tests/pluginhost_tests.cpp` ("the remote proxy covers every plugin extension id of the API"): checks that every
   plugin extension in the plugin API is present in process and through the proxy.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
+- `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
+  plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
+  `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
 
 ## VST3 channel context

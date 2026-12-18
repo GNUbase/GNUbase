@@ -19,8 +19,10 @@
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
+#include "pluginterfaces/vst/ivstmidilearn.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
@@ -482,7 +484,8 @@ namespace
 				info.flags = sv::ParameterInfo::kCanAutomate;
 				static constexpr std::array<const char*, ParamCount> titles{"Gain", "Bypass", "Mode", "Latency",
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
-					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB"};
+					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
+					"Host unsupported"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -521,6 +524,8 @@ namespace
 				case LastTuning:
 				case Tempo:
 				case ProcessMode:
+				case HostSupported:
+				case HostUnsupported:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
@@ -552,6 +557,13 @@ namespace
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
+			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
+			{
+				m_values[HostSupported] =
+					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
+				m_values[HostUnsupported] =
+					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
+			}
 			return kResultOk;
 		}
 		tresult PLUGIN_API terminate() override

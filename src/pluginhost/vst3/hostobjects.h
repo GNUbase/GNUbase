@@ -5,10 +5,14 @@
 
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ibstream.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
+#include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 
@@ -165,11 +169,23 @@ namespace gnubase::pluginhost::vst3
 		ComponentHandlerListener& m_listener;
 	};
 
-	// The host application: GNUbase's name, and messages and attribute lists for plugins that talk between their
-	// component and controller (the SDK's host classes).
+	// The host application: GNUbase's name, messages and attribute lists for plugins that talk between their component
+	// and controller (the SDK's host classes), and the plug-in interfaces the adapter uses for plugins that ask.
 	class HostApplication final : public vst::Vst::HostApplication
 	{
 	public:
+		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API getName(vst::Vst::String128 name) override;
+
+	private:
+		// Answers IPlugInterfaceSupport with the plug-in interfaces the adapter queries and calls.
+		class InterfaceSupport final
+			: public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::Vst::IPlugInterfaceSupport>>
+		{
+		public:
+			vst::tresult PLUGIN_API isPlugInterfaceSupported(const vst::TUID interfaceId) override;
+		};
+
+		InterfaceSupport m_interfaceSupport;
 	};
 }

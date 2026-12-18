@@ -516,6 +516,25 @@ TEST_CASE("a VST3 plugin's buses, parameters and units become ports and paramete
 	CHECK(plugin->extension("gnubase.gui") == nullptr); // editors are #69
 }
 
+TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are supported", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	CHECK(valueOf(*plugin, HostSupported) == 1.0);
+	CHECK(valueOf(*plugin, HostUnsupported) == 1.0);
+}
+
+TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are supported in a plugin host process",
+	"[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+	CHECK(valueOf(*remote, HostSupported) == 1.0);
+	CHECK(valueOf(*remote, HostUnsupported) == 1.0);
+}
+
 TEST_CASE("a VST3 plugin processes audio with sample-accurate parameter changes and its latency", "[integration]")
 {
 	Vst3Fixture fixture;
