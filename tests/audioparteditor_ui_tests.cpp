@@ -3595,3 +3595,117 @@ TEST_CASE("the nudge key commands act on the audio part editor's selected events
 	CHECK(f.event(f.first).at("position") == 0);
 	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
 }
+
+namespace
+{
+	// The audio part editor in the lower zone, with the event second selected and the focus in it. The part stays
+	// selected in the project window around it.
+	void focusLowerEditor(Fixture& f)
+	{
+		f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+		const std::string second = "#lower-zone " + eventSelector(f.second);
+		REQUIRE(f.app.waitUntil([&] { return !f.app.ui().dom(std::nullopt, second, 0).at("elements").empty(); }));
+		f.app.ui().click(std::nullopt, of(second), ui::MouseButton::Left, 1, {});
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				return f.app.call("editor.get", {{"editor", "lower"}}).at("eventSelection") == Json::array({f.second});
+			}));
+	}
+}
+
+TEST_CASE("the nudge key commands also act in the audio part editor of the lower zone", "[ui]")
+{
+	Fixture f;
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.open();
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.display.select({f.part});
+	focusLowerEditor(f);
+	const size_t before = f.steps();
+	f.app.ui().key(std::nullopt, "Mod+Right");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 4800; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
+	// With no event selected the keys do nothing, and the project window's part stays where it is.
+	f.app.call("editor.set", {{"editor", "lower"}, {"eventSelection", Json::array()}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#lower-zone .ape-event.selected", 0).at("elements").empty(); }));
+	const size_t moves = f.ran("event.move").size();
+	f.app.ui().key(std::nullopt, "Mod+Right");
+	f.app.call("engine.version");
+	CHECK(f.ran("event.move").size() == moves);
+	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
+}
+
+TEST_CASE("keys the user gives the nudge commands work in the audio part editor", "[ui]")
+{
+	Fixture f;
+	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
+	f.open();
+	f.app.call("settings.set",
+		{{"key", "ui.keyCommands"}, {"value", {{{"command", "edit.nudgeRight"}, {"keys", {"Mod+Alt+F9"}}}}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> keys = f.app.keys().keysFor("edit.nudgeRight");
+			return keys.size() == 1 && keys.front().find("F9") != std::string::npos;
+		}));
+	// In the editor window the new keys move the selected event, and the old ones do nothing.
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.app.ui().key(f.window, "Mod+Alt+F9");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 4800; }));
+	f.app.ui().key(f.window, "Mod+Right");
+	f.app.call("engine.version");
+	CHECK(f.event(f.second).at("position") == g_second + 4800);
+	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
+	// And in the lower zone, where they don't reach what the project window has selected.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.display.select({f.part});
+	focusLowerEditor(f);
+	f.app.ui().key(std::nullopt, "Mod+Alt+F9");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.second).at("position") == g_second + 9600; }));
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
+}
+
+TEST_CASE("commands bound everywhere quantize nothing from the audio part editor of the lower zone", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.display.select({f.part});
+	focusLowerEditor(f);
+	const size_t applied = f.ran("quantize.apply").size();
+	f.app.ui().key(std::nullopt, "Q");
+	f.app.call("engine.version");
+	CHECK(f.ran("quantize.apply").size() == applied);
+}
+
+TEST_CASE("the Audition button clears when another audition replaces it and closing the editor stops it", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.second)));
+	f.selects({f.second});
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition", "checked"); }));
+	const uint64_t other =
+		f.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("audition.start", {{"track", other}, {"position", 0}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-audition", "checked"); }));
+	// A second click starts it again, not stops the other audition.
+	const size_t stops = f.ran("audition.stop").size();
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition", "checked"); }));
+	CHECK(f.ran("audition.stop").size() == stops);
+	// Closing the editor ends the audition it started.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	CHECK(f.ran("audition.stop").size() == stops + 1);
+}

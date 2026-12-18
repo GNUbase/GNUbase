@@ -244,7 +244,8 @@ namespace gnubase::ui
 			m_gridHanded{}; // EngineBinding::handed() when the last snap.changed, nudge.changed came
 		std::vector<Subscription> m_gridSubscriptions;
 		std::optional<Subscription> m_auditionSubscription;
-		bool m_auditioning = false; // the Audition button's audition goes on
+		bool m_auditioning = false;   // the Audition button's audition goes on
+		uint64_t m_auditionTrack = 0; // the track it auditions
 
 		Gesture m_gesture = Gesture::None;
 		// The press's clip frame, which a resize or a split of the event during the drag keeps; the clip's warp maps it

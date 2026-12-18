@@ -229,11 +229,15 @@ namespace gnubase::ui
 					if (m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0)
 						takeGridSettings(nudge, event.data);
 				}));
-		// The Audition button stays on until its audition ends: stopped, or replaced by another.
+		// The Audition button stays on until its audition ends: stopped, or replaced by another, which plays another
+		// track, a media file or a clip.
 		m_auditionSubscription.emplace(m_binding.on("audition.changed",
 			[this](const engine::Event& event)
 			{
-				if (m_auditioning && event.data.value("mode", "") != "play")
+				if (m_auditioning &&
+					(event.data.value("mode", "") != "play" ||
+						event.data.value("track", uint64_t{0}) != m_auditionTrack ||
+						event.data.value("media", uint64_t{0}) != 0 || event.data.value("clip", uint64_t{0}) != 0))
 				{
 					m_auditioning = false;
 					renderAudition();
@@ -1366,6 +1370,7 @@ namespace gnubase::ui
 	void AudioPartEditor::startAudition(uint64_t track, int64_t position, int64_t end)
 	{
 		m_auditioning = true;
+		m_auditionTrack = track;
 		renderAudition();
 		m_binding.send("audition.start", {{"track", track}, {"position", position}, {"end", end}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
