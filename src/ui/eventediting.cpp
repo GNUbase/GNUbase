@@ -1919,8 +1919,10 @@ namespace gnubase::ui
 				element != nullptr && element->GetInnerRML() != rml)
 				element->SetInnerRML(rml);
 		// At the mouse, on the sides of it with more room: below and right of it in the lanes' upper left quarter,
-		// above it in their lower half and left of it in their right half.
-		const auto [x, y] = m_dragMouse;
+		// above it in their lower half and left of it in their right half. Within the lanes, also when the mouse is
+		// dragged out of them.
+		const double x = std::clamp(m_dragMouse.first, 0.0, std::max(0.0, width()));
+		const double y = std::clamp(m_dragMouse.second, 0.0, std::max(0.0, height()));
 		const bool before = x > width() / 2.0;
 		const bool above = y > height() / 2.0;
 		m_dragInfo->SetClass("before", before);
