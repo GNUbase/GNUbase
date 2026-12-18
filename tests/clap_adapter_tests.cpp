@@ -1114,6 +1114,12 @@ namespace
 		const clap_plugin_descriptor_t g_descriptor = {CLAP_VERSION, "org.gnubase.test.recorder", "Recorder", "GNUbase",
 			"", "", "", "2.1.0", "Records what reaches it", g_features};
 
+		void destroy(const clap_plugin_t* /*plugin*/)
+		{
+			g_record.guiOpenAtDestroy = g_record.guiCreated;
+			g_host = nullptr;
+		}
+
 		bool init(const clap_plugin_t* /*plugin*/)
 		{
 			g_record.mainInInit = isMain();
@@ -1215,13 +1221,7 @@ namespace
 		const clap_preset_discovery_factory_t g_presetFactory = {
 			presetFactoryCount, presetFactoryDescriptor, presetFactoryCreate};
 
-		const clap_plugin_t g_plugin = {&g_descriptor, nullptr, init,
-			[](const clap_plugin_t*)
-			{
-				const std::scoped_lock lock(g_record.mutex);
-				g_record.guiOpenAtDestroy = g_record.guiCreated;
-				g_host = nullptr;
-			},
+		const clap_plugin_t g_plugin = {&g_descriptor, nullptr, init, destroy,
 			[](const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }, [](const clap_plugin_t*) {},
 			[](const clap_plugin_t*) { return true; }, [](const clap_plugin_t*) {}, [](const clap_plugin_t*) {},
 			process, extension, [](const clap_plugin_t*) { ++g_record.mainThreadCalls; }};
@@ -1600,7 +1600,7 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 
 	// An editor still open when the plugin is destroyed is destroyed first.
 	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
-	plugin.reset();
+	plugin = nullptr;
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiOpenAtDestroy);
