@@ -498,6 +498,17 @@
         "bottom": 6
       }
     },
+    "tab-active-bottom": {
+      "file": "tab-active-bottom.svg",
+      "width": 24,
+      "height": 24,
+      "slice": {
+        "left": 6,
+        "top": 6,
+        "right": 6,
+        "bottom": 6
+      }
+    },
     "scrollbar-track-vertical": {
       "file": "scrollbar-track-vertical.svg",
       "width": 10,
