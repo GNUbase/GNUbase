@@ -145,8 +145,8 @@ menuitem.has-events > svg.lane-events
 	z-index: 1;
 	width: 10dp;
 	height: 10dp;
-	margin-left: -5dp;
-	margin-bottom: -5dp;
+	margin-left: -6dp;
+	margin-bottom: -6dp;
 	border-width: 1dp;
 	opacity: 0;
 	cursor: pointer;

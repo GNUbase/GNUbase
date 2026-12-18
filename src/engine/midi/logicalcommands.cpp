@@ -339,19 +339,24 @@ namespace gnubase::engine::midi
 			"than or), function (delete, transform, insert, insertExclusive or select) and actions, each {target, "
 			"operation, parameter1, parameter2} (operation add, subtract, multiplyBy, divideBy, roundBy, setRandom, "
 			"setFixed, setRelativeRandom, useSubtype, useMainValue, mirror, transposeToScale or addLength), applied in "
-			"order. Values are MIDI 1.0's, channels 1 to 16, positions and lengths in ticks of 480 to a quarter note "
-			"from the project's start; the type's parameter1 is note, polyPressure, controller, program, aftertouch or "
-			"pitchBend, and transposeToScale's parameter2 a scale type, its parameter1 the root (0 is C). Subtype and "
-			"main value are a note's pitch and velocity, poly pressure's pitch and pressure, a controller's number and "
-			"value, a program change's program, aftertouch's pressure (subtype) and pitch bend's low and high 7 bits; "
-			"the secondary value is a note's note-off velocity. preset names a preset instead of rules.";
+			"order. Values are MIDI 1.0's (registered and assignable controllers' 14-bit ones: 0 to 16383), channels "
+			"1 to 16, positions and lengths in ticks of 480 to a quarter note from the project's start; the type's "
+			"parameter1 is note, polyPressure, controller, program, aftertouch, pitchBend, registered or assignable, "
+			"and transposeToScale's parameter2 a scale type, its parameter1 the root (0 is C). Subtype and main value "
+			"are a note's pitch and velocity, poly pressure's pitch and pressure, a controller's number and value, a "
+			"program change's program, aftertouch's pressure (subtype), pitch bend's low and high 7 bits and a "
+			"registered or assignable controller's parameter number and value, each 0 to 16383; in parts such "
+			"controllers turn only into each other, and live input has none (an input transformer leaves an event "
+			"that a rule would turn into one as it is); the secondary value is a note's note-off velocity. preset "
+			"names a preset instead of rules.";
 		const Json targetProperties = {
 			{"parts", ids}, {"notes", ids}, {"rules", rulesSchema}, {"preset", stringSchema}, {"seed", idSchema}};
 
 		model.addEdit(engine,
 			{"midi.applyRules", 1,
 				"Applies rule editor rules to the notes of MIDI parts (all of them, or those in notes) and, "
-				"without notes, to their controllers, pressure, pitch bend and program changes (not SysEx): delete "
+				"without notes, to their controllers, registered and assignable controllers, pressure, pitch bend and "
+				"program changes (not SysEx): delete "
 				"removes the events the filters find, transform changes them by the actions, insert adds changed "
 				"copies, insertExclusive changes them and removes the others. Pitches leaving 0 to 127 delete notes, "
 				"velocities stay from 1 to 127, events don't move before their part's start and notes don't turn "
@@ -396,7 +401,7 @@ namespace gnubase::engine::midi
 			{"midi.findByRules", 1,
 				"Finds the events of MIDI parts that rule editor rules' filters find, as the select function "
 				"does, and changes nothing: the notes (all of them, or of those in notes) and, without notes, the "
-				"controllers, pressure, pitch bend and program changes." +
+				"controllers, registered and assignable controllers, pressure, pitch bend and program changes." +
 					rulesText + " Returns the notes and controllers found, by id.",
 				objectSchema(targetProperties, {"parts"}),
 				{{"type", "object"}, {"properties", {{"notes", ids}, {"controllers", ids}}},

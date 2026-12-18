@@ -52,8 +52,8 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
   drawn with the line tool stays as it was drawn. Changing a curve is an undo step.
   **Bending a ramp into a curve** (p. 1182): a controller event's `bend`, -1 to 1 (default 0, straight, left out of
   `project.get` and the project file), bends the ramp that comes to it: positive bulges toward higher values and
-  negative toward lower ones, whichever way the ramp goes (the shape is automation lanes' exponential: its middle is
-  at `0.5 + tanh(1.5 * bend) / 2` of the travel, `midi::rampShare`). `controller.add` and `controller.set` take it for
+  negative toward lower ones, whichever way the ramp goes (the shape is automation lanes' exponential, `automationBend`:
+  its middle is at `0.5 + tanh(1.5 * bend) / 2` of the travel, `midi::rampShare`). `controller.add` and `controller.set` take it for
   the types that can curve; it stays while the event is a step, where it plays nothing, and the three places that
   interpolate (playback, Merge MIDI in Loop and MIDI file export) use it. A MIDI file import brings none.
 
@@ -197,8 +197,9 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   toggles the later event's curve type between Step and Ramp with `controller.set`, one undo step "Change controllers".
   Only the object selection tool takes the handle's presses, so the other tools paint, draw and mute through it. The
   handle of a ramp sits on its curve, and dragging it up or down bends the ramp (p. 1182) when the mouse is released:
-  `controller.set` with the `bend` that puts the curve's middle where the mouse is (`midi::rampBend`), one undo step
-  "Change controllers", back to a straight line at the middle; a bent ramp's line (`.controller-ramp`) is 16 pieces
+  `controller.set` with the `bend` that puts the curve's middle as far from where it was as the mouse went since
+  the press (`midi::rampBend`), one undo step "Change controllers", back to a straight line at the middle; a click or
+  double click on the handle, also a few pixels off its center, bends nothing; a bent ramp's line (`.controller-ramp`) is 16 pieces
   along the curve, and a drag of a step's handle, or of a ramp between equal values, changes nothing. The
   key editor's info line shows the selected event's Curve Type as a drop-down list of Step and Ramp; changing it
   sets the selected controller events that can curve, several at once in one undo step "Change controllers", and the
@@ -279,6 +280,8 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
 - `tests/controllerlanes_tests.cpp`: a ramp's `bend` on `controller.add` and `controller.set` (range, the types that
   can't curve, undo, saved with the project, kept by a step), the values playback adds above the straight line for a
   positive bend and below for a negative one on rising and falling ramps, and `midi::rampShare` and `midi::rampBend`;
+  Merge MIDI in Loop (`tests/midifunctions_tests.cpp`) and MIDI file export (`tests/midifile_tests.cpp`) writing a
+  bent ramp's values along its curve;
   a controller event's curve, from the user setting, `controller.add` and
   `controller.set`, its undo and redo, saved with the project for control changes, poly pressure and registered and
   assignable controllers, and playback adding the values of a ramp between two events for control changes, poly pressure

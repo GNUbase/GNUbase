@@ -983,6 +983,18 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 			Json::array({module(rules({isNote}, "insertExclusive", {action("mainValue", "setFixed", 1)}))})}});
 		CHECK(f.play({{0x90, 60, 100}, {0xB0, 1, 5}}, {{0x80, 60, 0}}) == "90 3c 01\n80 3c 00\n");
 	}
+	SECTION("an event a rule turns into a registered or assignable controller stays as it is: live input has none")
+	{
+		f.transformer({{"mode", "track"},
+			{"modules",
+				Json::array({module(rules({filter("type", "equal", "controller")}, "transform",
+					{action("type", "setFixed", "registered")}))})}});
+		CHECK(f.play({{0xB0, 1, 5}, {0x90, 60, 100}}) == "b0 01 05\n90 3c 64\n");
+		f.transformer({{"modules",
+			Json::array({module(rules(
+				{filter("type", "equal", "pitchBend")}, "transform", {action("type", "setFixed", "assignable")}))})}});
+		CHECK(f.play({{0xE0, 0, 80}}) == "e0 00 50\n");
+	}
 	SECTION("the rules filter the poly pressure of a held note, which otherwise follows its note-on")
 	{
 		f.transformer({{"mode", "track"},

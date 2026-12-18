@@ -119,7 +119,7 @@ pitches leaving the range, seeds), on controllers with type changes, `midi.findB
 and project mode through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change,
 modules in order, filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and
 what `channel.set` refuses; the rule editor finding, changing, retyping and deleting registered and assignable
-controllers with their 14-bit values; an input transformer inserting past its buffers' capacity ending every note it plays;
+controllers with their 14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it plays;
 fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that
 `midi.setInputTransformer`'s message names (#1143); the rule commands' descriptions naming the bracket depth (#1203).
 `tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.

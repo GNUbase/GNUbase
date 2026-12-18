@@ -7,6 +7,7 @@
 // is one undo step and changes nothing if it fails.
 #include "engine/midi/controllerlanes.h"
 
+#include "engine/audio/automation.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -675,17 +676,15 @@ namespace gnubase::engine::midi
 
 	namespace
 	{
-		// How strongly a bend of 1 curves: the middle of the curve is at 0.5 + tanh(1.5 * bend) / 2 of the travel.
+		// How strongly a bend of 1 curves, as in automationBend: the middle of the curve is at 0.5 + tanh(1.5 * bend) /
+		// 2 of the travel. rampBend inverts that.
 		constexpr double g_bendSteepness = 6.0;
 	}
 
 	double rampShare(double share, double bend, bool rising)
 	{
 		const double x = std::clamp(share, 0.0, 1.0);
-		const double k = g_bendSteepness * bend;
-		const auto bent = [k](double at)
-		{ return std::abs(k) < 1e-9 ? at : (1.0 - std::exp(-k * at)) / (1.0 - std::exp(-k)); };
-		return rising ? bent(x) : 1.0 - bent(1.0 - x);
+		return rising ? automationBend(x, bend) : 1.0 - automationBend(1.0 - x, bend);
 	}
 
 	double rampBend(double offset)

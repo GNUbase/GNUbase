@@ -1998,6 +1998,7 @@ namespace gnubase::ui
 					item.id == idAttribute(*handle, "controller"))
 				{
 					m_lane = *shown;
+					m_pressedAt = at(event, m_lane);
 					m_pressed = item;
 					m_gesture = Gesture::Bend;
 				}
@@ -2309,14 +2310,17 @@ namespace gnubase::ui
 		}
 	}
 
-	// The handle's middle goes where the mouse is: the curve's middle is that far from the straight line, as a share of
-	// the ramp's travel, up positive. A ramp whose two values are equal has no travel to bend.
+	// The curve's middle moves by as much as the mouse went since the press, so a press off the handle's center that
+	// is released in place changes nothing. Its distance from the straight line, as a share of the ramp's travel, up
+	// positive, gives the bend. A ramp whose two values are equal has no travel to bend.
 	void ControllerLanes::finishBend(size_t lane, double value)
 	{
-		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue)
+		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue ||
+			value == m_pressedAt.second)
 			return;
 		const double travel = std::abs(m_pressed->value - m_pressed->rampValue);
-		double bend = engine::midi::rampBend((value - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
+		const double middle = rampAt(*m_pressed, 0.5) + (value - m_pressedAt.second);
+		double bend = engine::midi::rampBend((middle - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
 		// Near the straight line the ramp is straight, as the mouse can't be put on a pixel's fraction of it.
 		if (std::abs(bend) < 0.04)
 			bend = 0.0;
