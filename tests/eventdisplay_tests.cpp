@@ -15,6 +15,7 @@
 #include "ui/fonts.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -167,7 +168,8 @@ namespace
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
 		ui::ProjectReads reads{binding};
-		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
+		const ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::EventDisplay display{engine, binding, reads, strings, *document.GetElementById("display")};
 		ui::Automation automation{ui.shell};
 	};
 
@@ -1125,7 +1127,7 @@ TEST_CASE("an event display opens with the event display preferences stored befo
 	Rml::Element* root = fixture.document.AppendChild(fixture.document.CreateElement("div"));
 	root->SetClass("event-display", true);
 	root->SetAttribute("style", "position: absolute; left: 0; top: 0; right: 0; bottom: 0;");
-	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, *root};
+	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, fixture.strings, *root};
 	const auto* lanes = dynamic_cast<ui::EventLanes*>(root->QuerySelector("event-lanes.events"));
 	const auto* names = dynamic_cast<ui::EventNames*>(root->QuerySelector(".event-area event-names"));
 	const auto* contents = dynamic_cast<ui::PartContents*>(root->QuerySelector(".event-area part-contents"));
@@ -1626,7 +1628,7 @@ TEST_CASE("a display keeps an event display preference changed before its settin
 	Rml::Element* root = fixture.document.AppendChild(fixture.document.CreateElement("div"));
 	root->SetClass("event-display", true);
 	root->SetAttribute("style", "position: absolute; left: 0; top: 0; right: 0; bottom: 0;");
-	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, *root};
+	const ui::EventDisplay opened{fixture.engine, fixture.binding, fixture.reads, fixture.strings, *root};
 	auto* lanes = dynamic_cast<ui::EventLanes*>(root->QuerySelector("event-lanes.events"));
 	auto* names = dynamic_cast<ui::EventNames*>(root->QuerySelector(".event-area event-names"));
 	auto* contents = dynamic_cast<ui::PartContents*>(root->QuerySelector(".event-area part-contents"));
