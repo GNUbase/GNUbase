@@ -307,9 +307,10 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   selected controller events in one undo step, double-clicking the handle between two events toggling it on a modulation
   and a poly pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
   Controller Events setting and the line a ramp event draws; Ctrl painting only where the mouse went; poly pressure
-  lanes taking the selected note's pitch and program change lanes; the poly pressure pitch menu's pitches and choice,
-  the topmost poly pressure lane following a newly selected note, and Ctrl+Alt with the draw tool editing that pitch's
-  events; Show Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn,
+  lanes taking the selected note's pitch (with two notes selected, a new lane and the topmost one taking the first
+  selected note's pitch, in either order, #864) and program change lanes; the poly pressure pitch menu's pitches and
+  choice, the topmost poly pressure lane following a newly selected note, and Ctrl+Alt with the draw tool editing that
+  pitch's events; Show Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn,
   applied and reset, Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity
   Lane Only; a right click below a lane's name adding a lane and removing that one, and its Cut, Copy, Paste and Paste
   at Origin on the selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation;
