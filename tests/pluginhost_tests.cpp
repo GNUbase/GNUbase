@@ -1556,8 +1556,8 @@ TEST_CASE("plugin editor events arrive in the order the open and close commands 
 
 	// Each command is a job of its own that announces its event when the plugin has done it, and nothing keeps the
 	// jobs of two commands sent without waiting from announcing out of order.
-	constexpr int g_pairs = 100;
-	for (int i = 0; i < g_pairs; ++i)
+	constexpr size_t pairs = 100;
+	for (size_t i = 0; i < pairs; ++i)
 	{
 		run("plugin.openEditor", {{"slot", slot}, {"floating", true}});
 		run("plugin.closeEditor", {{"slot", slot}});
@@ -1566,7 +1566,7 @@ TEST_CASE("plugin editor events arrive in the order the open and close commands 
 	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 	auto quietSince = std::chrono::steady_clock::now();
 	while (std::chrono::steady_clock::now() < until &&
-		(announced.size() < 2 * g_pairs ||
+		(announced.size() < 2 * pairs ||
 			std::chrono::steady_clock::now() < quietSince + std::chrono::milliseconds(200)))
 	{
 		const std::optional<Message> message = client.wait(std::chrono::milliseconds(20));
@@ -1579,7 +1579,7 @@ TEST_CASE("plugin editor events arrive in the order the open and close commands 
 		}
 	}
 	std::vector<std::string> expected;
-	for (int i = 0; i < g_pairs; ++i)
+	for (size_t i = 0; i < pairs; ++i)
 	{
 		expected.emplace_back("plugin.editorOpened");
 		expected.emplace_back("plugin.editorClosed");
