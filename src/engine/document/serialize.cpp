@@ -1188,6 +1188,8 @@ namespace gnubase::engine
 			json["muted"] = true;
 		if (canCurve(controller.type) && controller.curve != ControllerCurve::Step)
 			json["curve"] = controllerCurveName(controller.curve);
+		if (canCurve(controller.type) && controller.bend != 0.0)
+			json["bend"] = controller.bend;
 		switch (controller.type)
 		{
 		case ControllerType::Control:
@@ -1235,8 +1237,11 @@ namespace gnubase::engine
 		const ControllerType type = controller.type;
 		controller.muted = json.value("muted", false);
 		if (canCurve(type))
+		{
 			controller.curve =
 				controllerCurveFromName(json.value("curve", std::string("step"))).value_or(ControllerCurve::Step);
+			controller.bend = std::clamp(json.value("bend", 0.0), -1.0, 1.0);
+		}
 		if (hasNumber(type) || type == ControllerType::Smf)
 			controller.number = json.value("number", uint16_t{0});
 		if (hasChannel(type))

@@ -1073,6 +1073,7 @@ namespace gnubase::engine
 		std::string articulation;                      // Articulation
 		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
 		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
+		double bend = 0.0; // canCurve types: -1 to 1, a ramp's curve, 0 straight (p. 1182); positive bulges up
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -2600,9 +2601,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(
-				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
+		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted,
+				   a.curve, a.bend) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve,
+				b.bend);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.

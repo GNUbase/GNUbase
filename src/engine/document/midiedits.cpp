@@ -592,7 +592,7 @@ namespace gnubase::engine
 		// Whether controller events of the type have the field, besides id, position and type.
 		bool uses(ControllerType type, const std::string& key)
 		{
-			if (key == "curve")
+			if (key == "curve" || key == "bend")
 				return canCurve(type);
 			switch (type)
 			{
@@ -640,7 +640,10 @@ namespace gnubase::engine
 				if (type.has_value())
 				{
 					if (!canCurve(*type))
+					{
 						merged.erase("curve");
+						merged.erase("bend");
+					}
 					for (auto field = item.begin(); field != item.end(); ++field)
 						require(field.key() == "id" || field.key() == "position" || field.key() == "type" ||
 								field.key() == "muted" || uses(*type, field.key()),
@@ -861,12 +864,13 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, text, curve), and muted, which every type has. A "
+				"value, channel, bank, data, articulation, reset, text, curve, bend), and muted, which every type has. "
+				"A "
 				"field the "
 				"type "
 				"doesn't have is an error, such as value on a program change; a null bank removes it. curve is step or "
 				"ramp, for a control change, pitch bend, channel pressure, poly pressure or registered or assignable "
-				"controller event. A new type keeps "
+				"controller event; bend (-1 to 1) bends its ramp into a curve. A new type keeps "
 				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
 				"value of an event made a pitchBend one, snaps to its "
 				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
@@ -883,7 +887,7 @@ namespace gnubase::engine
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
 						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}},
-						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}}),
+						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}, {"bend", number}}),
 				resultSchema("controllers"), false},
 			setControllers);
 

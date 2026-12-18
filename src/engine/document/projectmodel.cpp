@@ -4198,6 +4198,12 @@ namespace gnubase::engine
 			const std::string curve = item.at("curve").get<std::string>();
 			require(curve == "step" || curve == "ramp", name + ".curve must be step or ramp");
 		}
+		if (item.contains("bend"))
+		{
+			require(canCurve(type), name + ".bend doesn't apply to " + controllerTypeName(type) + " events");
+			const double bend = item.at("bend").get<double>();
+			require(bend >= -1.0 && bend <= 1.0, name + ".bend must be from -1 to 1");
+		}
 		requireRange(item.value("channel", int64_t{0}), 0, 15, name + ".channel");
 		Controller controller = controllerFromJson(item);
 		controller.position = item.at("position").get<time::Ticks>();
@@ -7327,15 +7333,16 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context)
 			{ return removeFromPart(project, context, &MidiPart::notes, "notes", "note"); });
 
-		const Json controller = objectSchema(
-			{{"position", integerSchema},
-				{"type",
-					enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-						"articulation", "registered", "assignable", "text", "lyrics", "smf"})},
-				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
-				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
-				{"text", stringSchema}, {"muted", booleanSchema}, {"curve", enumSchema({"step", "ramp"})}},
-			{"position"});
+		const Json controller =
+			objectSchema({{"position", integerSchema},
+							 {"type",
+								 enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program",
+									 "sysEx", "articulation", "registered", "assignable", "text", "lyrics", "smf"})},
+							 {"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema},
+							 {"bank", integerSchema}, {"data", arraySchema(integerSchema)},
+							 {"articulation", stringSchema}, {"reset", booleanSchema}, {"text", stringSchema},
+							 {"muted", booleanSchema}, {"curve", enumSchema({"step", "ramp"})}, {"bend", numberSchema}},
+				{"position"});
 		add(engine,
 			{"controller.add", 1,
 				"Adds controller events to a MIDI part: position from the part's start in ticks, MIDI channel 0-15 "
@@ -7356,7 +7363,9 @@ namespace gnubase::engine
 				"says how a control change, pitch bend, channel pressure, poly pressure or registered or assignable "
 				"controller event changes from the previous event of its lane: step keeps that value until it, ramp "
 				"goes "
-				"gradually there (reference manual pp. 1159, 1181-1182). muted "
+				"gradually there (reference manual pp. 1159, 1181-1182); bend (-1 to 1, default 0, straight) turns "
+				"a ramp into a curve (p. 1182): positive bulges toward higher values, negative toward lower ones, "
+				"whichever way the ramp goes, and is kept while the event is a step. muted "
 				"(default false) says whether the mute tool muted an event (reference manual p. 1255): a muted event "
 				"plays nothing.",
 				objectSchema({{"part", idSchema}, {"controllers", arraySchema(controller)}}, {"part", "controllers"}),

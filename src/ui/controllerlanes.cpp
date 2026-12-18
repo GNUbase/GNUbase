@@ -329,6 +329,19 @@ namespace gnubase::ui
 			type == "registered" || type == "assignable";
 	}
 
+	int ControllerLanes::rampSegments(const Item& item)
+	{
+		if (!item.ramp)
+			return 0;
+		return item.bend == 0.0 ? 1 : 16;
+	}
+
+	double ControllerLanes::rampAt(const Item& item, double share)
+	{
+		const double travel = engine::midi::rampShare(share, item.bend, item.value >= item.rampValue);
+		return item.rampValue + ((item.value - item.rampValue) * travel);
+	}
+
 	ControllerLanes::ControllerLanes(
 		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
 		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
@@ -779,6 +792,7 @@ namespace gnubase::ui
 					event.value("channel", 0), part.editable, m_controllerSelection.count({part.id, id}) != 0,
 					std::string(), event.value("muted", false)};
 				item.ramp = !item.muted && event.value("curve", std::string("step")) == "ramp";
+				item.bend = event.value("bend", 0.0);
 				events.push_back(std::move(item));
 			}
 			std::stable_sort(
@@ -952,7 +966,7 @@ namespace gnubase::ui
 					(notes ? R"(" note=")" : R"(" controller=")") + std::to_string(item.id) + R"("/>)";
 			// The line of a ramp between two controller events (pp. 1181-1182), over the steps.
 			for (const Item& item : m_items.back())
-				if (item.ramp)
+				for (int segment = 0; segment < rampSegments(item); ++segment)
 					rml += std::string(R"(<div class="controller-ramp)") + (item.selected ? " selected" : "") +
 						(item.editable ? "" : " inactive") + R"(" controller=")" + std::to_string(item.id) + R"("/>)";
 			// The handles between two controller events that double-clicking changes the curve type of (p. 1181).
@@ -1224,27 +1238,34 @@ namespace gnubase::ui
 				const double height = area->GetClientHeight();
 				for (const Item& item : m_items[i])
 				{
-					if (!item.ramp)
-						continue;
-					Rml::Element* line = area->GetChild(child++);
-					if (line == nullptr)
-						break;
-					const double left = at(item.rampFrom) * 100.0;
-					const double dx = (at(item.start) - at(item.rampFrom)) * width;
-					const double dy = (item.value - item.rampValue) * height;
-					line->SetProperty(Rml::PropertyId::Left, percent(left));
-					line->SetProperty(Rml::PropertyId::Bottom, percent(item.rampValue * 100.0));
-					line->SetProperty(Rml::PropertyId::Width, pixels(std::hypot(dx, dy)));
-					const double angle = -std::atan2(dy, dx) * 180.0 / g_pi;
-					line->SetProperty("transform", "rotate(" + std::to_string(angle) + "deg)");
+					// A bent ramp is a polyline of straight pieces along the curve.
+					const int pieces = rampSegments(item);
+					for (int piece = 0; piece < pieces; ++piece)
+					{
+						Rml::Element* line = area->GetChild(child++);
+						if (line == nullptr)
+							break;
+						const double from = static_cast<double>(piece) / pieces;
+						const double to = static_cast<double>(piece + 1) / pieces;
+						const double valueFrom = rampAt(item, from);
+						const double left = (at(item.rampFrom) + ((at(item.start) - at(item.rampFrom)) * from)) * 100.0;
+						const double dx = (at(item.start) - at(item.rampFrom)) * width * (to - from);
+						const double dy = (rampAt(item, to) - valueFrom) * height;
+						line->SetProperty(Rml::PropertyId::Left, percent(left));
+						line->SetProperty(Rml::PropertyId::Bottom, percent(valueFrom * 100.0));
+						line->SetProperty(Rml::PropertyId::Width, pixels(std::hypot(dx, dy)));
+						const double angle = -std::atan2(dy, dx) * 180.0 / g_pi;
+						line->SetProperty("transform", "rotate(" + std::to_string(angle) + "deg)");
+					}
 				}
 			}
 			// The handles between two controller events (p. 1181), after the ramp lines: halfway between the events in
 			// time and value.
 			if (area != nullptr)
 			{
-				const int ramps = static_cast<int>(
-					std::count_if(m_items[i].begin(), m_items[i].end(), [](const Item& item) { return item.ramp; }));
+				int ramps = 0;
+				for (const Item& item : m_items[i])
+					ramps += rampSegments(item);
 				int child = gridSkip + static_cast<int>(m_items[i].size()) + ramps;
 				for (const Item& item : m_items[i])
 				{
@@ -1254,7 +1275,8 @@ namespace gnubase::ui
 					if (handle == nullptr)
 						break;
 					const double left = (at(item.curveFrom) + at(item.start)) * 50.0;
-					const double value = (item.curveFromValue + item.value) / 2.0;
+					// On the curve, where a ramp's handle bends it from (p. 1182).
+					const double value = item.ramp ? rampAt(item, 0.5) : (item.curveFromValue + item.value) / 2.0;
 					handle->SetProperty(Rml::PropertyId::Left, percent(left));
 					handle->SetProperty(Rml::PropertyId::Bottom, percent(std::clamp(value, 0.0, 1.0) * 100.0));
 				}
@@ -1964,9 +1986,23 @@ namespace gnubase::ui
 			m_gesture = Gesture::Divider;
 			return;
 		}
-		// A press on a curve handle changes nothing; its double click toggles the curve type (p. 1181).
-		if (withAttribute(event.GetTargetElement(), "curve-handle", m_root.get()) != nullptr)
+		// A press on a curve handle of a ramp starts bending it (p. 1182); on a step's, it changes nothing, and a
+		// double click toggles the curve type (p. 1181).
+		if (const Rml::Element* handle = withAttribute(event.GetTargetElement(), "curve-handle", m_root.get()))
+		{
+			const std::optional<size_t> shown = laneAt(event.GetTargetElement());
+			if (!shown || attribute(*handle, "curve") != "ramp")
+				return;
+			for (const Item& item : items(m_lanes[*shown]))
+				if (item.editable && item.ramp && item.part == idAttribute(*handle, "part") &&
+					item.id == idAttribute(*handle, "controller"))
+				{
+					m_lane = *shown;
+					m_pressed = item;
+					m_gesture = Gesture::Bend;
+				}
 			return;
+		}
 		const std::optional<size_t> lane = laneAt(event.GetTargetElement());
 		if (!lane)
 			return;
@@ -2256,6 +2292,10 @@ namespace gnubase::ui
 		{
 			finishSmart(m_lane, end);
 		}
+		else if (gesture == Gesture::Bend)
+		{
+			finishBend(m_lane, end.second);
+		}
 		else
 		{
 			// The release is a move too: with no shaping modifier held it sets the line's end. Ctrl (Cmd) held at
@@ -2267,6 +2307,26 @@ namespace gnubase::ui
 				m_lineEnd = end;
 			finishLine(m_lane, m_lineEnd, m_snapOff, m_lineMode == "parabola" && ctrl);
 		}
+	}
+
+	// The handle's middle goes where the mouse is: the curve's middle is that far from the straight line, as a share of
+	// the ramp's travel, up positive. A ramp whose two values are equal has no travel to bend.
+	void ControllerLanes::finishBend(size_t lane, double value)
+	{
+		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue)
+			return;
+		const double travel = std::abs(m_pressed->value - m_pressed->rampValue);
+		double bend = engine::midi::rampBend((value - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
+		// Near the straight line the ramp is straight, as the mouse can't be put on a pixel's fraction of it.
+		if (std::abs(bend) < 0.04)
+			bend = 0.0;
+		if (std::abs(bend - m_pressed->bend) < 0.01)
+			return;
+		edit("Change controllers",
+			Json::array({{{"command", "controller.set"},
+				{"parameters",
+					{{"part", m_pressed->part},
+						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", bend}}})}}}}}));
 	}
 
 	// A drag of a value moves the pressed item's value, and with a selected one the values of all selected ones
