@@ -920,26 +920,29 @@ namespace gnubase::engine
 		return json;
 	}
 
-	static Json sideChainToJson(const std::vector<SideChainSource>& sources)
+	namespace
 	{
-		Json list = Json::array();
-		for (const SideChainSource& source : sources)
+		Json sideChainToJson(const std::vector<SideChainSource>& sources)
 		{
-			Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-				{"preFader", source.preFader}};
-			if (source.via == SideChainVia::Send)
+			Json list = Json::array();
+			for (const SideChainSource& source : sources)
 			{
-				item["via"] = "send";
-				item["send"] = source.send;
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (source.via == SideChainVia::Send)
+				{
+					item["via"] = "send";
+					item["send"] = source.send;
+				}
+				else if (source.via == SideChainVia::Output)
+				{
+					item["via"] = "output";
+					item["output"] = source.output;
+				}
+				list.push_back(std::move(item));
 			}
-			else if (source.via == SideChainVia::Output)
-			{
-				item["via"] = "output";
-				item["output"] = source.output;
-			}
-			list.push_back(std::move(item));
+			return list;
 		}
-		return list;
 	}
 
 	Json toJson(const Channel& channel)

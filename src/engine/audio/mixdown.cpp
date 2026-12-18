@@ -146,7 +146,7 @@ namespace gnubase::engine
 					for (const RenderSlot& slot : channel.slots)
 						keep(slot.sideChain);
 					if (channel.instrumentSlot.has_value())
-						keep(channel.instrumentSlot->sideChain);
+						keep(channel.instrumentSlot.value().sideChain);
 				}
 			}
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
