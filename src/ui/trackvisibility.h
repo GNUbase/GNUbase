@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -32,7 +33,7 @@ namespace gnubase::ui
 	class TrackVisibility final : private Rml::EventListener
 	{
 	public:
-		TrackVisibility(EngineBinding& binding, Rml::ElementDocument& document);
+		TrackVisibility(EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document);
 		~TrackVisibility() override;
 		TrackVisibility(const TrackVisibility&) = delete;
 		TrackVisibility& operator=(const TrackVisibility&) = delete;
@@ -65,6 +66,7 @@ namespace gnubase::ui
 		engine::Json current(const engine::Json& ids) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_button; // #track-visibility-configurations
 		Rml::ObserverPtr<Rml::Element> m_menu;   // its menu

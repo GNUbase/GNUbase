@@ -1344,7 +1344,9 @@ namespace gnubase::ui
 				// (reference manual p. 231). It sits in the name's own right padding, so that the name keeps the width
 				// the user chose and the controls area keeps its place.
 				(versions ? R"(<button class="track-versions-toggle icon-only" menu="track-versions-menu")"
-							R"( title="Track Versions">)"
+							R"( title=")" +
+							Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.trackVersions")) +
+							R"(">)"
 							R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						  : "") +
 				R"(<div class="track-controls"/>)" +
@@ -2078,18 +2080,23 @@ namespace gnubase::ui
 		const Json& json = m_display.project().at("tracks").at(m_index.at(track));
 		std::string rml = versionItems(json);
 		const std::string only = json.at("versions").size() > 1 ? std::string() : std::string(" disabled");
-		rml += R"(<menuseparator/>)"
-			   R"(<menuitem versions-action="trackVersions.new">New Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.duplicate">Duplicate Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.rename">Rename Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.remove")" +
-			only +
-			R"(>Delete Version</menuitem>)"
-			R"(<menuseparator/>)"
-			R"(<menuitem versions-action="trackVersions.selectSameId">)"
-			R"(Select Tracks with Same Version ID</menuitem>)"
-			R"(<menuitem versions-action="showVersionName")" +
-			std::string(m_showVersionName ? " checked" : "") + R"(>Show Version Name in Track List</menuitem>)";
+		const auto item = [](const char* action, const std::string& text, const std::string& extra = "")
+		{
+			return R"(<menuitem versions-action=")" + std::string(action) + R"(")" + extra + ">" + text + "</menuitem>";
+		};
+		rml += R"(<menuseparator/>)" +
+			item("trackVersions.new", Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.newVersion"))) +
+			item("trackVersions.duplicate",
+				Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.duplicateVersion"))) +
+			item(
+				"trackVersions.rename", Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.renameVersion"))) +
+			item("trackVersions.remove", Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.deleteVersion")),
+				only) +
+			R"(<menuseparator/>)" +
+			item("trackVersions.selectSameId",
+				Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.selectTracksWithSameVersionId"))) +
+			item("showVersionName", Rml::StringUtilities::EncodeRml(m_strings.text("menu.project.showVersionName")),
+				m_showVersionName ? R"( checked="")" : "");
 		m_versionsMenu->SetInnerRML(rml);
 	}
 
