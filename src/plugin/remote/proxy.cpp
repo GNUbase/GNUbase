@@ -621,6 +621,8 @@ namespace gnubase::plugin::remote
 		// Track info changes always go to the stub, which answers the plugin's HostTrackInfo with them.
 		if (id == TrackInfoListener::extensionId())
 			return static_cast<TrackInfoListener*>(this);
+		if (id == ParamTextQuery::extensionId())
+			return static_cast<ParamTextQuery*>(this);
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -1641,12 +1643,20 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u32(param);
 		writer.f64(value);
-		const HostConnection::Reply reply = call(*binding(), Message::ParamToText, writer.data(), m_deadlines.query);
+		const std::shared_ptr<Binding> current = binding();
+		const HostConnection::Reply reply = call(*current, Message::ParamToText, writer.data(), m_deadlines.query);
+		m_textUnanswered.store(reply.late || failure() != Failure::None || (current->host && current->host->exited()),
+			std::memory_order_relaxed);
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
 		text = reader.string();
 		return reader.ok();
+	}
+
+	bool RemotePlugin::paramTextUnanswered() const noexcept
+	{
+		return m_textUnanswered.load(std::memory_order_relaxed);
 	}
 
 	std::vector<KeySwitch> RemotePlugin::keySwitches()
@@ -1696,7 +1706,10 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u32(param);
 		writer.string(text);
-		const HostConnection::Reply reply = call(*binding(), Message::TextToParam, writer.data(), m_deadlines.query);
+		const std::shared_ptr<Binding> current = binding();
+		const HostConnection::Reply reply = call(*current, Message::TextToParam, writer.data(), m_deadlines.query);
+		m_textUnanswered.store(reply.late || failure() != Failure::None || (current->host && current->host->exited()),
+			std::memory_order_relaxed);
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;

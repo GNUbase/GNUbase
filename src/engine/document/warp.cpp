@@ -100,72 +100,9 @@ namespace gnubase::engine
 				return dsp::warpSource(m_anchors, beat);
 			}
 
-			const std::vector<dsp::WarpPoint>& anchors() const { return m_anchors; }
-
 		private:
 			double m_framesPerBeat;
 			std::vector<dsp::WarpPoint> m_anchors; // source: the clip frame, target: the beat
-		};
-
-		// Where an event's clip frames play, relative to the event's start.
-		class EventWarp
-		{
-		public:
-			EventWarp(const Project& project, const AudioEvent& event)
-				: m_project(project), m_clip(project.clips.at(event.clip)),
-				  m_markers(markerMap(m_clip.warp, static_cast<double>(mediaOf(project, m_clip).length))),
-				  m_definition(m_clip.warp, definitionTempo(project, m_clip), mediaOf(project, m_clip).sampleRate),
-				  m_ratio(project.sampleRate / mediaOf(project, m_clip).sampleRate)
-			{
-				const double offset = warpedFrame(static_cast<double>(event.offset));
-				m_startTicks = static_cast<double>(time::toTicks(event.position, project.tempo, project.sampleRate));
-				m_startBeat = m_definition.beatAt(offset);
-				m_startFrame = offset;
-				m_startSamples = samplesAt(0.0);
-			}
-
-			double warpedFrame(double frame) const { return dsp::warpTarget(m_markers, frame); }
-
-			// Project samples after the event's start.
-			double offset(double frame) const
-			{
-				const double warpedAt = warpedFrame(frame);
-				if (!m_clip.warp.musical)
-					return (warpedAt - m_startFrame) * m_ratio;
-				return samplesAt(m_definition.beatAt(warpedAt) - m_startBeat) - m_startSamples;
-			}
-
-			// The clip frames to sample the map at: those of the markers and edited beats among them.
-			std::vector<double> breaks() const
-			{
-				std::vector<double> result;
-				result.reserve(m_markers.size() + m_definition.anchors().size());
-				for (const dsp::WarpPoint& point : m_markers)
-					result.push_back(point.source);
-				if (m_clip.warp.musical)
-					for (const dsp::WarpPoint& anchor : m_definition.anchors())
-						result.push_back(dsp::warpSource(m_markers, anchor.source));
-				return result;
-			}
-
-			double ratio() const { return m_ratio; }
-
-		private:
-			double samplesAt(double beats) const
-			{
-				const auto ticks = std::llround(m_startTicks + (beats * static_cast<double>(time::g_ticksPerQuarter)));
-				return m_project.tempo.toSeconds(ticks) * m_project.sampleRate;
-			}
-
-			const Project& m_project;
-			const Clip& m_clip;
-			std::vector<dsp::WarpPoint> m_markers;
-			Definition m_definition;
-			double m_ratio;
-			double m_startTicks = 0.0;
-			double m_startBeat = 0.0;
-			double m_startFrame = 0.0;
-			double m_startSamples = 0.0;
 		};
 
 		Json warpResult(const Project& project, const Clip& clip, CommandContext& context)
@@ -338,6 +275,100 @@ namespace gnubase::engine
 			checkRatio(before, end);
 	}
 
+	EventWarp::EventWarp(const Project& project, const AudioEvent& event)
+		: EventWarp(project.clips.at(event.clip).warp, definitionTempo(project, project.clips.at(event.clip)),
+			  static_cast<double>(mediaOf(project, project.clips.at(event.clip)).length),
+			  mediaOf(project, project.clips.at(event.clip)).sampleRate, project.sampleRate, project.tempo,
+			  event.position, static_cast<double>(event.offset), static_cast<double>(event.length))
+	{
+	}
+
+	EventWarp::EventWarp(const ClipWarp& warp, double definitionTempo, double mediaLength, double mediaSampleRate,
+		double sampleRate, const time::TempoMap& tempo, time::Position eventPosition, double eventOffset,
+		double eventLength)
+		: m_tempo(&tempo), m_sampleRate(sampleRate), m_ratio(sampleRate / mediaSampleRate),
+		  m_framesPerBeat(mediaSampleRate * 60.0 / (definitionTempo > 0.0 ? definitionTempo : 1.0)),
+		  m_eventOffset(eventOffset), m_eventLength(eventLength), m_musical(warp.musical),
+		  m_markers(markerMap(warp, mediaLength))
+	{
+		m_anchors.push_back({static_cast<double>(warp.gridStart), 0.0});
+		for (const BeatEdit& edit : warp.beats)
+			m_anchors.push_back({static_cast<double>(edit.frame), static_cast<double>(edit.beat)});
+		const double offset = warpedFrame(eventOffset);
+		m_startTicks = static_cast<double>(time::toTicks(eventPosition, tempo, sampleRate));
+		m_startBeat = beatAt(offset);
+		m_startFrame = offset;
+		m_startSamples = samplesAt(0.0);
+	}
+
+	double EventWarp::warpedFrame(double frame) const
+	{
+		return dsp::warpTarget(m_markers, frame);
+	}
+
+	double EventWarp::beatAt(double frame) const
+	{
+		if (frame <= m_anchors.front().source || m_anchors.size() == 1)
+			return m_anchors.front().target + ((frame - m_anchors.front().source) / m_framesPerBeat);
+		if (frame >= m_anchors.back().source)
+			return m_anchors.back().target + ((frame - m_anchors.back().source) / m_framesPerBeat);
+		return dsp::warpTarget(m_anchors, frame);
+	}
+
+	double EventWarp::samplesAt(double beats) const
+	{
+		const auto ticks = std::llround(m_startTicks + (beats * static_cast<double>(time::g_ticksPerQuarter)));
+		return m_tempo->toSeconds(ticks) * m_sampleRate;
+	}
+
+	double EventWarp::offset(double frame) const
+	{
+		const double warpedAt = warpedFrame(frame);
+		if (!m_musical)
+			return (warpedAt - m_startFrame) * m_ratio;
+		return samplesAt(beatAt(warpedAt) - m_startBeat) - m_startSamples;
+	}
+
+	double EventWarp::frameAt(double samples) const
+	{
+		// The samples grow with the frame: bracket it, widening from the event, then halve the bracket.
+		auto low = m_eventOffset;
+		double high = low;
+		double step = std::max(1.0, m_eventLength);
+		while (offset(high) < samples && step < 1e15)
+		{
+			high += step;
+			step *= 2.0;
+		}
+		step = std::max(1.0, m_eventLength);
+		while (offset(low) > samples && step < 1e15)
+		{
+			low -= step;
+			step *= 2.0;
+		}
+		for (int i = 0; i < 100 && high - low > 1e-6; ++i)
+		{
+			const double middle = (low + high) / 2.0;
+			if (offset(middle) < samples)
+				low = middle;
+			else
+				high = middle;
+		}
+		return (low + high) / 2.0;
+	}
+
+	std::vector<double> EventWarp::breaks() const
+	{
+		std::vector<double> result;
+		result.reserve(m_markers.size() + m_anchors.size());
+		for (const dsp::WarpPoint& point : m_markers)
+			result.push_back(point.source);
+		if (m_musical)
+			for (const dsp::WarpPoint& anchor : m_anchors)
+				result.push_back(dsp::warpSource(m_markers, anchor.source));
+		return result;
+	}
+
 	namespace
 	{
 		// A warped event's playedLength and fadeRoom (audioEventJson).
@@ -390,26 +421,64 @@ namespace gnubase::engine
 		return clip.warp.musical || !clip.warp.markers.empty();
 	}
 
+	namespace
+	{
+		void noteEventStart(ClipEventStarts& starts, time::Ticks at, bool plays)
+		{
+			std::optional<time::Ticks>& first = plays ? starts.playing : starts.inactive;
+			first = std::min(first.value_or(at), at);
+		}
+	}
+
+	double definitionTempo(const ClipWarp& warp, const time::TempoMap& tempo, const ClipEventStarts& starts)
+	{
+		if (warp.tempo > 0.0)
+			return warp.tempo;
+		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
+		// they play the clip as soon as their version is active (#1461, #1534).
+		return tempo.bpmAt(starts.playing.value_or(starts.inactive.value_or(0)));
+	}
+
 	double definitionTempo(const Project& project, const Clip& clip)
 	{
 		if (clip.warp.tempo > 0.0)
 			return clip.warp.tempo;
-		// The events that play decide, so that they play as before. Without one, inactive track versions' events do:
-		// they play the clip as soon as their version is active (#1461, #1534).
-		std::optional<time::Ticks> playing;
-		std::optional<time::Ticks> inactive;
+		ClipEventStarts starts;
 		forEveryEventAndPart(
 			project,
 			[&](const AudioEvent& event, bool plays)
 			{
-				if (event.clip != clip.id)
-					return;
-				const time::Ticks at = time::toTicks(event.position, project.tempo, project.sampleRate);
-				std::optional<time::Ticks>& first = plays ? playing : inactive;
-				first = std::min(first.value_or(at), at);
+				if (event.clip == clip.id)
+					noteEventStart(starts, time::toTicks(event.position, project.tempo, project.sampleRate), plays);
 			},
 			[](const AudioPart&, bool) {}, [](const MidiPart&, bool) {});
-		return project.tempo.bpmAt(playing.value_or(inactive.value_or(0)));
+		return definitionTempo(clip.warp, project.tempo, starts);
+	}
+
+	std::map<ObjectId, double> definitionTempos(const Project& project)
+	{
+		std::map<ObjectId, ClipEventStarts> starts;
+		for (const auto& [id, clip] : project.clips)
+			if (clip.warp.tempo <= 0.0)
+				starts[id];
+		forEveryEventAndPart(
+			project,
+			[&](const AudioEvent& event, bool plays)
+			{
+				const auto found = starts.find(event.clip);
+				if (found == starts.end())
+					return;
+				noteEventStart(found->second, time::toTicks(event.position, project.tempo, project.sampleRate), plays);
+			},
+			[](const AudioPart&, bool) {}, [](const MidiPart&, bool) {});
+		std::map<ObjectId, double> tempos;
+		for (const auto& [id, clip] : project.clips)
+		{
+			const auto found = starts.find(id);
+			tempos[id] =
+				definitionTempo(clip.warp, project.tempo, found != starts.end() ? found->second : ClipEventStarts{});
+		}
+		return tempos;
 	}
 
 	double definitionBeatAt(const Project& project, const Clip& clip, double frame)
@@ -426,31 +495,7 @@ namespace gnubase::engine
 
 	double warpedFrameAt(const Project& project, const AudioEvent& event, double offset)
 	{
-		// The offset grows with the frame: bracket it, widening from the event, then halve the bracket.
-		const EventWarp warp(project, event);
-		auto low = static_cast<double>(event.offset);
-		double high = low;
-		double step = std::max(1.0, static_cast<double>(event.length));
-		while (warp.offset(high) < offset && step < 1e15)
-		{
-			high += step;
-			step *= 2.0;
-		}
-		step = std::max(1.0, static_cast<double>(event.length));
-		while (warp.offset(low) > offset && step < 1e15)
-		{
-			low -= step;
-			step *= 2.0;
-		}
-		for (int i = 0; i < 100 && high - low > 1e-6; ++i)
-		{
-			const double middle = (low + high) / 2.0;
-			if (warp.offset(middle) < offset)
-				low = middle;
-			else
-				high = middle;
-		}
-		return (low + high) / 2.0;
+		return EventWarp(project, event).frameAt(offset);
 	}
 
 	std::vector<dsp::WarpPoint> warpMap(const Project& project, const AudioEvent& event)

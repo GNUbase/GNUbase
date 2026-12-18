@@ -49,6 +49,44 @@ namespace gnubase::engine::plugins
 		return m_parameters;
 	}
 
+	ParameterText PluginSlot::paramValueToText(uint32_t param, double value) const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return {};
+		std::string text;
+		if (!params->paramValueToText(param, value, text))
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
+		return {std::move(text), false};
+	}
+
+	ParameterNumber PluginSlot::paramTextToValue(uint32_t param, std::string_view text) const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return {};
+		double value = 0.0;
+		if (!params->paramTextToValue(param, text, value))
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
+		return {value, false};
+	}
+
 	void PluginSlot::captureParameters()
 	{
 		std::vector<PluginParameter> parameters;
@@ -113,6 +151,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::destroy()
 	{
+		const std::scoped_lock lock(m_pluginMutex);
 		if (!m_plugin)
 			return;
 		deactivate();
@@ -204,11 +243,13 @@ namespace gnubase::engine::plugins
 		}
 		if (input)
 		{
-			// The node's side-chain buses go to the other input ports, in their order.
+			// The node's side-chain buses go to the other input ports, in their order. A plugin without a main input
+			// (an instrument) has only side-chain inputs, in port order.
 			m_inputSideChain.assign(count, -1);
+			m_hasMainInput = foundMain;
 			uint32_t sideChain = 0;
 			for (uint32_t i = 0; i < count; ++i)
-				if (i != main)
+				if (!foundMain || i != main)
 					m_inputSideChain[i] = static_cast<int>(sideChain++);
 		}
 	}
@@ -571,7 +612,7 @@ namespace gnubase::engine::plugins
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];
-				if (port == m_mainInput)
+				if (m_hasMainInput && port == m_mainInput)
 				{
 					const int source = context.channels == 1 ? 0 : static_cast<int>(c);
 					if (source < context.channels)

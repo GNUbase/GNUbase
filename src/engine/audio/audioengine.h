@@ -199,6 +199,11 @@ namespace gnubase::engine
 
 		// Command thread: the status of a slot's plugin, as the plugin.* commands report it.
 		std::string slotStatus(ObjectId slot) const;
+		// Command thread: the slot plugin's own text for a parameter value, or the value a text names; nullopt when
+		// the plugin has no such conversion or no plugin is made for the slot.
+		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
+		plugins::ParameterNumber slotParameterTextToValue(
+			ObjectId slot, uint32_t parameter, const std::string& text) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList

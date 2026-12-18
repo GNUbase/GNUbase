@@ -221,6 +221,20 @@ namespace gnubase::plugin
 		~Params() = default;
 	};
 
+	// Whether the plugin's last value or text conversion got no answer (e.g. its host process timed out or is gone),
+	// rather than a value the plugin doesn't convert. Plugin processes provide it; plugins in process answer in time.
+	class ParamTextQuery
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.param-text-query"; }
+
+		// [main]
+		virtual bool paramTextUnanswered() const noexcept = 0;
+
+	protected:
+		~ParamTextQuery() = default;
+	};
+
 	class HostParams
 	{
 	public:

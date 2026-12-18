@@ -1164,6 +1164,41 @@ TEST_CASE("a poly pressure lane's pitch menu, the topmost one following the sele
 	CHECK(events[2].at("value").get<double>() == Approx(0.75).margin(0.03));
 }
 
+TEST_CASE("a poly pressure lane takes the pitch of the first selected note when two notes are selected", "[ui]")
+{
+	// #864: the note listed first in the selection sets the pitch, not the lowest, the highest or the last one.
+	Fixture f;
+	f.add({0});
+	const auto addNote = [&](int sixteenths, int pitch)
+	{
+		return f.app
+			.call("note.add",
+				{{"part", f.part},
+					{"notes",
+						{{{"position", sixteenths * g_sixteenth}, {"length", g_sixteenth}, {"pitch", pitch},
+							{"velocity", 0.5}}}}})
+			.at("notes")
+			.at(0)
+			.at("id");
+	};
+	const Json high = addNote(4, 67);
+	const Json low = addNote(8, 64);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-bar").size() == 3; }));
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", high}}, {{"part", f.part}, {"note", low}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-bar.selected").size() == 2; }));
+
+	// A lane added from the menu shows the first selected note's pitch.
+	f.choose("#controller-lane-create", R"(#controller-create-menu menuitem[lane-type="polyPressure"])");
+	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 2; }));
+	CHECK(f.lanes()[1].at("number") == 67);
+
+	// The same selection the other way round sets the existing lane to the other pitch.
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", low}}, {{"part", f.part}, {"note", high}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.lanes()[1].at("number") == 64; }));
+}
+
 TEST_CASE("Ctrl and the draw tool paint controller events only where the mouse went", "[ui]")
 {
 	Fixture f;

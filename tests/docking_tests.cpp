@@ -254,6 +254,47 @@ TEST_CASE("opening a panel in a window of its own brings that window to the fron
 	CHECK(fixture.docking.layout() == layout);
 }
 
+TEST_CASE("the app's panel commands and pool results raise a floating panel's window", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	std::vector<ui::WindowId> raised;
+	app.shell().onRaise([&raised](ui::WindowId id) { raised.push_back(id); });
+	const auto wasRaised = [&raised](ui::WindowId id)
+	{ return std::find(raised.begin(), raised.end(), id) != raised.end(); };
+	const auto clear = [&raised] { raised.clear(); };
+	for (const auto& [command, panel] : {std::pair<const char*, const char*>{"window.history", "history"},
+			 {"window.pool", "pool"}, {"window.lowerZoneMixer", "mixer"}})
+	{
+		INFO(command);
+		docking.setFloating(panel, true);
+		REQUIRE(docking.windowOf(panel) != nullptr);
+		const ui::WindowId window = docking.windowOf(panel)->id();
+		app.shell().step(std::chrono::milliseconds(0));
+		clear();
+		app.keys().run(command, Json::object(), app.main(), nullptr);
+		CHECK(wasRaised(window));
+		CHECK(raised.back() == window);
+	}
+
+	// Pool command results bring the pool's window to the front too.
+	REQUIRE(docking.windowOf("pool") != nullptr);
+	const ui::WindowId pool = docking.windowOf("pool")->id();
+	ui::EngineBinding& binding = app.appUi().binding();
+	for (const auto& [command, parameters] : std::vector<std::pair<std::string, Json>>{
+			 {"pool.removeUnused", Json::object()}, {"media.locate", {{"folder", dir.path().u8string()}}},
+			 {"media.removeMissing", Json::object()}, {"media.conform", Json::object()}})
+	{
+		INFO(command);
+		clear();
+		binding.send(command, parameters);
+		REQUIRE(app.waitUntil([&] { return wasRaised(pool); }));
+		CHECK(raised.back() == pool);
+	}
+}
+
 TEST_CASE("the project window's zones and strips show and hide with buttons, keys, menus and ui.layout", "[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -464,6 +505,55 @@ TEST_CASE("the lower zone has its tabs at its bottom, with Close Lower Zone to t
 		active);
 	waitUntilSaved(app);
 	CHECK(savedLayout(app).at("windows").at("project").at("zones").at("lower").at("visible") == false);
+}
+
+TEST_CASE("a Close button in a zone with tabs at the top sits in its tab row", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.ui().key(std::nullopt, "Mod+Alt+R");
+	REQUIRE(shown(app, "#right-zone"));
+	Rml::ElementDocument* document = nullptr;
+	for (int i = 0; i < app.main().context().GetNumDocuments(); ++i)
+		if (Rml::ElementDocument* each = app.main().context().GetDocument(i);
+			each != nullptr && each->GetElementById("right-zone") != nullptr)
+			document = each;
+	REQUIRE(document != nullptr);
+	Rml::Element* close = document->GetElementById("right-zone")->AppendChild(document->CreateElement("button"));
+	close->SetId("right-close");
+	close->SetClass("zone-close", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json zone = element(app, "#right-zone").at("box");
+	const Json tabs = element(app, "#right-zone tabs").at("box");
+	const Json button = element(app, "#right-close").at("box");
+	CHECK(button.at("y").get<int>() >= zone.at("y").get<int>());
+	CHECK(button.at("y").get<int>() + button.at("height").get<int>() <=
+		tabs.at("y").get<int>() + tabs.at("height").get<int>());
+}
+
+TEST_CASE("side zones shrink toward their minimums in a narrow window", "[ui]")
+{
+	test::UiApp app({800, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("project", "channel", true);
+	docking.setVisible("project", "left", true);
+	docking.setVisible("project", "right", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown(app, "#channel-zone"));
+	CHECK(shown(app, "#left-zone"));
+	CHECK(shown(app, "#right-zone"));
+	CHECK(boxOf(app, "#channel-zone", "width") >= 120);
+	CHECK(boxOf(app, "#channel-zone", "width") < 200);
+	CHECK(boxOf(app, "#left-zone", "width") >= 120);
+	CHECK(boxOf(app, "#left-zone", "width") < 240);
+	CHECK(boxOf(app, "#right-zone", "width") >= 120);
+	CHECK(boxOf(app, "#right-zone", "width") < 240);
+	CHECK(boxOf(app, "#main-zone", "width") >= 200);
+	CHECK(boxOf(app, "#right-zone", "x") + boxOf(app, "#right-zone", "width") <=
+		boxOf(app, ".zones", "x") + boxOf(app, ".zones", "width"));
 }
 
 TEST_CASE("tab groups move, hide and step through their tabs and remember the active one", "[ui]")
@@ -1376,6 +1466,18 @@ TEST_CASE("containers of sections added or rebuilt after attach show the user's 
 			(item.at("attributes").contains("checked") ? "*" : ""));
 	CHECK(items == Names{"fader*", "routing*", "inserts", "eq", "sends*"});
 
+	// A setup pane beside element gets its buttons in the user's order and checked when a channel is arranged.
+	Rml::Element* outside =
+		document.GetElementById("layout-pane")->GetParentNode()->AppendChild(document.CreateElement("div"));
+	outside->SetId("outside-pane");
+	outside->SetAttribute("setup", "channel");
+	docking.arrangeSections(*rebuilt);
+	Names outsideItems;
+	for (const Json& item : elements(app, "#outside-pane [setup-section]"))
+		outsideItems.push_back(item.at("attributes").at("setup-section").get<std::string>() +
+			(item.at("attributes").contains("checked") ? "*" : ""));
+	CHECK(outsideItems == Names{"fader*", "routing*", "inserts", "eq", "sends*"});
+
 	// Later changes reach the new channel like the others.
 	docking.setSectionHidden("test", "channel", "eq", false);
 	CHECK(sections(app, "#channel-3") == Names{"fader", "routing", "eq", "sends"});
@@ -1426,6 +1528,31 @@ TEST_CASE("a window without containers of sections learns a set from the first c
 	REQUIRE(app.waitUntil(
 		[&app] { return sections(app, "#channel-2") == Names{"sends", "fader", "routing", "inserts", "eq"}; }));
 	CHECK(sections(app, "#channel-1") == Names{"sends", "fader", "routing", "inserts", "eq"});
+}
+
+TEST_CASE("a container or setup pane with an empty set name is ignored", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	Rml::ElementDocument& document = app.show("sections.rml");
+	ui::Docking& docking = app.appUi().docking();
+	docking.attach("test", document);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	Rml::Element* zone = document.GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	Rml::Element* container = zone->AppendChild(document.CreateElement("div"));
+	container->SetId("empty-set");
+	container->SetAttribute("sections", "");
+	container->SetInnerRML(R"(<div section="eq" label="EQ"/>)");
+	Rml::Element* pane =
+		document.GetElementById("layout-pane")->GetParentNode()->AppendChild(document.CreateElement("div"));
+	pane->SetId("empty-setup");
+	pane->SetAttribute("setup", "");
+	docking.arrangeSections(*container);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(docking.sections("test", "").empty());
+	CHECK(elements(app, "#empty-setup [setup-section]").empty());
+	CHECK(paneItems(app) == Names{"routing*", "inserts*", "eq", "sends*", "fader*"});
 }
 
 TEST_CASE("a set learns the sections that later containers bring, and keeps saved ones it doesn't know", "[ui]")

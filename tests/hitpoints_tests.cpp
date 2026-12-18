@@ -792,8 +792,14 @@ TEST_CASE("a beats filter announces clip.changed when tempo, signature or event 
 	{
 		const Json project = call("project.get");
 		for (const Json& clip : project.at("clips"))
-			if (clip.at("id") == id)
-				return clip;
+		{
+			if (clip.at("id") != id)
+				continue;
+			Json found = clip;
+			// Derived by project.get; clip.changed doesn't carry it.
+			found.erase("definitionTempo");
+			return found;
+		}
 		return Json::object();
 	};
 	const auto makeClip = [&](int64_t eventPosition)

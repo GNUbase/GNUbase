@@ -11,7 +11,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -75,6 +77,10 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made, and their values then; empty for
 		// no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slot plugin's own text for a parameter value, or the value a text names; nullopt for no
+		// slot or plugin, no Params extension, or a plugin that doesn't convert it.
+		ParameterText parameterValueToText(uint64_t slot, uint32_t parameter, double value) const;
+		ParameterNumber parameterTextToValue(uint64_t slot, uint32_t parameter, std::string_view text) const;
 		// What loading a preset or a state into a slot's plugin left its parameters at.
 		struct PresetResult
 		{

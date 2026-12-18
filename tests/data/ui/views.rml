@@ -12,6 +12,12 @@
 		#tree { height: 120dp; }
 		#bottom { flex: 1; }
 		#table { width: 200dp; }
+		#split-far, #split-none { display: flex; width: 320dp; height: 40dp; }
+		#split-far-left, #split-far-next, #split-none-left, #split-none-next
+		{
+			flex: 0 0 auto; width: 100dp; min-width: 20dp;
+		}
+		#split-far-flex { flex: 1 1 0; min-width: 40dp; }
 		tabset { height: 60dp; }
 	</style>
 </head>
@@ -48,6 +54,17 @@
 				</tbody>
 			</table>
 		</listview>
+	</div>
+	<div id="split-far">
+		<div id="split-far-left"/>
+		<splitter id="split-far-split"/>
+		<div id="split-far-next"/>
+		<div id="split-far-flex"/>
+	</div>
+	<div id="split-none">
+		<div id="split-none-left"/>
+		<splitter id="split-none-split"/>
+		<div id="split-none-next"/>
 	</div>
 </body>
 </rml>
