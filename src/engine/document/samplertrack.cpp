@@ -216,7 +216,7 @@ namespace gnubase::engine
 				}
 				detector.feed(interleaved.data(), static_cast<size_t>(count));
 			}
-			const double frames = static_cast<double>(trim.frames);
+			const auto frames = static_cast<double>(trim.frames);
 			const bool reverse = parameter(channel, Sampler::Reverse, 0.0) >= 0.5;
 			const double start = parameter(channel, Sampler::Start, 0.0);
 			const double end = parameter(channel, Sampler::End, 1.0);

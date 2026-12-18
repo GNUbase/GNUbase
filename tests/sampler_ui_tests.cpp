@@ -343,7 +343,7 @@ TEST_CASE("a change of a setting in a transient slice mode finds the markers aga
 	bursts.samples.assign(48000, 0.0f);
 	for (const int at : {4800, 19200, 33600})
 		for (int i = 0; i < 960; ++i)
-			bursts.samples[static_cast<size_t>(at + i)] = static_cast<float>(
+			bursts.samples[static_cast<size_t>(at) + static_cast<size_t>(i)] = static_cast<float>(
 				0.8 * std::sin(2.0 * 3.14159265358979 * 2000.0 * i / 48000.0) * std::exp(-i / 240.0));
 	const std::filesystem::path clicks = f.folder.path() / "clicks.wav";
 	test::writeWav(clicks, bursts);

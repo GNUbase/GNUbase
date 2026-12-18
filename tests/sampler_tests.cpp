@@ -3247,6 +3247,7 @@ namespace
 	{
 		std::vector<double> markers;
 		const int count = static_cast<int>(instrumentParameter(channel, processors::g_samplerSliceMarkerCount));
+		markers.reserve(static_cast<size_t>(std::max(count, 0)));
 		for (int index = 0; index < count; ++index)
 			markers.push_back(instrumentParameter(channel, processors::samplerSliceMarker(index)));
 		return markers;
