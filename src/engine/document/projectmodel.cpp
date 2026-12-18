@@ -1497,12 +1497,14 @@ namespace gnubase::engine
 					else
 						require(isPluginId(changed.instrument), "no built-in processor " + changed.instrument);
 				}
-				// Another loaded instrument starts active, with its parameters at their defaults.
+				// Another loaded instrument starts active, with its parameters at their defaults, and loses the
+				// side-chain connections of the instrument it replaces.
 				if (changed.instrument != channel.instrument)
 				{
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
 					changed.instrumentParameters.clear();
+					changed.instrumentSideChain.clear();
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
@@ -1868,6 +1870,12 @@ namespace gnubase::engine
 						slot.output = 0;
 						send = true;
 					}
+				const size_t sideChains = channel.instrumentSideChain.size();
+				channel.instrumentSideChain.erase(
+					std::remove_if(channel.instrumentSideChain.begin(), channel.instrumentSideChain.end(),
+						[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+					channel.instrumentSideChain.end());
+				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
 					channel.input = 0;
 				if (output)
@@ -1875,7 +1883,7 @@ namespace gnubase::engine
 					channel.output = 0;
 					direct = true;
 				}
-				if (input || output || send || direct)
+				if (input || output || send || direct || sideChain)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2102,6 +2110,8 @@ namespace gnubase::engine
 				Channel channel = project.channels.at(copy.channel);
 				channel.id = project.newId();
 				channel.track = copy.id;
+				// The copy's instrument side-chain connections stay with the source channel (#74).
+				channel.instrumentSideChain.clear();
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
@@ -4434,6 +4444,7 @@ namespace gnubase::engine
 			{"quickControl.clear", "Remove all quick control assignments"},
 			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
+			{"instrument.setSideChain", "Change instrument side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
@@ -6136,6 +6147,16 @@ namespace gnubase::engine
 		const plugins::PluginManager& manager = engine.pluginManager();
 		const plugins::HostManager& hosts = engine.pluginHosts();
 
+		const Json clipWithDefinitionTempo = {{"type", "object"},
+			{"properties",
+				{{"definitionTempo",
+					{{"type", "number"},
+						{"description",
+							"The clip's definition tempo in BPM: its own, or without one the project's at "
+							"the start of the first event that plays it on the active track versions, or on an "
+							"inactive version."}}}}}};
+		const Json projectResultSchema = {
+			{"type", "object"}, {"properties", {{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}}}}};
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -6144,13 +6165,22 @@ namespace gnubase::engine
 				"clip has "
 				"playedLength, the project samples from its start to where it ends through the warp, and fadeRoom, "
 				"the frames its fades may take together; audioEvent.changed announces them when they change. Each "
-				"marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in the "
-				"project's samples (null for position markers), as marker.list gives them.",
-				objectSchema({}), {{"type", "object"}}, true},
+				"clip has definitionTempo too, its definition tempo in BPM: its own, or without one the project's at "
+				"the start of the first event that plays it on the active track versions, or on an inactive version. "
+				"Each marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in "
+				"the project's samples (null for position markers), as marker.list gives them.",
+				objectSchema({}), projectResultSchema, true},
 			[](Project& project, CommandContext&)
 			{
 				Json json = toJson(project);
 				// Derived, so not in the project file.
+				const std::map<ObjectId, double> clipTempos = definitionTempos(project);
+				for (Json& clip : json.at("clips"))
+				{
+					const auto found = clipTempos.find(clip.at("id").get<ObjectId>());
+					if (found != clipTempos.end())
+						clip["definitionTempo"] = found->second;
+				}
 				for (Json& part : json.at("midiParts"))
 					if (const auto found = project.midiParts.find(part.at("id").get<ObjectId>());
 						found != project.midiParts.end())

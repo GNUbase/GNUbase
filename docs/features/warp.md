@@ -37,13 +37,18 @@ depends on the tempo in musical mode and on the warp markers, a tempo change or 
 longer than it: they stay, and `audioEvent.setFades` takes any change that doesn't make them longer together.
 
 `project.get` gives each event of a warped clip `playedLength`, the project samples from its start to its end through
-the warp, and `fadeRoom` (`audioEventJson` in `warp.cpp`), which the project window and the fade editor go by. They
-are derived, so not in the project file. After every edit, undo and redo, `ProjectModel` announces `audioEvent.changed`
-with them for each event whose `playedLength` or `fadeRoom` changed, as after a tempo change, a time signature or warp
-edit, and for each warped event that changed, whose own announcement lacks them; an event that stops being warped is
-announced without them (`announceWarpedEvents`). An edit that changes none of the tempo, the media, the clips and the
-events skips the comparison, and it compares the two lengths, not the events' JSON; `project.get` adds them to the
-event JSON it has (`addWarpedLengths`).
+the warp, and `fadeRoom` (`audioEventJson` in `warp.cpp`), which the project window and the fade editor go by. They are
+derived, so not in the project file. After every edit, undo and redo, `ProjectModel` announces `audioEvent.changed` with
+them for each event whose `playedLength` or `fadeRoom` changed, as after a tempo change, a time signature or warp edit,
+and for each warped event that changed, whose own announcement lacks them; an event that stops being warped is announced
+without them (`announceWarpedEvents`). An edit that changes none of the tempo, the media, the clips and the events skips
+the comparison, and it compares the two lengths, not the events' JSON; `project.get` adds them to the event JSON it has
+(`addWarpedLengths`).
+
+`project.get` gives each clip its `definitionTempo` too (`definitionTempos` in `warp.cpp`): its own, or without one the
+project's at the start of the first event that plays it on the active track versions, or on an inactive version. It
+walks the events once for all clips, as `definitionTempo` does for one clip, both through the same rule. The audio part
+editor maps a drag's press through the clip's `definitionTempo` ([audio-part-editor.md](audio-part-editor.md)).
 
 ## DAWproject
 
@@ -193,9 +198,12 @@ loaded; a clip in musical mode loaded without a tempo taking the project's at it
 on an inactive track version taking the tempo there, through `clip.setWarp` and when loaded; the active versions' events
 deciding over an earlier one on an inactive version; a quarter in musical mode at 8 times its length leaving the clicks
 after it where the map puts them; a warped event's `playedLength` and `fadeRoom` in `project.get` and announced after a
-tempo change, an undo and an edit of the event, and gone out of musical mode; musical mode and warp markers through
-`project.xml`'s `Warps` alone, playing as before and musical mode still following the tempo, `Warps` whose audio isn't
-within the file, and two events of a file sharing its clip with a fade longer than the clip; 4 warped events on the
-quality preset playing in real time without dropouts (`[realtime]`). `tests/sampleeditor_ui_tests.cpp`: Musical Mode,
-the Audio Tempo field, Auto Adjust, Free Warp's drags and removal, Reset, Unstretch Audio from the Audio menu and
-Flatten.
+tempo change, an undo and an edit of the event, and gone out of musical mode; each clip's `definitionTempo` in
+`project.get`, its own or without one the project's at its earliest playing event, matching `definitionTempo` for clips
+with their own tempo, without one, used by two events at different tempos and unused; and `project.get`'s definition
+tempos in one pass, much faster than calling `definitionTempo` per clip on a project with 3000 clips and events; musical
+mode and warp markers through `project.xml`'s `Warps` alone, playing as before and musical mode still following the
+tempo, `Warps` whose audio isn't within the file, and two events of a file sharing its clip with a fade longer than the
+clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`).
+`tests/sampleeditor_ui_tests.cpp`: Musical Mode, the Audio Tempo field, Auto Adjust, Free Warp's drags and removal,
+Reset, Unstretch Audio from the Audio menu and Flatten.

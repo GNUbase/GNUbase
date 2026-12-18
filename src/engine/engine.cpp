@@ -204,6 +204,16 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
+		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
+			{
+				plugins::ParameterText text = m_audio->slotParameterValueToText(slot, parameter, value);
+				return ProjectModel::SlotParameterText::ValueText{std::move(text.text), text.unanswered};
+			},
+			[this](ObjectId slot, uint32_t parameter, const std::string& text)
+			{
+				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
+				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
+			}});
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
@@ -684,6 +694,8 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			for (const ObjectId slot : m_audio->takeClosedSlotEditors())
+				context.emit("plugin.editorClosed", {{"slot", slot}});
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);

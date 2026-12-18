@@ -8,6 +8,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "plugin/remote/proxy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,44 @@ namespace gnubase::engine::plugins
 	{
 		const std::scoped_lock lock(m_parameterMutex);
 		return m_parameters;
+	}
+
+	ParameterText PluginSlot::paramValueToText(uint32_t param, double value) const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return {};
+		std::string text;
+		if (!params->paramValueToText(param, value, text))
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
+		return {std::move(text), false};
+	}
+
+	ParameterNumber PluginSlot::paramTextToValue(uint32_t param, std::string_view text) const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return {};
+		double value = 0.0;
+		if (!params->paramTextToValue(param, text, value))
+		{
+			const auto* query = plugin::extension<plugin::ParamTextQuery>(*m_plugin);
+			return {std::nullopt, query != nullptr && query->paramTextUnanswered()};
+		}
+		return {value, false};
 	}
 
 	void PluginSlot::captureParameters()
@@ -113,6 +152,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::destroy()
 	{
+		const std::scoped_lock lock(m_pluginMutex);
 		if (!m_plugin)
 			return;
 		deactivate();
@@ -125,6 +165,20 @@ namespace gnubase::engine::plugins
 	{
 		return m_activeRate.load(std::memory_order_relaxed) == sampleRate &&
 			m_activeFrames.load(std::memory_order_relaxed) == maxFrames;
+	}
+
+	bool PluginSlot::failed() const noexcept
+	{
+		if (m_failed.load(std::memory_order_relaxed))
+			return true;
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote != nullptr && remote->failure() != plugin::remote::Failure::None;
+	}
+
+	uint64_t PluginSlot::epoch() const noexcept
+	{
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote != nullptr ? remote->epoch() : 0;
 	}
 
 	bool PluginSlot::loadState(const std::vector<uint8_t>& state, plugin::StateContext context)
@@ -204,11 +258,13 @@ namespace gnubase::engine::plugins
 		}
 		if (input)
 		{
-			// The node's side-chain buses go to the other input ports, in their order.
+			// The node's side-chain buses go to the other input ports, in their order. A plugin without a main input
+			// (an instrument) has only side-chain inputs, in port order.
 			m_inputSideChain.assign(count, -1);
+			m_hasMainInput = foundMain;
 			uint32_t sideChain = 0;
 			for (uint32_t i = 0; i < count; ++i)
-				if (i != main)
+				if (!foundMain || i != main)
 					m_inputSideChain[i] = static_cast<int>(sideChain++);
 		}
 	}
@@ -571,7 +627,7 @@ namespace gnubase::engine::plugins
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];
-				if (port == m_mainInput)
+				if (m_hasMainInput && port == m_mainInput)
 				{
 					const int source = context.channels == 1 ? 0 : static_cast<int>(c);
 					if (source < context.channels)

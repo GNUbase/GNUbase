@@ -54,13 +54,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="zoomPresets.title">
 	<dialog id="zoom-presets-dialog">
-		<div class="dialog-titlebar">Organize Presets</div>
+		<div class="dialog-titlebar" data-i18n="zoomPresets.title"/>
 		<div id="zoom-presets-list"/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

@@ -7,9 +7,11 @@
 #include "platform/rt/realtime.h"
 #include "platform/rt/workerpool.h"
 
+#include <algorithm>
 #include <exception>
 #include <future>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -34,6 +36,12 @@ namespace gnubase::engine::plugins
 			std::shared_ptr<PluginSlot> processor;
 			std::string status;
 		};
+
+		void recordClosed(std::vector<uint64_t>& closed, uint64_t slot)
+		{
+			if (std::find(closed.begin(), closed.end(), slot) == closed.end())
+				closed.push_back(slot);
+		}
 
 		// The values set for a slot's parameters that its plugin gets through PluginSlot::setParameters. A built-in
 		// plugin has an automation lane for every parameter, which sends the values set as its static values
@@ -187,6 +195,9 @@ namespace gnubase::engine::plugins
 		mutable std::mutex mutex;
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
+		std::optional<EditorResult> editor; // the open editor, while the slot's current plugin hosts it
+		uint64_t editorEpoch = 0;           // the plugin's host instance epoch when the editor opened
+		bool guiOpen = false;               // the plugin's Gui editor was created and not destroyed yet
 
 		// Command thread.
 		uint64_t generation = 0;
@@ -213,6 +224,34 @@ namespace gnubase::engine::plugins
 			const std::scoped_lock lock(mutex);
 			return processor;
 		}
+		bool clearEditor()
+		{
+			const std::scoped_lock lock(mutex);
+			if (!editor)
+				return false;
+			editor.reset();
+			return true;
+		}
+		// [plugin job thread] Hides and destroys the GUI if it is still open, e.g. before the plugin is destroyed.
+		void closeGui()
+		{
+			bool open = false;
+			{
+				const std::scoped_lock lock(mutex);
+				open = guiOpen;
+				guiOpen = false;
+			}
+			if (!open)
+				return;
+			const std::shared_ptr<PluginSlot> current = currentProcessor();
+			if (!current || current->failed())
+				return;
+			if (auto* gui = plugin::extension<plugin::Gui>(current->plugin()))
+			{
+				static_cast<void>(gui->guiHide());
+				gui->guiDestroy();
+			}
+		}
 		// [plugin job thread] Does what retire marked it for.
 		void apply(Action what, double sampleRate, uint32_t maxFrames)
 		{
@@ -224,6 +263,7 @@ namespace gnubase::engine::plugins
 				switch (what)
 				{
 				case Action::Destroy:
+					closeGui();
 					current->destroy();
 					set({nullptr, "unavailable"});
 					break;
@@ -280,6 +320,7 @@ namespace gnubase::engine::plugins
 				post(
 					[instance]
 					{
+						instance->closeGui();
 						const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 						if (processor)
 							processor->destroy();
@@ -344,6 +385,8 @@ namespace gnubase::engine::plugins
 			{
 				// Another plugin, the channel's format changed or another state, e.g. from another file: a new
 				// instance.
+				if (instance->clearEditor())
+					recordClosed(m_closedEditors, slot.id);
 				instance->action = Action::Destroy;
 				m_leaving.push_back(instance);
 				instance.reset();
@@ -404,6 +447,8 @@ namespace gnubase::engine::plugins
 				++instance;
 				continue;
 			}
+			if (instance->second->clearEditor())
+				recordClosed(m_closedEditors, instance->first);
 			instance->second->action = Action::Destroy;
 			instance->second->inGraph = false;
 			m_leaving.push_back(instance->second);
@@ -458,6 +503,24 @@ namespace gnubase::engine::plugins
 			return {};
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
+	}
+
+	ParameterText SlotInstances::parameterValueToText(uint64_t slot, uint32_t parameter, double value) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->paramValueToText(parameter, value) : ParameterText{};
+	}
+
+	ParameterNumber SlotInstances::parameterTextToValue(uint64_t slot, uint32_t parameter, std::string_view text) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->paramTextToValue(parameter, text) : ParameterNumber{};
 	}
 
 	void SlotInstances::adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state)
@@ -574,12 +637,30 @@ namespace gnubase::engine::plugins
 					try
 					{
 						EditorResult result;
+						{
+							const std::scoped_lock lock(instance->mutex);
+							if (instance->editor)
+							{
+								result.ok = true;
+								result.floating = instance->editor->floating;
+								result.width = instance->editor->width;
+								result.height = instance->editor->height;
+								result.canResize = instance->editor->canResize;
+								result.changed = false;
+								promise->set_value(std::move(result));
+								return;
+							}
+						}
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
 						if (!processor)
 						{
 							result.error = "the slot has no plugin";
+						}
+						else if (processor->failed())
+						{
+							result.error = "the plugin failed";
 						}
 						else if (gui == nullptr)
 						{
@@ -611,9 +692,15 @@ namespace gnubase::engine::plugins
 								}
 								else
 								{
+									const uint64_t epoch = processor->epoch();
 									result.ok = true;
 									result.floating = floating;
 									result.canResize = gui->guiCanResize();
+									result.changed = true;
+									const std::scoped_lock lock(instance->mutex);
+									instance->editor = result;
+									instance->editorEpoch = epoch;
+									instance->guiOpen = true;
 								}
 							}
 						}
@@ -639,9 +726,9 @@ namespace gnubase::engine::plugins
 		const auto found = m_instances.find(slot);
 		if (found == m_instances.end())
 		{
-			EditorResult failed;
-			failed.error = "the slot has no plugin";
-			promise->set_value(std::move(failed));
+			EditorResult closed;
+			closed.ok = true;
+			promise->set_value(std::move(closed));
 			return {0, std::move(future)};
 		}
 		const std::shared_ptr<Instance> instance = found->second;
@@ -655,23 +742,31 @@ namespace gnubase::engine::plugins
 					try
 					{
 						EditorResult result;
-						const std::shared_ptr<PluginSlot> processor =
-							shared->closing ? nullptr : instance->currentProcessor();
-						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
-						if (!processor)
+						bool guiOpen = false;
 						{
-							result.error = "the slot has no plugin";
-						}
-						else if (gui == nullptr)
-						{
-							result.error = "the plugin has no editor";
-						}
-						else
-						{
-							static_cast<void>(gui->guiHide());
-							gui->guiDestroy();
+							const std::scoped_lock lock(instance->mutex);
+							if (!instance->editor)
+							{
+								result.ok = true;
+								promise->set_value(std::move(result));
+								return;
+							}
+							instance->editor.reset();
+							guiOpen = instance->guiOpen;
+							instance->guiOpen = false;
 							result.ok = true;
 						}
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						if (guiOpen && processor && !processor->failed())
+						{
+							if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
+							{
+								static_cast<void>(gui->guiHide());
+								gui->guiDestroy();
+							}
+						}
+						result.changed = true;
 						promise->set_value(std::move(result));
 					}
 					catch (...)
@@ -759,6 +854,33 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	std::vector<uint64_t> SlotInstances::takeClosedEditors()
+	{
+		for (const auto& [slot, instance] : m_instances)
+		{
+			uint64_t editorEpoch = 0;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (!instance->editor)
+					continue;
+				editorEpoch = instance->editorEpoch;
+			}
+			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
+			if (processor && !processor->failed() && processor->epoch() == editorEpoch)
+				continue;
+			bool cleared = false;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				cleared = instance->editor.has_value();
+				instance->editor.reset();
+				instance->guiOpen = false;
+			}
+			if (cleared)
+				recordClosed(m_closedEditors, slot);
+		}
+		return std::exchange(m_closedEditors, {});
 	}
 
 	uint64_t SlotInstances::slotGeneration(uint64_t slot) const

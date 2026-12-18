@@ -7,9 +7,9 @@ IPC, as `docs/architecture.md` ("Plugin hosting and IPC") describes. There is no
 
 How plugins are grouped into host processes is a user setting, `plugins.hostingMode`: `shared` puts every plugin in
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
-instances, and `perInstance` gives every instance its own. The default is `perVendor` until #76 decides by benchmark.
-A plugin can have a mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to
-isolate an unstable plugin. Both settings are restored when GNUbase starts, before any plugin loads.
+instances, and `perInstance` gives every instance its own. The default hosting mode is `perVendor`. A plugin can have a
+mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to isolate an unstable plugin.
+Both settings are restored when GNUbase starts, before any plugin loads.
 
 `pluginhost.get` returns `mode`, `defaultMode`, `overrides`, `hosts` and `deactivated`. `pluginhost.setMode` changes
 the mode, and `pluginhost.setOverride` sets or removes (with `null`) one plugin's override; both save the user setting
@@ -22,9 +22,30 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
 hosting mode, over four vendor labels so the modes group them into 1, 4, 1 and 8 processes. It processes blocks of 32,
-64 and 128 frames at 48 kHz on one audio thread and reports microseconds per instance and block and the graph's
-real-time factor for all eight instances. No budget is enforced and no test fails on the numbers. Release build, a
-16-core desktop processor, Windows 11, median of five runs:
+64 and 128 frames at 48 kHz on one audio thread and reports the deterministic IPC counts and, for information,
+microseconds per instance and block and the graph's real-time factor for all eight instances.
+
+Timing is report-only, never a budget: shared CI runners vary too much to fail on numbers, so no test asserts a
+wall-clock time here; the benchmark has no threshold, and CI (`linux-x64-gcc`) runs the case and uploads its printed
+output and JSON as the `pluginhosts-benchmark-linux` artifact. Tests assert only deterministic counts, which hold on
+every machine; wall-clock limits belong to `[realtime]` tests only.
+
+Each block of a hosted instance sends one `ProcessInfo` and one `Transport` message and receives one `Result` message
+(three messages in all), with one block transfer in each direction. The engine copies the input samples into the
+shared-memory slot and copies the output samples back out. For the benchmark's stereo `test:gain` instance that is 3
+messages, 2 block transfers and 624, 1136 or 2160 bytes copied per block at 32, 64 and 128 frames (message payloads
+plus two stereo channels each way at 4 bytes per sample). Every active instance has an audio connection of its own, so
+these counts are the same in every hosting mode; grouping changes only how many processes carry them. A test asserts
+them exactly (`tests/pluginhostcounts_tests.cpp`).
+
+| Hosting mode | Processes | Messages | Block transfers | Bytes copied (32 / 64 / 128 frames) |
+|---|---|---|---|---|
+| `shared` | 1 | 3 | 2 | 624 / 1136 / 2160 |
+| `perVendor` | 4 | 3 | 2 | 624 / 1136 / 2160 |
+| `perPlugin` | 1 | 3 | 2 | 624 / 1136 / 2160 |
+| `perInstance` | 8 | 3 | 2 | 624 / 1136 / 2160 |
+
+No budget is enforced. Release build, a 16-core desktop processor, Windows 11, median of five runs:
 
 | Hosting mode | Processes | 32 frames | 64 frames | 128 frames |
 |---|---|---|---|---|
@@ -36,6 +57,13 @@ real-time factor for all eight instances. No budget is enforced and no test fail
 The modes stay within run-to-run variation of each other, and the round trip grows only a little from 32 to 128 frames.
 There is no asynchronous mode: a block is still answered within the same cycle.
 
+## Default hosting mode
+
+The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason
+to choose another one; the timing measurements stay within run-to-run variation, and `perInstance`'s small edge at the
+cost of eight processes rather than four is not worth the extra memory. One process per vendor keeps a crash to one
+vendor's plugins while the number of processes stays small.
+
 ## Tests
 
 - `tests/pluginhost_tests.cpp`: "switching the hosting mode keeps every plugin's state and sound" renders plugins in
@@ -46,15 +74,20 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
   `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts and that every measurement is a
   positive number.
+- `tests/pluginhostcounts_tests.cpp`: "a hosted plugin carries fixed IPC counts per block in every hosting mode" asserts
+  the messages, block transfers and bytes copied per block and instance in every hosting mode.
+- `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the
+  engine, in the user setting and in this document is the same.
 - `tests/pluginhost_tests.cpp` ("remote controls pass through a host process in every hosting mode"): compares a
   plugin's remote control pages in process and through a host process in every hosting mode, and reads them from the
   proxy's cache after the host process is gone.
 - `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor,
-  plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode", "a checked plugin checks the gui
-  extension"): compares every `Gui` call in process and through the test plugin host in every hosting mode, drives the
-  test format's fake editor with `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` and checks their
-  events, checks that resizing a closed editor fails, and checks that a host crash while an editor is open leaves
-  GNUbase running.
+  plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode", "plugin editors follow their slot's
+  plugin in every hosting mode", "a checked plugin checks the gui extension"): compares every `Gui` call in process and
+  through the test plugin host in every hosting mode, drives the test format's fake editor with `plugin.openEditor`,
+  `plugin.resizeEditor` and `plugin.closeEditor` and checks their events, checks that resizing a closed editor fails,
+  checks that a host crash along with removal, replacement and reload closes an open editor once, and checks that a host
+  crash while an editor is open leaves GNUbase running.
 - `tests/pluginhost_tests.cpp` ("low-latency mode passes through a host process in every hosting mode"): compares
   the low-latency mode in process and through a host process in every hosting mode, checks that it moves with a
   plugin to another host process, and checks the `CheckedPlugin` rules.

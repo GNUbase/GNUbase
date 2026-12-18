@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -73,6 +74,20 @@ namespace gnubase::engine::plugins
 	uint32_t convertTransport(const graph::TransportBlock& transport, double sampleRate,
 		std::vector<plugin::TransportSegment>& segments) noexcept;
 
+	// A plugin's text for a parameter value, or the value its text names, and whether its plugin got no answer to the
+	// query (e.g. its host timed out or is gone), so the caller shouldn't ask it again for the rest of the command.
+	struct ParameterText
+	{
+		std::optional<std::string> text;
+		bool unanswered = false;
+	};
+
+	struct ParameterNumber
+	{
+		std::optional<double> value;
+		bool unanswered = false;
+	};
+
 	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): hosts any plugin::Plugin, a built-in one or
 	// a remote plugin::remote::RemotePlugin, so the graph doesn't know the difference (docs/plugin-api.md). The engine
 	// activates the plugin in a job before a graph with the slot is compiled; otherwise compiling the graph does. Per
@@ -100,6 +115,12 @@ namespace gnubase::engine::plugins
 		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
 		// copy.
 		std::vector<PluginParameter> parameters() const;
+		// [main] The plugin's own text for a parameter value, or nullopt if it has no text conversion or doesn't
+		// convert this value (Params::paramValueToText). A failed plugin is not asked.
+		ParameterText paramValueToText(uint32_t param, double value) const;
+		// [main] The value the plugin's own text names, or nullopt if it has no text conversion or doesn't parse it
+		// (Params::paramTextToValue). A failed plugin is not asked.
+		ParameterNumber paramTextToValue(uint32_t param, std::string_view text) const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
@@ -110,6 +131,11 @@ namespace gnubase::engine::plugins
 		void destroy();
 		// [any] Whether the plugin is active for blocks of up to maxFrames at the sample rate.
 		bool activeFor(double sampleRate, uint32_t maxFrames) const;
+		// [any] Whether the plugin has failed: it fails its blocks, or a remote plugin's host process crashed, hung or
+		// broke the protocol.
+		bool failed() const noexcept;
+		// [any] Changes whenever the plugin's host instance is replaced, e.g. when it moves or is reloaded.
+		uint64_t epoch() const noexcept;
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
 		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
@@ -134,9 +160,6 @@ namespace gnubase::engine::plugins
 		// How blocks are processed: from now on for Process::mode, and for the plugin's own setProcessMode() from the
 		// next prepare on, which activates it again. Offline blocks get a longer deadline in a host process.
 		void setProcessMode(plugin::ProcessMode mode) noexcept { m_mode.store(mode, std::memory_order_relaxed); }
-
-		// [any] True while the plugin fails its blocks, so the slot outputs silence.
-		bool failed() const noexcept { return m_failed.load(std::memory_order_relaxed); }
 
 		void process(const graph::ProcessContext& context) noexcept override;
 		uint32_t latency() const override;
@@ -192,6 +215,7 @@ namespace gnubase::engine::plugins
 		std::vector<int> m_inputSideChain; // per input port, its side-chain index or -1
 		uint32_t m_mainInput = 0;
 		uint32_t m_mainOutput = 0;
+		bool m_hasMainInput = false;
 		plugin::EventList m_eventsIn;
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;
@@ -210,6 +234,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		mutable std::mutex m_pluginMutex; // guards m_plugin's lifetime against main-thread queries and destroy
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;

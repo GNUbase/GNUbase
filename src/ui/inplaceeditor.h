@@ -20,6 +20,7 @@
 namespace gnubase::ui
 {
 	class EventDisplay;
+	class StringTable;
 	class TrackList;
 }
 
@@ -42,8 +43,8 @@ namespace gnubase::ui
 	class InPlaceEditors final : private Rml::EventListener
 	{
 	public:
-		InPlaceEditors(EventDisplay& display, EngineBinding& binding, std::function<TrackList*()> tracks,
-			std::function<int64_t()> playbackPosition);
+		InPlaceEditors(EventDisplay& display, EngineBinding& binding, const StringTable& strings,
+			std::function<TrackList*()> tracks, std::function<int64_t()> playbackPosition);
 		~InPlaceEditors() override;
 		InPlaceEditors(const InPlaceEditors&) = delete;
 		InPlaceEditors& operator=(const InPlaceEditors&) = delete;
@@ -85,6 +86,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::function<TrackList*()> m_tracks; // the project window's track list, whose rows host the keyboards
 		std::function<int64_t()> m_playbackPosition;
 		Rml::ObserverPtr<Rml::Element> m_area; // .in-place-editors in the event area

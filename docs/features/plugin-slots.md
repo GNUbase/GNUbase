@@ -85,27 +85,33 @@ Many effects and instruments have side-chain inputs beside their main input: `Au
 (reference manual pp. 558-561, 996-997). `plugin.set` `sideChain` gives the sources of a slot's side-chain inputs as
 a list of `{input, channel, level, preFader}`: a send from `channel` into the plugin's side-chain input `input` (0
 for the first), at `level` in dB, after the source channel's fader, or before it with `preFader`. Sources into one
-input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. The routing is
-refused if the source channel would come back to the slot's channel (a loop; `routingLoops` follows side-chain edges
-as it follows sends), if the source is a MIDI channel, or if the level is outside the fader's range. The sources are
-saved with the project in GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range,
-or one that would close a loop is dropped on load, as a send's destination is. A removed source channel removes the
-source, and a copy of a slot (track duplication, pasted channel settings, a track preset) loses its side-chain
-connections, as the reference's do when an effect is copied to another channel (p. 558).
+input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. `instrument.setSideChain`
+gives the same list for the hosted instrument of an instrument track or rack return, saved as the channel's
+`instrumentSideChain`; loading another instrument clears it. The routing is refused if the source channel would come
+back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends), if
+the source is a MIDI channel, or if the level is outside the fader's range. The sources are saved with the project in
+GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range, or one that would close a
+loop is dropped on load, as a send's destination is. A removed source channel removes the source, and a copy of a slot
+(track duplication, pasted channel settings, a track preset) loses its side-chain connections, as the reference's do
+when an effect is copied to another channel (p. 558); duplicating a track or saving it as a track preset loses the
+instrument's sources too.
 
-In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`). `graph::describe` adds a
-`Send` node per source, after the source channel's other sends, whichever channel the slot is on: a post-fader source
-receives the source channel's output in its output format, a pre-fader one the source channel's pre-fader tap and
-follows it by an event connection, as a send does. `SideChainStrip` glides the source's gain over a block, as a
-send's does; the slot's channel keeps the gain, by the slot's index there and the source's. The send node reaches the
-slot's node by a connection whose `port` is the side-chain input index; the graph orders the source before the slot
-and counts the edge in its cycle check, and `graph.get` lists those sources apart from the node's audio inputs, each
-with its input's index. `CompiledGraph` sums each side-chain input's sources in node order into a bus of the node's
-format, and `PluginSlot` copies each bus into the plugin's input ports after the main one, so a remote plugin gets
-them through its audio connection too. A side-chain input counts in the node's path latency like any other input: the
-longest path into the node sets its latency, and every input whose path is shorter, main or side-chain, gets a delay
-line of the difference, so the main and side-chain signals line up and the output stays bit-identical for any number
-of processing threads.
+In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
+its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
+whichever channel the slot or instrument is on: a post-fader source receives the source channel's output in its output
+format, a pre-fader one the source channel's pre-fader tap and follows it by an event connection, as a send does.
+`SideChainStrip` glides the source's gain over a block, as a send's does; the destination channel keeps the gain, by
+the slot's index there and the source's, or by the instrument slot's index for the channel's instrument. The send node
+reaches the slot's node, or the node that runs the instrument (its channel source node when it has slots, else its
+channel node), by a connection whose `port` is the side-chain input index; the graph orders the source before the
+destination and counts the edge in its cycle check, and `graph.get` lists those sources apart from the node's audio
+inputs, each with its input's index. `CompiledGraph` sums each side-chain input's sources in node order into a bus of
+the node's format; `InstrumentChannel` passes the node's side-chain buses to its instrument, and `PluginSlot` copies
+each bus into the plugin's input ports after the main one, or into every input port when the plugin has no main input
+(an instrument with only side-chain inputs), so a remote plugin gets them through its audio connection too. A
+side-chain input counts in the node's path latency like any other input: the longest path into the node sets its
+latency, and every input whose path is shorter, main or side-chain, gets a delay line of the difference, so the main
+and side-chain signals line up and the output stays bit-identical for any number of processing threads.
 
 ## Presets (#72)
 
@@ -139,18 +145,22 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
 host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
-result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`.
-`plugin.closeEditor` hides and destroys the editor the same way, its job's result has the slot, and it announces
-`plugin.editorClosed` with the slot. Both commands require the same plugin instance that made the request, as their
-internal completion commands check by plugin id and generation; when the host process crashes with an editor open, the
-plugin fails as usual, GNUbase keeps running and closing the editor still completes.
-`plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts
-the requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports
-the editor's size (`guiSize`) in its host process. The job's result and a `plugin.editorResized` event carry the slot
-and the resulting `width` and `height`. It requires the same plugin instance as its internal completion command checks,
-and fails when the slot's plugin has no editor, the editor cannot be resized or the plugin refuses the size. Real OS
-windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui` calls and
-its size so tests run without a window.
+result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height` and `canResize`. The engine
+tracks the open editor of each slot: opening a slot whose editor is already open is a no-op that calls neither create
+nor emits `plugin.editorOpened`, and its job's result is the current editor. `plugin.closeEditor` hides and destroys
+the editor the same way, its job's result has the slot, and it announces `plugin.editorClosed` with the slot; closing
+a slot with no editor open is a no-op without an event. Both commands take effect, and announce their events, in the
+order they are sent, also when a client sends them without waiting between: a slot's editor jobs finish one after the
+other. When a slot's plugin goes away (removal, replacement, a host crash or a reload), the engine closes its editor
+and announces `plugin.editorClosed` once. Both commands require the same plugin instance that made the request, as
+their internal completion commands check by plugin id and generation.
+`plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts the
+requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports the
+editor's size (`guiSize`) in its host process. The job's result and a `plugin.editorResized` event carry the slot and
+the resulting `width` and `height`. It requires the same plugin instance as its internal completion command checks, and
+fails when the slot's plugin has no editor, the editor cannot be resized or the plugin refuses the size.
+Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
+calls and its size so tests run without a window.
 
 ## Status and events
 
@@ -291,6 +301,14 @@ the divider is after every slot.
   plugin, whose output is what its side-chain input got, plays the source channel's signal and falls silent when the
   side-chain is turned off; the audio engine renders a project whose side-chain comes from another channel without
   closing a cycle.
+- `tests/plugincommands_tests.cpp` (`instrument.setSideChain routes side-chain sources into a hosted instrument`,
+  `a side-chain source reaches a hosted instrument's side-chain input`): a hosted instrument's side-chain source is
+  set, announced, undone and redone, saved in the project and in a DAWproject file and loaded back; `graph.get` shows
+  its send from the source channel into the channel's instrument node (the channel source node when it has insert
+  slots); MIDI sources, levels out of range, loops and the other checks match `plugin.set`; an empty array or null
+  turns it off and another instrument clears it; a hand-edited source that is missing or loops is dropped; a mixdown
+  with an instrument whose only audio input is a side-chain port plays the source channel's signal and falls silent
+  with the side-chain off.
 - `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
@@ -314,8 +332,12 @@ the divider is after every slot.
 - `tests/pluginhost_tests.cpp` (`plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every
   hosting mode`): opens, resizes and closes the test format's fake editor through the three commands in every hosting
   mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and `plugin.editorClosed` events,
-  checks that resizing a closed editor fails, and checks that a host crash while the editor is open leaves GNUbase
-  running and able to close the editor.
+  checks that resizing a closed editor fails, and checks that a host crash while the editor is open closes the editor
+  and leaves GNUbase running.
+- `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
+  opening an open editor answers the current state without an event and closing a closed one is a no-op without an
+  event, that open then close and close then open sent without waiting take effect in that order, and that removing
+  or replacing the slot's plugin, a host crash or a reload closes the editor once, in every hosting mode.
 - `tests/pluginhost_tests.cpp` (`a checked plugin checks the gui extension`): `CheckedPlugin` allows `Gui` calls on the
   main thread after `init` and refuses and reports every call on the audio thread.
 
@@ -324,10 +346,14 @@ the divider is after every slot.
 - Real plugin editor windows, frames, embedding, editor screenshots and input are still #69's; `plugin.openEditor`,
   `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host process, but there is no
   OS window yet, and the MCP UI tools reach them later.
-- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots, editor
-  headers and closing an editor when its slot is removed or moved are follow-ups in #69.
+- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots and editor
+  headers are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), but its parameters, state, automation and extra outputs
   are not wired yet.
+- The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
+  987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
+  `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
+  manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
   third-party effect has no parameter controls in its panel yet.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops

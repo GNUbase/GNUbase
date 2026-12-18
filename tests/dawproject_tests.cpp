@@ -7,11 +7,14 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "pluginhost/testformat.h"
-#include "testutils/heldjob.h"
-#include "testutils/testutils.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -40,14 +43,17 @@ using gnubase::test::settlePeaks;
 using gnubase::test::writeZip;
 using gnubase::time::g_ticksPerQuarter;
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
 // CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file on
 // its own.
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
 #endif
+#endif
 
 namespace
 {
+#ifndef GNUBASE_NO_TEST_PLUGINS
 	// What a plugin asks of its host in these tests.
 	class LocalHost final : public gnubase::plugin::Host
 	{
@@ -76,6 +82,8 @@ namespace
 		REQUIRE(plugin->init());
 		return savedState(*plugin);
 	}
+#endif
+
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -2252,6 +2260,8 @@ TEST_CASE("built-in plugins in slots are devices in project.xml, and come back f
 	CHECK(slots[3].at("parameters") == Json::array({{{"parameter", 0}, {"value", 12.0}}}));
 }
 
+// The test plugins are left out where they are not built (the macOS UI tests).
+#ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("plugin states are state files in the DAWproject container and come back bit for bit", "[integration]")
 {
 	const test::TempDir dir;
@@ -2399,6 +2409,7 @@ TEST_CASE("plugin states are state files in the DAWproject container and come ba
 	run(client, "project.load", {{"path", again}});
 	saved("resaved.dawproject");
 }
+#endif
 
 TEST_CASE("an external plugin state file is read only from inside the project's folder", "[integration]")
 {

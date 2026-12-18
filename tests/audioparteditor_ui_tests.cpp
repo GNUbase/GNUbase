@@ -2435,6 +2435,153 @@ TEST_CASE("a move of the audio part editor goes on when a command resizes or spl
 	f.settle();
 }
 
+// Events of clips with real-time warping play longer or shorter than their clip frames: the editor shows them at
+// their played length, and their waveforms over it (#1293).
+TEST_CASE("the audio part editor shows events of clips with real-time warping at their played length", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"musical", true}});
+	f.app.call("project.set", {{"tempo", 60.0}});
+	f.open();
+	const Json shown = f.box(".ape-display");
+	const double left = shown.at("x").get<double>();
+	const double width = shown.at("width").get<double>();
+	const Json first = f.box(eventSelector(f.first));
+	const Json second = f.box(eventSelector(f.second));
+	// The clip's definition is 120 BPM and the project's 60: each half-second event plays a second, from 0 and 1
+	// second.
+	CHECK(std::abs(first.at("x").get<double>() - left) <= 1.5);
+	CHECK(std::abs(first.at("width").get<double>() - (width / 2.0)) <= 1.5);
+	CHECK(std::abs(second.at("x").get<double>() - (left + (width / 2.0))) <= 1.5);
+	CHECK(std::abs(second.at("width").get<double>() - (width / 2.0)) <= 1.5);
+	// The waveforms cover what the events show.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			f.app.ui().screenshot(f.window, of(".ape-display"));
+			Rml::ElementList waves;
+			f.context().GetDocument(0)->QuerySelectorAll(waves, ".ape-waveforms waveform");
+			int spans = 0;
+			for (const Rml::Element* element : waves)
+			{
+				const auto* wave = dynamic_cast<const ui::Waveform*>(element);
+				if (wave != nullptr && !wave->channels().empty() &&
+					((std::abs(wave->span().start) < 0.01 && std::abs(wave->span().end() - 1.0) < 0.01) ||
+						(std::abs(wave->span().start - 1.0) < 0.01 && std::abs(wave->span().end() - 2.0) < 0.01)))
+					spans = spans + 1;
+			}
+			return spans == 2;
+		}));
+}
+
+// A stretched event's clip offset is in the clip's frames, and where they play follows the warp: a normal-sizing
+// resize of its start during a drag keeps the pressed content under the mouse (#1293).
+TEST_CASE(
+	"a move of the audio part editor keeps its pressed point under the mouse when a warped event is resized", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"musical", true}});
+	f.app.call("project.set", {{"tempo", 60.0}});
+	f.open();
+	f.snapOff();
+	// The first event plays from 0 to 1 second; it is pressed a quarter second in.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.77, 0));
+	REQUIRE(std::abs(f.shownX(f.first) - pointOf(f.at(0.52, 0)).x) <= 2.0);
+	// From MCP or Lua, with the button held, normal sizing moves its start a tenth of a second later, leaving its
+	// content in place. The press is then 0.075 seconds into the clip, which plays 0.15 seconds into the event.
+	f.app.call(
+		"event.resize", {{"events", {f.first}}, {"edge", "start"}, {"delta", g_second / 10}, {"mode", "normal"}});
+	f.knows(f.first, [](const Json& each) { return each.at("position") == g_second / 10; });
+	CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.62, 0)).x) <= 2.0);
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != g_second / 10; }));
+	CHECK(std::abs(f.event(f.first).at("position").get<int64_t>() - (62 * g_second / 100)) <= g_second / 100);
+	f.settle();
+}
+
+// A clip without a tempo of its own takes the project's tempo at its earliest event, which project.get reports as
+// the clip's definitionTempo. The editor maps drags through it, not through the tempo at each event: two events of
+// one musical-mode clip at different tempos keep their pressed content under the mouse as it resizes during a drag
+// (#1293).
+TEST_CASE("a move of the audio part editor maps a clip through the definition tempo project.get reports for both "
+		  "events at different tempos",
+	"[ui]")
+{
+	Fixture f;
+	// The track becomes musical at the default 120 BPM: the first event stays at the start, the second at two
+	// quarters, where the tempo changes to 140.
+	f.app.call("track.set", {{"track", f.track}, {"timeBase", "musical"}});
+	f.app.call("tempo.add", {{"position", 0}, {"bpm", 120.0}});
+	f.app.call("tempo.add", {{"position", 2 * time::g_ticksPerQuarter}, {"bpm", 140.0}, {"ramp", false}});
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	// Musical mode takes the project's tempo at the first event, 120 BPM, as the clip's definition.
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"musical", true}});
+	f.openParts({f.part}); // not open(): settle() reads the positions in samples
+	f.snapOff();
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-event").size() == 2; }));
+	const auto pixelsPerSecond = [&]()
+	{
+		const Rml::Element* ruler = f.context().GetDocument(0)->QuerySelector(".ape-ruler");
+		const double from = std::stod(ruler->GetAttribute<Rml::String>("start", "0"));
+		const double to = std::stod(ruler->GetAttribute<Rml::String>("end", "1"));
+		return f.box(".ape-display").at("width").get<double>() / (to - from);
+	};
+	const int64_t delta = g_second / 10;
+	const double deltaX = (static_cast<double>(delta) / g_second) * pixelsPerSecond();
+	for (const uint64_t id : {f.first, f.second})
+	{
+		f.app.call("editor.set", {{"editor", "window"}, {"eventSelection", {id}}});
+		f.selects({id});
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const ui::EngineBinding& binding = f.app.appUi().binding();
+				return binding.waiting("project.get") == 0 && binding.waiting("editor.get") == 0;
+			}));
+		// As project.get reports a clip without a tempo of its own: its warp tempo is 0 and definitionTempo says
+		// which tempo the engine plays its definition grid at.
+		const auto showWithoutTempo = [&]()
+		{
+			Json project = f.app.call("project.get");
+			for (Json& clip : project.at("clips"))
+				if (clip.at("id") == f.clip)
+					clip.at("warp")["tempo"] = 0.0;
+			f.app.appUi().editorWindow()->audioPartEditor()->show(project, f.view());
+			f.context().GetDocument(0)->UpdateDocument();
+		};
+		showWithoutTempo();
+		const Json shown = f.box(eventSelector(id));
+		const double startX = shown.at("x").get<double>();
+		const double pressX = std::round(startX + (shown.at("width").get<double>() / 4.0));
+		const double targetX = std::round(startX + (shown.at("width").get<double>() * 3.0 / 4.0));
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const int y =
+			static_cast<int>(std::lround(lane.at("y").get<double>() + (lane.at("height").get<double>() / 2.0)));
+		f.press({"", 0, ui::Point{static_cast<int>(pressX), y}});
+		f.moveTo({"", 0, ui::Point{static_cast<int>(targetX), y}});
+		REQUIRE(std::abs(f.shownX(id) - (startX + (targetX - pressX))) <= 2.0);
+		// From MCP or Lua, with the button held, normal sizing moves its start a tenth of a second later, leaving
+		// its content in place; the pressed content then goes from the press to the mouse under the clip's
+		// definition tempo, and the event's start follows it.
+		const Json before = f.event(id);
+		f.app.call("event.resize", {{"events", {id}}, {"edge", "start"}, {"delta", delta}, {"mode", "normal"}});
+		f.knows(id, [&](const Json& each) { return each.at("position") != before.at("position"); });
+		showWithoutTempo();
+		const double expected = startX + deltaX + (targetX - pressX);
+		CHECK(std::abs(f.shownX(id) - expected) <= 2.5);
+		const Json resized = f.event(id);
+		f.release();
+		REQUIRE(f.app.waitUntil([&] { return f.event(id).at("position") != resized.at("position"); }));
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				f.context().GetDocument(0)->UpdateDocument();
+				return std::abs(f.shownX(id) - expected) <= 2.5;
+			}));
+	}
+}
+
 TEST_CASE("a move of the audio part editor moves the other selected events as far as the pressed one", "[ui]")
 {
 	Fixture f;

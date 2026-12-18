@@ -2671,7 +2671,7 @@ splitter.column .splitter-grip-horizontal
 .docking [zone]
 {
 	position: relative;
-	flex: 0 0 auto;
+	flex: 0 1 auto;
 	overflow: hidden;
 	min-width: 120dp;
 	min-height: 80dp;
@@ -2791,7 +2791,7 @@ splitter.column .splitter-grip-horizontal
 	padding: 0 4dp 2dp 32dp;
 }
 
-.docking .zone-close
+.docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
 	left: 4dp;

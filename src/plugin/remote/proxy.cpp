@@ -453,6 +453,30 @@ namespace gnubase::plugin::remote
 			callback();
 	}
 
+	IpcStatistics RemotePlugin::ipcStatistics() const noexcept
+	{
+		IpcStatistics statistics;
+		statistics.messagesSent = m_messagesSent.load(std::memory_order_relaxed);
+		statistics.messagesReceived = m_messagesReceived.load(std::memory_order_relaxed);
+		statistics.blocksSent = m_blocksSent.load(std::memory_order_relaxed);
+		statistics.blocksReceived = m_blocksReceived.load(std::memory_order_relaxed);
+		statistics.bytesSent = m_bytesSent.load(std::memory_order_relaxed);
+		statistics.bytesReceived = m_bytesReceived.load(std::memory_order_relaxed);
+		return statistics;
+	}
+
+	void RemotePlugin::sentMessage(uint64_t bytes) noexcept
+	{
+		m_messagesSent.fetch_add(1, std::memory_order_relaxed);
+		m_bytesSent.fetch_add(bytes, std::memory_order_relaxed);
+	}
+
+	void RemotePlugin::receivedMessage(uint64_t bytes) noexcept
+	{
+		m_messagesReceived.fetch_add(1, std::memory_order_relaxed);
+		m_bytesReceived.fetch_add(bytes, std::memory_order_relaxed);
+	}
+
 	bool RemotePlugin::refresh()
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
@@ -621,6 +645,8 @@ namespace gnubase::plugin::remote
 		// Track info changes always go to the stub, which answers the plugin's HostTrackInfo with them.
 		if (id == TrackInfoListener::extensionId())
 			return static_cast<TrackInfoListener*>(this);
+		if (id == ParamTextQuery::extensionId())
+			return static_cast<ParamTextQuery*>(this);
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -632,7 +658,8 @@ namespace gnubase::plugin::remote
 	{
 		const uint8_t desired = static_cast<uint8_t>(failure) | (caused ? g_failureCaused : 0);
 		uint8_t expected = 0;
-		m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel);
+		if (m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel))
+			m_epoch.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::startProcessing() noexcept
@@ -789,6 +816,7 @@ namespace gnubase::plugin::remote
 			event.value = m_values[index].load(std::memory_order_relaxed);
 			if (!binding.audio.sendEvent(static_cast<uint16_t>(AudioMessage::Event), g_version, &event, sizeof(event)))
 				return false;
+			sentMessage(sizeof(event));
 			++count;
 		}
 		return true;
@@ -837,12 +865,14 @@ namespace gnubase::plugin::remote
 			mirror(event);
 			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::Event), g_version, &event, sizeof(event)))
 				return false;
+			sentMessage(sizeof(event));
 			++count;
 			if (isCoreEvent(event) && event.type == EventType::Sysex)
 			{
 				if (!audio.sendEvent(
 						static_cast<uint16_t>(AudioMessage::SysexBytes), g_version, events.bytes(event), event.data[1]))
 					return false;
+				sentMessage(event.data[1]);
 				++count;
 			}
 		}
@@ -937,11 +967,18 @@ namespace gnubase::plugin::remote
 			std::memcpy(m_message.data() + sizeof(info) + (port * sizeof(uint64_t)),
 				&process->audioInputs[port].constantMask, sizeof(uint64_t));
 		uint32_t count = 1;
-		bool sent = audio.sendEvent(static_cast<uint16_t>(AudioMessage::ProcessInfo), g_version, m_message.data(),
-			static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t))));
+		const auto infoSize = static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t)));
+		bool sent =
+			audio.sendEvent(static_cast<uint16_t>(AudioMessage::ProcessInfo), g_version, m_message.data(), infoSize);
+		if (sent)
+			sentMessage(infoSize);
 		for (uint32_t i = 0; sent && i < info.transportCount; ++i, ++count)
+		{
 			sent = audio.sendEvent(static_cast<uint16_t>(AudioMessage::Transport), g_version, &process->transport[i],
 				sizeof(TransportSegment));
+			if (sent)
+				sentMessage(sizeof(TransportSegment));
+		}
 		sent = sent && resync(binding, &in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
@@ -972,6 +1009,10 @@ namespace gnubase::plugin::remote
 		block.channels = binding.inputChannels;
 		block.eventCount = count;
 		audio.sendBlock(block);
+		m_blocksSent.fetch_add(1, std::memory_order_relaxed);
+		m_bytesSent.fetch_add(uint64_t{std::min(block.frames, audio.config().maxFrames)} *
+				std::min(block.channels, audio.config().maxChannels) * sizeof(float),
+			std::memory_order_relaxed);
 		result.sent = true;
 
 		// The answer, until the deadline: a number of block periods, or the offline deadline.
@@ -1014,6 +1055,8 @@ namespace gnubase::plugin::remote
 			fail(Failure::Protocol, true);
 			return result;
 		}
+		m_blocksReceived.fetch_add(1, std::memory_order_relaxed);
+		m_bytesReceived.fetch_add(uint64_t{reply.frames} * reply.channels * sizeof(float), std::memory_order_relaxed);
 		const bool valid = readReply(binding, reply, process, out, result.status);
 		audio.releaseBlock();
 		if (!valid)
@@ -1035,6 +1078,7 @@ namespace gnubase::plugin::remote
 			ipc::MessageHeader header;
 			if (binding.audio.receiveEvent(header, m_message.data(), m_message.size()) != ipc::ReadStatus::Ok)
 				return false;
+			receivedMessage(header.size);
 			switch (static_cast<AudioMessage>(header.type))
 			{
 			case AudioMessage::Result:
@@ -1564,6 +1608,7 @@ namespace gnubase::plugin::remote
 			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::SetAudioPortActive), g_version, message.data(),
 					static_cast<uint32_t>(message.size())))
 				return false;
+			sentMessage(message.size());
 			++count;
 		}
 		m_activationCount = 0;
@@ -1641,12 +1686,20 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u32(param);
 		writer.f64(value);
-		const HostConnection::Reply reply = call(*binding(), Message::ParamToText, writer.data(), m_deadlines.query);
+		const std::shared_ptr<Binding> current = binding();
+		const HostConnection::Reply reply = call(*current, Message::ParamToText, writer.data(), m_deadlines.query);
+		m_textUnanswered.store(reply.late || failure() != Failure::None || (current->host && current->host->exited()),
+			std::memory_order_relaxed);
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
 		text = reader.string();
 		return reader.ok();
+	}
+
+	bool RemotePlugin::paramTextUnanswered() const noexcept
+	{
+		return m_textUnanswered.load(std::memory_order_relaxed);
 	}
 
 	std::vector<KeySwitch> RemotePlugin::keySwitches()
@@ -1696,7 +1749,10 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u32(param);
 		writer.string(text);
-		const HostConnection::Reply reply = call(*binding(), Message::TextToParam, writer.data(), m_deadlines.query);
+		const std::shared_ptr<Binding> current = binding();
+		const HostConnection::Reply reply = call(*current, Message::TextToParam, writer.data(), m_deadlines.query);
+		m_textUnanswered.store(reply.late || failure() != Failure::None || (current->host && current->host->exited()),
+			std::memory_order_relaxed);
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
@@ -1916,6 +1972,7 @@ namespace gnubase::plugin::remote
 		release(*old);
 		// After the state: a change the old instance hadn't heard of yet reaches the plugin's listener.
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 
@@ -1984,6 +2041,7 @@ namespace gnubase::plugin::remote
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
 		release(*old);
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 }

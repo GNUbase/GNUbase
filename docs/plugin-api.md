@@ -202,9 +202,21 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 - **Modulation** (the reference's modulators, pp. 1049–1077) uses `ParamMod` for parameters marked modulatable: an offset that doesn't change the value or the automation. For other parameters the engine sends `ParamValue` events computed from the automated value plus the modulation, and keeps the automated value as the base, so stopping modulation restores it.
 - **Per-note values** (CLAP's polyphonic parameters) are `ParamValue` and `ParamMod` events with a note match.
 - **Automation curves** are sampled by the engine at their breakpoints and in between at a fixed resolution. Events are steps; VST3 interprets the points of its parameter queues as linear segments, which the adapter keeps, so curves sound the same in both.
-- **The engine keeps a mirror** of every parameter value of a slot, updated from what it sends and from the plugin's output events. The UI, MCP and Lua read values from the mirror without a round trip to the host process. Texts are fetched for the parameters that are shown and cached per value.
-- **In the document** (`src/engine`), a slot's plugin reports its parameters when the engine makes it: the job that activates it reads `Params` and the engine sends them to the command thread with `plugin.parameters`, which `document.h` keeps as transient `PluginParameter`s (not in the file or in undo). `parameter.list`, `parameter.get`, `parameter.set`, automation targets and the render snapshot then know the plugin's parameters, their ranges, steps and values, also for plugins that aren't built in. A re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported isn't sent back to it. `plugin.insert` takes built-in effects and effects of other formats that the plugin scan knows (#66, #282).
-- **Changes from a plugin** come back as `ParamValue` and gesture events from `process`; the plugin slot turns them into `plugins::ParameterChange` records with the project position, cycle lap and arranger turns of their frame, and queues them lock-free to the engine (`rt::MpmcQueue`). Offline the render applies them after the whole `audio.render`, judged by what playback had at their frame; with a running device the cue thread posts `automation.pluginChanges` for each gesture. A stop or jump writes the changes still queued on the audio thread before it punches the passes out, so the ones that played just before join the pass it ends; one that arrives after the stop ends its pass at its own sample instead of running on into a later playback. While playback runs, a change on a write-enabled lane is written as the lane's write pass point at that sample, and a gesture's end releases the lane, which in touch mode punches the pass out at the end's sample (#70). The begin, changes and end of one gesture share a merge key, and so do the changes of concurrent gestures, so they are one undo step. The document's values of the plugin's parameters follow the reports.
+- **The engine keeps a mirror** of every parameter value of a slot, updated from what it sends and from the plugin's
+output events. The UI, MCP and Lua read values from the mirror without a round trip to the host process. Display texts
+are fetched for parameters that are shown with `Params::paramValueToText`, and text input with
+`Params::paramTextToValue`, on the command thread, with the generic number text as fallback. A failed slot's plugin
+isn't asked, and after one query goes unanswered the rest of that command uses the generic texts for that plugin, so
+a hung host stalls a command at most once.
+- **In the document** (`src/engine`), a slot's plugin reports its parameters when the engine makes it: the job that
+activates it reads `Params` and the engine sends them to the command thread with `plugin.parameters`, which `document.h`
+keeps as transient `PluginParameter`s (not in the file or in undo). `parameter.list`, `parameter.get`, `parameter.set`,
+automation targets and the render snapshot then know the plugin's parameters, their names, module groups, ranges, steps
+and values, also for plugins that aren't built in. A parameter the plugin reported uses the plugin's own
+`Params::paramValueToText` and `paramTextToValue` for display texts and text input in those commands, with the generic
+number text as fallback; its `module` is the parameter's `group` in `automationLane.targets` when it has one. A
+re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported isn't sent
+back to it. `plugin.insert` takes built-in effects and effects of other formats that the plugin scan knows (#66, #282).
 - `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only while inactive, e.g. a plugin that changes its parameter set with its configuration).
 - **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
@@ -243,9 +255,11 @@ Plugin editors are windows of the host process (#69); GNUbase never embeds a plu
 
 GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
 `plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
-`plugin.editorResized` and `plugin.editorClosed`. The proxy forwards the `Gui` calls over the control connection to the
-plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread after `init`. The test format's
-fake editor exercises these calls and the commands without an OS window.
+`plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor: opening an open editor is a
+no-op that answers its current state without an event, and closing a closed one is a no-op without an event; when the
+slot's plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over
+the control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
+after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.
 - The host process creates a top-level **frame window** per editor and embeds the plugin's view in it, so parent and child are in the same process and thread. The frame has no relationship to any GNUbase window that the OS would turn into shared input; the host process keeps it in front of GNUbase's windows by other means, per OS (#69):

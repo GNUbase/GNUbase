@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/audioparteditor.h"
 
+#include "engine/document/serialize.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/colormenu.h"
@@ -351,8 +352,16 @@ namespace gnubase::ui
 		for (const Json& file : m_project.at("media"))
 			media[file.at("id").get<uint64_t>()] = &file;
 		std::map<uint64_t, uint64_t> clipMedia;
+		std::map<uint64_t, const Json*> clips;
+		std::map<uint64_t, double> clipDefinitionTempos;
 		for (const Json& clip : m_project.at("clips"))
-			clipMedia[clip.at("id").get<uint64_t>()] = clip.at("media").get<uint64_t>();
+		{
+			const auto id = clip.at("id").get<uint64_t>();
+			clipMedia[id] = clip.at("media").get<uint64_t>();
+			clips[id] = &clip;
+			clipDefinitionTempos[id] = clip.at("definitionTempo").get<double>();
+		}
+		std::map<uint64_t, engine::ClipWarp> clipWarps;
 		// The shown parts: their time and whether the editing mode reaches them.
 		const Json& editable = m_view.at("editable");
 		double baseFrom = 0.0;
@@ -379,11 +388,21 @@ namespace gnubase::ui
 			if (part == m_parts.end())
 				continue;
 			const auto track = audio.at("track").get<uint64_t>();
-			const auto file = media.find(clipMedia[audio.at("clip").get<uint64_t>()]);
+			const auto clipId = audio.at("clip").get<uint64_t>();
+			const auto mediaId = clipMedia.find(clipId);
+			const auto file = mediaId == clipMedia.end() ? media.end() : media.find(mediaId->second);
 			const double rate = file == media.end() ? 0.0 : file->second->at("sampleRate").get<double>();
-			const double start = seconds(audio.at("position").get<int64_t>(), track);
-			const double length = rate > 0.0 ? audio.at("length").get<double>() / rate : 0.0;
-			if (!(length > 0.0))
+			const auto position = audio.at("position").get<int64_t>();
+			const double start = seconds(position, track);
+			// A warped event ends where its warp puts its end (playedLength, in project samples); its waveform is drawn
+			// stretched evenly over it.
+			const auto played = audio.find("playedLength");
+			double length = 0.0;
+			if (played != audio.end())
+				length = played->get<double>() / time.sampleRate;
+			else if (rate > 0.0)
+				length = audio.at("length").get<double>() / rate;
+			if (!(length > 0.0) || file == media.end())
 				continue;
 			// What the part lets play of it; all of it where the part hides it entirely, so that it can be selected
 			// and moved back.
@@ -398,15 +417,31 @@ namespace gnubase::ui
 				baseTo = std::max(baseTo, to);
 			}
 			const Json color = audio.value("color", Json());
+			const time::Position eventPosition{
+				linear[track] ? time::TimeBase::Linear : time::TimeBase::Musical, position};
+			auto warp = clipWarps.find(clipId);
+			if (warp == clipWarps.end())
+			{
+				const auto clip = clips.find(clipId);
+				warp = clipWarps
+						   .emplace(clipId,
+							   clip != clips.end() && clip->second->contains("warp")
+								   ? engine::clipWarpFromJson(clip->second->at("warp"))
+								   : engine::ClipWarp{})
+						   .first;
+			}
+			const double definitionTempo = clipDefinitionTempos.at(clipId);
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
-				part->second.editable, outside, audio.at("clip").get<uint64_t>(), audio.at("offset").get<int64_t>(),
+				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
 				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
-				color.is_string() ? color.get<std::string>() : colors[track]};
+				color.is_string() ? color.get<std::string>() : colors[track], eventPosition,
+				file->second->at("length").get<double>(), warp->second, definitionTempo};
 			m_events.push_back(event);
-			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, rate,
+			const double waveRate = audio.at("length").get<double>() / length;
+			m_waves.push_back({event.id, static_cast<size_t>(event.lane), {from, to - from}, file->first, waveRate,
 				file->second->at("channels").get<int>(),
-				audio.at("offset").get<int64_t>() + static_cast<int64_t>(std::llround((from - start) * rate))});
+				audio.at("offset").get<int64_t>() + static_cast<int64_t>(std::llround((from - start) * waveRate))});
 		}
 		const double minView = time.tempo.toSeconds(time::g_ticksPerQuarter / 4);
 		m_zoom.setRange(baseFrom, baseTo, minView);
@@ -447,8 +482,7 @@ namespace gnubase::ui
 		// An event that plays another clip now, as when it is flattened into a new file, keeps the press where it was
 		// in the event: there is no time in the new clip that the press was at.
 		if (found->clip != m_pressed->clip)
-			m_pressedInClip += (static_cast<double>(found->offset) / found->rate) -
-				(static_cast<double>(m_pressed->offset) / m_pressed->rate);
+			m_pressedInClip = clipFrameAt(*found, timelineInto(*m_pressed, m_pressedInClip));
 		// The project shown has the move the element showed at the press, or one of its own: the move goes from there.
 		if (found->start != m_pressed->start || found->lane != m_pressed->lane)
 			m_pressedAhead = {0.0, 0};
@@ -477,13 +511,29 @@ namespace gnubase::ui
 	}
 
 	// How far the pressed event's start goes for the mouse over seconds, from where the event is now: to the start that
-	// puts the point pressed, kept as a time in the event's clip, under the mouse, on the grid. So a command that moves
-	// the pressed event or the display's range during the drag, or both together as a move of the part does, doesn't
-	// take the event away from the mouse, nor does one that resizes or splits it. The lanes go the same way: the
-	// pressed event to the lane under the mouse (updateMoved(), release()).
+	// puts the point pressed, kept as a frame in the event's clip, under the mouse, on the grid. So a command that
+	// moves the pressed event or the display's range during the drag, or both together as a move of the part does,
+	// doesn't take the event away from the mouse, nor does one that resizes or splits it, also through the clip's warp.
+	// The lanes go the same way: the pressed event to the lane under the mouse (updateMoved(), release()).
 	double AudioPartEditor::movedBy(const Event& pressed, double seconds) const
 	{
-		return snap(seconds - (m_pressedInClip - (static_cast<double>(pressed.offset) / pressed.rate))) - pressed.start;
+		return snap(seconds - timelineInto(pressed, m_pressedInClip)) - pressed.start;
+	}
+
+	double AudioPartEditor::clipFrameAt(const Event& event, double secondsIntoEvent) const
+	{
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const engine::EventWarp warp(event.warp, event.definitionTempo, event.mediaLength, event.rate, time.sampleRate,
+			time.tempo, event.position, static_cast<double>(event.offset), static_cast<double>(event.length));
+		return warp.frameAt(secondsIntoEvent * time.sampleRate);
+	}
+
+	double AudioPartEditor::timelineInto(const Event& event, double frame) const
+	{
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const engine::EventWarp warp(event.warp, event.definitionTempo, event.mediaLength, event.rate, time.sampleRate,
+			time.tempo, event.position, static_cast<double>(event.offset), static_cast<double>(event.length));
+		return warp.offset(frame) / time.sampleRate;
 	}
 
 	// Works a dragged move out again on the display as it is now, which a window that changes its size, a scroll and a
@@ -1058,7 +1108,13 @@ namespace gnubase::ui
 			const auto position = audio.at("position").get<int64_t>();
 			const double start =
 				linear ? static_cast<double>(position) / time.sampleRate : time.tempo.toSeconds(position);
-			const double end = start + (audio.at("length").get<double>() / found->rate);
+			const auto played = audio.find("playedLength");
+			double length = 0.0;
+			if (played != audio.end())
+				length = played->get<double>() / time.sampleRate;
+			else if (found->rate > 0.0)
+				length = audio.at("length").get<double>() / found->rate;
+			const double end = start + length;
 			const Part& part = m_parts.at(found->part);
 			double from = std::max(start, part.start);
 			double to = std::min(end, part.end);
@@ -1074,11 +1130,12 @@ namespace gnubase::ui
 					place(*element, from, to, found->lane);
 					setClass(element, "outside", outside);
 				}
+			const double waveRate = length > 0.0 ? audio.at("length").get<double>() / length : found->rate;
 			for (EventWaveforms::Event& wave : waves)
 				if (wave.id == found->id)
 				{
 					wave.time = {from, to - from};
-					wave.offset = audio.at("offset").get<int64_t>() + std::llround((from - start) * found->rate);
+					wave.offset = audio.at("offset").get<int64_t>() + std::llround((from - start) * waveRate);
 				}
 		}
 		if (m_waveforms)
@@ -1717,8 +1774,7 @@ namespace gnubase::ui
 			// to a move, the element shows where the move took it, in time and lane.
 			if (std::find(m_aheadEvents.begin(), m_aheadEvents.end(), pressed->id) != m_aheadEvents.end())
 				m_pressedAhead = m_ahead;
-			m_pressedInClip = (static_cast<double>(pressed->offset) / pressed->rate) +
-				(seconds - (pressed->start + m_pressedAhead.first));
+			m_pressedInClip = clipFrameAt(*pressed, seconds - (pressed->start + m_pressedAhead.first));
 			const Rml::Vector2f corner = element->GetAbsoluteOffset(Rml::BoxArea::Border);
 			const float height = element->GetBox().GetSize(Rml::BoxArea::Border).y;
 			const float inEvent = m_pressedMouse.y - corner.y;

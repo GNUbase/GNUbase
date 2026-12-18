@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include <future>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -204,6 +206,54 @@ namespace gnubase::engine
 			return {{"slot", std::move(described)}};
 		}
 
+		// A channel that hosts a plugin instrument, whose side-chain sources instrument.setSideChain changes.
+		Channel& hostedInstrumentChannel(Project& project, const Json& parameters)
+		{
+			const auto id = parameters.at("channel").get<ObjectId>();
+			const auto found = project.channels.find(id);
+			require(found != project.channels.end(), "no channel " + std::to_string(id));
+			require(hostsInstrument(project.trackById.at(found->second.track).type) &&
+					!found->second.instrument.empty() && processors::findBuiltin(found->second.instrument) == nullptr &&
+					isPluginId(found->second.instrument),
+				"channel " + std::to_string(id) + " plays no hosted instrument");
+			return found->second;
+		}
+
+		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
+		// in the fader's range and no loop back to the slot's or instrument's channel.
+		std::vector<SideChainSource> sideChainSources(
+			const Project& project, ObjectId target, const Json& sideChain, const char* what)
+		{
+			std::vector<SideChainSource> sources;
+			if (sideChain.is_null())
+				return sources;
+			require(sideChain.is_array(), "sideChain must be an array or null");
+			require(sideChain.size() <= g_maxSideChainSources,
+				std::string("a ") + what + " has at most " + std::to_string(g_maxSideChainSources) +
+					" side-chain sources");
+			for (const Json& item : sideChain)
+			{
+				SideChainSource source;
+				source.input = item.value("input", 0U);
+				source.channel = item.at("channel").get<ObjectId>();
+				source.level = item.value("level", 0.0);
+				source.preFader = item.value("preFader", false);
+				require(source.input < g_maxSideChainInputs,
+					"a side-chain input index must be below " + std::to_string(g_maxSideChainInputs));
+				const auto channel = project.channels.find(source.channel);
+				require(channel != project.channels.end(),
+					"no channel " + std::to_string(source.channel) + " for a side-chain source");
+				require(channel->second.format != ChannelFormat::None, "a MIDI channel cannot be a side-chain source");
+				require(source.level >= g_minChannelVolume && source.level <= project.maxVolume,
+					"a side-chain level must be from " + std::to_string(g_minChannelVolume) + " to " +
+						std::to_string(project.maxVolume) + " dB");
+				require(!routingLoops(project, source.channel, target),
+					"a side-chain from channel " + std::to_string(source.channel) + " would make a loop");
+				sources.push_back(source);
+			}
+			return sources;
+		}
+
 		// A channel a slot's split output may be routed to (#638): a mono one with audio, not the slot's own.
 		void requireSplitDestination(const Project& project, ObjectId destination, ObjectId own)
 		{
@@ -243,38 +293,7 @@ namespace gnubase::engine
 				}
 			}
 			if (parameters.contains("sideChain"))
-			{
-				std::vector<SideChainSource> sources;
-				const Json& sideChain = parameters.at("sideChain");
-				if (!sideChain.is_null())
-				{
-					require(sideChain.is_array(), "sideChain must be an array or null");
-					require(sideChain.size() <= g_maxSideChainSources,
-						"a slot has at most " + std::to_string(g_maxSideChainSources) + " side-chain sources");
-					for (const Json& item : sideChain)
-					{
-						SideChainSource source;
-						source.input = item.value("input", 0U);
-						source.channel = item.at("channel").get<ObjectId>();
-						source.level = item.value("level", 0.0);
-						source.preFader = item.value("preFader", false);
-						require(source.input < g_maxSideChainInputs,
-							"a side-chain input index must be below " + std::to_string(g_maxSideChainInputs));
-						const auto channel = project.channels.find(source.channel);
-						require(channel != project.channels.end(),
-							"no channel " + std::to_string(source.channel) + " for a side-chain source");
-						require(channel->second.format != ChannelFormat::None,
-							"a MIDI channel cannot be a side-chain source");
-						require(source.level >= g_minChannelVolume && source.level <= project.maxVolume,
-							"a side-chain level must be from " + std::to_string(g_minChannelVolume) + " to " +
-								std::to_string(project.maxVolume) + " dB");
-						require(!routingLoops(project, source.channel, slot.channel),
-							"a side-chain from channel " + std::to_string(source.channel) + " would make a loop");
-						sources.push_back(source);
-					}
-				}
-				slot.sideChain = std::move(sources);
-			}
+				slot.sideChain = sideChainSources(project, slot.channel, parameters.at("sideChain"), "slot");
 			// The inserts link at the slot level (reference manual p. 460): the switches the parameters give go on
 			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
 			if (parameters.value("linked", true))
@@ -602,6 +621,40 @@ namespace gnubase::engine
 			{"plugin.get", 1, "One slot. " + slotText, objectSchema({{"slot", idSchema}}, {"slot"}), slotResult, true},
 			with(getPlugin));
 
+		add(engine,
+			{"instrument.setSideChain", 1,
+				"Gives the hosted instrument of an instrument track or rack return (a plugin instrument, see "
+				"channel.set) the sources of its side-chain inputs: each is a send from a channel into the "
+				"instrument's side-chain input named by input (0 for the first), at a level in dB, before or after "
+				"that channel's fader, and sources into one input add up in their list order. A channel that would "
+				"come back to the instrument's channel through other routing is refused as a loop, and so is a MIDI "
+				"channel or a level outside the fader's range. sideChain null or an empty array turns side-chaining "
+				"off; the channel's instrumentSideChain is absent then. Loading another instrument clears it. One undo "
+				"step; emits channel.changed and returns the channel. It is saved in native project data.",
+				objectSchema(
+					{{"channel", idSchema},
+						{"sideChain",
+							{{"type", {"array", "null"}},
+								{"items",
+									{{"type", "object"},
+										{"properties",
+											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
+												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
+										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
+					{"channel", "sideChain"}),
+				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},
+				false},
+			[](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Channel& channel = hostedInstrumentChannel(project, parameters);
+				channel.instrumentSideChain =
+					sideChainSources(project, channel.id, parameters.at("sideChain"), "hosted instrument");
+				Json described = toJson(channel);
+				context.emit("channel.changed", {{"channel", described}});
+				return Json{{"channel", std::move(described)}};
+			});
+
 		const Json booleanSchema = {{"type", "boolean"}};
 		const Json attributesSchema = presetAttributesSchema();
 		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
@@ -862,6 +915,46 @@ namespace gnubase::engine
 				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}}},
 			{"slot", "floating", "width", "height", "canResize"});
 		const Json editorSlotSchema = objectSchema({{"slot", idSchema}}, {"slot"});
+		// The jobs of the editor commands for one slot run one after the other, in the order the commands were sent:
+		// each waits for the one before it to be done, so a close and an open sent without waiting announce
+		// plugin.editorClosed and plugin.editorOpened in that order, whichever job thread gets there first.
+		struct EditorTurn
+		{
+			std::shared_future<void> previous;
+			std::shared_ptr<std::promise<void>> done;
+			void begin() const
+			{
+				if (previous.valid())
+					previous.wait();
+			}
+			void finish()
+			{
+				std::call_once(finished, [this] { done->set_value(); });
+			}
+			std::once_flag finished;
+			// A job that never ran still lets the next one go on.
+			~EditorTurn() { finish(); }
+		};
+		// Ends its turn when the job's function ends, however it does.
+		struct EditorTurnEnd
+		{
+			const std::shared_ptr<EditorTurn>& turn;
+			~EditorTurnEnd() { turn->finish(); }
+		};
+		const auto takeTurn = [this](ObjectId slot)
+		{
+			for (auto turn = m_editorJobs.begin(); turn != m_editorJobs.end();)
+				turn =
+					turn->first != slot && turn->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready
+					? m_editorJobs.erase(turn)
+					: std::next(turn);
+			auto done = std::make_shared<std::promise<void>>();
+			std::shared_future<void> previous = std::exchange(m_editorJobs[slot], done->get_future().share());
+			auto turn = std::make_shared<EditorTurn>();
+			turn->previous = std::move(previous);
+			turn->done = std::move(done);
+			return turn;
+		};
 		addControl(engine,
 			{"plugin.openEditor", 1,
 				"Opens a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
@@ -870,14 +963,14 @@ namespace gnubase::engine
 				"scale "
 				"(1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, its "
 				"size "
-				"and whether it can be resized, and the job's result is the same editor. The job fails if the plugin "
-				"has "
-				"no editor or cannot open it.",
+				"and whether it can be resized, and the job's result is the same editor. If the slot's editor is "
+				"already open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the "
+				"job's result is the current editor. The job fails if the plugin has no editor or cannot open it.",
 				objectSchema({{"slot", idSchema}, {"floating", {{"type", "boolean"}}},
 								 {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}},
 					{"slot"}),
 				jobResult, false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const Slot& slot = findSlot(m_project, parameters);
@@ -889,15 +982,22 @@ namespace gnubase::engine
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
 				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale);
+				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("plugin.openEditor",
-					[slotId, plugin, generation = pending.generation, result](JobContext& job)
+					[slotId, plugin, generation = pending.generation, result, turn](JobContext& job)
 					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
 						const plugins::SlotInstances::EditorResult opened = result->get();
 						if (!opened.ok)
 							throw std::runtime_error(
 								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
+						Json editor = {{"slot", slotId}, {"floating", opened.floating}, {"width", opened.width},
+							{"height", opened.height}, {"canResize", opened.canResize}};
+						if (!opened.changed)
+							return editor;
 						return job.command("plugin.finishOpenEditor",
 							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
 								{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
@@ -935,11 +1035,12 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"plugin.closeEditor", 1,
-				"Closes a slot's plugin editor as a background job and returns its job. On success "
-				"plugin.editorClosed follows with the slot, and the job's result has the slot. The job fails if the "
-				"slot has no plugin with an editor.",
+				"Closes a slot's plugin editor as a background job and returns its job. If the slot has no editor open "
+				"this is a no-op that calls neither the plugin nor emits plugin.editorClosed, and the job's result "
+				"has the slot. On success plugin.editorClosed follows with the slot, and the job's result has the "
+				"slot.",
 				editorSlotSchema, jobResult, false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, takeTurn](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const Slot& slot = findSlot(m_project, parameters);
@@ -947,15 +1048,20 @@ namespace gnubase::engine
 				const auto close = m_slotEditors.close;
 				require(static_cast<bool>(close), "plugin editors are not available");
 				plugins::SlotInstances::PendingEditor pending = close(slotId);
+				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("plugin.closeEditor",
-					[slotId, result](JobContext& job)
+					[slotId, result, turn](JobContext& job)
 					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
 						const plugins::SlotInstances::EditorResult closed = result->get();
 						if (!closed.ok)
 							throw std::runtime_error(
 								closed.error.empty() ? "the plugin cannot close its editor" : closed.error);
+						if (!closed.changed)
+							return Json{{"slot", slotId}};
 						return job.command("plugin.finishCloseEditor", {{"slot", slotId}});
 					});
 			});
