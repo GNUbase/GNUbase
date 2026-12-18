@@ -479,8 +479,11 @@ namespace gnubase::engine
 
 		std::string presetIdentity(const char* source, const plugin::PresetInfo& preset)
 		{
-			return std::string(source) + '\x1f' + preset.name + '\x1f' + preset.location + '\x1f' + preset.key +
-				'\x1f' + preset.category;
+			// What loads a preset is its source, location and key; the name only tells presets apart that have neither.
+			std::string identity = std::string(source) + '\x1f' + preset.location + '\x1f' + preset.key;
+			if (preset.location.empty() && preset.key.empty())
+				identity += '\x1f' + preset.name;
+			return identity;
 		}
 
 		std::vector<PresetStep> presetSteps(

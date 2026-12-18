@@ -644,6 +644,23 @@ TEST_CASE(
 	step(1);
 	CHECK(value() == -12.0);
 
+	// What identifies a preset is its source, location and key: another name or no category changes nothing.
+	const auto loadByKey = [&client, slotId, &value](const char* key, double expected)
+	{
+		const Json started = run(client, "plugin.loadPreset", {{"slot", slotId}, {"name", "Elsewhere"}, {"key", key}});
+		REQUIRE(gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		CHECK(value() == expected);
+	};
+	loadByKey("loud", 12.0);
+	step(1);
+	CHECK(value() == -12.0); // Quiet follows Loud
+	loadByKey("loud", 12.0);
+	step(-1);
+	CHECK(value() == 6.0); // Bright precedes Loud
+	step(1);
+	step(1);
+	CHECK(value() == -12.0);
+
 	// User presets follow the plugin's own in plugin.presets' order.
 	run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(slotId, 0)}, {"value", -6.0}});
 	run(client, "audio.render", {{"frames", 64}});
