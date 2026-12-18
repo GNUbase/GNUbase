@@ -1605,12 +1605,16 @@ namespace gnubase::engine
 					track.channelKinds = channelChaseKinds(channel);
 			}
 			if (forInstrument && channel.type == TrackType::Midi)
+			{
 				for (const RenderAutomationLane& lane : channel.automation)
 					if (lane.target.type == AutomationTargetType::Mute)
 					{
 						track.muteLane = lane.points;
 						break;
 					}
+				if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
+					track.buttonMuted = state->second->automation.buttonMuted();
+			}
 			return track;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> sequencers;
@@ -1668,16 +1672,18 @@ namespace gnubase::engine
 					sequence->sends.slots[s].port.clear();
 			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
-			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, nor of one
-			// whose mute lane mutes where playback lands (ChaseTrack::muteLane). A routed track chases its own into
-			// its strip alone (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted where
-			// playback lands, keeps the values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is
-			// heard again, so that its strip learns the pedals that the instrument's chase presses then.
+			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, as the
+			// automation of the block has it (ChaseTrack::buttonMuted), nor of one whose mute lane mutes where playback
+			// lands (ChaseTrack::muteLane); a track new to the engine has no automation yet, so its mute button in the
+			// snapshot decides. A routed track chases its own into its strip alone (MidiSequence::chaseIntoStrip),
+			// which learns its pedals from it and, muted where playback lands, keeps the values for unmuting
+			// (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its strip learns the
+			// pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
-					if (!routed.at(source)->muted)
+					if (!routed.at(source)->muted || m_channelStates.count(source) != 0)
 						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
@@ -2124,7 +2130,7 @@ namespace gnubase::engine
 				channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{
 				if (channel.output.kind == RenderTarget::Kind::Channel)
-					sourceStrip->chaseFrom(sequencer->second->stripChase(), channel.muted);
+					sourceStrip->chaseFrom(sequencer->second->stripChase());
 				// Every sequencer has the same chase settings (setChase).
 				const std::vector<uint32_t> chaseKinds = channelChaseKinds(channel);
 				std::vector<graph::ProcessEvent> kinds;

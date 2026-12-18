@@ -127,10 +127,13 @@ namespace gnubase::engine
 			return track.heardAgain ? track.heardAgain->load(std::memory_order_relaxed) : HeardAgain::No;
 		}
 
-		// Whether the track's mute lane mutes at the position playback lands, as its mute button would (ChaseTrack).
-		bool mutedByLane(const ChaseTrack& track, int64_t position) noexcept
+		// Whether the track is muted at the position playback lands: by its mute lane, or else by its mute button as
+		// the automation of the block has it (ChaseTrack).
+		bool mutedAt(const ChaseTrack& track, int64_t position) noexcept
 		{
-			return !track.muteLane.empty() && automationValue(track.muteLane, position) >= 0.5;
+			if (!track.muteLane.empty())
+				return automationValue(track.muteLane, position) >= 0.5;
+			return track.buttonMuted && track.buttonMuted->load(std::memory_order_relaxed);
 		}
 
 		bool raised(const ChaseTrack& track) noexcept
@@ -1239,7 +1242,7 @@ namespace gnubase::engine
 	{
 		const graph::TransportBlock& transport = context.transport;
 		const bool resetChase = std::exchange(m_resetChase, false);
-		if (!transport.playing && m_next >= 0) // a stop: the instrument ends what the input held
+		if (!transport.playing && m_jumps.playing()) // a stop: the instrument ends what the input held
 		{
 			m_inputHeld.fill(false);
 			for (size_t i = 0; i < g_notes; ++i)
@@ -1339,20 +1342,17 @@ namespace gnubase::engine
 		{
 			endAll(0, out);
 			m_chaseNotes = false;
-			if (m_next >= 0)
-				m_cursor = m_next; // where playback stopped
-			m_next = -1;
+			const bool located = m_jumps.stopped(transport.position); // a locate while stopped
 			// Return to Start may move the cursor on stop: a chase here must not undo MIDI > Reset.
 			if (!resetChase)
 			{
-				if (m_cursor >= 0 && transport.position != m_cursor) // a locate while stopped
+				if (located)
 					findChased(sequence, transport.position, chase, true);
 				else if (rechase)
 					findChased(sequence, transport.position, chase, true, false, true);
 				else
 					chaseHeardAgain(sequence, transport.position, chase, true);
 			}
-			m_cursor = transport.position;
 			sendChased(sequence, 0, intoStrip ? *m_stripChase : out);
 			m_chasePending = sequence.chaseScratch.sent < sequence.chaseScratch.count;
 			return;
@@ -1362,7 +1362,7 @@ namespace gnubase::engine
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
-			if (segment.position != m_next) // a start, a locate or a cycle jump
+			if (m_jumps.plays(segment)) // a start, a locate or a cycle jump
 			{
 				endAll(segment.offset, out);
 				m_pass = segment.lap ? m_pass + 1 : 0;
@@ -1381,7 +1381,6 @@ namespace gnubase::engine
 					sendChased(sequence, segment.offset, *m_stripChase);
 			}
 			play(sequence, segment, out);
-			m_next = segment.position + segment.frames;
 		}
 		m_chasePending = sequence.chaseScratch.sent < sequence.chaseScratch.count;
 	}
@@ -1496,7 +1495,7 @@ namespace gnubase::engine
 		{
 			std::fill(scratch.resent.begin(), scratch.resent.end(), 0);
 			for (const ChaseTrack& track : sequence.chase)
-				if (raised(track) && !mutedByLane(track, position))
+				if (raised(track) && !mutedAt(track, position))
 					for (const uint32_t kind : track.channelKinds)
 						if (kind < scratch.resent.size())
 							scratch.resent[kind] = 1;
@@ -1504,7 +1503,7 @@ namespace gnubase::engine
 		for (size_t t = 0; t < sequence.chase.size(); ++t)
 		{
 			const ChaseTrack& track = sequence.chase[t];
-			if (mutedByLane(track, position))
+			if (mutedAt(track, position))
 				continue;
 			const auto index = static_cast<uint16_t>(t);
 			if ((chase & g_chaseBeyondParts) != 0)

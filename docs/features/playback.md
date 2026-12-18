@@ -35,7 +35,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   also chases its own controller events into its strip alone (`MidiSequence::chaseIntoStrip`,
   `ChannelStrip::chaseFrom`), which doesn't send them on: the strip learns from them which pedals its mute has to
   release. A track that its mute button mutes the instrument leaves out, and its strip keeps its chase for unmuting
-  ([automation.md](automation.md)). A track whose mute lane mutes at the position playback lands on the instrument
+  ([automation.md](automation.md)). The instrument learns the button's state in each block from the automation that
+  the track's strip plays there (`AutomationPlayer::buttonMuted`, `ChaseTrack::buttonMuted`), not from its own
+  sequence, so after a mute button change the two agree in every block, also while the new sequences, automation and
+  graph arrive one after another. A track whose mute lane mutes at the position playback lands on the instrument
   leaves out too, as one its mute button mutes, so an event of it at the landing position doesn't keep other tracks'
   kinds from being chased, and its strip keeps its own chase for unmuting. A MIDI track heard again after playback moved
   while it was muted, soloed out or disabled, or after playback ran while it was soloed out or disabled, is chased in

@@ -101,7 +101,7 @@ command makes, also an arranger jump that applies at once, which locates; the ch
 make writes stale, because the pass keeps the turn in its stamp and punches out where it jumped from (#2520, #2541).
 After such a punch out the lane writes nothing until the control is released (`channel.set`'s or `parameter.set`'s
 `released`, or `automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport Jump
-describes (p. 894) — but only while the control is held across the jump: a pass records whether its control is held
+describes (p. 894), but only while the control is held across the jump: a pass records whether its control is held
 (every write holds it; a release in latch or cross-over mode lets go without punching the pass out), and a jump blocks
 only a held pass, so a control released in one cycle lap and touched again in the next, or released before a ruler click
 and touched again after it, writes there. With `automation.set`'s `continueOnTransportJump` a locate or an arranger jump
@@ -266,13 +266,15 @@ keeps ([track-list.md](track-list.md)). The strip gets that copy only on a MIDI 
 the only strip that reads it. The strip finds those values among what its source passes on at their sample, also when
 the source leaves one out. What doesn't fit into the block next to the block's own events follows at the start of the
 next block, after the values sent again there and unless an event of its kind came in between. A soloed-out or disabled
-track sends none of it: the values wait until it is heard again. Heard again after playback moved while it was muted or
-silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows
-the channel's values, if the chase settings chase that kind, and the kinds of its track's own chase in that block, and
-forgets what the mute kept of them before it sends the rest, also a value that the track's MIDI input sent into the
-mute, as a jump does ([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the
-track's sequencer finds a jump: its chase sets what is in effect where playback lands. That includes the controllers
-that the track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before
+track sends none of it: the values wait until it is heard again, as the automation of the block says
+(`AutomationPlayer::quietNow`): in the block in which the chase hears it too, also where a strip of the graph from
+before still runs. Heard again after playback moved while it was muted or silent, it leaves the kinds its channel's
+program, MIDI volume, pan and MIDI automation send to the chase that follows the channel's values, if the chase settings
+chase that kind, and the kinds of its track's own chase in that block, and forgets what the mute kept of them before it
+sends the rest, also a value that the track's MIDI input sent into the mute, as a jump does
+([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the track's sequencer finds a
+jump (`TransportJumps`): its chase sets what is in effect where playback lands. That includes the controllers that the
+track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before
 the jump, like the parts' values the mute kept, and the strip can't tell the two apart; no chase brings them back. A
 mute at the jump's own sample, where playback lands in a muted stretch from an unmuted one, releases the pedals that
 were down before the jump without keeping them for unmuting: the jump's chase sets the pedals that are down where it

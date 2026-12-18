@@ -55,6 +55,19 @@ namespace gnubase::rt
 		// Writer: the newest snapshot.
 		const T& latest() const { return *m_current; }
 
+		// Writer: the snapshot the reader uses now, or none, which stays valid until the writer's next publish or
+		// collect. Any snapshot the reader takes after this call is the newest one or a newer one. None either when
+		// the reader marked one that is freed already, which it never touches, as it moves on to the newest.
+		const T* used() const
+		{
+			const T* inUse = m_inUse.load();
+			if (inUse == m_current.get())
+				return inUse;
+			const bool kept = std::any_of(m_retired.begin(), m_retired.end(),
+				[inUse](const std::unique_ptr<const T>& retired) { return retired.get() == inUse; });
+			return kept ? inUse : nullptr;
+		}
+
 		// Reader: the newest snapshot. It stays valid until the next acquire or release. Real-time safe.
 		const T& acquire()
 		{
