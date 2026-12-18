@@ -966,7 +966,7 @@ namespace gnubase::plugin::remote
 			std::memcpy(m_message.data() + sizeof(info) + (port * sizeof(uint64_t)),
 				&process->audioInputs[port].constantMask, sizeof(uint64_t));
 		uint32_t count = 1;
-		const uint32_t infoSize = static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t)));
+		const auto infoSize = static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t)));
 		bool sent =
 			audio.sendEvent(static_cast<uint16_t>(AudioMessage::ProcessInfo), g_version, m_message.data(), infoSize);
 		if (sent)
