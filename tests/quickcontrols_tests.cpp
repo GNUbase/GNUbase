@@ -7,13 +7,19 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/gainpan.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/testsynth.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "testutils/heldcuethread.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -24,6 +30,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -95,6 +103,44 @@ namespace
 		REQUIRE(slots.size() == g_maxQuickControls);
 		return slots.at(index);
 	}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+	void registerTestEffect(Engine& engine, const std::string& name)
+	{
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"audio-effect"};
+		engine.pluginManager().noteLoaded({"test:" + name, "", "GNUbase"}, descriptor);
+	}
+
+	bool until(const std::function<bool()>& condition, std::chrono::milliseconds timeout = std::chrono::seconds(30))
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			if (condition())
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return condition();
+	}
+
+	Json parameterNamed(Client& client, ObjectId channel, const std::string& name)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}});
+		if (!listed.is_object() || !listed.contains("parameters") || !listed.at("parameters").is_array())
+			return {};
+		for (const Json& each : listed.at("parameters"))
+			if (each.is_object() && each.value("name", std::string()) == name)
+				return each;
+		return {};
+	}
+#endif
 }
 
 TEST_CASE("quickControl.list lists a track's 8 empty slots, and refuses tracks without a channel", "[unit]")
@@ -825,6 +871,91 @@ TEST_CASE("quickControl.loadDefaults gets the default quick controls back in one
 		ContainsSubstring("plays no instrument"));
 	CHECK_THAT(reject(client, "quickControl.loadDefaults", {{"track", 9999}}), ContainsSubstring("9999"));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert's plug-in (p. 1010)", "[integration]")
+{
+	Engine engine;
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	registerTestEffect(engine, "gain");
+	registerTestEffect(engine, "paramstress");
+	Client client(engine);
+	Client other(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+
+	const TestTrack audio = addTrack(client, "audio");
+	assign(client, audio.track, 5, {{"type", "volume"}});
+	const ObjectId gainSlot = run(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, gainSlot);
+	REQUIRE(until([&] { return !parameterNamed(client, audio.channel, "Gain").is_null(); }));
+
+	// Inserting the plug-in keeps existing assignments; loadDefaults then replaces all 8 slots, as for a built-in
+	// instrument.
+	CHECK(slot(list(client, audio.track), 5).at("target") == Json{{"type", "volume"}});
+	while (other.poll())
+	{
+	}
+	const Json gainTarget = {{"type", "plugin"}, {"slot", gainSlot}, {"parameter", 1}};
+	const Json loaded = run(client, "quickControl.loadDefaults", {{"track", audio.track}}).at("quickControls");
+	CHECK(slot(loaded, 0).at("target") == gainTarget);
+	CHECK(slot(loaded, 0).at("name") == "Gain");
+	CHECK(slot(loaded, 1).at("target").is_null());
+	CHECK(slot(loaded, 5).at("target").is_null());
+	bool announced = false;
+	while (const auto message = other.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			announced =
+				announced || (event->name == "track.changed" && event->data.at("track").at("id") == audio.track);
+	CHECK(announced);
+
+	// The rack's global quick controls use the same defaults.
+	const Json globals = run(client, "quickControl.globalList", {{"track", audio.track}}).at("quickControls");
+	CHECK(slot(globals, 0).at("target") == gainTarget);
+	CHECK(slot(globals, 0).at("name") == "Gain");
+	CHECK(slot(globals, 1).at("target").is_null());
+
+	// One undo step takes the replacement back; redo brings the defaults back; they are saved with the project.
+	run(client, "history.undo");
+	CHECK(slot(list(client, audio.track), 0).at("target").is_null());
+	CHECK(slot(list(client, audio.track), 5).at("target") == Json{{"type", "volume"}});
+	run(client, "history.redo");
+	CHECK(slot(list(client, audio.track), 0).at("target") == gainTarget);
+	const std::string file = (dir.path() / "hosteddefaults.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	gnubase::test::waitForPlugin(client, gainSlot);
+	REQUIRE(until([&] { return !parameterNamed(client, audio.channel, "Gain").is_null(); }));
+	const Json reloaded = list(client, audio.track);
+	CHECK(slot(reloaded, 0).at("target") == gainTarget);
+	CHECK(slot(reloaded, 0).at("name") == "Gain");
+	CHECK(slot(reloaded, 1).at("target").is_null());
+
+	// A plug-in with more than 8 parameters fills the 8 slots with its first 8 in its reported order.
+	const TestTrack more = addTrack(client, "audio");
+	const ObjectId stressSlot =
+		run(client, "plugin.insert", {{"channel", more.channel}, {"plugin", "test:paramstress"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, stressSlot);
+	REQUIRE(until([&] { return !parameterNamed(client, more.channel, "Parameter 1").is_null(); }));
+	const Json many = run(client, "quickControl.loadDefaults", {{"track", more.track}}).at("quickControls");
+	CHECK(slot(many, 0).at("name") == "Emit automation");
+	for (int index = 1; index < 8; ++index)
+	{
+		CHECK(slot(many, index).at("name") == "Parameter " + std::to_string(index));
+		CHECK(slot(many, index).at("target") ==
+			Json{{"type", "plugin"}, {"slot", stressSlot}, {"parameter", 100 + (index - 1) * 7}});
+	}
+}
+#endif
 
 // Global (VST) quick controls (#195, reference manual pp. 243-244, 1089-1090): the instrument's own up to 8 default
 // quick controls, which the rack shows for each loaded instrument. The user doesn't assign them, and they aren't saved
