@@ -55,25 +55,25 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-document-title="addWorkspace.title">
 	<dialog id="add-workspace-dialog">
-		<div class="dialog-titlebar">New Workspace</div>
+		<div class="dialog-titlebar" data-i18n="addWorkspace.title"/>
 		<div class="row">
-			<label for="workspace-name">Name</label>
+			<label for="workspace-name" data-i18n="common.name"/>
 			<input type="text" id="workspace-name" autofocus="autofocus"/>
 		</div>
 		<div class="row">
 			<input type="radio" id="workspace-global" name="workspace-type" value="global" checked=""/>
-			<label for="workspace-global">Global Workspace</label>
+			<label for="workspace-global" data-i18n="addWorkspace.global"/>
 		</div>
 		<div class="row">
 			<input type="radio" id="workspace-project" name="workspace-type" value="project"/>
-			<label for="workspace-project">Project Workspace</label>
+			<label for="workspace-project" data-i18n="addWorkspace.project"/>
 		</div>
-		<div class="row" id="workspace-error"/>
+		<div class="row" id="workspace-error" data-i18n-user=""/>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button id="workspace-ok" class="primary" onclick="AddWorkspace.ok(document)">OK</button>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="workspace-ok" class="primary" onclick="AddWorkspace.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

@@ -29,6 +29,8 @@ namespace Rml
 // docs/features/midi-editors.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// What a MidiEditor shows of its editor.
 	enum class EditorPart : std::uint8_t
 	{
@@ -56,8 +58,8 @@ namespace gnubase::ui
 	class MidiEditor final : private Rml::EventListener
 	{
 	public:
-		MidiEditor(EngineBinding& binding, ProjectReads& reads, Rml::Element& root, std::string view,
-			EditorPart part = EditorPart::Editor, std::function<void()> moved = {});
+		MidiEditor(EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root,
+			std::string view, EditorPart part = EditorPart::Editor, std::function<void()> moved = {});
 		~MidiEditor() override;
 		MidiEditor(const MidiEditor&) = delete;
 		MidiEditor& operator=(const MidiEditor&) = delete;
@@ -134,6 +136,7 @@ namespace gnubase::ui
 		const engine::Json* track(uint64_t id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		ProjectReads& m_reads;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body

@@ -44,6 +44,9 @@
 	"addTrack.typeTempo": "Tempo",
 	"addTrack.typeTranspose": "Transpose",
 	"addTrack.typeVca": "VCA",
+	"addWorkspace.global": "Global Workspace",
+	"addWorkspace.project": "Project Workspace",
+	"addWorkspace.title": "New Workspace",
 	"automation.read": "Read Automation",
 	"automation.write": "Write Automation",
 	"backup.keepActive": "Keep Current Project Active",
@@ -108,6 +111,7 @@
 	"clickPattern.stored": "Stored {name}",
 	"clickPattern.title": "Click Pattern Editor",
 	"clickPattern.userPattern": "User Pattern",
+	"common.add": "Add",
 	"common.cancel": "Cancel",
 	"common.clear": "Clear",
 	"common.close": "Close",
@@ -595,5 +599,12 @@
 	"unfreeze.deleteFiles": "Delete Freeze Files",
 	"unfreeze.keepFiles": "Keep Freeze Files",
 	"unfreeze.title": "Unfreeze Channel Options",
-	"versions.renameTitle": "Rename Version"
+	"versions.renameTitle": "Rename Version",
+	"workspaces.global": "Global Workspaces",
+	"workspaces.moveDown": "Move Down",
+	"workspaces.moveUp": "Move Up",
+	"workspaces.project": "Project Workspaces",
+	"workspaces.title": "Workspaces",
+	"zoomPreset.title": "Save Preset",
+	"zoomPresets.title": "Organize Presets"
 }

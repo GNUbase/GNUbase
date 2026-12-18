@@ -1616,7 +1616,8 @@ namespace gnubase::engine::settings
 					macrosSchema(), Json::array()},
 				{"ui.layout",
 					"The layout of the windows with zones: under windows, by window (project, editorWindow), its zones "
-					"(left, right, lower) with whether each is visible, its size in dp, the order of its tabs, the "
+					"(channel, left, right, lower) with whether each is visible, its size in dp, the order of its "
+					"tabs, the "
 					"tabs hidden and the active one, and its strips (menuBar, toolbar, infoLine, overviewLine, "
 					"statusLine, transportBar) with whether each is shown, and where a movable one is: docked at the "
 					"window's top or bottom, or floating in a window of its own with that window's bounds and monitor, "
@@ -1836,9 +1837,10 @@ namespace gnubase::engine::settings
 											{{"type", "number"}, {"minimum", 0}, {"maximum", 800}}}}}}}},
 					Json{{"name", 120},
 						{"controls",
-							{{"audio", 120}, {"instrument", 120}, {"midi", 120}, {"group", 120}, {"effect", 120},
-								{"folder", 120}, {"marker", 140}, {"ruler", 140}, {"tempo", 144}, {"signature", 120},
-								{"chord", 160}, {"arranger", 160}}}}},
+							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
+								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
+								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"arranger", 160}}}}},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "

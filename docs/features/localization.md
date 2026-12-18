@@ -106,6 +106,14 @@ of the UI follows in later slices of #52.
   name in a `data-i18n-user` cell, while its types and Total Channel Latency come from the table. The snapshot warning
   and recall settings dialogs are static documents translated by the localization plugin. Engine data such as channel
   and plugin names stays as supplied.
+- **Workspace and zoom preset dialogs.** New Workspace, the Workspaces organizer, Save Preset and Organize Presets take
+  their titles, labels, headings and buttons from the table (`addWorkspace.*`, `workspaces.*`, `zoomPreset.*`,
+  `zoomPresets.*` and `common.*`). Workspace names in the organizer's lists are user data marked `data-i18n-user`, and
+  an engine error in New Workspace shows in a `data-i18n-user` element. The preset rows that the event display and the
+  controller lanes build in C++, each with a Delete button, take its text from the table too; `ui::EventDisplay`,
+  `ui::ControllerLanes`, `ui::KeyEditor`, `ui::MidiEditor` and `ui::InPlaceEditors` take the table in their
+  constructors. `tests/localizeddialogs_ui_tests.cpp` audits the four documents and both sets of preset rows in pseudo
+  mode.
 - **Recording and click dialogs.** Lock Record, Max. Record Time, the Click Pattern Editor and Metronome Setup take
   their titles, labels, buttons, tooltips, options, descriptions and Lua and C++ messages from the table
   (`lockRecord.*`, `maxRecordTime.*`, `clickPattern.*`, `metronomeSetup.*` and `common.*`). The Lock Record question and
@@ -129,7 +137,7 @@ of the UI follows in later slices of #52.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, lock record,
+  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom preset, lock record,
   Max. Record Time, click pattern and metronome setup dialog and window in pseudo mode as a user would, at 1024 by 640
   (1200 by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down options with the same
   checks (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved preset, a recent path,

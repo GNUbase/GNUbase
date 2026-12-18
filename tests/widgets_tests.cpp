@@ -2694,6 +2694,24 @@ TEST_CASE("splitters move the boundary between the elements of a row or a column
 	const int rowsY = rows.at("y").get<int>() + (rows.at("height").get<int>() / 2);
 	app.ui().drag(std::nullopt, point(rowsX, rowsY), point(rowsX, rowsY - 20));
 	CHECK(element(app, "#tree").at("box").at("height") == 108); // 120 dp, padding 4 dp above and below
+
+	// Room comes from the flexible elements of the row, not only the neighbour, and from the neighbour when none is
+	// flexible.
+	const auto center = [&app](const std::string& selector)
+	{
+		const Json box = element(app, selector).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const ui::Point far = center("#split-far-split");
+	app.ui().drag(std::nullopt, point(far.x, far.y), point(far.x + 200, far.y));
+	CHECK(element(app, "#split-far-left").at("box").at("width") == 172);
+	const ui::Point none = center("#split-none-split");
+	app.ui().drag(std::nullopt, point(none.x, none.y), point(none.x + 200, none.y));
+	CHECK(element(app, "#split-none-left").at("box").at("width") == 180);
+	const ui::Point noneBack = center("#split-none-split");
+	app.ui().drag(std::nullopt, point(noneBack.x, noneBack.y), point(noneBack.x - 400, noneBack.y));
+	CHECK(element(app, "#split-none-left").at("box").at("width") == 20);
 }
 
 namespace

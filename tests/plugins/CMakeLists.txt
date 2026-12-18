@@ -3,7 +3,7 @@
 # plugin in <build>/plugins/<config>/vst3, with each platform's layout. All of them are also linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
-set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain)
+set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument)
 set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOPE)
 
 # The format-independent part and each format's wrapper, compiled once and linked into every plugin. Object libraries,

@@ -2360,10 +2360,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	const uint64_t tempo = tracks.add({{"type", "tempo"}});
 	const uint64_t marker = tracks.add({{"type", "marker"}});
 	const uint64_t chord = tracks.add({{"type", "chord"}});
-	tracks.rows(3);
+	const uint64_t transpose = tracks.add({{"type", "transpose"}});
+	tracks.rows(4);
 	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
 	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 140);
 	CHECK(tracks.box(row(chord) + " .track-controls").at("width") == 160);
+	CHECK(tracks.box(row(transpose) + " .track-controls").at("width") == 120);
 	const Json controls = elements(tracks.app, row(tempo) + " .track-controls > [control]");
 	REQUIRE(controls.size() == 3);
 	std::set<int> tops;
@@ -2373,6 +2375,16 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.click("#track-controls-settings");
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-controls-dialog").empty(); }));
 	tracks.click("#controls-types > [value=tempo]");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "144");
+	// Ctrl-click sets the engine's default, not a copy in the dialog.
+	tracks.click("#controls-area-width", {}, 2);
+	tracks.app.ui().key(std::nullopt, "Mod+A");
+	tracks.app.ui().text(std::nullopt, "80");
+	tracks.app.ui().key(std::nullopt, "Enter");
+	tracks.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "80");
+	tracks.click("#controls-area-width", {"ctrl"});
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
 	tracks.click("#controls-reset");
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");

@@ -452,8 +452,8 @@ namespace gnubase::ui
 			std::string rows;
 			for (size_t i = 0; i < m_organized.size(); ++i)
 				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].at("name").get<std::string>()) +
-					R"("/><button>Delete</button></div>)";
+					Rml::StringUtilities::EncodeRml(m_organized[i].at("name").get<std::string>()) + R"("/><button>)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
 			list->SetInnerRML(rows);
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
