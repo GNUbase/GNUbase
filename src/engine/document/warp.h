@@ -5,6 +5,8 @@
 #include "engine/dsp/warp.h"
 #include "engine/schema.h"
 
+#include <map>
+#include <optional>
 #include <vector>
 
 // Tempo matching and warping (#144, docs/features/warp.md): musical mode, a clip's definition grid (Auto Adjust and
@@ -24,10 +26,67 @@ namespace gnubase::engine
 	// was checked may have such sections, and an edit elsewhere in the clip doesn't make them its problem (#1129).
 	void checkMarkers(ClipWarp& warp, time::Samples length, const std::vector<WarpMarker>& unchanged);
 
+	// The earliest positions in ticks of the events that play a clip, and of those on inactive track versions.
+	struct ClipEventStarts
+	{
+		std::optional<time::Ticks> playing;
+		std::optional<time::Ticks> inactive;
+	};
+
+	// The clip's tempo in musical mode: its own, or without one the project's at the start of the first event that
+	// plays it on the active track versions, without one there on an inactive version (at the project start without
+	// any), from the starts of its events.
+	double definitionTempo(const ClipWarp& warp, const time::TempoMap& tempo, const ClipEventStarts& starts);
+
 	// The clip's tempo in musical mode: its own, or without one the project's at the start of the first event that
 	// plays it on the active track versions, without one there on an inactive version (at the project start without
 	// any).
 	double definitionTempo(const Project& project, const Clip& clip);
+
+	// The definition tempo of every clip in the project, walking the events once rather than once per clip.
+	std::map<ObjectId, double> definitionTempos(const Project& project);
+
+	// Where an audio event's clip frames play through its clip's warp, relative to the event's start: through the warp
+	// markers and, in musical mode, its definition and the project's tempo. It is made from the clip's warp, its
+	// definition tempo, its media length and sample rate, the project's sample rate and tempo map, and the event's
+	// position in its track's time base, first clip frame and length, which project.get gives. An unwarped clip plays
+	// at the ratio of the sample rates.
+	class EventWarp
+	{
+	public:
+		EventWarp(const ClipWarp& warp, double definitionTempo, double mediaLength, double mediaSampleRate,
+			double sampleRate, const time::TempoMap& tempo, time::Position eventPosition, double eventOffset,
+			double eventLength);
+		// The event as the project has it.
+		EventWarp(const Project& project, const AudioEvent& event);
+
+		double warpedFrame(double frame) const;
+		// Project samples after the event's start a clip frame plays at, and the clip frame that plays samples after
+		// the event's start.
+		double offset(double frame) const;
+		double frameAt(double samples) const;
+		double ratio() const { return m_ratio; }
+		// The clip frames to sample the map at: those of the markers and edited beats among them.
+		std::vector<double> breaks() const;
+
+	private:
+		double beatAt(double frame) const;
+		double samplesAt(double beats) const;
+
+		const time::TempoMap* m_tempo = nullptr;
+		double m_sampleRate = 0.0;
+		double m_ratio = 1.0;
+		double m_framesPerBeat = 0.0;
+		double m_startTicks = 0.0;
+		double m_startBeat = 0.0;
+		double m_startFrame = 0.0;
+		double m_startSamples = 0.0;
+		double m_eventOffset = 0.0;
+		double m_eventLength = 0.0;
+		bool m_musical = false;
+		std::vector<dsp::WarpPoint> m_markers;
+		std::vector<dsp::WarpPoint> m_anchors; // source: the clip frame, target: the beat
+	};
 
 	// How many project samples after an audio event's start the clip frame plays: through the clip's warp markers,
 	// and in musical mode through its definition and the project's tempo. For frames within the event.
