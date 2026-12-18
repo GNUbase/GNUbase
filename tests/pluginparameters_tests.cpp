@@ -1531,7 +1531,8 @@ TEST_CASE("a plugin's parameter rescans update the document in process", "[integ
 		}));
 	CHECK(historySteps(client) == steps);
 
-	// A value set by the host stays and isn't sent back; a value the plugin reports follows the plugin.
+	// A Values rescan takes the plugin's value for every parameter, including one the host set, and sends nothing
+	// back.
 	const Json staticTarget = {{"type", "plugin"}, {"slot", slot}, {"parameter", RescanPlugin::g_static}};
 	run(client, "parameter.set", {{"channel", channel}, {"target", staticTarget}, {"value", 0.5}});
 	run(client, "transport.play");
@@ -1544,10 +1545,10 @@ TEST_CASE("a plugin's parameter rescans update the document in process", "[integ
 		[&]
 		{
 			const Json reported = parameterOf(client, channel, "Renamed");
-			const Json kept = parameterOf(client, channel, "Static");
-			return !reported.is_null() && !kept.is_null() &&
+			const Json changed = parameterOf(client, channel, "Static");
+			return !reported.is_null() && !changed.is_null() &&
 				std::abs(reported.at("value").get<double>() - 0.25) < 1e-9 &&
-				std::abs(kept.at("value").get<double>() - 0.5) < 1e-9;
+				std::abs(changed.at("value").get<double>() - 0.2) < 1e-9;
 		}));
 	CHECK(historySteps(client) == stepsBeforeValues);
 	run(client, "audio.updatePlugins");

@@ -218,17 +218,17 @@ number text as fallback; its `module` is the parameter's `group` in `automationL
 re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported isn't sent
 back to it. When a plugin calls `HostParams::rescanParams`, the engine reads its `Params` again on the main thread,
 updates the slot's mirror and re-posts the slot's list with `rescan` true: the plugin's names, modules, flags, ranges
-and values replace what the document had, while a value set with `parameter.set` stays the static value and isn't sent
-back to the plugin; a re-posted list without `rescan` keeps the document's values. The change is transient, not in the
-file or in undo, and automation lanes of parameters the plugin no longer reports are kept. `plugin.insert` takes
-built-in effects and effects of other formats that the plugin scan knows (#66, #282).
+and values replace what the document had, as its own changes do, and aren't sent back to it; a re-posted list without
+`rescan` keeps the document's values. The change is transient, not in the file or in undo, and automation lanes of
+parameters the plugin no longer reports are kept. `plugin.insert` takes built-in effects and effects of other formats
+that the plugin scan knows (#66, #282).
 - `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only
   while inactive, e.g. a plugin that changes its parameter set with its configuration). Values, text and info rescans
   are applied while the plugin is active when its parameter ids and their order stay the same: the slot re-reads its
-  parameters, keeps values set by the host and doesn't send them back, and re-posts the list. A parameter list change
-  (ids added, removed or reordered) is applied only while the plugin is inactive; a list change asked for while active
-  is ignored until the plugin is made again, as the proxy ignores it in a host process. A rescan asked for from an audio
-  thread is ignored.
+  parameters, takes their values and doesn't send them back, and re-posts the list. A parameter list change (ids added,
+  removed or reordered) is applied only while the plugin is inactive; a list change asked for while active is ignored
+  until the plugin is made again, as the proxy ignores it in a host process. A rescan asked for from an audio thread is
+  ignored.
 - **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
 - **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of the URI for `patch:` parameters. A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.

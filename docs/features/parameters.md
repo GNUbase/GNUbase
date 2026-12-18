@@ -40,10 +40,10 @@ then its defaults.
   list while inactive), the engine reads them on the plugin's main thread and re-posts the slot's list with
   `plugin.parameters` (`rescan`), so `parameter.list`, `parameter.get`, `parameter.set`, quick controls and
   `automationLane.targets` show the new names, modules, ranges, options and values without the plugin being made again.
-  A value set with `parameter.set` stays the static value and isn't sent back to the plugin; values the plugin reports
-  follow it and aren't sent back either. The change is transient (not an undo step or in the project file), and
-  automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids added, removed or
-  reordered) applies only while the plugin is inactive.
+  A rescan takes the plugin's values for every parameter, including one set with `parameter.set`, which follow the
+  plugin as its own changes do, and sends nothing back to it. The change is transient (not an undo step or in the
+  project file), and automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids
+  added, removed or reordered) applies only while the plugin is inactive.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -65,5 +65,5 @@ then its defaults.
   the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its
   plugin, and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one
   query deadline each, with generic texts; a plugin's `rescanParams` updates its names, texts and values transiently in
-  the document, keeps a value set with `parameter.set` and doesn't send it back, and adds a parameter while inactive,
-  in process and through a host process.
+  the document, takes the plugin's value for a parameter set with `parameter.set` and doesn't send values back, and adds
+  a parameter while inactive, in process and through a host process.

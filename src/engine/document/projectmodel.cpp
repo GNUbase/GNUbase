@@ -7822,10 +7822,8 @@ namespace gnubase::engine
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
 				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
-				"reports update; a list with rescan true takes the plugin's freshly read values, while a value set "
-				"with "
-				"parameter.set stays the static value and isn't sent back to the plugin. A slot that is gone is "
-				"skipped.",
+				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
+				"changes do, and doesn't send them back to the plugin. A slot that is gone is skipped.",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7875,15 +7873,10 @@ namespace gnubase::engine
 					std::vector<PluginParameter>& stored = project.pluginParameters[id];
 					if (rescan)
 					{
-						// The values are fresh from the plugin and become static values that aren't sent back to it.
-						// A value set with parameter.set stays the static value it was.
-						const auto& set = project.slots.at(id).parameters;
+						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
+						// back to it.
 						for (PluginParameter& parameter : parameters)
-						{
-							if (const auto kept = set.find(parameter.id); kept != set.end())
-								parameter.value = kept->second;
 							parameter.fromPlugin = true;
-						}
 					}
 					else if (old != project.pluginParameters.end())
 					{
