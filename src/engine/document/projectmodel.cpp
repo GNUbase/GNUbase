@@ -2061,6 +2061,19 @@ namespace gnubase::engine
 			{
 				require(track.channel != 0, "only tracks with a channel write automation");
 				track.writeAutomation = parameters.at("writeAutomation").get<bool>();
+				// Turning Write Automation on turns reading on for the track's existing lanes (reference manual p.
+				// 871), in this undo step, and passes it on to linked tracks' lanes as automationLane.set does.
+				if (track.writeAutomation)
+					for (auto& entry : project.automation)
+					{
+						AutomationLane& lane = entry.second;
+						if (lane.track != track.id || lane.read)
+							continue;
+						lane.read = true;
+						const Json changed = {{"lane", toJson(lane)}};
+						passReadWriteOn(project, lane, true, context);
+						context.emit("automationLane.changed", changed);
+					}
 			}
 			if (parameters.contains("trimAutomation"))
 			{
@@ -6765,7 +6778,9 @@ namespace gnubase::engine
 				"writeAutomation, for a track with a channel, is its Write Automation (W, reference manual pp. "
 				"870-871), saved with the project: while it is on, every parameter of the channel writes while "
 				"playback runs as its lane's write does (automationLane.set), and a parameter without a lane gets "
-				"one, reading, at its first write; turning it off punches out the running write passes of the "
+				"one, reading, at its first write; turning it on also turns reading on for the track's existing "
+				"lanes (p. 871) in the same undo step, passing it on to linked channels' lanes as automationLane.set "
+				"does; turning it off punches out the running write passes of the "
 				"lanes that don't write themselves. trimAutomation, for a track with a channel, is its trim mode of "
 				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
 				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "

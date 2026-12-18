@@ -431,6 +431,27 @@ menu input.mixer-find-search
 	margin: 0;
 }
 
+/* Read and Write Automation (reference manual pp. 870-871): R and W in a row of their own on a track's strip. */
+.mixer-automation
+{
+	display: flex;
+	flex-shrink: 0;
+	margin-bottom: 4dp;
+}
+
+.mixer-automation button.toggle
+{
+	min-width: 16dp;
+	width: 16dp;
+	margin: 0;
+}
+
+.mixer-automation svg.icon
+{
+	width: 12dp;
+	height: 12dp;
+}
+
 .mixer-edit
 {
 	flex-shrink: 0;
