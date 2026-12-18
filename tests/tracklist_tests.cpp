@@ -3046,12 +3046,13 @@ TEST_CASE(
 
 	// A folder row deep in the list, below the open list, puts its toggle under an option: a narrow name column
 	// brings its toggle to the controls' column.
+	// Five levels: the list's options start right of a toggle that four levels of indent put left of them.
 	uint64_t deep = add({{"type", "folder"}, {"name", "Deep 0"}});
-	for (int level = 1; level <= 4; ++level)
+	for (int level = 1; level <= 5; ++level)
 		deep = add({{"type", "folder"}, {"name", "Deep " + std::to_string(level)}, {"parent", deep}});
 	add({{"type", "audio"}, {"name", "Deep leaf"}, {"parent", deep}});
 	REQUIRE(app.waitUntil(
-		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 11; }));
+		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 12; }));
 	app.call("settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 20}}}});
 	REQUIRE(app.waitUntil([&] { return box(row(drums) + " .track-name").at("width") == 20; }));
 	settle();
