@@ -43,7 +43,7 @@ namespace gnubase::tests::vst3adapter
 
 	// Channel context facts the controller received through IInfoListener, reported as read-only parameter texts. The
 	// ids start above the parameters above so the two groups can grow separately.
-	enum ContextParam : uint16_t
+	enum ContextParam : uint8_t
 	{
 		ContextName = 128,       // the channel name, or "unset"
 		ContextNameLength = 129, // kChannelNameLengthKey in characters, or "unset"

@@ -707,7 +707,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::TrackInfo info;
 		if (!m_hostTrackInfo->trackInfo(info))
 			return;
-		vst::IPtr<vst::Vst::IAttributeList> list = vst::Vst::HostAttributeList::make();
+		const vst::IPtr<vst::Vst::IAttributeList> list = vst::Vst::HostAttributeList::make();
 		if (list == nullptr)
 			return;
 		vst::Vst::String128 name{};

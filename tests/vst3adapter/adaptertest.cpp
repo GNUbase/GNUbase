@@ -610,9 +610,13 @@ namespace
 		{
 			std::array<char, 64> text{};
 			if (id == ContextName)
+			{
 				copy(text.data(), m_contextNameSet ? m_contextName.c_str() : "unset", text.size());
+			}
 			else if (id == ContextNameLength)
+			{
 				contextIntText(text.data(), text.size(), m_contextNameLength);
+			}
 			else if (id == ContextColor)
 			{
 				if (m_contextColor < 0)
@@ -621,23 +625,41 @@ namespace
 					std::snprintf(text.data(), text.size(), "%08X", static_cast<uint32_t>(m_contextColor));
 			}
 			else if (id == ContextChannels)
+			{
 				contextIntText(text.data(), text.size(), m_contextChannels);
+			}
 			else if (id == ContextIndex)
+			{
 				contextIntText(text.data(), text.size(), m_contextIndex);
+			}
 			else if (id == ContextCalls)
+			{
 				std::snprintf(text.data(), text.size(), "%d", m_contextCalls);
+			}
 			else if (id == Gain)
+			{
 				std::snprintf(text.data(), text.size(), "%.2f", 2.0 * value);
+			}
 			else if (id == Mode)
+			{
 				copy(text.data(), g_modeNames[static_cast<size_t>(programIndex(value))], text.size());
+			}
 			else if (id == Program)
+			{
 				copy(text.data(), g_programNames[static_cast<size_t>(programIndex(value))], text.size());
+			}
 			else if (id == EditTrigger)
+			{
 				copy(text.data(), m_connected ? "Connected" : "Unconnected", text.size());
+			}
 			else if (id < ParamCount)
+			{
 				std::snprintf(text.data(), text.size(), "%.3f", value);
+			}
 			else
+			{
 				return vst::kInvalidArgument;
+			}
 			copy(string, text.data());
 			return kResultOk;
 		}
