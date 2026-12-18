@@ -431,7 +431,7 @@ namespace gnubase::engine::midifile
 									continue;
 								Controller point = *controller;
 								point.value = midi::rampValue(from.value, controller->value,
-									static_cast<double>(rampAt - fromAt) / static_cast<double>(span));
+									static_cast<double>(rampAt - fromAt) / static_cast<double>(span), controller->bend);
 								const uint32_t midi1 = midi::curveMidi1Value(point.type, point.value);
 								if (midi1 == last)
 									continue;

@@ -573,6 +573,108 @@ TEST_CASE("midi.applyRules changes controllers, pressure and pitch bend, and the
 	CHECK(f.partJson().at("controllers")[0].at("value").get<double>() > 0.5); // the bend went up a step
 }
 
+TEST_CASE("the rule editor sees registered and assignable controllers", "[integration]")
+{
+	// #737, #177: their parameter number is the subtype, 0-16383, and their 14-bit value the main value.
+	Fixture f;
+	const Json added = run(f.client, "controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "registered"}, {"number", 7}, {"value", 0.5}, {"channel", 2}},
+					{{"position", 0}, {"type", "assignable"}, {"number", 300}, {"value", 1.0}},
+					{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 1.0}}}}});
+	const uint64_t registered = added.at("controllers").at(0).at("id").get<uint64_t>();
+	const uint64_t assignable = added.at("controllers").at(1).at("id").get<uint64_t>();
+	const auto event = [&](uint64_t id)
+	{
+		const Json part = f.partJson();
+		for (const Json& each : part.at("controllers"))
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+
+	const Json selected = run(f.client, "midi.findByRules",
+		{{"parts", Json::array({f.part})}, {"rules", rules({filter("type", "equal", "assignable")}, "select")}});
+	CHECK(selected.at("controllers").size() == 1);
+	const Json byNumber = run(f.client, "midi.findByRules",
+		{{"parts", Json::array({f.part})},
+			{"rules",
+				rules({filter("type", "equal", "registered"), filter("subtype", "equal", 7),
+						  filter("channel", "equal", 3)},
+					"select")}});
+	CHECK(byNumber.at("controllers").size() == 1);
+
+	// The main value is 14 bits: set to the top it is the controller's full value, and the number moves.
+	run(f.client, "midi.applyRules",
+		{{"parts", Json::array({f.part})},
+			{"rules",
+				rules({filter("type", "equal", "registered")}, "transform",
+					{action("mainValue", "setFixed", 16383), action("subtype", "add", 1000)})}});
+	CHECK(event(registered).at("value") == 1.0);
+	CHECK(event(registered).at("number") == 1007);
+	CHECK(event(registered).at("channel") == 2);
+	CHECK(event(assignable).at("number") == 300); // the other kind is not found
+
+	// A registered controller becomes an assignable one, which keeps its number and value; it doesn't become a
+	// control change, or the other way round.
+	run(f.client, "midi.applyRules",
+		{{"parts", Json::array({f.part})},
+			{"rules",
+				rules({filter("type", "equal", "registered")}, "transform",
+					{action("type", "setFixed", "assignable")})}});
+	CHECK(event(registered).at("type") == "assignable");
+	CHECK(event(registered).at("number") == 1007);
+	run(f.client, "midi.applyRules",
+		{{"parts", Json::array({f.part})},
+			{"rules",
+				rules({filter("type", "equal", "assignable")}, "transform",
+					{action("type", "setFixed", "controller")})}});
+	CHECK(event(registered).at("type") == "assignable");
+	run(f.client, "midi.applyRules",
+		{{"parts", Json::array({f.part})},
+			{"rules",
+				rules({filter("type", "equal", "controller")}, "transform",
+					{action("type", "setFixed", "registered")})}});
+	const Json remaining = f.partJson().at("controllers");
+	CHECK(remaining.size() == 3);
+	for (const Json& each : remaining)
+		CHECK(each.at("type") != "registered");
+
+	// Delete.
+	run(f.client, "midi.applyRules",
+		{{"parts", Json::array({f.part})}, {"rules", rules({filter("type", "equal", "assignable")}, "delete")}});
+	CHECK(f.partJson().at("controllers").size() == 1);
+}
+
+TEST_CASE("the rules' values for registered and assignable controllers keep their 14 bits", "[unit]")
+{
+	LogicalEvent event;
+	setLogicalValues(LogicalType::Registered, 12345, 0x80000000U, event);
+	CHECK(event.type == LogicalType::Registered);
+	CHECK(event.subtype == 12345);
+	CHECK(event.mainValue == 8192);
+	// Values the rules left alone keep their full resolution; one they changed is 14 bits.
+	uint16_t number = 0;
+	uint32_t value = 0x80000001U;
+	logicalValues(event, event, number, value);
+	CHECK(number == 12345);
+	CHECK(value == 0x80000001U);
+	LogicalEvent changed = event;
+	changed.subtype = 5;
+	changed.mainValue = 16383;
+	logicalValues(changed, event, number, value);
+	CHECK(number == 5);
+	CHECK(value == 0xFFFFFFFFU);
+	// Transforming clamps to the parameter range, not MIDI 1.0's 127.
+	const LogicalRules parameterRules =
+		parsed(rules({}, "transform", {action("subtype", "setFixed", 20000), action("mainValue", "setFixed", 20)}));
+	LogicalRandom random;
+	REQUIRE(transform(parameterRules.actions.data(), parameterRules.actions.size(), changed, random));
+	CHECK(changed.subtype == 16383);
+	CHECK(changed.mainValue == 20);
+}
+
 TEST_CASE("midi.applyRules: Delete/Aftertouch removes channel pressure and poly pressure", "[integration]")
 {
 	Fixture f;
@@ -880,6 +982,18 @@ TEST_CASE("input transformers change what a track's MIDI input plays", "[integra
 		f.transformer({{"modules",
 			Json::array({module(rules({isNote}, "insertExclusive", {action("mainValue", "setFixed", 1)}))})}});
 		CHECK(f.play({{0x90, 60, 100}, {0xB0, 1, 5}}, {{0x80, 60, 0}}) == "90 3c 01\n80 3c 00\n");
+	}
+	SECTION("an event a rule turns into a registered or assignable controller stays as it is: live input has none")
+	{
+		f.transformer({{"mode", "track"},
+			{"modules",
+				Json::array({module(rules({filter("type", "equal", "controller")}, "transform",
+					{action("type", "setFixed", "registered")}))})}});
+		CHECK(f.play({{0xB0, 1, 5}, {0x90, 60, 100}}) == "b0 01 05\n90 3c 64\n");
+		f.transformer({{"modules",
+			Json::array({module(rules(
+				{filter("type", "equal", "pitchBend")}, "transform", {action("type", "setFixed", "assignable")}))})}});
+		CHECK(f.play({{0xE0, 0, 80}}) == "e0 00 50\n");
 	}
 	SECTION("the rules filter the poly pressure of a held note, which otherwise follows its note-on")
 	{

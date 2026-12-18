@@ -1626,8 +1626,9 @@ namespace gnubase::engine::midi
 					Controller point = written;
 					point.position = rampAt;
 					point.curve = ControllerCurve::Step;
+					point.bend = 0.0;
 					point.value = rampValue(from.value, written.value,
-						static_cast<double>(rampAt - fromAt) / static_cast<double>(at - fromAt));
+						static_cast<double>(rampAt - fromAt) / static_cast<double>(at - fromAt), written.bend);
 					const uint32_t midi1 = curveMidi1Value(point.type, point.value);
 					if (midi1 == last)
 						continue;

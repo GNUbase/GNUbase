@@ -296,8 +296,8 @@ namespace gnubase::engine
 					for (int64_t at = from.position + g_automationInterval; at < to.position;
 						at += g_automationInterval)
 					{
-						const uint32_t value = midi::rampValue(
-							from.value, to.value, static_cast<double>(at - from.position) / static_cast<double>(span));
+						const uint32_t value = midi::rampValue(from.value, to.value,
+							static_cast<double>(at - from.position) / static_cast<double>(span), to.bend);
 						const uint32_t midi1 = midi::curveMidi1Value(to.type, value);
 						if (midi1 == last)
 							continue;
@@ -489,7 +489,7 @@ namespace gnubase::engine
 				}
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
 					controller.value, midiChannel, controller.data, index, output,
-					controller.curve == ControllerCurve::Ramp && canCurve(controller.type)});
+					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 			flattenParameters(channel.controllers, firstController);

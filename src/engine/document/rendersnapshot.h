@@ -155,6 +155,7 @@ namespace gnubase::engine
 		// The event ramps from the one before it on its lane (reference manual pp. 1181-1182): the snapshot adds
 		// the values playback interpolates between them.
 		bool ramp = false;
+		double bend = 0.0; // the ramp's curve, -1 to 1 (p. 1182)
 	};
 
 	struct RenderPart

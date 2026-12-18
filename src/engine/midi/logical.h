@@ -25,15 +25,24 @@ namespace gnubase::engine::midi
 		Program,
 		Aftertouch, // channel pressure
 		PitchBend,
+		Registered, // registered (RPN) controllers, in parts only (#737)
+		Assignable, // assignable (NRPN) controllers, in parts only
 	};
 
-	inline constexpr int g_logicalTypes = 6;
+	inline constexpr int g_logicalTypes = 8;
+
+	// Registered and assignable controllers (#177) have 16384 parameter numbers and 14-bit values, which the rules
+	// see as the subtype and the main value; live input has none.
+	constexpr bool isParameterType(LogicalType type)
+	{
+		return type == LogicalType::Registered || type == LogicalType::Assignable;
+	}
 	inline constexpr double g_logicalTicksPerQuarter = 480.0;
 
 	// An event as the rules see it. Subtype and main value: a note's pitch and velocity, poly pressure's pitch and
 	// pressure, a controller's number and value, a program change's program (main value unused), aftertouch's pressure
-	// (main value unused) and pitch bend's least and most significant 7 bits. Secondary value: a note's note-off
-	// velocity.
+	// (main value unused), pitch bend's least and most significant 7 bits and a registered or assignable controller's
+	// parameter number (0-16383) and 14-bit value. Secondary value: a note's note-off velocity.
 	struct LogicalEvent
 	{
 		LogicalType type = LogicalType::Note;
@@ -268,12 +277,12 @@ namespace gnubase::engine::midi
 	// The subtype and main value of an event that isn't a note (type), as the rules see them, from its number and its
 	// value at GNUbase's resolution (controllers and pressure 32 bits, pitch bend 32 bits with g_pitchBendCenter in
 	// the middle, a program change's bank). Real-time safe.
-	void setLogicalValues(LogicalType type, uint8_t number, uint32_t value, LogicalEvent& event) noexcept;
+	void setLogicalValues(LogicalType type, uint16_t number, uint32_t value, LogicalEvent& event) noexcept;
 	// Back: the number and value of what the rules made (changed, not a note) of original. Values the rules didn't
 	// change keep their full resolution; a program change made of another event has no bank (0xFFFFFFFF). Real-time
 	// safe.
 	void logicalValues(
-		const LogicalEvent& changed, const LogicalEvent& original, uint8_t& number, uint32_t& value) noexcept;
+		const LogicalEvent& changed, const LogicalEvent& original, uint16_t& number, uint32_t& value) noexcept;
 
 	const char* toString(LogicalType type);
 	const char* toString(LogicalFunction function);
