@@ -3507,9 +3507,11 @@ TEST_CASE("Snap to Zero Crossing of the audio part editor moves splits and nudge
 	f.tool("split");
 	f.click(f.at(1.125, 0)); // clip frame 54000, off the sine's crossings (every 314.16 frames)
 	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	f.settle();
 	CHECK(f.ran("event.split").at(0).at("parameters").at("zeroCrossing") == false);
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 2; }));
+	f.settle();
 	f.click(of(".ape-snap-zero"));
 	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-snap-zero", "checked"); }));
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("zeroCrossing").get<bool>(); }));
@@ -3523,6 +3525,7 @@ TEST_CASE("Snap to Zero Crossing of the audio part editor moves splits and nudge
 	CHECK(std::abs(static_cast<double>(cut) - (172.0 * 314.159265)) < 1.5); // the crossing nearest to frame 54000
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 2; }));
+	f.settle();
 
 	// The nudge buttons resize to a crossing too.
 	f.app.call("snap.set", {{"format", "seconds"}, {"grid", "100ms"}, {"on", false}});
