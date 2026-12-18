@@ -903,11 +903,12 @@ namespace gnubase::ui
 				{{"channel", m_channel.at("id")}, {"target", {{"type", "instrument"}, {"parameter", id}}},
 					{"value", value}}}};
 		Json steps = Json::array({step});
-		// The transient slicing modes find their markers when the settings they follow change (p. 720): in the same
-		// undo step, sampler.slices finds them again.
+		// The transient slicing modes find their markers when the settings they follow change (p. 720), Start, End and
+		// Reverse among them: in the same undo step, sampler.slices finds them again.
 		const std::string name = found != m_parameters.end() ? found->name : "";
 		const bool slicing = name == "Slice mode" || name == "Sample tempo" || name == "Grid" ||
-			name == "Slice threshold" || name == "Slice min length" || name == "Slice grid catch";
+			name == "Slice threshold" || name == "Slice min length" || name == "Slice grid catch" || name == "Start" ||
+			name == "End" || name == "Reverse";
 		if (slicing && std::lround(name == "Slice mode" ? value : this->value("Slice mode")) >= 3)
 			steps.push_back({{"command", "sampler.slices"}, {"parameters", {{"track", m_track}, {"detect", true}}}});
 		m_binding.sendStep(gesture, stepKey(id), "Change " + (found != m_parameters.end() ? found->name : "Sampler"),
@@ -1149,8 +1150,11 @@ namespace gnubase::ui
 					{{"channel", m_channel.at("id")}, {"target", {{"type", "instrument"}, {"parameter", parameter}}},
 						{"value", share}}}};
 		};
-		m_binding.sendStep(gesture, barKey(bar->id), std::string("Move ") + bar->from + " and " + bar->to,
-			Json::array({command(from->id, first), command(to->id, second)}), {},
+		Json steps = Json::array({command(from->id, first), command(to->id, second)});
+		// The range's ends change where a transient mode finds its markers (p. 720).
+		if (bar->id == std::string("range") && std::lround(value("Slice mode")) >= 3)
+			steps.push_back({{"command", "sampler.slices"}, {"parameters", {{"track", m_track}, {"detect", true}}}});
+		m_binding.sendStep(gesture, barKey(bar->id), std::string("Move ") + bar->from + " and " + bar->to, steps, {},
 			Json{{bar->from, first}, {bar->to, second}});
 	}
 

@@ -3343,6 +3343,33 @@ TEST_CASE("sampler.slices finds the slice markers at the sample's transients", "
 		reject(client, "sampler.slices", {{"track", empty}, {"mode", "transient"}}), ContainsSubstring("no sample"));
 }
 
+TEST_CASE("sampler.load with keepSettings finds the new sample's transients in a transient slice mode", "[integration]")
+{
+	// Reference manual p. 720 (#1122): slice playback slices the sample automatically, so the loaded sample's markers
+	// are where its bursts are, in A and in B.
+	Session session;
+	Client& client = session.client;
+	const ObjectId first = burstClip(client, session.folder.path() / "first.wav", {{0.1, 0.8}, {0.35, 0.8}});
+	const auto track = run(client, "sampler.create", {{"clip", first}}).at("track").at("id");
+	run(client, "sampler.slices", {{"track", track}, {"mode", "transient"}});
+	run(client, "sampler.switchSettings", {{"track", track}}); // B, a copy of A
+
+	const ObjectId second =
+		burstClip(client, session.folder.path() / "second.wav", {{0.2, 0.8}, {0.5, 0.8}, {0.7, 0.8}});
+	const auto load = [&](bool keep)
+	{ return run(client, "sampler.load", {{"track", track}, {"clip", second}, {"keepSettings", keep}}).at("channel"); };
+	const Json kept = load(true);
+	CHECK(instrumentParameter(kept, Sampler::SliceMode) == 3.0);
+	CHECK(markersAt(sliceMarkers(kept), {0.2, 0.5, 0.7})); // B
+	const Json a = run(client, "sampler.switchSettings", {{"track", track}}).at("channel");
+	CHECK(markersAt(sliceMarkers(a), {0.2, 0.5, 0.7}));
+
+	// Without keepSettings the settings are the defaults: Equal slicing, no markers.
+	const Json reset = load(false);
+	CHECK(instrumentParameter(reset, Sampler::SliceMode) == -1.0); // unset: Equal
+	CHECK(sliceMarkers(reset).empty());
+}
+
 namespace
 {
 	// Reads the samplers' samples as the engine does, but holds the read of one file back until release.

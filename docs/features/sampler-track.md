@@ -12,7 +12,7 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | Command | What it does | Reference |
 |---|---|---|
 | `sampler.create` | A new sampler track with a pool clip (`clip`), an audio event's clip (`event`) or an audio file (`path`), which goes into the pool as a clip in the same undo step, into the pool folder Sampler Tracks, made when the first file comes (p. 710), from `start` to `end` in clip frames (default: the event's section or the whole clip), or empty without any; named `name`, or Sampler 01, Sampler 02 and so on, the first number no track's name has; placed and routed with `parent`, `index` and `output` as `track.add` does, and taking its MIDI from `midiInput` as `channel.set`'s (`all`, the default, `chordPads`, `none` or a MIDI input port's `midi.portSettings` key; the Add Track dialog's Input Routing, pp. 144, 348), with the Event Type `eventType` as `track.set`'s | pp. 143-144, 710-711 |
-| `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade, the sample's tempo and its slice markers | pp. 710, 715-716 |
+| `sampler.load` | Loads another sample, the same way, into a sampler track while it plays (hot swap). Its settings go back to their defaults, or with `keepSettings` (Lock Parameter Settings) only those of the sample: root key, start, end, the fades, loop start, end and crossfade, the sample's tempo and its slice markers, which a transient Slice mode finds again for the new sample | pp. 710, 715-716 |
 | `sampler.switchSettings` | Switch between A/B Settings: the sampler plays its other settings, all its parameter values, and keeps the ones it played for the next switch; B starts as a copy of A, and the channel's `settingsB` tells which play (its `otherParameters` are the others, null before the first switch). Loading a sample goes back to A with `otherParameters` null, unless `keepSettings` keeps what isn't the sample's in both | p. 713 |
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
@@ -114,8 +114,9 @@ How it plays:
   Slice threshold (-60 to 0 dBFS), at least Slice min length (20 to 2000 ms) after the marker before and before End and,
   in Transient + Grid, within Slice grid catch (0 to 100% of the Grid note value at the Sample tempo) of a line of the
   grid that starts at Start. The markers are found when the mode or one of these settings is given to the command, and
-  only then: setting a parameter with `parameter.set` doesn't look again, nor does a new Start, End, Reverse or trim, which
-  `detect` asks for. Slice fade in and Slice fade out (p. 720, #1122) fade every slice in
+  when `sampler.load` with `keepSettings` keeps a transient mode (in A and in B), so that the new sample is sliced at
+  once (p. 720). Setting a parameter with `parameter.set` doesn't look again, nor does a new Start, End, Reverse or
+  trim, which `detect` asks for. Slice fade in and Slice fade out (p. 720, #1122) fade every slice in
   from its start and out to its end over that many ms; the sample's Fade in and Fade out don't fade slices.
 - Up to 128 voices; a new note beyond that takes the oldest. Monophonic plays one note: a note stolen while still held
   plays again when the newer one ends, and with Legato a new note only changes the pitch while the envelope runs on
@@ -183,8 +184,11 @@ How it plays:
 Not yet: Key F (p. 719), the envelope editors in the panel (the nodes are parameters, but the panel shows no node
 editor yet), Hot Swap Preview Sample that restores the sample before (it loads the file selected in the Media Rack,
 which GNUbase hasn't yet), the sampler panel's own undo history, loading a MIDI part dragged onto the panel (rendered
-through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with
-the write modes, #122) and preset section are open too (#1122).
+through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper
+extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section are open too
+(#1122), and so are the warp modes' remaining differences (p. 718): the Spectral modes stretch down to 0% (Speed stops
+at 12.5% in every mode), and Spectral HD and Spectral Vocal have no algorithms of their own (both use the Spectral
+preset now).
 
 ## In the UI
 
@@ -259,8 +263,8 @@ root `.sampler-panel` has the class `.empty`):
   Start and End, one undo step per gesture, through `sampler.slices`; in the Transient and Transient + Grid modes the
   display shows the markers found, which can be moved, added and removed the same way; in the other modes the markers
   are out of sight. Grid mode cuts where the Grid note value at the Sample tempo falls from Start. A change of the
-  Slice mode, Sample tempo, Grid, Slice threshold, Slice min length or Slice grid catch in a transient mode finds the
-  markers again in the same undo step. Warp mode and Formant are in the Playback section next to the warp's other
+  Slice mode, Sample tempo, Grid, Slice threshold, Slice min length, Slice grid catch, Start, End (the controls, the
+  display's markers and the range bar) or Reverse in a transient mode finds the markers again in the same undo step. Warp mode and Formant are in the Playback section next to the warp's other
   controls; Formant is disabled without Warp and in the Music mode (p. 719).
 - **Ruler and zoom** (p. 717, #1122): above the display a ruler (`.sampler-ruler`) shows the part of the sample shown,
   from the sample's start and at its own rate, in the format that the arrow button at its right picks

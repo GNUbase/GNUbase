@@ -59,40 +59,6 @@ namespace gnubase::engine
 			return channel->second;
 		}
 
-		// Loads the section into the sampler: its clip, and its start and end as the sampler's, in both its A and B
-		// settings. Settings that aren't kept go back to their defaults, the B ones to a copy of A.
-		void load(Channel& channel, const SampleSection& section, bool keepSettings)
-		{
-			channel.sample = section.clip;
-			if (!keepSettings)
-			{
-				channel.instrumentParameters.clear();
-				channel.settingsB = false;
-				channel.otherParameters.reset();
-			}
-			const auto length = static_cast<double>(section.length);
-			const double start = static_cast<double>(section.start) / length;
-			const double end = static_cast<double>(section.end) / length;
-			const auto reset = [start, end](std::map<uint32_t, double>& settings)
-			{
-				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
-				for (const uint32_t id : std::initializer_list<uint32_t>{Sampler::RootKey, Sampler::LoopStart,
-						 Sampler::LoopEnd, Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start,
-						 Sampler::End, Sampler::SampleTempo, Sampler::WarpTempo, processors::g_samplerTrimStart,
-						 processors::g_samplerTrimEnd, processors::g_samplerSliceMarkerCount})
-					settings.erase(id);
-				for (int marker = 0; marker < processors::g_samplerMaxSliceMarkers; ++marker)
-					settings.erase(processors::samplerSliceMarker(marker));
-				if (start > 0.0)
-					settings[Sampler::Start] = start;
-				if (end < 1.0)
-					settings[Sampler::End] = end;
-			};
-			reset(channel.instrumentParameters);
-			if (channel.otherParameters)
-				reset(*channel.otherParameters);
-		}
-
 		double parameter(const Channel& channel, uint32_t id, double defaultValue)
 		{
 			const auto found = channel.instrumentParameters.find(id);
@@ -250,6 +216,64 @@ namespace gnubase::engine
 					break;
 			}
 			return markers;
+		}
+
+		// In a transient slice mode, sets the sampler's markers to the transients of its sample. A missing sample is an
+		// error when strict, else it leaves the markers.
+		void findTransients(Project& project, Channel& channel, bool strict)
+		{
+			if (std::lround(parameter(channel, Sampler::SliceMode, 0.0)) < 3)
+				return;
+			require(channel.sample != 0 || !strict, "the sampler has no sample");
+			if (channel.sample == 0)
+				return;
+			const std::string& path = project.media.at(project.clips.at(channel.sample).media).path;
+			const std::shared_ptr<const processors::Sample> sample = processors::sharedSample(path);
+			require(sample->frames() > 0 || !strict, "the sample's file " + path + " is missing or can't be read");
+			if (sample->frames() > 0)
+				setSliceMarkers(channel, transientMarkers(channel, *sample));
+		}
+
+		// Loads the section into the sampler: its clip, and its start and end as the sampler's, in both its A and B
+		// settings. Settings that aren't kept go back to their defaults, the B ones to a copy of A.
+		void load(Project& project, Channel& channel, const SampleSection& section, bool keepSettings)
+		{
+			channel.sample = section.clip;
+			if (!keepSettings)
+			{
+				channel.instrumentParameters.clear();
+				channel.settingsB = false;
+				channel.otherParameters.reset();
+			}
+			const auto length = static_cast<double>(section.length);
+			const double start = static_cast<double>(section.start) / length;
+			const double end = static_cast<double>(section.end) / length;
+			const auto reset = [start, end](std::map<uint32_t, double>& settings)
+			{
+				// The sample's own settings are the new sample's (Lock Parameter Settings, p. 715).
+				for (const uint32_t id : std::initializer_list<uint32_t>{Sampler::RootKey, Sampler::LoopStart,
+						 Sampler::LoopEnd, Sampler::FadeIn, Sampler::FadeOut, Sampler::LoopCrossfade, Sampler::Start,
+						 Sampler::End, Sampler::SampleTempo, Sampler::WarpTempo, processors::g_samplerTrimStart,
+						 processors::g_samplerTrimEnd, processors::g_samplerSliceMarkerCount})
+					settings.erase(id);
+				for (int marker = 0; marker < processors::g_samplerMaxSliceMarkers; ++marker)
+					settings.erase(processors::samplerSliceMarker(marker));
+				if (start > 0.0)
+					settings[Sampler::Start] = start;
+				if (end < 1.0)
+					settings[Sampler::End] = end;
+			};
+			reset(channel.instrumentParameters);
+			if (channel.otherParameters)
+				reset(*channel.otherParameters);
+			// Slice playback slices the new sample by itself in a transient mode (p. 720), in A and in B.
+			findTransients(project, channel, false);
+			if (channel.otherParameters)
+			{
+				std::swap(channel.instrumentParameters, *channel.otherParameters);
+				findTransients(project, channel, false);
+				std::swap(channel.instrumentParameters, *channel.otherParameters);
+			}
 		}
 
 		// Trims one of the sampler's settings (A or B) to the file's shares start to end: the positions stay where they
@@ -429,7 +453,7 @@ namespace gnubase::engine
 				const Json added = model.runEdit("track.add", project, track, context);
 				Channel& channel = project.channels.at(added.at("channel").at("id").get<ObjectId>());
 				if (sample)
-					load(channel, section, false);
+					load(project, channel, section, false);
 				if (parameters.contains("midiInput")) // channel.set checks it
 					model.runEdit("channel.set", project,
 						{{"channel", channel.id}, {"midiInput", parameters.at("midiInput")}}, context);
@@ -443,7 +467,9 @@ namespace gnubase::engine
 					sectionText +
 					" Its settings go back to their defaults and to A (p. 713), unless keepSettings (Lock Parameter "
 					"Settings, p. 715) keeps those that aren't the sample's, in A and B: all but the root key, start, "
-					"end, the fades and the loop's start, end and crossfade. Emits channel.changed, and for path "
+					"end, the fades and the loop's start, end and crossfade; a transient Slice mode finds the new "
+					"sample's "
+					"markers, in A and B. Emits channel.changed, and for path "
 					"media.added, clip.added, clip.changed and, when it makes the folder, poolFolder.added. Returns "
 					"the track and its channel.",
 				objectSchema({{"track", integer}, {"event", integer}, {"clip", integer}, {"path", {{"type", "string"}}},
@@ -455,7 +481,7 @@ namespace gnubase::engine
 			{
 				const Json parameters = samplerClip(model, project, context);
 				Channel& channel = samplerChannel(project, parameters.at("track").get<ObjectId>());
-				load(channel, sampleSection(project, parameters), parameters.value("keepSettings", false));
+				load(project, channel, sampleSection(project, parameters), parameters.value("keepSettings", false));
 				return result(project, channel, context);
 			});
 
@@ -659,15 +685,8 @@ namespace gnubase::engine
 				}
 				require(given || detect,
 					"give mode, slices, tempo, grid, markers, threshold, minLength, gridCatch or detect");
-				const bool transient = std::lround(parameter(channel, Sampler::SliceMode, 0.0)) >= 3;
-				if (detect && transient)
-				{
-					require(channel.sample != 0, "the sampler has no sample");
-					const std::string& path = project.media.at(project.clips.at(channel.sample).media).path;
-					const std::shared_ptr<const processors::Sample> sample = processors::sharedSample(path);
-					require(sample->frames() > 0, "the sample's file " + path + " is missing or can't be read");
-					setSliceMarkers(channel, transientMarkers(channel, *sample));
-				}
+				if (detect)
+					findTransients(project, channel, true);
 				return result(project, channel, context);
 			});
 
