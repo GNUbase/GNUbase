@@ -6,6 +6,7 @@
 #include "engine/document/automationtrim.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
 #include "engine/dsp/dsp.h"
@@ -114,8 +115,8 @@ namespace gnubase::engine
 			return drums == nullptr || (!drums->sounds.at(pitch).mute && (soloed.none() || soloed.test(pitch)));
 		}
 
-		// The notes of a part that select a sound slot: notes that don't play (their probability, a muted drum
-		// sound or one that Solo Instrument silences) select none.
+		// The notes of a part that select a sound slot: notes of probability 0, muted notes and notes a muted drum
+		// sound or Solo Instrument silences select none.
 		void addSlotNotes(const Project& project, const MidiPart& part, time::Ticks start, time::Ticks end,
 			const ArticulationMap& map, const std::map<ObjectId, size_t>& slots, const DrumMap* drums,
 			const std::bitset<g_drumSounds>& soloed, std::vector<SlotNote>& into)
@@ -123,7 +124,7 @@ namespace gnubase::engine
 			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			const std::map<ObjectId, std::vector<size_t>> addOns = midi::addOnSlots(map, part);
 			for (const auto& [id, note] : part.notes)
-				if (note.position < end - start && slots.count(id) != 0 && midi::notePlays(note, part.id) &&
+				if (note.position < end - start && slots.count(id) != 0 && !note.mute && note.probability > 0.0 &&
 					soundPlays(drums, soloed, note.pitch))
 				{
 					const SoundSlot& slot = map.slots.at(slots.at(id));
@@ -389,7 +390,7 @@ namespace gnubase::engine
 			for (const auto& [id, note] : part.notes)
 			{
 				// Notes the part hides beyond its end don't play, wherever a random position would move them.
-				if (note.position >= end - start || !midi::notePlays(note, part.id))
+				if (note.position >= end - start || note.mute || note.probability <= 0.0)
 					continue;
 				if (!soundPlays(map, soloed, note.pitch))
 					continue;
@@ -399,16 +400,26 @@ namespace gnubase::engine
 				uint8_t pitch = sound != nullptr ? sound->oNote : note.pitch;
 				if (sound == nullptr && follower.active())
 					pitch = static_cast<uint8_t>(follower.pitch(pitch, start + note.position));
-				uint16_t velocity = midi::playedVelocity(note, part.id);
 				if (slot != nullptr)
-				{
 					pitch = static_cast<uint8_t>(std::clamp(pitch + slot->transpose, slot->minPitch, slot->maxPitch));
-					velocity = midi::slotVelocity(*slot, velocity);
-				}
 				midi::Modifiers transposed = modifiers;
 				transposed.transpose += globalTranspose(project, part, toSamples(project, start + note.position));
-				if (!midi::modifyNote(transposed, seed, pitch, velocity))
+				if (!midi::modifyPitch(transposed, seed, pitch))
 					continue;
+				const midi::VelocityChain chain = midi::makeVelocityChain(transposed, seed, note.velocity,
+					slot != nullptr, slot != nullptr ? slot->velocity : 100, slot != nullptr ? slot->minVelocity : 1,
+					slot != nullptr ? slot->maxVelocity : 127);
+				uint16_t velocity = 0;
+				const bool rolled = note.probability < 1.0 || note.velocityVariance != 0.0;
+				if (note.velocityVariance == 0.0)
+				{
+					if (!midi::applyVelocityChain(chain, note.velocity, velocity))
+						continue;
+				}
+				else
+				{
+					(void)midi::applyVelocityChain(chain, midi::playedVelocity(note, part.id, 0), velocity);
+				}
 				// A note moved before its part's start, or the project's, starts there, with its length: the part plays
 				// only what lies in it.
 				const time::Ticks moved =
@@ -426,6 +437,14 @@ namespace gnubase::engine
 					slot != nullptr ? std::min(milliseconds(project, slot->attack), noteStart) : time::Samples{0};
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					playedChannel(note, sound, slot, trackChannel), false, 0, soundOutput(channel, sound)});
+				if (rolled)
+				{
+					RenderNote& rendered = channel.notes.back();
+					rendered.roll.seed = midi::rollSeed(part.id, id);
+					rendered.roll.probability = note.probability;
+					rendered.roll.velocityVariance = note.velocityVariance;
+					rendered.roll.velocity = chain;
+				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
 				for (const ExpressionPoint& point : note.expressions)
@@ -1404,6 +1423,22 @@ namespace gnubase::engine
 		for (const Points& curve : curves)
 			pointers.push_back(&curve);
 		return multiplied(pointers, factor);
+	}
+
+	bool RenderNote::playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept
+	{
+		if (roll.probability < 1.0 && midi::rollChance(roll.seed, 1, pass) >= roll.probability)
+			return false;
+		if (roll.velocityVariance == 0.0)
+		{
+			playedVelocity = velocity;
+			return true;
+		}
+		const double varied =
+			roll.velocity.base * (1.0 + (roll.velocityVariance * midi::rollChance(roll.seed, 2, pass)));
+		const auto v =
+			static_cast<uint16_t>(std::clamp<int64_t>(std::llround(varied), 0, static_cast<int64_t>(g_maxVelocity)));
+		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(

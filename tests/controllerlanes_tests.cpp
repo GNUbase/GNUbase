@@ -16,7 +16,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -107,6 +109,22 @@ namespace
 
 		std::vector<engine::RenderNote> rendered() { return engine.renderSnapshots().acquire().channels.at(0).notes; }
 
+		// The snapshot's notes that play on a cycle pass, with the velocity that pass gives them.
+		std::vector<engine::RenderNote> played(uint64_t pass = 0)
+		{
+			std::vector<engine::RenderNote> notes;
+			for (const engine::RenderNote& note : rendered())
+			{
+				uint16_t velocity = 0;
+				if (!note.playsOn(pass, velocity))
+					continue;
+				engine::RenderNote each = note;
+				each.velocity = velocity;
+				notes.push_back(each);
+			}
+			return notes;
+		}
+
 		std::vector<engine::RenderController> renderedControllers()
 		{
 			return engine.renderSnapshots().acquire().channels.at(0).controllers;
@@ -177,7 +195,7 @@ TEST_CASE("a note's voice is saved with the project", "[integration]")
 	CHECK(f.note(ids[1]).value("voice", -1) == -1); // no voice: left out of the JSON, still none
 }
 
-TEST_CASE("playback leaves out notes by their probability and varies velocities, the same on every playback", "[unit]")
+TEST_CASE("play probability and velocity variance draw each pass deterministically", "[unit]")
 {
 	Fixture f;
 	std::vector<int64_t> positions;
@@ -189,17 +207,27 @@ TEST_CASE("playback leaves out notes by their probability and varies velocities,
 	REQUIRE(f.rendered().size() == 1); // the note of probability 0 never plays
 	CHECK(f.rendered()[0].pitch == 60);
 
-	// Of many notes of probability 0.5, about half play; the same ones every time the snapshot is made.
+	// Of many notes of probability 0.5, about half play on each pass; the snapshot keeps them all, and the same
+	// pass draws the same ones however often the snapshot is made.
 	const std::vector<uint64_t> half = f.notes(positions, {{"probability", 0.5}});
-	const size_t played = f.rendered().size() - 1;
-	CHECK(played > 16);
-	CHECK(played < 48);
-	const std::vector<engine::RenderNote> first = f.rendered();
+	CHECK(f.rendered().size() == positions.size() + 1);
+	const auto starts = [&f](uint64_t pass)
+	{
+		std::vector<int64_t> found;
+		for (const engine::RenderNote& note : f.played(pass))
+			found.push_back(note.start);
+		return found;
+	};
+	const std::vector<int64_t> first = starts(0);
+	CHECK(first.size() > 16);
+	CHECK(first.size() < 48);
 	f.call("track.set", {{"track", f.track}, {"name", "again"}}); // a new snapshot
-	const std::vector<engine::RenderNote> second = f.rendered();
-	REQUIRE(second.size() == first.size());
-	for (size_t i = 0; i < first.size(); ++i)
-		CHECK(second[i].start == first[i].start);
+	CHECK(starts(0) == first);
+	const std::vector<int64_t> second = starts(1);
+	CHECK(second.size() > 16);
+	CHECK(second.size() < 48);
+	CHECK(second != first);
+	CHECK(starts(1) == second);
 
 	// A positive variance raises velocities by up to that share, a negative one lowers them.
 	Json raise = Json::array();
@@ -208,7 +236,7 @@ TEST_CASE("playback leaves out notes by their probability and varies velocities,
 	f.call("note.set", {{"part", f.part}, {"notes", raise}});
 	const auto base = static_cast<double>(std::lround(0.5 * 65535.0));
 	bool varied = false;
-	for (const engine::RenderNote& note : f.rendered())
+	for (const engine::RenderNote& note : f.played(0))
 	{
 		CHECK(note.velocity >= base - 1.0);
 		CHECK(note.velocity <= (base * 1.5) + 1.0);
@@ -219,7 +247,7 @@ TEST_CASE("playback leaves out notes by their probability and varies velocities,
 	for (const uint64_t id : half)
 		lower.push_back({{"id", id}, {"velocityVariance", -1.0}});
 	f.call("note.set", {{"part", f.part}, {"notes", lower}});
-	for (const engine::RenderNote& note : f.rendered())
+	for (const engine::RenderNote& note : f.played(0))
 		if (note.pitch != 60) // the note without variance
 			CHECK(note.velocity <= base + 1.0);
 	(void)never;
@@ -265,7 +293,7 @@ TEST_CASE("note.apply makes play probability and velocity variance permanent as 
 	const std::vector<uint64_t> ids = f.notes(positions, {{"probability", 0.5}, {"velocityVariance", 0.5}});
 	std::vector<int> playedPitches;
 	std::vector<uint16_t> playedVelocities;
-	for (const engine::RenderNote& note : f.rendered())
+	for (const engine::RenderNote& note : f.played(0))
 	{
 		playedPitches.push_back(note.pitch);
 		playedVelocities.push_back(note.velocity);
@@ -331,7 +359,7 @@ TEST_CASE("note.apply in a shared copy applies that copy's choice to every copy"
 	const auto played = [&](int64_t from, int64_t to)
 	{
 		std::vector<int> pitches;
-		for (const engine::RenderNote& note : f.rendered())
+		for (const engine::RenderNote& note : f.played(0))
 			if (note.start >= from && note.start < to)
 				pitches.push_back(note.pitch);
 		std::sort(pitches.begin(), pitches.end());
@@ -1086,6 +1114,77 @@ TEST_CASE("controller events drawn with controller.line play back", "[integratio
 	}
 	CHECK(volumes == std::vector<int>{0, 64, 127});
 	CHECK(velocity == 127);
+}
+
+TEST_CASE("play probability and velocity variance draw anew on each cycle pass", "[integration]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 4}});
+	f.call("channel.set",
+		{{"channel", f.call("project.get").at("tracks").at(0).at("channel")}, {"instrument", "testSynth"}});
+	std::vector<int64_t> positions;
+	positions.reserve(32);
+	for (int i = 0; i < 32; ++i)
+		positions.push_back(i * (g_quarter / 32));
+	const std::vector<uint64_t> ids = f.notes(positions, {{"probability", 0.5}});
+	constexpr int64_t lap = 24000; // a quarter at 120 bpm and 48 kHz
+	f.call("transport.set", {{"left", 0}, {"right", lap}, {"cycle", true}});
+	f.call("transport.locate", {{"position", 0}});
+	f.call("midi.capture", {{"start", true}});
+	const auto chordSets = [&f]
+	{
+		const int64_t base = f.call("audio.get").at("position").get<int64_t>();
+		f.call("transport.play");
+		f.call("audio.render", {{"frames", 3 * lap}});
+		std::array<std::set<int>, 3> passes;
+		const Json captured = f.call("midi.capture");
+		for (const Json& message : captured.at("captured"))
+		{
+			const auto bytes = message.at("bytes").get<std::vector<int>>();
+			if ((bytes[0] & 0xF0) != 0x90 || bytes[2] == 0)
+				continue;
+			const int64_t position = message.at("position").get<int64_t>() - base;
+			passes.at(static_cast<size_t>(std::min<int64_t>(position / lap, 2))).insert(bytes[1]);
+		}
+		return passes;
+	};
+	const std::array<std::set<int>, 3> first = chordSets();
+	for (const std::set<int>& pass : first)
+	{
+		CHECK(!pass.empty());
+		CHECK(pass.size() < positions.size());
+	}
+	CHECK((first[0] != first[1] || first[1] != first[2]));
+	// Stopping and starting again draws the same passes.
+	f.call("transport.stop");
+	f.call("transport.locate", {{"position", 0}});
+	f.call("midi.capture", {{"start", true}});
+	CHECK((chordSets() == first));
+
+	// Velocity variance draws a new velocity on each pass too.
+	Json fixed = Json::array();
+	for (const uint64_t id : ids)
+		fixed.push_back({{"id", id}, {"probability", 1.0}, {"velocityVariance", 0.5}});
+	f.call("note.set", {{"part", f.part}, {"notes", fixed}});
+	f.call("transport.stop");
+	f.call("transport.locate", {{"position", 0}});
+	f.call("midi.capture", {{"start", true}});
+	const int64_t base = f.call("audio.get").at("position").get<int64_t>();
+	f.call("transport.play");
+	f.call("audio.render", {{"frames", 3 * lap}});
+	std::array<std::set<int>, 3> velocities;
+	const Json captured = f.call("midi.capture");
+	for (const Json& message : captured.at("captured"))
+	{
+		const auto bytes = message.at("bytes").get<std::vector<int>>();
+		if ((bytes[0] & 0xF0) != 0x90 || bytes[2] == 0)
+			continue;
+		const int64_t position = message.at("position").get<int64_t>() - base;
+		velocities.at(static_cast<size_t>(std::min<int64_t>(position / lap, 2))).insert(bytes[2]);
+	}
+	for (const std::set<int>& pass : velocities)
+		CHECK(!pass.empty());
+	CHECK((velocities[0] != velocities[1] || velocities[1] != velocities[2]));
 }
 
 TEST_CASE("the editor views hide the Articulations lane's sound slots lane and collapse its groups", "[unit]")

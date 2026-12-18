@@ -1525,6 +1525,37 @@ namespace gnubase::ui
 		return shiftTo(snapAt(from + (dx * m_view.scale), from), from, true);
 	}
 
+	// A drag of events released outside the window, where RmlUi sends no mouseup: the event area's RmlUi drag ends
+	// with dragend instead. The event is not moved; another window under the mouse may take it (onDropEventElsewhere).
+	void EventDisplay::dragEndedOutside(Rml::Event& event)
+	{
+		if (m_drag != Drag::Events)
+			return;
+		const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();
+		const Rml::Vector2i size = context != nullptr ? context->GetDimensions() : Rml::Vector2i(0, 0);
+		const auto x = event.GetParameter<float>("mouse_x", 0.0F);
+		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
+		if (x >= 0.0F && y >= 0.0F && x < static_cast<float>(size.x) && y < static_cast<float>(size.y))
+			return;
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
+		const bool moved = m_dragMoved || std::abs(x - m_dragX) >= static_cast<float>(g_dragThreshold) * ratio ||
+			std::abs(y - m_dragY) >= static_cast<float>(g_dragThreshold) * ratio;
+		const bool started = m_dragStarted || now() - m_pressTime >= m_dragDelay;
+		if (moved && started)
+			narrowToPressed();
+		m_dragMoved = false;
+		m_dragStarted = false;
+		m_dragToggles = false;
+		m_clickToggles = false;
+		m_drag = Drag::None;
+		m_dragDx = 0.0;
+		m_dragLanes = 0;
+		setLanes();
+		if (moved && started && m_dropEventElsewhere)
+			m_dropEventElsewhere(m_dragEvent, x, y);
+		showPointer();
+	}
+
 	void EventDisplay::areaUp(Rml::Event& event)
 	{
 		const Drag drag = m_drag;

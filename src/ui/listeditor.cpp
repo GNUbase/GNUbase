@@ -518,9 +518,9 @@ namespace gnubase::ui
 						showNudge();
 					}
 				}));
-		// The mouseup that ends a gesture goes to the document (listen), so that it ends wherever the mouse goes up in
-		// it. Past the window's edge RmlUi has no element to send the mouseup to; during a gesture the body is a drag
-		// element (in-gesture), whose dragend comes wherever the button goes up.
+		// The mouseup that ends a gesture goes to the window's context (listen), so that it ends wherever in the window
+		// the mouse goes up. Past the window's edge RmlUi has no element to send the mouseup to; during a gesture the
+		// body is a drag element (in-gesture), whose dragend comes wherever the button goes up.
 		for (const Rml::EventId event : g_events)
 			root.AddEventListener(event, this);
 		// Before a text display takes Enter: Ctrl (Cmd) with it sets every selected event to the value (p. 1255).
@@ -2273,11 +2273,12 @@ namespace gnubase::ui
 				if (const Rml::Element* cell = target->HasAttribute("menu") ? target : target->GetParentNode();
 					cell != nullptr && cell->HasAttribute("menu"))
 					openArticulationMenu(*row);
-			if (event.GetCurrentElement() == m_document.get())
+			if (event.GetCurrentElement() == m_listened.get())
 			{
-				// A left press anywhere in the document while a gesture goes on: the gesture's mouseup never came, as
-				// when the mouse went up outside the window. It ends without its effect before anything hears the
-				// press. Only the bars change, so render() keeps the rows' elements, the press's target among them.
+				// A left press anywhere in the window while a gesture goes on, also in another document such as a
+				// floating panel (#864): the gesture's mouseup never came, as when the mouse went up outside the
+				// window. It ends without its effect before anything hears the press. Only the bars change, so
+				// render() keeps the rows' elements, the press's target among them.
 				if (cancel())
 					render();
 				break;
@@ -2311,7 +2312,7 @@ namespace gnubase::ui
 		case Rml::EventId::Mouseout:
 			// The mouse left the window during a gesture whose drag never started, as when the window lost the focus
 			// before the mouse moved (#1191): no dragend comes, so it ends here without its effect (#1756).
-			if (target == m_document.get() && !m_dragged && cancel())
+			if (target == m_keyDocument.get() && !m_dragged && cancel())
 				render();
 			break;
 		case Rml::EventId::Click:
@@ -2358,7 +2359,7 @@ namespace gnubase::ui
 
 	void ListEditor::press(Rml::Event& event)
 	{
-		// The document's mousedown in the capture phase (ProcessEvent) has ended a gesture whose end never came.
+		// The window's mousedown in the capture phase (ProcessEvent) has ended a gesture whose end never came.
 		m_dragged = false;
 		begin(event);
 		if (m_gesture == Gesture::None)
@@ -2381,23 +2382,26 @@ namespace gnubase::ui
 		return shown;
 	}
 
-	void ListEditor::listen(bool document)
+	void ListEditor::listen(bool on)
 	{
-		if (Rml::Element* listened = m_document.get())
+		if (Rml::Element* listened = m_listened.get())
 		{
 			listened->RemoveEventListener(Rml::EventId::Mouseup, this);
 			listened->RemoveEventListener(Rml::EventId::Mouseout, this);
 			listened->RemoveEventListener(Rml::EventId::Mousedown, this, true);
 		}
-		m_document.reset();
-		if (const Rml::Element* root = m_root.get(); document && root != nullptr)
-			if (Rml::ElementDocument* owner = root->GetOwnerDocument())
+		m_listened.reset();
+		// The context's root element, the parent of its documents, hears them in every document of the window: a drag
+		// released over a floating panel ends there, and a press there ends one whose mouseup never came (#864).
+		if (const Rml::Element* root = m_root.get(); on && root != nullptr)
+			if (Rml::Context* context = root->GetContext(); context != nullptr && context->GetRootElement() != nullptr)
 			{
-				owner->AddEventListener(Rml::EventId::Mouseup, this);
-				owner->AddEventListener(Rml::EventId::Mouseout, this);
-				// In the capture phase: before the press reaches the root or anything else in the document.
-				owner->AddEventListener(Rml::EventId::Mousedown, this, true);
-				m_document = owner->GetObserverPtr();
+				Rml::Element* top = context->GetRootElement();
+				top->AddEventListener(Rml::EventId::Mouseup, this);
+				top->AddEventListener(Rml::EventId::Mouseout, this);
+				// In the capture phase: before the press reaches the root or anything else in the window.
+				top->AddEventListener(Rml::EventId::Mousedown, this, true);
+				m_listened = top->GetObserverPtr();
 			}
 	}
 

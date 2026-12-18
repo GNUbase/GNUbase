@@ -140,6 +140,9 @@ namespace gnubase::engine
 		}
 		// Command thread: the MIDI preference Reset on Stop.
 		void setMidiResetOnStop(bool on) { m_midiResetOnStop.store(on, std::memory_order_relaxed); }
+		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the quick controls'
+		// remote control, or "" for none (#195).
+		void setQuickControlRemoteInput(const std::string& key) { m_midi.setRemoteControlInput(key); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -371,6 +374,9 @@ namespace gnubase::engine
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;
 			std::bitset<g_graphChannels> recordInputs;
+			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
+			// latency (#71); zero for device-input feeds and while adjustRecordLatency is off.
+			std::array<uint32_t, g_graphChannels> recordLatencies{};
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -437,8 +443,8 @@ namespace gnubase::engine
 		void waitForDevice();
 		// Opens the device again with the parameters, and starts it again if it was running.
 		void reopen(const Json& parameters, bool running);
-		void set(const Json& changes);              // audio.set
-		int64_t recordOffset() const;               // from the device's latency and the record shift
+		void set(const Json& changes); // audio.set
+		int64_t recordOffset() const;  // from the device's latency, the record shift and the main mix's path latency
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
@@ -521,6 +527,9 @@ namespace gnubase::engine
 		// What the chord pads' remote keys did since the last call, as chordPads.remoteInput takes it; null for
 		// nothing. Only one thread at a time: the cue thread, or the command thread while it doesn't run.
 		Json padEvents();
+		// The control changes the quick controls' remote control input received since the last call, as
+		// quickControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		Json quickControlRemoteEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
 		// (automation.pluginChanges), one command per gesture or run of changes without one.
 		void postPluginChanges();
@@ -681,8 +690,12 @@ namespace gnubase::engine
 
 		// Latency compensation and monitoring (docs/features/latency-and-monitoring.md), set with the device.
 		int64_t m_recordShift = 0;
-		// input + output latency - record shift, from 0 to g_maxRecordOffset. Written by the command thread, taken by
-		// the audio thread at the start of each block.
+		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency.
+		bool m_adjustRecordLatency = true;
+		// The main mix's path latency of the last compiled graph, in frames.
+		uint32_t m_recordLatency = 0;
+		// input + output latency + the path latency while adjusting - record shift, from 0 to g_maxRecordOffset.
+		// Written by the command thread, taken by the audio thread at the start of each block.
 		std::atomic<int64_t> m_recordOffset{0};
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.

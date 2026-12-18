@@ -323,6 +323,15 @@ namespace gnubase::engine::midi
 		}
 	}
 
+	std::map<std::string, std::string> deviceOutputs(const Json& devices)
+	{
+		std::map<std::string, std::string> outputs;
+		for (const auto& [name, device] : devices.items())
+			if (std::string output = device.value("output", std::string()); !output.empty())
+				outputs.emplace(name, std::move(output));
+		return outputs;
+	}
+
 	Json devicesSchema()
 	{
 		return {{"type", "object"},

@@ -231,12 +231,15 @@ namespace gnubase::engine
 		// graph feeds the tracks that record a bus or channel, graphSources of its channels, which arrives
 		// where it is played: each frame of them is kept until a chunk reads it offset frames later. graphInputs names
 		// processed device-input feeds, which already incurred device latency and are read without that extra delay.
+		// graphLatencies gives the path latency of each graph feed, which is subtracted from the delay the graph feed
+		// is read back by when recordings follow the graph's latency (#71); zero or none for no adjustment.
 		// What came in at all MIDI inputs goes into a retrospective buffer of its own, that of channel 0 (Insert from
 		// All MIDI Inputs, #641).
 		void process(const audio::DeviceBlock& block, const PlayedPositions& played, int64_t offset,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs,
 			const float* const* graph = nullptr, size_t graphSources = 0,
-			const std::bitset<g_graphChannels>& graphInputs = {}) noexcept;
+			const std::bitset<g_graphChannels>& graphInputs = {},
+			const std::array<uint32_t, g_graphChannels>* graphLatencies = nullptr) noexcept;
 
 		// Command thread, while it calls process itself (an offline render): if the chunks the audio thread sent fill
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
@@ -390,6 +393,7 @@ namespace gnubase::engine
 		// The graph's fed audio: its frames per channel, a power of two, and the record offset send reads it back by.
 		size_t m_graphStride = 0;
 		int64_t m_sendDelay = 0;
+		std::array<uint32_t, g_graphChannels> m_graphLatencies{};
 		std::bitset<g_graphChannels> m_graphInputs; // device input feeds are read without the graph send delay
 		std::vector<float> m_graph; // g_graphChannels rings of m_graphStride frames, one after the other
 		std::atomic<bool> m_armed{false};

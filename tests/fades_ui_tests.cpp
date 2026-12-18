@@ -15,6 +15,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -192,6 +193,32 @@ namespace
 			if (entry.at("command") == name)
 				found.push_back(entry.at("parameters"));
 		return found;
+	}
+
+	// An element of the main window's documents, for what the DOM tools don't show.
+	Rml::Element* rmlElement(test::UiApp& app, const std::string& selector)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
+				return found;
+		return nullptr;
+	}
+
+	const ui::Curve* curveOf(test::UiApp& app, const std::string& selector)
+	{
+		return dynamic_cast<const ui::Curve*>(rmlElement(app, selector));
+	}
+
+	// A curve's value at a position, from its points when there is one there.
+	std::optional<double> curveValue(const ui::Curve* curve, double position)
+	{
+		if (curve == nullptr)
+			return std::nullopt;
+		for (const ui::CurvePoint& point : curve->points())
+			if (std::abs(point.position - position) < 1e-9)
+				return point.value;
+		return std::nullopt;
 	}
 }
 
@@ -1039,6 +1066,178 @@ TEST_CASE(
 	CHECK_FALSE(crossfade.contains("outPoints"));
 }
 
+TEST_CASE(
+	"the crossfade editor edits splice points with the Overlap controls and shows the Splice Point Offset", "[ui]")
+{
+	// Reference manual pp. 390-392: the dotted vertical line marks each fade's splice point, the Overlap controls
+	// move them (together with Symmetric Fades, and always together in equal gain and equal power), and the Splice
+	// Point Offset shows their distance.
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	const auto overlap = [&app](const char* side)
+	{ return std::stod(element(app, std::string("#crossfade-") + side + "-overlap").at("value").get<std::string>()); };
+	const auto offset = [&app] { return attributes(app, "#crossfade-splice-offset").at("value").get<std::string>(); };
+	const auto splice = [&app](const char* side)
+	{ return attributes(app, std::string("#crossfade-") + side + "-display").at("splice").get<std::string>(); };
+	const auto lineAt = [&app](const char* side, double x)
+	{ return curveValue(curveOf(app, std::string("#crossfade-") + side + "-display curve.line"), x).value_or(-1.0); };
+
+	CHECK(overlap("in") == Catch::Approx(50.0));
+	CHECK(overlap("out") == Catch::Approx(50.0));
+	CHECK(std::stod(offset()) == Catch::Approx(0.0));
+	for (const char* side : {"in", "out"})
+	{
+		CHECK(splice(side) == "0.5");
+		const ui::Curve* line = curveOf(app, std::string("#crossfade-") + side + "-display curve.splice");
+		REQUIRE(line != nullptr);
+		CHECK(line->dashed());
+		REQUIRE(line->points().size() == 2);
+		CHECK(line->points()[0].position == Catch::Approx(0.5));
+		CHECK(line->points()[1].position == Catch::Approx(0.5));
+	}
+
+	// Equal gain: the fade out follows the fade in, splice point included, so editing the fade in's Overlap moves
+	// both. A linear curve with its splice point at 0.25 is halfway at 0.25, not at 0.5.
+	type(app, "#crossfade-in-overlap", "25");
+	CHECK(overlap("in") == Catch::Approx(25.0));
+	CHECK(overlap("out") == Catch::Approx(25.0));
+	CHECK(std::stod(offset()) == Catch::Approx(0.0));
+	CHECK(splice("in") == "0.25");
+	CHECK(splice("out") == "0.25");
+	CHECK(lineAt("in", 0.25) == Catch::Approx(0.5).margin(0.001));
+	CHECK(lineAt("out", 0.25) == Catch::Approx(0.5).margin(0.001));
+	const ui::Curve* mark = curveOf(app, "#crossfade-in-display curve.splice");
+	REQUIRE(mark != nullptr);
+	REQUIRE(mark->points().size() == 2);
+	CHECK(mark->points()[0].position == Catch::Approx(0.25));
+
+	// Custom: each fade has its own splice point and the Splice Point Offset shows the distance between them.
+	choose(app, "#crossfade-mode", 2); // custom
+	type(app, "#crossfade-out-overlap", "75");
+	CHECK(overlap("in") == Catch::Approx(25.0));
+	CHECK(overlap("out") == Catch::Approx(75.0));
+	CHECK(std::stod(offset()) == Catch::Approx(50.0));
+	CHECK(splice("in") == "0.25");
+	CHECK(splice("out") == "0.75");
+	CHECK(lineAt("out", 0.75) == Catch::Approx(0.5).margin(0.001));
+
+	// A point added where the stretched curve is halfway gets that position on the curve.
+	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.25, 0.8), ui::MouseButton::Left, 1, {});
+	REQUIRE(shownPoints(app, "#crossfade-in-display").size() == 1);
+	CHECK(near(shownPoints(app, "#crossfade-in-display").at(0), 0.5, 0.8));
+
+	// Symmetric Fades links them: editing one moves the other, and the offset is 0 again.
+	click(app, "#crossfade-symmetric");
+	type(app, "#crossfade-in-overlap", "40");
+	CHECK(overlap("out") == Catch::Approx(40.0));
+	CHECK(std::stod(offset()) == Catch::Approx(0.0));
+	CHECK(splice("out") == "0.4");
+	const ui::Curve* symmetricMark = curveOf(app, "#crossfade-out-display curve.splice");
+	REQUIRE(symmetricMark != nullptr);
+	REQUIRE(symmetricMark->points().size() == 2);
+	CHECK(symmetricMark->points()[0].position == Catch::Approx(0.4));
+
+	// An overlap that isn't between 0 and 100 percent is refused and keeps the dialog open.
+	type(app, "#crossfade-in-overlap", "120");
+	click(app, "#crossfade-ok");
+	CHECK(open(app, "#crossfade-editor"));
+	CHECK_THAT(
+		element(app, "#crossfade-message").value("text", std::string()), Catch::Matchers::ContainsSubstring("Overlap"));
+	type(app, "#crossfade-in-overlap", "40");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("mode") == "custom");
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.4));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.4));
+}
+
+TEST_CASE("the crossfade editor keeps the exact splice points it shows when OK changes nothing", "[ui]")
+{
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("crossfade.set",
+		{{"from", events.first}, {"to", events.second}, {"mode", "custom"}, {"splicePoint", 0.123456},
+			{"outSplicePoint", 0.654321}});
+	REQUIRE(app.waitUntil(
+		[&display]
+		{
+			const Json crossfade = display.project().at("audioEvents")[1].at("crossfade");
+			return crossfade.is_object() && crossfade.contains("splicePoint") && crossfade.contains("outSplicePoint");
+		}));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	CHECK(attributes(app, "#crossfade-splice-offset").at("value") == "53.1");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	const Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("splicePoint") == 0.123456);
+	CHECK(crossfade.at("outSplicePoint") == 0.654321);
+}
+
+TEST_CASE("the crossfade editor's As Default and presets keep the splice points", "[ui]")
+{
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
+	app.call("event.crossfade", {{"events", {events.first, events.second}}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	display.select({events.first, events.second});
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-mode", 2); // custom
+	type(app, "#crossfade-in-overlap", "25");
+	type(app, "#crossfade-out-overlap", "75");
+	click(app, "#crossfade-default");
+	const Json settings = {{"mode", "custom"}, {"shape", "linear"}, {"outShape", "linear"}, {"length", 0.25},
+		{"splicePoint", 0.25}, {"outSplicePoint", 0.75}};
+	CHECK(app.call("settings.get", {{"key", "editing.defaultCrossfade"}}).at("value") == settings);
+	type(app, "#crossfade-preset-name", "Split");
+	click(app, "#crossfade-preset-save");
+	CHECK(app.call("crossfade.presets").at("presets") ==
+		Json::array({{{"name", "Split"}, {"factory", false}, {"crossfade", settings}}}));
+	click(app, "#crossfade-cancel");
+	closes(app, "#crossfade-editor");
+
+	// Recall Default shows them, their offset, and the displays' splice lines, and OK gives them to the crossfade.
+	app.call("crossfade.set", {{"from", events.first}, {"to", events.second}, {"mode", "equalPower"}});
+	REQUIRE(app.waitUntil(
+		[&display] { return display.project().at("audioEvents")[1].at("crossfade").at("mode") == "equalPower"; }));
+	run(app, "audio.crossfade", "#crossfade-editor");
+	click(app, "#crossfade-recall-default");
+	CHECK(element(app, "#crossfade-mode").at("value") == "custom");
+	CHECK(std::stod(element(app, "#crossfade-in-overlap").at("value").get<std::string>()) == Catch::Approx(25.0));
+	CHECK(std::stod(element(app, "#crossfade-out-overlap").at("value").get<std::string>()) == Catch::Approx(75.0));
+	CHECK(attributes(app, "#crossfade-splice-offset").at("value") == "50.0");
+	CHECK(attributes(app, "#crossfade-in-display").at("splice") == "0.25");
+	CHECK(attributes(app, "#crossfade-out-display").at("splice") == "0.75");
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	Json crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("mode") == "custom");
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.25));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.75));
+
+	// A preset shows its splice points too.
+	run(app, "audio.crossfade", "#crossfade-editor");
+	choose(app, "#crossfade-preset", 1);
+	CHECK(std::stod(element(app, "#crossfade-in-overlap").at("value").get<std::string>()) == Catch::Approx(25.0));
+	CHECK(std::stod(element(app, "#crossfade-out-overlap").at("value").get<std::string>()) == Catch::Approx(75.0));
+	click(app, "#crossfade-ok");
+	closes(app, "#crossfade-editor");
+	crossfade = eventOf(app, events.second).at("crossfade");
+	CHECK(crossfade.at("splicePoint").get<double>() == Catch::Approx(0.25));
+	CHECK(crossfade.at("outSplicePoint").get<double>() == Catch::Approx(0.75));
+}
+
 TEST_CASE("the crossfade editor's Equal Power mode disables the curve fields and displays", "[ui]")
 {
 	// Reference manual p. 391: equal power crossfades' curves can't be reshaped; OK drops the points shown.
@@ -1171,16 +1370,6 @@ TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the
 
 namespace
 {
-	// An element of the main window's documents, for what the DOM tools don't show.
-	Rml::Element* rmlElement(test::UiApp& app, const std::string& selector)
-	{
-		Rml::Context& context = app.main().context();
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-			if (Rml::Element* found = context.GetDocument(i)->QuerySelector(selector))
-				return found;
-		return nullptr;
-	}
-
 	const ui::Waveform* waveIn(test::UiApp& app, const std::string& selector)
 	{
 		return dynamic_cast<const ui::Waveform*>(rmlElement(app, selector));

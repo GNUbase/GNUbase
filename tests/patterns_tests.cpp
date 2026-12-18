@@ -107,6 +107,18 @@ namespace
 			return notes;
 		}
 
+		size_t playedCount(uint64_t pass = 0)
+		{
+			size_t count = 0;
+			for (const engine::RenderNote& note : rendered())
+			{
+				uint16_t velocity = 0;
+				if (note.playsOn(pass, velocity))
+					++count;
+			}
+			return count;
+		}
+
 		// Sixteenths in samples at the project's 120 bpm.
 		int64_t at(double sixteenths) const { return std::llround(sixteenths * rate / 8.0); }
 
@@ -559,11 +571,12 @@ TEST_CASE("a step's probability and velocity variance play as a note's, differen
 {
 	Fixture f;
 	f.lanes({{{"pitch", 36}, {"steps", {{{"index", 0}, {"probability", 0.5}}}}}}, {{"length", 1}});
-	// 16 repeats in a bar: some play, some don't, and the same ones every time.
-	const size_t played = f.rendered().size();
+	// 16 repeats in a bar: some play, some don't, and the same pass draws the same ones every time.
+	const size_t played = f.playedCount();
 	CHECK(played > 0);
 	CHECK(played < 16);
-	CHECK(f.rendered().size() == played);
+	CHECK(f.playedCount() == played);
+	CHECK(f.rendered().size() == 16);
 }
 
 TEST_CASE("a pattern event converts to a MIDI part with the notes it played", "[unit]")
@@ -581,7 +594,7 @@ TEST_CASE("a pattern event converts to a MIDI part with the notes it played", "[
 	CHECK(notes[0].at("probability") == 0.5);
 	CHECK(notes[1].at("position") == 8 * g_quarter / 4);
 	CHECK(std::lround(notes[1].at("velocity").get<double>() * 127) == 64);
-	CHECK(!f.rendered().empty()); // the step without a chance always plays
+	CHECK(f.playedCount() >= 1); // the step without a chance always plays
 	CHECK_THAT(f.fails("pattern.convert", {{"part", f.part}}), ContainsSubstring("isn't a pattern event"));
 	f.call("history.undo");
 	CHECK(f.rendered().size() == before.size());

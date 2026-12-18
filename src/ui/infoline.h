@@ -62,7 +62,7 @@ namespace gnubase::ui
 	class InfoLine final : private Rml::EventListener
 	{
 	public:
-		InfoLine(EventDisplay& display, EngineBinding& binding, Rml::Element& root);
+		InfoLine(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root);
 		~InfoLine() override;
 		InfoLine(const InfoLine&) = delete;
 		InfoLine& operator=(const InfoLine&) = delete;
@@ -206,6 +206,7 @@ namespace gnubase::ui
 
 		EventDisplay& m_display;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		const std::string m_stepOwner; // begins the whats of its steps (EngineBinding::stepOwner)
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<uint64_t> m_selection;             // shown, or asked for
@@ -247,9 +248,9 @@ namespace gnubase::ui
 		std::optional<RangeSelection> m_range;                   // the display's selection range, shown
 		bool m_showsRange = false;                               // the range changed last
 		std::function<std::vector<int64_t>()> m_signatureSource;
-		std::vector<int64_t> m_signatureSelection;   // shown
-		bool m_showsSignatures = false;              // the time signature events' selection changed last
-		ClickPatternEditor m_clickEditor{m_binding}; // on the event shown's own pattern
+		std::vector<int64_t> m_signatureSelection;              // shown
+		bool m_showsSignatures = false;                         // the time signature events' selection changed last
+		ClickPatternEditor m_clickEditor{m_binding, m_strings}; // on the event shown's own pattern
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

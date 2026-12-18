@@ -391,8 +391,8 @@ namespace gnubase::ui
 
 	// The lane.
 
-	SignatureLane::SignatureLane(EventDisplay& display, EngineBinding& binding)
-		: m_display(display), m_binding(binding), m_row(binding, display.eventArea())
+	SignatureLane::SignatureLane(EventDisplay& display, EngineBinding& binding, const StringTable& strings)
+		: m_display(display), m_binding(binding), m_strings(strings), m_row(binding, display.eventArea())
 	{
 		m_row.onRefusal([this](const std::string& error) { m_display.showRefusal(error); });
 		m_row.onSelect(
