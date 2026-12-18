@@ -67,7 +67,7 @@ TEST_CASE("Alt that a window manager's shortcut moved or resized the window with
 	releaseAlt(app);
 	REQUIRE(visible(app, "#file"));
 	app.ui().key(std::nullopt, "Escape");
-	REQUIRE_FALSE(visible(app, "#file"));
+	REQUIRE(!visible(app, "#file"));
 
 	// Alt and a mouse drag that the window manager takes moves the window: GNUbase sees only Alt, and the move.
 	for (const SDL_EventType change : {SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_RESIZED,
@@ -77,7 +77,7 @@ TEST_CASE("Alt that a window manager's shortcut moved or resized the window with
 		pressAlt(app);
 		push(app, change);
 		releaseAlt(app);
-		CHECK_FALSE(visible(app, "#file"));
+		CHECK(!visible(app, "#file"));
 	}
 
 	// The next Alt alone counts again.
