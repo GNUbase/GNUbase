@@ -952,7 +952,7 @@ TEST_CASE("quickControl.loadDefaults gets the defaults of a hosted effect insert
 	{
 		CHECK(slot(many, index).at("name") == "Parameter " + std::to_string(index));
 		CHECK(slot(many, index).at("target") ==
-			Json{{"type", "plugin"}, {"slot", stressSlot}, {"parameter", 100 + (index - 1) * 7}});
+			Json{{"type", "plugin"}, {"slot", stressSlot}, {"parameter", 100 + ((index - 1) * 7)}});
 	}
 }
 #endif
