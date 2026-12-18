@@ -1082,7 +1082,7 @@ namespace gnubase::engine
 			if (bus.direction != BusDirection::Output || bus.parent >= 0 || bus.parentChannel != 0)
 				continue;
 			if ((bus.directRouting.actives & 1u) != 0)
-				hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix});
+				hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}});
 			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
 			{
 				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
@@ -1094,7 +1094,7 @@ namespace gnubase::engine
 				const int index = static_cast<int>(desc.nodes.size());
 				desc.nodes.push_back(std::move(node));
 				desc.audio.push_back({static_cast<int>(b), index});
-				BusLink link{index, {}, bus.mainMix};
+				BusLink link{index, {}, bus.mainMix, {}};
 				for (const std::string& name : route.ports)
 				{
 					const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
@@ -1194,7 +1194,19 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
 			{
-				program->mainPorts = ports[b];
+				if (!hardware[b].empty())
+					program->mainPorts = hardware[b].front().ports;
+				const int channels = channelCount(snapshot.busses[b].format);
+				program->monitorBuffer.resize(static_cast<size_t>(channels) * format.blockSize);
+				for (int c = 0; c < channels; ++c)
+				{
+					program->monitorAudio.push_back(
+						program->monitorBuffer.data() + (static_cast<size_t>(c) * format.blockSize));
+					program->monitorPorts.push_back(c);
+				}
+				for (BusLink& link : hardware[b])
+					link.monitorGains = conversionGains(snapshot.busses[b].format,
+						desc.nodes.at(static_cast<size_t>(link.node)).format, desc.centerGain);
 				program->stereoMain = playsTestSignal(snapshot.busses[b]);
 			}
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
@@ -1204,7 +1216,7 @@ namespace gnubase::engine
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
 			if (snapshot.busses[b].direction == BusDirection::Input)
-				program->inputs.push_back({static_cast<int>(b), std::move(ports[b])});
+				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}});
 			else
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
@@ -2742,8 +2754,7 @@ namespace gnubase::engine
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
-		m_audition.process(block.outputs, format.outputChannels, program.mainPorts, block.frames);
-		playTestSignal(block, program.mainPorts, program.stereoMain);
+		outputMonitoring(block, program);
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program.mainPorts, transport.playing);
 
@@ -2766,9 +2777,6 @@ namespace gnubase::engine
 		const float dimFrom = m_dim;
 		const float dimTo = program.listening ? program.listen.dim : 1.0f;
 		m_dim = dimTo;
-		const float levelFrom = m_listenLevel;
-		const float levelTo = program.listen.level;
-		m_listenLevel = levelTo;
 		for (size_t l = 0; l < program.outputs.size(); ++l)
 		{
 			const BusLink& link = program.outputs[l];
@@ -2792,19 +2800,48 @@ namespace gnubase::engine
 					out[i] += in[i] * (dimFrom + (step * static_cast<float>(i + 1)));
 			}
 		}
-		if (program.listenNode < 0)
-			return;
+	}
+
+	void AudioEngine::outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept
+	{
+		// Audition and the test oscillator advance once, regardless of the number of active speaker sets.
+		for (float* channel : program.monitorAudio)
+			std::fill_n(channel, block.frames, 0.0f);
+		const float levelFrom = m_listenLevel;
+		const float levelTo = program.listen.level;
+		m_listenLevel = levelTo;
 		const float step = (levelTo - levelFrom) / static_cast<float>(block.frames);
-		float* const* listen = program.graph.audio(program.listenNode);
-		for (size_t c = 0; c < program.mainPorts.size(); ++c)
+		if (program.listenNode >= 0)
 		{
-			const int port = program.mainPorts[c];
-			if (port < 0 || port >= outputChannels)
+			const float* const* listen = program.graph.audio(program.listenNode);
+			for (size_t c = 0; c < program.monitorAudio.size(); ++c)
+				for (uint32_t i = 0; i < block.frames; ++i)
+					program.monitorAudio[c][i] += listen[c][i] * (levelFrom + (step * static_cast<float>(i + 1)));
+		}
+		m_audition.process(program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
+			program.monitorPorts, block.frames);
+		audio::DeviceBlock monitoring = block;
+		monitoring.outputs = program.monitorAudio.data();
+		playTestSignal(monitoring, program.monitorPorts, program.stereoMain);
+		const int outputChannels = m_device->format().outputChannels;
+		for (const BusLink& link : program.outputs)
+		{
+			if (!link.mainMix)
 				continue;
-			float* out = block.outputs[port];
-			const float* in = listen[c];
-			for (uint32_t i = 0; i < block.frames; ++i)
-				out[i] += in[i] * (levelFrom + (step * static_cast<float>(i + 1)));
+			for (size_t c = 0; c < link.ports.size(); ++c)
+			{
+				const int port = link.ports[c];
+				if (port < 0 || port >= outputChannels)
+					continue;
+				for (size_t s = 0; s < program.monitorAudio.size(); ++s)
+				{
+					const float gain = link.monitorGains[(c * program.monitorAudio.size()) + s];
+					if (gain == 0.0f)
+						continue;
+					for (uint32_t i = 0; i < block.frames; ++i)
+						block.outputs[port][i] += program.monitorAudio[s][i] * gain;
+				}
+			}
 		}
 	}
 

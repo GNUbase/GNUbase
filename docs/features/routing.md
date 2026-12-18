@@ -35,15 +35,19 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   exactly. A project read from a file keeps the first slot that uses a destination and drops the later ones with a
   warning.
 - **Output-bus direct routing** (pp. 492–494). An output bus ends project routing: its slots select hardware port
-  mappings, never other project busses or channels. Slot 1   mirrors its existing `ports` and format and defines its
-  channel width. Slots 2–8 carry that signal after the bus's   processing and fader, converted to each slot's hardware
-  format. `bus.set` accepts `directRouting`, with `summing` and   partial `routes` items (`slot`, `format`, `ports`,
-  `active`). Activating a slot switches to it unless summing is on;   then several slots play together. Leaving summing
-  keeps the lowest active slot, falling back to slot 1 if none.   Clearing an extra slot's `ports` with `[]` deactivates
-  it; slot 1's `[]` restores automatic device ports. Input and   child busses have no direct slots. Native projects, bus
-  presets and the last used bus configuration preserve these   mappings and switches. Missing ports remain silent and
-  are reported by `audio.ports`; `bus.remapPorts` includes every   slot. Hardware direct monitoring falls back to the
-  graph when the destination bus switches or sums hardware routes.
+  mappings, never other project busses or channels. Slot 1 mirrors its existing `ports` and format and defines its
+  channel width. Slots 2–8 carry that signal after the bus's processing and fader, converted to each slot's hardware
+  format. `bus.set` accepts `directRouting`, with `summing` and partial `routes` items (`slot`, `format`, `ports`,
+  `active`). Activating a slot switches to it unless summing is on; then several slots play together. Leaving summing
+  keeps the lowest active slot, falling back to slot 1 if none. Clearing an extra slot's `ports` with `[]` deactivates
+  it; slot 1's `[]` restores automatic device ports. Input and child busses have no direct slots. Native projects, bus
+  presets and the last used bus configuration preserve these mappings and switches. Missing ports remain silent and are
+  reported by `audio.ports`; `bus.remapPorts` includes every slot. Hardware direct monitoring falls back to the graph
+  when the destination bus switches or sums hardware routes. Listen, audition and the test signal follow every active
+  hardware mapping, converted to its format. The main and loudness meters measure the first active slot in slot order,
+  rather than counting the same mix once per speaker set. Hardware slots currently allow overlapping and identical
+  mappings: in Summing Mode, two active identical mappings add the signal twice on those ports. Whether to refuse
+  identical mappings is undecided; this differs from channel destinations, which must be unique.
 - **Group/effect child destinations** (p. 43). `bus.add` accepts a group/effect channel id as `parent` and an optional
   `parentChannels` mapping, as for input/output children. Outputs and sends route to the child's id. The graph maps the
   child into the parent's first processing node, preserving its inserts and fader. Solo follows the parent through this
@@ -328,6 +332,8 @@ punch-out. External devices (#1867) and Control Room (#191) are outside the firs
   `tests/mixerwindow_tests.cpp` checks child sends and exclusion through a parent's off sends.
   `tests/trackpresets_tests.cpp`, `tests/renderinplace_tests.cpp` and `tests/mixerviews_tests.cpp` cover child
   destinations in file transfer, complete-path rendering and connected-channel lists.
+- `tests/bus_tests.cpp`: switched and summed main-mix hardware routes carry Listen, audition and the test signal, with
+  mono downmixing and wider speaker mappings, and the main meter follows the active output.
 - `tests/bus_tests.cpp`: group/effect child mappings and invalid parents, graph entry before inserts, nested mapped
   playback and solo, cycle prevention through outputs and off sends, parent removal and subtree duplication with undo,
   project persistence and XML fallback, preserving children when hardware presets change, pasting child sends without

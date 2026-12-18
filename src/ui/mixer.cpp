@@ -1472,7 +1472,6 @@ namespace gnubase::ui
 			setEnabled(*button, redo);
 	}
 
-	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.
 	void Mixer::requestHardwarePorts()
 	{
 		m_binding.send("audio.ports", Json::object(),
@@ -1590,6 +1589,7 @@ namespace gnubase::ui
 		m_binding.send("bus.set", {{"bus", channel->id}, {"directRouting", {{"routes", {std::move(route)}}}}});
 	}
 
+	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.
 	void Mixer::requestProject()
 	{
 		if (m_loading)

@@ -261,6 +261,73 @@ TEST_CASE("output bus direct routes play post fader to switched or summed hardwa
 	CHECK(outputPeaks(client, 6)[2] == 0.0f);
 }
 
+TEST_CASE("the main mix's hardware routes carry Listen audition and the test signal with metering", "[integration]")
+{
+	const std::string source = GENERATE("listen", "audition", "test signal", "mix");
+	const std::string format = GENERATE("mono", "stereo", "5.1");
+	const bool summing = GENERATE(false, true);
+	CAPTURE(source, format, summing);
+	Engine engine;
+	Client client(engine);
+	openDevice(client, 2, 8);
+	const ObjectId out = mainMix(client);
+	int width = 2;
+	if (format == "mono")
+		width = 1;
+	else if (format == "5.1")
+		width = 6;
+	Json ports = Json::array();
+	for (int c = 0; c < width; ++c)
+		ports.push_back("Output " + std::to_string(c + 3));
+	run(client, "bus.set",
+		{{"bus", out},
+			{"directRouting", {{"routes", {{{"slot", 2}, {"format", format}, {"ports", ports}, {"active", true}}}}}}});
+	if (summing)
+		run(client, "bus.set",
+			{{"bus", out}, {"directRouting", {{"summing", true}, {"routes", {{{"slot", 1}, {"active", true}}}}}}});
+	const test::TempDir dir;
+	if (source == "listen")
+	{
+		// Only Listen reaches the main mix: the track's ordinary output is disconnected.
+		const ObjectId channel = addTrack(client, 0);
+		run(client, "channel.set", {{"channel", channel}, {"listen", true}});
+	}
+	else if (source == "audition")
+	{
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples.assign(19200, g_sinePeak);
+		const std::string file = (dir.path() / "audition.wav").u8string();
+		test::writeWav(file, audio);
+		const Json media = run(client, "media.add", {{"path", file}}).at("media").at("id");
+		run(client, "audition.start", {{"media", media}, {"position", 0}});
+	}
+	else if (source == "test signal")
+	{
+		run(client, "audio.testSignal", {{"enabled", true}});
+	}
+	else
+	{
+		addTrack(client, out);
+	}
+	run(client, "audio.render", {{"frames", 256}}); // finish the Listen and monitoring glides
+	run(client, "meter.reset");
+	const std::vector<float> peaks = outputPeaks(client, 8, 4800); // fill the meter's measurement window
+	CHECK(sounds(peaks[0], summing ? 1.0f : 0.0f));
+	CHECK(sounds(peaks[1], summing ? 1.0f : 0.0f));
+	CHECK(sounds(peaks[2], format == "mono" ? static_cast<float>(std::sqrt(2.0)) : 1.0f));
+	CHECK(sounds(peaks[3], format == "mono" ? 0.0f : 1.0f));
+	for (size_t c = 4; c < peaks.size(); ++c)
+		CHECK(peaks[c] == 0.0f);
+	const Json main = run(client, "meter.get").at("main");
+	REQUIRE(!main.at("peak").empty());
+	REQUIRE(main.at("peak")[0].is_number());
+	CHECK(main.at("peak")[0].get<double>() > -21.0);
+	CHECK(main.at("peak")[0].get<double>() < -16.0);
+	REQUIRE(main.at("truePeak")[0].is_number());
+	CHECK(main.at("truePeak")[0].get<double>() > -21.0);
+}
+
 TEST_CASE("busses use device ports by name, one per channel", "[unit]")
 {
 	Engine engine;
