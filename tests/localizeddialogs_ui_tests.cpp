@@ -1110,14 +1110,14 @@ TEST_CASE("the Transport menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "transport-menu");
+	CHECK(auditMenu(app, "transport-menu") == 6);
 }
 
 TEST_CASE("the Studio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	auditMenu(app, "studio-menu");
+	CHECK(auditMenu(app, "studio-menu") == 1);
 }
 
 TEST_CASE("the Track Versions pop-up menu has no untranslated text in pseudo mode", "[ui]")
@@ -1137,7 +1137,7 @@ TEST_CASE("the Track Versions pop-up menu has no untranslated text in pseudo mod
 			const Json found = app.ui().dom(std::nullopt, "#track-versions-menu menuitem[version]", 0).at("elements");
 			return !found.empty();
 		}));
-	auditOpenedMenu(app, "track-versions-menu");
+	auditOpenedMenu(app, "#track-versions-menu");
 	app.ui().key(std::nullopt, "Escape");
 	app.shell().step(std::chrono::milliseconds(0));
 }
@@ -1166,7 +1166,7 @@ TEST_CASE("the Track Visibility Configurations have no untranslated text in pseu
 			const Json found = app.ui().dom(std::nullopt, "#track-visibility-configurations-menu", 0).at("elements");
 			return found.size() == 1 && found[0].at("visible") == true;
 		}));
-	auditOpenedMenu(app, "track-visibility-configurations-menu");
+	auditOpenedMenu(app, "#track-visibility-configurations-menu");
 
 	// Add Configuration's dialog, its title and the reason a taken name keeps it open.
 	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[visibility-configuration=add]");
@@ -1200,7 +1200,7 @@ TEST_CASE("the Track Visibility Configurations have no untranslated text in pseu
 			const Json found = app.ui().dom(std::nullopt, "#track-visibility-sync-menu", 0).at("elements");
 			return found.size() == 1 && found[0].at("visible") == true;
 		}));
-	auditOpenedMenu(app, "track-visibility-sync-menu");
+	auditOpenedMenu(app, "#track-visibility-sync-menu");
 	app.ui().key(std::nullopt, "Escape");
 	app.shell().step(std::chrono::milliseconds(0));
 }
