@@ -216,9 +216,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
-		// Command thread: starts opening or closing the slot's plugin editor on the plugin job thread.
+		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
+		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
 		// Command thread: the slots whose editors closed since the last call, e.g. because their plugin was removed,
