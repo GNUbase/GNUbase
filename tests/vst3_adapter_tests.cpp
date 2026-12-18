@@ -65,7 +65,8 @@ namespace
 								public plugin::HostLatency,
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
-								public plugin::HostNotePorts
+								public plugin::HostNotePorts,
+								public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -74,7 +75,7 @@ namespace
 		void* extension(std::string_view id) override
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostState, plugin::HostAudioPorts,
-				plugin::HostNotePorts>(this, id);
+				plugin::HostNotePorts, plugin::HostTrackInfo>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -83,6 +84,13 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t /*what*/) override { ++notePortRescans; }
+		bool trackInfo(plugin::TrackInfo& info) const override
+		{
+			if (!hasTrackInfo)
+				return false;
+			info = track;
+			return true;
+		}
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> callbacks{0};
@@ -92,6 +100,8 @@ namespace
 		std::atomic<int> dirty{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> notePortRescans{0};
+		plugin::TrackInfo track;
+		bool hasTrackInfo = false;
 	};
 
 	// The adapter's format, the test module loaded, and instances of its plugin.
@@ -297,6 +307,13 @@ namespace
 		return value;
 	}
 
+	std::string textOf(plugin::Plugin& plugin, uint32_t param)
+	{
+		std::string text;
+		REQUIRE(ext<plugin::Params>(plugin).paramValueToText(param, 0.0, text));
+		return text;
+	}
+
 	// One of the shared test plugins (tests/plugins/README.md) as a VST3 bundle.
 	std::string testPlugin(const std::string& name)
 	{
@@ -441,7 +458,7 @@ TEST_CASE("a VST3 plugin's buses, parameters and units become ports and paramete
 		notePort.dialects == (plugin::NotePortInfo::Notes | plugin::NotePortInfo::Midi | plugin::NotePortInfo::Midi2));
 
 	auto& params = ext<plugin::Params>(*plugin);
-	REQUIRE(params.paramCount() == ParamCount);
+	REQUIRE(params.paramCount() == g_paramCount);
 	plugin::ParamInfo info;
 	REQUIRE(params.paramInfo(Gain, info));
 	CHECK(info.id == Gain);
@@ -1136,7 +1153,7 @@ TEST_CASE("a VST3 plugin processes in the plugin host process as it does in-proc
 		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
 	REQUIRE(remote->init());
 	CHECK(remote->descriptor().name == "Adapter Test");
-	CHECK(remote->paramCount() == ParamCount);
+	CHECK(remote->paramCount() == g_paramCount);
 	std::string text;
 	REQUIRE(remote->paramValueToText(Gain, 0.25, text));
 	CHECK(text == "0.50");
@@ -1934,4 +1951,73 @@ TEST_CASE("a VST3 plugin in a plugin host process tells the engine about edits, 
 	CHECK(valueOf(*remote, ProcessMode) == 0.75);
 	remote->stopProcessing();
 	remote->deactivate();
+}
+
+TEST_CASE("a VST3 plugin's channel context reaches its controller after init and on changes", "[integration]")
+{
+	Vst3Fixture fixture;
+	fixture.host.track = {"Lead", 0x123456, 6, false};
+	fixture.host.hasTrackInfo = true;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	CHECK(textOf(*plugin, ContextName) == "Lead");
+	CHECK(textOf(*plugin, ContextNameLength) == "4");
+	CHECK(textOf(*plugin, ContextColor) == "FF123456");
+	CHECK(textOf(*plugin, ContextChannels) == "6");
+	CHECK(textOf(*plugin, ContextIndex) == "unset"); // the wrapper's track info has no index
+	CHECK(textOf(*plugin, ContextCalls) == "1");
+
+	fixture.host.track = {"Drums", 0xabcdef, 2, false};
+	auto* listener = plugin::extension<plugin::TrackInfoListener>(*plugin);
+	REQUIRE(listener != nullptr);
+	listener->trackInfoChanged();
+	CHECK(textOf(*plugin, ContextName) == "Drums");
+	CHECK(textOf(*plugin, ContextNameLength) == "5");
+	CHECK(textOf(*plugin, ContextColor) == "FFABCDEF");
+	CHECK(textOf(*plugin, ContextChannels) == "2");
+	CHECK(textOf(*plugin, ContextCalls) == "2");
+
+	// Without track info from the host, the controller gets no call.
+	fixture.host.hasTrackInfo = false;
+	const std::unique_ptr<plugin::Plugin> noInfo = fixture.create();
+	CHECK(textOf(*noInfo, ContextCalls) == "0");
+}
+
+TEST_CASE("a VST3 plugin without IInfoListener is unaffected by the host's channel context", "[integration]")
+{
+	Vst3Fixture fixture(testPlugin("gain"));
+	fixture.host.track = {"Lead", 0x123456, 6, false};
+	fixture.host.hasTrackInfo = true;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	CHECK(plugin::extension<plugin::TrackInfoListener>(*plugin) == nullptr);
+	start(*plugin);
+	Runner runner(*plugin);
+	const std::vector<float> input = ramp(64);
+	CHECK(runner.run(input) == input); // the gain plugin's default is 0 dB
+	stop(*plugin);
+}
+
+TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin host process", "[integration]")
+{
+	RecordingHost host;
+	host.track = {"Lead", 0x123456, 6, false};
+	host.hasTrackInfo = true;
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"}, &host);
+	REQUIRE(remote->init());
+	CHECK(textOf(*remote, ContextName) == "Lead");
+	CHECK(textOf(*remote, ContextNameLength) == "4");
+	CHECK(textOf(*remote, ContextColor) == "FF123456");
+	CHECK(textOf(*remote, ContextChannels) == "6");
+	CHECK(textOf(*remote, ContextCalls) == "1");
+
+	host.track = {"Drums", 0xabcdef, 2, false};
+	auto* listener = plugin::extension<plugin::TrackInfoListener>(*remote);
+	REQUIRE(listener != nullptr);
+	listener->trackInfoChanged();
+	CHECK(textOf(*remote, ContextName) == "Drums");
+	CHECK(textOf(*remote, ContextNameLength) == "5");
+	CHECK(textOf(*remote, ContextColor) == "FFABCDEF");
+	CHECK(textOf(*remote, ContextChannels) == "2");
+	CHECK(textOf(*remote, ContextCalls) == "2");
 }

@@ -61,3 +61,17 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   plugin extension in the plugin API is present in process and through the proxy.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
+
+## VST3 channel context
+
+When the controller implements `ChannelContext::IInfoListener`, the VST3 adapter calls `setChannelContextInfos` after
+the controller initializes and again whenever the host reports a track info change through `TrackInfoListener`. The
+attribute list carries the channel's name and its length (`kChannelNameKey`, `kChannelNameLengthKey`), its color
+(`kChannelColorKey`, an ARGB value with full alpha), its channel count (under the key `channel num channels`, as the SDK
+defines no constant for it) and, where available, its index, all read from the host's `HostTrackInfo` extension. The
+adapter offers `TrackInfoListener` only for such a controller; a controller without `IInfoListener` gets no calls.
+
+The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context reaches its controller after init and on
+changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process
+variant) cover the values after initialization and after a change, and check that a plugin without the interface is
+unaffected.

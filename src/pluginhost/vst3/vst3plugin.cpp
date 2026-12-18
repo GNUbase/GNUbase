@@ -178,6 +178,8 @@ namespace gnubase::pluginhost::vst3
 		}
 
 		constexpr uint32_t g_pressure = plugin::expressionId(plugin::NoteExpression::Pressure);
+		// The VST3 SDK has no constant for a channel's channel count.
+		constexpr const char* g_channelNumChannelsKey = "channel num channels";
 
 		// A per-note expression id as a VST3 note expression type and its normalized value. The plugin's own
 		// expressions (from g_firstPluginExpression on) are its VST3 types, with normalized values. False for
@@ -311,6 +313,7 @@ namespace gnubase::pluginhost::vst3
 		m_units = nullptr;
 		m_midiMapping = nullptr;
 		m_keySwitches = nullptr;
+		m_infoListener = nullptr;
 		if (m_controller != nullptr)
 		{
 			m_controller->setComponentHandler(nullptr);
@@ -336,6 +339,7 @@ namespace gnubase::pluginhost::vst3
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
+		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -390,6 +394,8 @@ namespace gnubase::pluginhost::vst3
 			m_units = vst::U::cast<vst::Vst::IUnitInfo>(m_controller);
 			m_midiMapping = vst::U::cast<vst::Vst::IMidiMapping>(m_controller);
 			m_keySwitches = vst::U::cast<vst::Vst::IKeyswitchController>(m_controller);
+			m_infoListener = vst::U::cast<vst::Vst::ChannelContext::IInfoListener>(m_controller);
+			sendTrackInfo();
 		}
 		readBuses();
 		readParams();
@@ -687,9 +693,43 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::KeySwitches::extensionId() && (m_keySwitches == nullptr || m_eventInputs.empty()))
 			return nullptr;
+		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
+			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::NoteNames, plugin::KeySwitches>(this, id);
+			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener>(this, id);
+	}
+
+	void Vst3Plugin::sendTrackInfo()
+	{
+		if (m_infoListener == nullptr || m_hostTrackInfo == nullptr)
+			return;
+		plugin::TrackInfo info;
+		if (!m_hostTrackInfo->trackInfo(info))
+			return;
+		vst::IPtr<vst::Vst::IAttributeList> list = vst::Vst::HostAttributeList::make();
+		if (list == nullptr)
+			return;
+		vst::Vst::String128 name{};
+		if (toString128(info.name, name))
+		{
+			list->setString(vst::Vst::ChannelContext::kChannelNameKey, name);
+			size_t length = 0;
+			while (length < g_maxText && name[length] != 0)
+				++length;
+			list->setInt(vst::Vst::ChannelContext::kChannelNameLengthKey, static_cast<vst::int64>(length));
+		}
+		// VST3's ColorSpec is ARGB; the wrapper's color is 0xRRGGBB.
+		const uint32_t color = 0xff000000u | (info.color & 0x00ffffffu);
+		list->setInt(vst::Vst::ChannelContext::kChannelColorKey, static_cast<vst::int64>(color));
+		list->setInt(g_channelNumChannelsKey, static_cast<vst::int64>(info.channelCount));
+		// The wrapper's TrackInfo has no channel index, so kChannelIndexKey is not sent.
+		m_infoListener->setChannelContextInfos(list);
+	}
+
+	void Vst3Plugin::trackInfoChanged()
+	{
+		sendTrackInfo();
 	}
 
 	void Vst3Plugin::onMainThread()
