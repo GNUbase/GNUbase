@@ -122,6 +122,7 @@ namespace gnubase::plugin::remote
 			m_hostTail = plugin::extension<HostTail>(*m_host);
 			m_hostVoices = plugin::extension<HostVoices>(*m_host);
 			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
+			m_hostGui = plugin::extension<HostGui>(*m_host);
 		}
 	}
 
@@ -175,8 +176,8 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		binding.instance = binding.host->newInstance();
-		binding.host->listen(
-			binding.instance, [this](Notification notification, uint32_t detail) { notified(notification, detail); });
+		binding.host->listen(binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
+			{ notified(notification, detail, extra); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -431,7 +432,7 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail)
+	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
 	{
 		if (notification == Notification::RequestRestart)
 		{
@@ -440,9 +441,21 @@ namespace gnubase::plugin::remote
 			return;
 		}
 		if (notification == Notification::RescanParams)
+		{
 			m_paramRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
 		else if (notification == Notification::RescanNotePorts)
+		{
 			m_notePortRescan.fetch_or(detail, std::memory_order_acq_rel);
+		}
+		else if (notification == Notification::GuiRequestResize)
+		{
+			m_guiResize.store((static_cast<uint64_t>(detail) << 32) | extra, std::memory_order_release);
+		}
+		else if (notification == Notification::GuiClosed)
+		{
+			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
+		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		std::function<void()> callback;
 		{
@@ -451,6 +464,30 @@ namespace gnubase::plugin::remote
 		}
 		if (callback)
 			callback();
+	}
+
+	IpcStatistics RemotePlugin::ipcStatistics() const noexcept
+	{
+		IpcStatistics statistics;
+		statistics.messagesSent = m_messagesSent.load(std::memory_order_relaxed);
+		statistics.messagesReceived = m_messagesReceived.load(std::memory_order_relaxed);
+		statistics.blocksSent = m_blocksSent.load(std::memory_order_relaxed);
+		statistics.blocksReceived = m_blocksReceived.load(std::memory_order_relaxed);
+		statistics.bytesSent = m_bytesSent.load(std::memory_order_relaxed);
+		statistics.bytesReceived = m_bytesReceived.load(std::memory_order_relaxed);
+		return statistics;
+	}
+
+	void RemotePlugin::sentMessage(uint64_t bytes) noexcept
+	{
+		m_messagesSent.fetch_add(1, std::memory_order_relaxed);
+		m_bytesSent.fetch_add(bytes, std::memory_order_relaxed);
+	}
+
+	void RemotePlugin::receivedMessage(uint64_t bytes) noexcept
+	{
+		m_messagesReceived.fetch_add(1, std::memory_order_relaxed);
+		m_bytesReceived.fetch_add(bytes, std::memory_order_relaxed);
 	}
 
 	bool RemotePlugin::refresh()
@@ -512,6 +549,22 @@ namespace gnubase::plugin::remote
 			m_hostVoices->voiceInfoChanged();
 		if (has(Notification::StateDirty) && m_hostState != nullptr)
 			m_hostState->markStateDirty();
+		if (has(Notification::GuiRequestResize))
+		{
+			if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
+				resize != 0 && m_hostGui != nullptr)
+				m_hostGui->guiRequestResize(static_cast<uint32_t>(resize >> 32), static_cast<uint32_t>(resize));
+		}
+		if (has(Notification::GuiRequestShow) && m_hostGui != nullptr)
+			m_hostGui->guiRequestShow();
+		if (has(Notification::GuiRequestHide) && m_hostGui != nullptr)
+			m_hostGui->guiRequestHide();
+		if (has(Notification::GuiClosed))
+		{
+			if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
+				closed != 0 && m_hostGui != nullptr)
+				m_hostGui->guiClosed(closed == uint8_t{2});
+		}
 		return ok;
 	}
 
@@ -634,7 +687,8 @@ namespace gnubase::plugin::remote
 	{
 		const uint8_t desired = static_cast<uint8_t>(failure) | (caused ? g_failureCaused : 0);
 		uint8_t expected = 0;
-		m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel);
+		if (m_failure.compare_exchange_strong(expected, desired, std::memory_order_acq_rel))
+			m_epoch.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	bool RemotePlugin::startProcessing() noexcept
@@ -791,6 +845,7 @@ namespace gnubase::plugin::remote
 			event.value = m_values[index].load(std::memory_order_relaxed);
 			if (!binding.audio.sendEvent(static_cast<uint16_t>(AudioMessage::Event), g_version, &event, sizeof(event)))
 				return false;
+			sentMessage(sizeof(event));
 			++count;
 		}
 		return true;
@@ -839,12 +894,14 @@ namespace gnubase::plugin::remote
 			mirror(event);
 			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::Event), g_version, &event, sizeof(event)))
 				return false;
+			sentMessage(sizeof(event));
 			++count;
 			if (isCoreEvent(event) && event.type == EventType::Sysex)
 			{
 				if (!audio.sendEvent(
 						static_cast<uint16_t>(AudioMessage::SysexBytes), g_version, events.bytes(event), event.data[1]))
 					return false;
+				sentMessage(event.data[1]);
 				++count;
 			}
 		}
@@ -939,11 +996,18 @@ namespace gnubase::plugin::remote
 			std::memcpy(m_message.data() + sizeof(info) + (port * sizeof(uint64_t)),
 				&process->audioInputs[port].constantMask, sizeof(uint64_t));
 		uint32_t count = 1;
-		bool sent = audio.sendEvent(static_cast<uint16_t>(AudioMessage::ProcessInfo), g_version, m_message.data(),
-			static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t))));
+		const auto infoSize = static_cast<uint32_t>(sizeof(info) + (info.portCount * sizeof(uint64_t)));
+		bool sent =
+			audio.sendEvent(static_cast<uint16_t>(AudioMessage::ProcessInfo), g_version, m_message.data(), infoSize);
+		if (sent)
+			sentMessage(infoSize);
 		for (uint32_t i = 0; sent && i < info.transportCount; ++i, ++count)
+		{
 			sent = audio.sendEvent(static_cast<uint16_t>(AudioMessage::Transport), g_version, &process->transport[i],
 				sizeof(TransportSegment));
+			if (sent)
+				sentMessage(sizeof(TransportSegment));
+		}
 		sent = sent && resync(binding, &in, count) && sendActivations(audio, count) && sendEvents(audio, in, count);
 		if (!sent) // the host doesn't read its event ring
 		{
@@ -974,6 +1038,10 @@ namespace gnubase::plugin::remote
 		block.channels = binding.inputChannels;
 		block.eventCount = count;
 		audio.sendBlock(block);
+		m_blocksSent.fetch_add(1, std::memory_order_relaxed);
+		m_bytesSent.fetch_add(uint64_t{std::min(block.frames, audio.config().maxFrames)} *
+				std::min(block.channels, audio.config().maxChannels) * sizeof(float),
+			std::memory_order_relaxed);
 		result.sent = true;
 
 		// The answer, until the deadline: a number of block periods, or the offline deadline.
@@ -1016,6 +1084,8 @@ namespace gnubase::plugin::remote
 			fail(Failure::Protocol, true);
 			return result;
 		}
+		m_blocksReceived.fetch_add(1, std::memory_order_relaxed);
+		m_bytesReceived.fetch_add(uint64_t{reply.frames} * reply.channels * sizeof(float), std::memory_order_relaxed);
 		const bool valid = readReply(binding, reply, process, out, result.status);
 		audio.releaseBlock();
 		if (!valid)
@@ -1037,6 +1107,7 @@ namespace gnubase::plugin::remote
 			ipc::MessageHeader header;
 			if (binding.audio.receiveEvent(header, m_message.data(), m_message.size()) != ipc::ReadStatus::Ok)
 				return false;
+			receivedMessage(header.size);
 			switch (static_cast<AudioMessage>(header.type))
 			{
 			case AudioMessage::Result:
@@ -1566,6 +1637,7 @@ namespace gnubase::plugin::remote
 			if (!audio.sendEvent(static_cast<uint16_t>(AudioMessage::SetAudioPortActive), g_version, message.data(),
 					static_cast<uint32_t>(message.size())))
 				return false;
+			sentMessage(message.size());
 			++count;
 		}
 		m_activationCount = 0;
@@ -1929,6 +2001,7 @@ namespace gnubase::plugin::remote
 		release(*old);
 		// After the state: a change the old instance hadn't heard of yet reaches the plugin's listener.
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 
@@ -1990,6 +2063,8 @@ namespace gnubase::plugin::remote
 		m_notifications.store(0, std::memory_order_relaxed);
 		m_paramRescan.store(0, std::memory_order_relaxed);
 		m_notePortRescan.store(0, std::memory_order_relaxed);
+		m_guiResize.store(0, std::memory_order_relaxed);
+		m_guiClosed.store(0, std::memory_order_relaxed);
 		m_late = false;
 		m_stopSent.store(false, std::memory_order_relaxed);
 		if (old->active)
@@ -1997,6 +2072,7 @@ namespace gnubase::plugin::remote
 		applyInfo(old->active ? std::move(activeInfo) : std::move(info), !restoring);
 		release(*old);
 		sendTrackInfo(*fresh);
+		m_epoch.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	}
 }

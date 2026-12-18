@@ -138,6 +138,7 @@ namespace gnubase::ui
 		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
 		root.SetId("audio-part-editor-" + m_name);
+		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
 		root.SetAttribute("sizing", m_sizingMode);
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
@@ -156,6 +157,10 @@ namespace gnubase::ui
 			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
 			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
+			R"(<button class="ape-snap icon-only" ape-snap="on" title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)"
+			R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
+			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
+			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
@@ -224,6 +229,20 @@ namespace gnubase::ui
 					if (m_gridSettingsPending.at(static_cast<size_t>(nudge)) == 0)
 						takeGridSettings(nudge, event.data);
 				}));
+		// The Audition button stays on until its audition ends: stopped, or replaced by another, which plays another
+		// track, a media file or a clip.
+		m_auditionSubscription.emplace(m_binding.on("audition.changed",
+			[this](const engine::Event& event)
+			{
+				if (m_auditioning &&
+					(event.data.value("mode", "") != "play" ||
+						event.data.value("track", uint64_t{0}) != m_auditionTrack ||
+						event.data.value("media", uint64_t{0}) != 0 || event.data.value("clip", uint64_t{0}) != 0))
+				{
+					m_auditioning = false;
+					renderAudition();
+				}
+			}));
 		setTool(AudioPartTool::ObjectSelection);
 	}
 
@@ -260,7 +279,7 @@ namespace gnubase::ui
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
 		}
-		if (m_gesture == Gesture::Audition)
+		if (m_gesture == Gesture::Audition || m_auditioning)
 		{
 			try
 			{
@@ -1042,7 +1061,7 @@ namespace gnubase::ui
 		const double edge = (start ? m_pressed->start : m_pressed->end) + m_pressedAhead.first;
 		const double target = snap(at(mouse).first - m_resizeGrab);
 		return {{"events", ids}, {"edge", start ? "start" : "end"}, {"mode", m_sizingMode},
-			{"delta", samples(target) - samples(edge)}};
+			{"delta", samples(target) - samples(edge)}, {"zeroCrossing", zeroCrossing()}};
 	}
 
 	void AudioPartEditor::resizeAgain()
@@ -1197,9 +1216,9 @@ namespace gnubase::ui
 	{
 		if (!m_root || !m_nudge || !m_nudgeSnap)
 			return;
-		const std::vector<const Event*> events = selectedEvents();
-		const bool enabled =
-			std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; });
+		setClass(m_root->QuerySelector(".ape-snap"), "checked", m_nudgeSnap->on);
+		setClass(m_root->QuerySelector(".ape-snap-zero"), "checked", m_nudgeSnap->zeroCrossing);
+		const bool enabled = canNudge();
 		Rml::ElementList buttons;
 		m_root->QuerySelectorAll(buttons, ".ape-nudge");
 		for (Rml::Element* button : buttons)
@@ -1292,6 +1311,78 @@ namespace gnubase::ui
 		}
 	}
 
+	bool AudioPartEditor::canNudge() const
+	{
+		const std::vector<const Event*> events = selectedEvents();
+		return std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; });
+	}
+
+	std::optional<std::string> AudioPartEditor::nudgeAction(const std::string& command)
+	{
+		// The Nudge category's key commands (p. 1567), each with the toolbar button of the same name.
+		static constexpr std::array<std::pair<const char*, const char*>, 6> commands = {
+			{{"edit.nudgeStartLeft", "startLeft"}, {"edit.nudgeStartRight", "startRight"}, {"edit.nudgeLeft", "left"},
+				{"edit.nudgeRight", "right"}, {"edit.nudgeEndLeft", "endLeft"}, {"edit.nudgeEndRight", "endRight"}}};
+		for (const auto& [id, action] : commands)
+			if (command == id)
+				return action;
+		return std::nullopt;
+	}
+
+	void AudioPartEditor::renderAudition()
+	{
+		setClass(m_root ? m_root->QuerySelector(".ape-audition") : nullptr, "checked", m_auditioning);
+	}
+
+	// The Audition button (p. 700): the section from the first to the last selected event, on the first one's track;
+	// with no event selected, from the project cursor to the end of the active part. A second click, or the stop of the
+	// audition, ends it; an audition goes on to its end otherwise, as the engine plays nothing after it.
+	void AudioPartEditor::audition()
+	{
+		if (m_auditioning)
+		{
+			m_binding.send("audition.stop");
+			return;
+		}
+		const std::vector<const Event*> events = selectedEvents();
+		if (!events.empty())
+		{
+			double end = 0.0;
+			for (const Event* each : events)
+				if (each->track == events.front()->track)
+					end = std::max(end, each->end);
+			startAudition(events.front()->track, samples(events.front()->start), samples(end));
+			return;
+		}
+		const auto part = m_parts.find(m_view.value("activePart", uint64_t{0}));
+		if (part == m_parts.end())
+			return;
+		m_binding.send("transport.get", Json::object(),
+			[this, track = part->second.track, end = samples(part->second.end), alive = std::weak_ptr<bool>(m_alive)](
+				const engine::Result& result)
+			{
+				const int64_t position = result.ok() ? result.value.value("position", int64_t{0}) : 0;
+				if (!alive.expired() && result.ok() && position < end)
+					startAudition(track, std::max<int64_t>(0, position), end);
+			});
+	}
+
+	void AudioPartEditor::startAudition(uint64_t track, int64_t position, int64_t end)
+	{
+		m_auditioning = true;
+		m_auditionTrack = track;
+		renderAudition();
+		m_binding.send("audition.start", {{"track", track}, {"position", position}, {"end", end}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || result.ok())
+					return;
+				m_auditioning = false;
+				renderAudition();
+				logging::warning("The audio part editor can't audition: {}", result.error);
+			});
+	}
+
 	void AudioPartEditor::nudge(const std::string& action)
 	{
 		if (!m_nudge || !m_nudgeSnap)
@@ -1332,6 +1423,7 @@ namespace gnubase::ui
 		{
 			parameters["edge"] = action == "startLeft" || action == "startRight" ? "start" : "end";
 			parameters["mode"] = m_sizingMode;
+			parameters["zeroCrossing"] = zeroCrossing();
 		}
 		edit("Nudge", Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
 	}
@@ -1425,10 +1517,15 @@ namespace gnubase::ui
 		return {m_zoom.from() + (x * m_zoom.length()), std::max(0, static_cast<int>(std::floor(y / g_laneHeight)))};
 	}
 
+	bool AudioPartEditor::zeroCrossing() const
+	{
+		return m_nudgeSnap && m_nudgeSnap->zeroCrossing;
+	}
+
 	// To the project's quantize grid (quantize.set), from the project start, while the project's snap is on.
 	double AudioPartEditor::snap(double seconds) const
 	{
-		if (!m_project.value("snap", Json::object()).value("on", false))
+		if (!m_nudgeSnap || !m_nudgeSnap->on)
 			return seconds;
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		const std::string grid = m_project.value("quantize", Json::object()).value("grid", std::string("1/16"));
@@ -1611,6 +1708,20 @@ namespace gnubase::ui
 			}
 			if (target->HasAttribute("ape-nudge"))
 				nudge(attribute(*target, "ape-nudge"));
+			// The icon buttons are hit through their icon.
+			if (const Rml::Element* button = withAttribute(event.GetTargetElement(), "ape-snap", m_root.get()))
+			{
+				if (m_nudgeSnap)
+				{
+					const bool zero = attribute(*button, "ape-snap") == "zeroCrossing";
+					changeGridSettings(
+						false, {{zero ? "zeroCrossing" : "on", !(zero ? m_nudgeSnap->zeroCrossing : m_nudgeSnap->on)}});
+				}
+			}
+			else if (withAttribute(event.GetTargetElement(), "ape-audition", m_root.get()) != nullptr)
+			{
+				audition();
+			}
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());
 			if (target->IsClassSet("ape-info-toggle"))
@@ -1840,7 +1951,8 @@ namespace gnubase::ui
 			if (cut > pressed->start && cut < pressed->end)
 				edit("Split",
 					Json::array({{{"command", "event.split"},
-						{"parameters", {{"events", ids}, {"positions", {samples(cut)}}}}}}));
+						{"parameters",
+							{{"events", ids}, {"positions", {samples(cut)}}, {"zeroCrossing", zeroCrossing()}}}}}));
 			return;
 		}
 		case AudioPartTool::Glue:
@@ -1881,6 +1993,8 @@ namespace gnubase::ui
 				parameters["end"] = end;
 			}
 			m_auditioned = part->second.track;
+			m_auditioning = false; // the tool's audition replaces the button's
+			renderAudition();
 			m_gesture = Gesture::Audition;
 			m_binding.send(m_tool == AudioPartTool::Play ? "audition.start" : "audition.scrub", std::move(parameters));
 			return;

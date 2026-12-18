@@ -136,6 +136,7 @@ namespace gnubase::ui
 			bool ramp = false;
 			int64_t rampFrom = 0;   // project ticks
 			double rampValue = 0.0; // the value at rampFrom
+			double bend = 0.0;      // the ramp's curve, -1 to 1 (p. 1182), which the handle bends
 			// The handle between the event and the one before it that double-clicking changes the curve type of
 			// (p. 1181): their positions and values place it halfway between them.
 			bool curveHandle = false;
@@ -158,6 +159,7 @@ namespace gnubase::ui
 			Range,   // drags the selection rectangle on a lane, which opens the controller event editor (p. 1187)
 			Smart,   // drags one of the controller event editor's smart controls (p. 1187)
 			Divider, // drags the divider between the note display and the lanes (p. 1158), which sizes the lanes
+			Bend,    // drags the handle on a ramp, which bends it into a curve (p. 1182)
 		};
 
 		// A rectangle on a lane: positions in project ticks and values from 0 to 1, the lane's bottom to its top. The
@@ -268,6 +270,12 @@ namespace gnubase::ui
 		void setLanes(const std::vector<Lane>& lanes);
 		void setView(engine::Json parameters);
 		void finishValue(size_t lane, double value);
+		// A ramp's line is one straight piece, or with a bend pieces along the curve; its value at a share of the way
+		// from the event before it (p. 1182).
+		static int rampSegments(const Item& item);
+		static double rampAt(const Item& item, double share);
+		// A drag of the handle on a ramp (p. 1182) moved its middle to where the mouse went: the event's bend.
+		void finishBend(size_t lane, double value);
 		void finishPaint(size_t lane);
 		// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, with
 		// the modifier keys the drag held shaping the curve; reverse is Ctrl (Cmd) at the release, for the parabola.

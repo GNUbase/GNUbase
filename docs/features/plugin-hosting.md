@@ -7,9 +7,9 @@ IPC, as `docs/architecture.md` ("Plugin hosting and IPC") describes. There is no
 
 How plugins are grouped into host processes is a user setting, `plugins.hostingMode`: `shared` puts every plugin in
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
-instances, and `perInstance` gives every instance its own. The default is `perVendor` until #76 decides by benchmark.
-A plugin can have a mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to
-isolate an unstable plugin. Both settings are restored when GNUbase starts, before any plugin loads.
+instances, and `perInstance` gives every instance its own. The default hosting mode is `perVendor`. A plugin can have a
+mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to isolate an unstable plugin.
+Both settings are restored when GNUbase starts, before any plugin loads.
 
 `pluginhost.get` returns `mode`, `defaultMode`, `overrides`, `hosts` and `deactivated`. `pluginhost.setMode` changes
 the mode, and `pluginhost.setOverride` sets or removes (with `null`) one plugin's override; both save the user setting
@@ -18,13 +18,43 @@ so they keep sounding the same; `pluginhost.changed` follows when the moves are 
 move in `errors`. Changing the settings with `settings.set` or `settings.reset` applies the same moves through
 `Engine::applySettings`, so settings files, MCP and Lua scripts all reach the host manager.
 
+## VST3 adapter
+
+The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
+controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
+host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping` and `IKeyswitchController`. It
+returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`,
+which are not used.
+
 ## Performance
 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
 hosting mode, over four vendor labels so the modes group them into 1, 4, 1 and 8 processes. It processes blocks of 32,
-64 and 128 frames at 48 kHz on one audio thread and reports microseconds per instance and block and the graph's
-real-time factor for all eight instances. No budget is enforced and no test fails on the numbers. Release build, a
-16-core desktop processor, Windows 11, median of five runs:
+64 and 128 frames at 48 kHz on one audio thread and reports the deterministic IPC counts and, for information,
+microseconds per instance and block and the graph's real-time factor for all eight instances.
+
+Timing is report-only, never a budget: shared CI runners vary too much to fail on numbers, so no test asserts a
+wall-clock time here; the benchmark has no threshold, and CI (`linux-x64-gcc`) runs the case and uploads its printed
+output and JSON as the `pluginhosts-benchmark-linux` artifact. Tests assert only deterministic counts, which hold on
+every machine; wall-clock limits belong to `[realtime]` tests only.
+
+Each block of a hosted instance sends one `ProcessInfo` and one `Transport` message and receives one `Result` message
+(three messages in all), with one block transfer in each direction. The engine copies the input samples into the
+shared-memory slot and copies the output samples back out. For the benchmark's stereo `test:gain` instance that is 3
+messages, 2 block transfers and 624, 1136 or 2160 bytes copied per block at 32, 64 and 128 frames (message payloads
+plus two stereo channels each way at 4 bytes per sample). Every active instance has an audio connection of its own, so
+these counts are the same in every hosting mode; grouping changes only how many processes carry them. A test asserts
+them exactly (`tests/pluginhostcounts_tests.cpp`).
+
+| Hosting mode | Processes | Messages | Block transfers | Bytes copied (32 / 64 / 128 frames) |
+|---|---|---|---|---|
+| `shared` | 1 | 3 | 2 | 624 / 1136 / 2160 |
+| `perVendor` | 4 | 3 | 2 | 624 / 1136 / 2160 |
+| `perPlugin` | 1 | 3 | 2 | 624 / 1136 / 2160 |
+| `perInstance` | 8 | 3 | 2 | 624 / 1136 / 2160 |
+
+No budget is enforced. Release build, a 16-core desktop processor, Windows 11, median of five runs:
 
 | Hosting mode | Processes | 32 frames | 64 frames | 128 frames |
 |---|---|---|---|---|
@@ -36,8 +66,36 @@ real-time factor for all eight instances. No budget is enforced and no test fail
 The modes stay within run-to-run variation of each other, and the round trip grows only a little from 32 to 128 frames.
 There is no asynchronous mode: a block is still answered within the same cycle.
 
+## CLAP adapter
+
+The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin API ([plugin-api.md](../plugin-api.md));
+[clap-adapter.md](clap-adapter.md) has the full mapping. Its `Gui` extension covers floating editors: supported window
+APIs, create and destroy, scale, size, show and hide, the transient owner (Win32, Cocoa and X11) and a title suggested
+from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `adjust_size`, `set_size`) only on
+embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
+requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
+the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
+`HostGui`. Embedded editors and parenting, host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints
+through the wrapper, Wayland transient handles, real editor windows and frames, and the engine UI's receiver of
+`HostGui` wait for the editor windows of #69.
+
+## Default hosting mode
+
+The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason
+to choose another one; the timing measurements stay within run-to-run variation, and `perInstance`'s small edge at the
+cost of eight processes rather than four is not worth the extra memory. One process per vendor keeps a crash to one
+vendor's plugins while the number of processes stays small.
+
 ## Tests
 
+- `tests/clap_plugin_tests.cpp` ("the CLAP test plugins' fake editor reports sizes and asks the host to resize and
+  close"): loads the CLAP test plugins through `clap_entry` and checks the fake `clap.gui` editor's APIs, sizes,
+  resizing, window handles and host requests.
+- `tests/clap_adapter_tests.cpp` ("a CLAP plugin's editor passes the adapter and its requests reach the host", "a CLAP
+  test plugin's editor passes through a host process in every hosting mode"): checks the adapter's `Gui` mapping and
+  floating-only creation, sizes, that floating editors are not resized by the host, transient handles, that destroying
+  a plugin destroys its open editor first, and that `clap_host_gui` requests reach the host or are deferred from other
+  threads, and checks the test plugin's editor through the proxy in every hosting mode.
 - `tests/pluginhost_tests.cpp`: "switching the hosting mode keeps every plugin's state and sound" renders plugins in
   host processes and switches modes and overrides, comparing every plugin's output and state each time; "the hosting
   mode and overrides are user settings restored at startup" sets them through `pluginhost.setMode`,
@@ -46,18 +104,42 @@ There is no asynchronous mode: a block is still answered within the same cycle.
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
   `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts and that every measurement is a
   positive number.
+- `tests/pluginhostcounts_tests.cpp`: "a hosted plugin carries fixed IPC counts per block in every hosting mode" asserts
+  the messages, block transfers and bytes copied per block and instance in every hosting mode.
+- `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the
+  engine, in the user setting and in this document is the same.
 - `tests/pluginhost_tests.cpp` ("remote controls pass through a host process in every hosting mode"): compares a
   plugin's remote control pages in process and through a host process in every hosting mode, and reads them from the
   proxy's cache after the host process is gone.
-- `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor and
-  plugin.closeEditor drive an editor in every hosting mode", "a checked plugin checks the gui extension"): compares
-  every `Gui` call in process and through the test plugin host in every hosting mode, drives the test format's fake
-  editor with `plugin.openEditor` and `plugin.closeEditor` and checks their events, and checks that a host crash while
-  an editor is open leaves GNUbase running.
+- `tests/pluginhost_tests.cpp` ("the gui extension reaches a plugin in every hosting mode", "plugin.openEditor,
+  plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode", "plugin editors follow their slot's
+  plugin in every hosting mode", "a checked plugin checks the gui extension"): compares every `Gui` call in process and
+  through the test plugin host in every hosting mode, drives the test format's fake editor with `plugin.openEditor`,
+  `plugin.resizeEditor` and `plugin.closeEditor` and checks their events, checks that opening again after a resize
+  answers the resized size and that resizing a closed editor fails, checks that a host crash along with removal,
+  replacement and reload closes an open editor once, and checks that a host crash while an editor is open leaves
+  GNUbase running.
 - `tests/pluginhost_tests.cpp` ("low-latency mode passes through a host process in every hosting mode"): compares
   the low-latency mode in process and through a host process in every hosting mode, checks that it moves with a
   plugin to another host process, and checks the `CheckedPlugin` rules.
 - `tests/pluginhost_tests.cpp` ("the remote proxy covers every plugin extension id of the API"): checks that every
   plugin extension in the plugin API is present in process and through the proxy.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
+- `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
+  plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
+  `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
+
+## VST3 channel context
+
+When the controller implements `ChannelContext::IInfoListener`, the VST3 adapter calls `setChannelContextInfos` after
+the controller initializes and again whenever the host reports a track info change through `TrackInfoListener`. The
+attribute list carries the channel's name and its length (`kChannelNameKey`, `kChannelNameLengthKey`) and its color
+(`kChannelColorKey`, an ARGB value with full alpha), all read from the host's `HostTrackInfo` extension. The index is
+not sent: the wrapper's `TrackInfo` has no channel index, so `kChannelIndexKey` is absent. The adapter offers
+`TrackInfoListener` only for such a controller; a controller without `IInfoListener` gets no calls.
+
+The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context reaches its controller after init and on
+changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process
+variant) cover the values after initialization and after a change, and check that a plugin without the interface is
+unaffected.

@@ -226,8 +226,9 @@ namespace gnubase::engine
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); }});
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
-			{ return m_audio->openSlotEditor(slot, floating, scale); },
-			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); },
+			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
+			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
+			{ return m_audio->resizeSlotEditor(slot, width, height); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
@@ -531,8 +532,8 @@ namespace gnubase::engine
 		m_audio->setSampleReader(std::move(read));
 	}
 
-	void Engine::setWarpStretcher(
-		std::function<std::shared_ptr<const processors::Sample>(const processors::Sample& source, double ratio)>
+	void Engine::setWarpStretcher(std::function<std::shared_ptr<const processors::Sample>(
+			const processors::Sample& source, const processors::WarpStyle& style)>
 			stretch)
 	{
 		m_audio->setWarpStretcher(std::move(stretch));
@@ -693,6 +694,8 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			for (const ObjectId slot : m_audio->takeClosedSlotEditors())
+				context.emit("plugin.editorClosed", {{"slot", slot}});
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);

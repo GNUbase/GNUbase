@@ -350,19 +350,25 @@ namespace gnubase::ui
 				m_effective.push_back(bound);
 		for (const Customized& custom : m_custom)
 		{
-			const auto first = std::find_if(m_bindings.begin(), m_bindings.end(), [&custom](const Bound& bound)
-				{ return bound.command == custom.command && bound.parameters == custom.parameters; });
-			const std::string zone = first != m_bindings.end() ? first->zone : std::string();
-			for (const KeyPress& keys : custom.keys)
-			{
-				Bound bound{zone, keys, custom.command, custom.parameters};
-				const auto same = std::find_if(m_effective.begin(), m_effective.end(),
-					[&bound](const Bound& other) { return other.zone == bound.zone && other.keys == bound.keys; });
-				if (same != m_effective.end())
-					*same = std::move(bound);
-				else
-					m_effective.push_back(std::move(bound));
-			}
+			// The zones of all the command's default bindings: the user's keys count in each of them.
+			std::vector<std::string> zones;
+			for (const Bound& bound : m_bindings)
+				if (bound.command == custom.command && bound.parameters == custom.parameters &&
+					std::find(zones.begin(), zones.end(), bound.zone) == zones.end())
+					zones.push_back(bound.zone);
+			if (zones.empty())
+				zones.emplace_back();
+			for (const std::string& zone : zones)
+				for (const KeyPress& keys : custom.keys)
+				{
+					Bound bound{zone, keys, custom.command, custom.parameters};
+					const auto same = std::find_if(m_effective.begin(), m_effective.end(),
+						[&bound](const Bound& other) { return other.zone == bound.zone && other.keys == bound.keys; });
+					if (same != m_effective.end())
+						*same = std::move(bound);
+					else
+						m_effective.push_back(std::move(bound));
+				}
 		}
 	}
 
@@ -381,7 +387,10 @@ namespace gnubase::ui
 				{
 					if (keys.empty())
 						zone = binding.zone;
-					keys.push_back(keySetting(binding.keys, m_platform));
+					// A command bound in several zones with the same keys lists them once.
+					const Json setting = keySetting(binding.keys, m_platform);
+					if (std::find(keys.begin(), keys.end(), setting) == keys.end())
+						keys.push_back(setting);
 				}
 			found.push_back({{"command", command}, {"parameters", parameters}, {"description", about}, {"zone", zone},
 				{"keys", keys}});
@@ -431,7 +440,10 @@ namespace gnubase::ui
 			if (index == found.size())
 				found.push_back(
 					{{"command", bound.command}, {"parameters", bound.parameters}, {"keys", Json::array()}});
-			found[index]["keys"].push_back(keyName(bound.keys, m_platform));
+			// A command bound in several zones with the same keys lists them once.
+			const Json name = keyName(bound.keys, m_platform);
+			if (std::find(found[index]["keys"].begin(), found[index]["keys"].end(), name) == found[index]["keys"].end())
+				found[index]["keys"].push_back(name);
 		}
 		std::stable_sort(found.begin(), found.end(), [](const Json& a, const Json& b)
 			{ return a.at("command").get<std::string>() < b.at("command").get<std::string>(); });
@@ -443,7 +455,11 @@ namespace gnubase::ui
 		std::vector<std::string> names;
 		for (const Bound& bound : m_effective)
 			if (bound.command == command && bound.parameters == parameters)
-				names.push_back(keyName(bound.keys, m_platform));
+			{
+				std::string name = keyName(bound.keys, m_platform);
+				if (std::find(names.begin(), names.end(), name) == names.end())
+					names.push_back(std::move(name));
+			}
 		return names;
 	}
 

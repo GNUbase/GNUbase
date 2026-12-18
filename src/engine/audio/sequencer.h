@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/processor.h"
 #include "engine/midi/effects.h"
@@ -109,6 +110,11 @@ namespace gnubase::engine
 		// one its mute button mutes, and its strip keeps its own chase for unmuting. Empty when the track's own
 		// sequencer chases it into its strip.
 		std::vector<RenderAutomationPoint> muteLane;
+		// A routed MIDI track's AutomationPlayer::buttonMuted when its instrument chases it, or none: while it is set
+		// and the track has no mute lane, the instrument leaves the track out of its chase. The flag comes with the
+		// automation that the track's strip plays in the block, as the mute that keeps the strip's own chase for
+		// unmuting does, so the two agree whichever of the new sequence, automation and graph comes first.
+		std::shared_ptr<const std::atomic<bool>> buttonMuted;
 	};
 
 	// Command thread: the chase index of a track's controller events (sorted by position, each with the index of its
@@ -542,11 +548,10 @@ namespace gnubase::engine
 		std::array<RoutedNote, g_notes> m_routed{};
 		std::array<bool, g_notes> m_routedLive{};
 		size_t m_soundingCount = 0;
-		int64_t m_next = -1;       // where playback goes on without a jump; -1 while stopped
-		uint64_t m_pass = 0;       // the current cycle pass, for play probability and velocity variance (#128)
-		int64_t m_cursor = -1;     // while stopped, the position whose controller events were sent last; -1 if unknown
-		bool m_chaseNotes = false; // whether the last jump has yet to chase the notes
-		bool m_resetChase = false; // a reset: do not chase controllers back into the first stopped block
+		TransportJumps m_jumps;      // while stopped, its cursor is the position whose controller events were sent last
+		uint64_t m_pass = 0;         // the current cycle pass, for play probability and velocity variance (#128)
+		bool m_chaseNotes = false;   // whether the last jump has yet to chase the notes
+		bool m_resetChase = false;   // a reset: do not chase controllers back into the first stopped block
 		bool m_chasePending = false; // the last block left a chase still to send (ChaseScratch::sent < count)
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		graph::EventBuffer m_input;

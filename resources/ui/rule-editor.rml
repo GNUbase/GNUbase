@@ -79,7 +79,8 @@
 			{"biggerOrEqual", "Bigger or Equal"}, {"less", "Less"}, {"lessOrEqual", "Less or Equal"},
 			{"insideRange", "Inside Range"}, {"outsideRange", "Outside Range"}, {"noteIsEqualTo", "Note is Equal to"}}
 		local types = {{"note", "Note"}, {"polyPressure", "Poly Pressure"}, {"controller", "Controller"},
-			{"program", "Program Change"}, {"aftertouch", "Aftertouch"}, {"pitchBend", "Pitchbend"}}
+			{"program", "Program Change"}, {"aftertouch", "Aftertouch"}, {"pitchBend", "Pitchbend"},
+			{"registered", "Registered (RPN)"}, {"assignable", "Assignable (NRPN)"}}
 		local operations = {{"add", "Add"}, {"subtract", "Subtract"}, {"multiplyBy", "Multiply by"},
 			{"divideBy", "Divide by"}, {"roundBy", "Round by"}, {"setRandom", "Set Random Values Between"},
 			{"setFixed", "Set to Fixed Value"}, {"setRelativeRandom", "Set Relative Random Values Between"},

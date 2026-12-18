@@ -1334,9 +1334,8 @@ namespace gnubase::engine::settings
 				{"plugins.hostingMode",
 					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
 					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
-					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor until #76 "
-					"decides "
-					"by benchmark.",
+					"plugins.hostingOverrides. Restored when GNUbase starts; the default is perVendor "
+					"(docs/features/plugin-hosting.md).",
 					Json{
 						{"type", "string"}, {"enum", Json::array({"shared", "perVendor", "perPlugin", "perInstance"})}},
 					"perVendor"},
@@ -1804,11 +1803,11 @@ namespace gnubase::engine::settings
 												"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode",
 												"arrangerEditor", "editInPlace", "program",
 												"channelConfiguration"}}}}}}},
-					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read"}},
-						{"midi", {"mute", "solo", "record", "monitor", "read"}},
-						{"group", {"mute", "solo", "read", "channelConfiguration"}},
-						{"effect", {"mute", "solo", "read", "channelConfiguration"}},
+					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
+						{"instrument", {"mute", "solo", "record", "monitor", "read", "write"}},
+						{"midi", {"mute", "solo", "record", "monitor", "read", "write"}},
+						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
+						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"folder", {"mute", "solo", "read", "groupEditing"}},
 						{"marker",
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",

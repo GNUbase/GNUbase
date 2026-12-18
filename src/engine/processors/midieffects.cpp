@@ -489,8 +489,13 @@ namespace gnubase::engine::processors
 			case LogicalType::PitchBend:
 				out.type = Type::PitchBend;
 				break;
+			case LogicalType::Registered: // not reached: handle() keeps the event as it is
+			case LogicalType::Assignable:
+				return out;
 			}
-			midi::logicalValues(changed, original, out.key, out.value);
+			uint16_t number = out.key;
+			midi::logicalValues(changed, original, number, out.value);
+			out.key = static_cast<uint8_t>(number);
 			return out;
 		}
 
@@ -602,6 +607,12 @@ namespace gnubase::engine::processors
 		{
 			LogicalEvent result = original;
 			emit = midi::transform(rules.actions, rules.actionCount, result, m_random);
+			// Live input has no registered or assignable controllers: an event a rule would turn into one stays.
+			if (emit && midi::isParameterType(result.type))
+			{
+				emit = false;
+				pass = true;
+			}
 			if (emit)
 				changed = fromLogical(result, original, event);
 		}

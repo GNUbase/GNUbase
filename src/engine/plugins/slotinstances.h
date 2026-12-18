@@ -94,7 +94,8 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<uint8_t> data;
 		};
-		// What opening or closing a slot's plugin editor returned.
+		// What opening, closing or resizing a slot's plugin editor returned. changed says whether it opened or closed
+		// an editor: an open editor asked to open again, or a closed one asked to close, is a no-op with changed false.
 		struct EditorResult
 		{
 			bool ok = false;
@@ -102,6 +103,7 @@ namespace gnubase::engine::plugins
 			uint32_t width = 0;
 			uint32_t height = 0;
 			bool canResize = false;
+			bool changed = false;
 			std::string error;
 		};
 		struct PendingEditor
@@ -125,9 +127,14 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
-		// [command thread] Starts opening or closing the slot's plugin editor on the plugin job thread.
+		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
+		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
+
+		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
+		// and returns the slots whose editors closed since the last call, also those removed or replaced by update.
+		std::vector<uint64_t> takeClosedEditors();
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;
@@ -175,6 +182,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<Shared> m_shared;
 		std::map<uint64_t, std::shared_ptr<Instance>> m_instances;
 		std::vector<std::shared_ptr<Instance>> m_leaving; // to retire: they leave or change
+		std::vector<uint64_t> m_closedEditors;            // slots whose editors closed, until takeClosedEditors
 		uint64_t m_nextGeneration = 0;
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;

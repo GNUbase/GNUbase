@@ -148,8 +148,8 @@ namespace gnubase::ui
 		void keepSentFrom(std::string command) { m_keepSentFrom.insert(std::move(command)); }
 
 		// The user's key commands and macros, as the user settings ui.keyCommands and ui.macros have them: each entry
-		// of keyCommands gives a command, with its parameters, all its keys, which replace its default keys in the zone
-		// of its first default binding (everywhere if it has none) and win over other commands' keys there. A macro
+		// of keyCommands gives a command, with its parameters, all its keys, which replace its default keys in every
+		// zone of its default bindings (everywhere if it has none) and win over other commands' keys there. A macro
 		// runs its commands one after the other as the command "macro.<name>"; macros in macros don't run. Replaces
 		// what an earlier call gave. Entries with a command check refuses or keys parseKeys can't read are left out
 		// and logged, so that settings from another GNUbase version never stop the UI.

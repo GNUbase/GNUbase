@@ -253,10 +253,14 @@ back to it. `plugin.insert` takes built-in effects and effects of other formats 
 
 Plugin editors are windows of the host process (#69); GNUbase never embeds a plugin window in one of its own windows across processes. On Windows a parent/child or owner/owned relationship between windows of different threads, and so of different processes, attaches the threads' input queues, transitively ([The Old New Thing, 2013](https://devblogs.microsoft.com/oldnewthing/20130412-00/?p=4683)). A hanging plugin editor could then freeze GNUbase's UI, which rule 3 forbids.
 
-GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor`, background jobs on the host
-manager's job thread that announce `plugin.editorOpened` and `plugin.editorClosed`. The proxy forwards the `Gui` calls
-over the control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main
-thread after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
+GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
+`plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
+`plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor: opening an open editor is a
+no-op that answers its current state without an event, and closing a closed one is a no-op without an event; resizing
+an open editor updates the tracked size and resizing a closed one fails before calling the plugin, and when the slot's
+plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over the
+control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
+after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.
 - The host process creates a top-level **frame window** per editor and embeds the plugin's view in it, so parent and child are in the same process and thread. The frame has no relationship to any GNUbase window that the OS would turn into shared input; the host process keeps it in front of GNUbase's windows by other means, per OS (#69):

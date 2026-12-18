@@ -186,6 +186,10 @@ namespace gnubase::engine
 		// Any thread but the audio thread: while the audio thread counts in, where playback starts after it, the
 		// place to cue; -1 otherwise.
 		time::Samples countInStart() const { return m_countInStart.load(std::memory_order_acquire); }
+		// Any thread but the audio thread: whether the audio thread plays or counts in, as of the last block or request
+		// it applied. Unlike playing(), it stays true after a stop is sent until the audio thread applies it, and after
+		// a record off that only punched out because the count-in had ended before the command thread saw it.
+		bool rolling() const { return (m_state.load(std::memory_order_acquire) & 1U) != 0; }
 
 		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests.
 		void update() noexcept;

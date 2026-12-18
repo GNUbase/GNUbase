@@ -1094,6 +1094,50 @@ TEST_CASE("an instrument chases its MIDI tracks' controller events with its own,
 }
 
 TEST_CASE(
+	"an instrument leaves a MIDI track out of its chase in the blocks whose automation its mute button mutes", "[unit]")
+{
+	// The routed track's flag, as its strip's automation sets it in each block (AutomationPlayer::buttonMuted): the
+	// same sequence leaves the track out of the chase or chases it, so a mute button change can't take effect in the
+	// instrument's chase before or after the strip's mute does.
+	auto buttonMuted = std::make_shared<std::atomic<bool>>(true);
+	auto sequence = std::make_unique<MidiSequence>();
+	sequence->chase.push_back(makeChaseTrack({control(10, 7, 100)}, {}, *sequence));
+	ChaseTrack routed = makeChaseTrack({control(40, 1, 2), control(50, 7, 30)}, {}, *sequence);
+	routed.buttonMuted = buttonMuted;
+	sequence->chase.push_back(std::move(routed));
+	auto instrument = std::make_shared<MidiSequencer>();
+	instrument->setSequence(std::move(sequence));
+	instrument->setChase(chaseAll());
+	Player player(instrument, 16);
+	player.locate(100);
+	player.play(16);
+	CHECK(player.heard == std::vector<Heard>{{0, Type::Controller, 0, 7, 100, {}}});
+
+	player.heard.clear();
+	buttonMuted->store(false);
+	player.locate(100);
+	player.play(16);
+	CHECK(
+		player.heard == std::vector<Heard>{{16, Type::Controller, 0, 1, 2, {}}, {16, Type::Controller, 0, 7, 30, {}}});
+
+	SECTION("a mute lane decides instead")
+	{
+		// Unmuted where playback lands by the lane, which takes over from the button.
+		auto withLane = std::make_unique<MidiSequence>();
+		ChaseTrack laned = makeChaseTrack({control(40, 1, 2)}, {}, *withLane);
+		laned.buttonMuted = buttonMuted;
+		laned.muteLane = {{0, 1.0, AutomationShape::Step, 0.0, false}, {80, 0.0, AutomationShape::Step, 0.0, false}};
+		withLane->chase.push_back(std::move(laned));
+		instrument->setSequence(std::move(withLane));
+		buttonMuted->store(true);
+		player.heard.clear();
+		player.locate(100);
+		player.play(16);
+		CHECK(player.heard == std::vector<Heard>{{32, Type::Controller, 0, 1, 2, {}}});
+	}
+}
+
+TEST_CASE(
 	"a track heard again after playback moved is chased where playback is, the kinds it has the latest of", "[unit]")
 {
 	// As an instrument chases the MIDI tracks routed to it. The track heard again has the older CC 7, the later CC 1,

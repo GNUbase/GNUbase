@@ -2506,6 +2506,90 @@ TEST_CASE("double-clicking the handle between two controller events changes the 
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
 }
 
+TEST_CASE("dragging the handle on a ramp bends it into a curve", "[ui]")
+{
+	// #737, reference manual p. 1182: the handle of a ramp, moved up or down, turns it into a curve: the event's
+	// bend, with the line drawn along the curve.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 2 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+					{{"position", 6 * g_sixteenth}, {"number", 1}, {"value", 0.8}, {"curve", "ramp"}},
+					{{"position", 8 * g_sixteenth}, {"number", 1}, {"value", 0.5}}})}});
+	const uint64_t ramp = added.at("controllers").at(1).at("id").get<uint64_t>();
+	const uint64_t step = added.at("controllers").at(2).at("id").get<uint64_t>();
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
+	const auto bendOf = [&](uint64_t id)
+	{
+		for (const Json& event : f.controllers())
+			if (event.at("id") == id)
+				return event.value("bend", 0.0);
+		return -2.0;
+	};
+	const auto handle = [](uint64_t id)
+	{ return R"(.controller-curve-handle[controller=")" + std::to_string(id) + R"("])"; };
+
+	// Up: a curve above the straight line, drawn in pieces, and its handle is on the curve, above the middle.
+	f.drag(of(handle(ramp)), f.at(0, 4, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) > 0.5; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 16; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Change controllers");
+	// Down: below it.
+	f.drag(of(handle(ramp)), f.at(0, 4, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) < -0.5; }));
+	// Back to the middle of the straight line: straight, one line.
+	f.drag(of(handle(ramp)), f.at(0, 4, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return bendOf(ramp) == 0.0; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-area .controller-ramp").size() == 1; }));
+	// A drag of a step's handle changes nothing.
+	const size_t steps = f.steps();
+	f.drag(of(handle(step)), f.at(0, 7, 0.9));
+	CHECK(bendOf(step) == 0.0);
+	CHECK(f.steps() == steps);
+}
+
+TEST_CASE("a click off the center of a ramp's handle doesn't bend it", "[ui]")
+{
+	// #737: the bend follows how far the mouse moved since the press, not where it is released: a click or a double
+	// click a few pixels off the handle's center leaves the bend at 0, and the double click only toggles the curve.
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				Json::array({{{"position", 2 * g_sixteenth}, {"number", 1}, {"value", 0.2}},
+					{{"position", 6 * g_sixteenth}, {"number", 1}, {"value", 0.8}, {"curve", "ramp"}}})}});
+	const uint64_t ramp = added.at("controllers").at(1).at("id").get<uint64_t>();
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-curve-handle").size() == 1; }));
+	const auto event = [&]
+	{
+		for (const Json& each : f.controllers())
+			if (each.at("id") == ramp)
+				return each;
+		return Json::object();
+	};
+	const std::string handle = R"(.controller-curve-handle[controller=")" + std::to_string(ramp) + R"("])";
+	const Json box = f.box(handle);
+	const ui::Target off{"", 0,
+		ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2))) + 3}};
+	const size_t steps = f.steps();
+	f.click(off);
+	f.app.shell().step(std::chrono::milliseconds(50));
+	CHECK_FALSE(event().contains("bend"));
+	CHECK(f.steps() == steps);
+	f.app.ui().click(f.window, off, ui::MouseButton::Left, 2, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return event().value("curve", std::string("step")) == "step"; }));
+	CHECK_FALSE(event().contains("bend"));
+	CHECK(f.steps() == steps + 1);
+}
+
 TEST_CASE("the draw tool paints over the curve handle between two controller events", "[ui]")
 {
 	// #737: the curve handle only takes the object selection tool's double click; the draw tool's press on it reaches

@@ -12,14 +12,17 @@
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
+#include "pluginterfaces/vst/ivstmidilearn.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
@@ -466,10 +469,10 @@ namespace
 
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
-	class Controller final
-		: public vst::U::Implements<vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
-										sv::IConnectionPoint, sv::IKeyswitchController>,
-			  vst::U::Indirectly<vst::IPluginBase>>
+	class Controller final : public vst::U::Implements<
+								 vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
+									 sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
+								 vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
 		Controller()
@@ -481,7 +484,8 @@ namespace
 				info.flags = sv::ParameterInfo::kCanAutomate;
 				static constexpr std::array<const char*, ParamCount> titles{"Gain", "Bypass", "Mode", "Latency",
 					"Program", "Note count", "Last tuning", "Tempo", "Edit trigger", "Layout", "Audio edit",
-					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB"};
+					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
+					"Host unsupported"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -520,6 +524,8 @@ namespace
 				case LastTuning:
 				case Tempo:
 				case ProcessMode:
+				case HostSupported:
+				case HostUnsupported:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
@@ -535,12 +541,29 @@ namespace
 				m_values[static_cast<size_t>(i)] = info.defaultNormalizedValue;
 				m_infos[static_cast<size_t>(i)] = info;
 			}
+			static constexpr std::array<const char*, g_contextParamCount> titles{
+				"Context name", "Context name length", "Context color", "Context index", "Context calls"};
+			for (uint32_t i = 0; i < g_contextParamCount; ++i)
+			{
+				sv::ParameterInfo info{};
+				info.id = static_cast<sv::ParamID>(ContextName + i);
+				info.flags = sv::ParameterInfo::kIsReadOnly;
+				copy(info.title, titles[i]);
+				m_contextInfos[i] = info;
+			}
 		}
 
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
+			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
+			{
+				m_values[HostSupported] =
+					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
+				m_values[HostUnsupported] =
+					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
+			}
 			return kResultOk;
 		}
 		tresult PLUGIN_API terminate() override
@@ -577,10 +600,18 @@ namespace
 			return state->write(data.data(), sizeof(data)) == kResultOk ? kResultOk : kResultFalse;
 		}
 
-		vst::int32 PLUGIN_API getParameterCount() override { return ParamCount; }
+		vst::int32 PLUGIN_API getParameterCount() override
+		{
+			return ParamCount + static_cast<vst::int32>(g_contextParamCount);
+		}
 
 		tresult PLUGIN_API getParameterInfo(vst::int32 index, sv::ParameterInfo& info) override
 		{
+			if (index >= ParamCount && static_cast<uint32_t>(index) < ParamCount + g_contextParamCount)
+			{
+				info = m_contextInfos[static_cast<size_t>(index - ParamCount)];
+				return kResultOk;
+			}
 			if (index < 0 || index >= ParamCount)
 				return vst::kInvalidArgument;
 			info = m_infos[static_cast<size_t>(index)];
@@ -590,18 +621,53 @@ namespace
 		tresult PLUGIN_API getParamStringByValue(sv::ParamID id, sv::ParamValue value, sv::String128 string) override
 		{
 			std::array<char, 64> text{};
-			if (id == Gain)
+			if (id == ContextName)
+			{
+				copy(text.data(), m_contextNameSet ? m_contextName.c_str() : "unset", text.size());
+			}
+			else if (id == ContextNameLength)
+			{
+				contextIntText(text.data(), text.size(), m_contextNameLength);
+			}
+			else if (id == ContextColor)
+			{
+				if (m_contextColor < 0)
+					copy(text.data(), "unset", text.size());
+				else
+					std::snprintf(text.data(), text.size(), "%08X", static_cast<uint32_t>(m_contextColor));
+			}
+			else if (id == ContextIndex)
+			{
+				contextIntText(text.data(), text.size(), m_contextIndex);
+			}
+			else if (id == ContextCalls)
+			{
+				std::snprintf(text.data(), text.size(), "%d", m_contextCalls);
+			}
+			else if (id == Gain)
+			{
 				std::snprintf(text.data(), text.size(), "%.2f", 2.0 * value);
+			}
 			else if (id == Mode)
+			{
 				copy(text.data(), g_modeNames[static_cast<size_t>(programIndex(value))], text.size());
+			}
 			else if (id == Program)
+			{
 				copy(text.data(), g_programNames[static_cast<size_t>(programIndex(value))], text.size());
+			}
 			else if (id == EditTrigger)
+			{
 				copy(text.data(), m_connected ? "Connected" : "Unconnected", text.size());
+			}
 			else if (id < ParamCount)
+			{
 				std::snprintf(text.data(), text.size(), "%.3f", value);
+			}
 			else
+			{
 				return vst::kInvalidArgument;
+			}
 			copy(string, text.data());
 			return kResultOk;
 		}
@@ -852,14 +918,51 @@ namespace
 			return kResultOk;
 		}
 
+		// IInfoListener: what the host tells about the channel this plugin sits in.
+		tresult PLUGIN_API setChannelContextInfos(sv::IAttributeList* list) override
+		{
+			++m_contextCalls;
+			m_contextName.clear();
+			m_contextNameSet = false;
+			m_contextNameLength = -1;
+			m_contextColor = -1;
+			m_contextIndex = -1;
+			if (list == nullptr)
+				return kResultOk;
+			sv::String128 name{};
+			m_contextNameSet = list->getString(sv::ChannelContext::kChannelNameKey, name,
+								   static_cast<vst::uint32>(sizeof(name))) == kResultTrue;
+			if (m_contextNameSet)
+				m_contextName = ascii(name);
+			list->getInt(sv::ChannelContext::kChannelNameLengthKey, m_contextNameLength);
+			list->getInt(sv::ChannelContext::kChannelColorKey, m_contextColor);
+			list->getInt(sv::ChannelContext::kChannelIndexKey, m_contextIndex);
+			return kResultOk;
+		}
+
 	private:
+		static void contextIntText(char* text, size_t size, vst::int64 value)
+		{
+			if (value < 0)
+				copy(text, "unset", size);
+			else
+				std::snprintf(text, size, "%lld", static_cast<long long>(value));
+		}
+
 		std::array<sv::ParameterInfo, ParamCount> m_infos{};
 		std::array<double, ParamCount> m_values{};
+		std::array<sv::ParameterInfo, g_contextParamCount> m_contextInfos{};
 		vst::IPtr<sv::IComponentHandler> m_handler;
 		vst::IPtr<sv::IHostApplication> m_host;
 		sv::IConnectionPoint* m_peer = nullptr; // the component, while connected
 		bool m_connected = false;
 		int32_t m_edits = 0;
+		std::string m_contextName;
+		bool m_contextNameSet = false;
+		vst::int64 m_contextNameLength = -1;
+		vst::int64 m_contextColor = -1;
+		vst::int64 m_contextIndex = -1;
+		int32_t m_contextCalls = 0;
 	};
 
 	// ---- The factory ----

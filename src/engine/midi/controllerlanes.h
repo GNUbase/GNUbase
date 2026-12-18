@@ -45,9 +45,16 @@ namespace gnubase::engine::midi
 
 	// Ramps between controller events (reference manual pp. 1181-1182): an event's value at MIDI 1.0's resolution,
 	// 0-127, a pitch bend's 0-16383, or a registered or assignable controller's 14 bits; and the value of a ramp from
-	// one event to the next at a share of the way, 0 at the first and 1 at the second.
+	// one event to the next at a share of the way, 0 at the first and 1 at the second, along the straight line or, with
+	// a bend (-1 to 1) from the handle on the ramp, a curve that bulges toward higher values for a positive bend and
+	// lower ones for a negative one, whichever way the ramp goes.
 	uint32_t curveMidi1Value(ControllerType type, uint32_t value);
-	uint32_t rampValue(uint32_t from, uint32_t to, double share);
+	uint32_t rampValue(uint32_t from, uint32_t to, double share, double bend = 0.0);
+	// The share of the ramp's travel, 0-1, that the value has made at a share of the way; a falling ramp is
+	// not rising. rampBend is the bend that puts the curve's middle an offset (a share of the ramp's travel, up
+	// positive) away from the straight line: the handle's drag; it stops at the bend's limits of 1 and -1.
+	double rampShare(double share, double bend, bool rising);
+	double rampBend(double offset);
 
 	// Snaps a controller event's value to its part's track's semitones grid, when the track has Snap Pitchbend Events
 	// on and the event is a pitchbend one (pp. 1173-1176): Snap Pitchbend Events restricts their vertical movement and

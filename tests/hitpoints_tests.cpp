@@ -744,6 +744,103 @@ TEST_CASE("the beats filter follows the project's tempo and signature or a clip'
 	CHECK(active() == Json::array({8000}));
 }
 
+TEST_CASE("each beat value keeps the hitpoints up to its tolerance from a grid line and none past it", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const auto track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const auto clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 192000}});
+	const auto active = [&]
+	{
+		const Json project = call("project.get");
+		for (const Json& item : project.at("clips"))
+			if (item.at("id") == clip)
+			{
+				Json positions = Json::array();
+				for (const Json& hitpoint : item.at("hitpoints"))
+					if (hitpoint.at("active").get<bool>())
+						positions.push_back(hitpoint.at("position"));
+				return positions;
+			}
+		return Json::array();
+	};
+	const auto setHitpoints = [&](const std::vector<int64_t>& positions)
+	{
+		Json hitpoints = Json::array();
+		for (const int64_t position : positions)
+			hitpoints.push_back({{"position", position}, {"peak", -3.0}, {"intensity", 1.0}});
+		call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", hitpoints}});
+	};
+
+	// At 120 BPM and 48 kHz a quarter is 24000 frames. Around the first grid line after the clip's start, at one beat
+	// value's length, the default 25 % keeps a hitpoint exactly that far before or after the line, and none a frame
+	// farther. The whole note's line at 96000 is the second bar's start.
+	const std::vector<std::pair<std::string, int64_t>> values = {{"1/1", 96000}, {"1/2", 48000}, {"1/4", 24000},
+		{"1/8", 12000}, {"1/16", 6000}, {"1/32", 3000}, {"1/4T", 16000}, {"1/8T", 8000}, {"1/16T", 4000}};
+	for (const auto& [beats, step] : values)
+	{
+		INFO(beats);
+		const int64_t tolerance = step / 4;
+		setHitpoints({step - tolerance - 1, step - tolerance, step + tolerance, step + tolerance + 1});
+		call("clip.setHitpointFilter", {{"clip", clip}, {"beats", beats}, {"beatsTolerance", 25.0}});
+		CHECK(active() == Json::array({step - tolerance, step + tolerance}));
+	}
+
+	// The narrowest tolerance, 1 %, of a 1/32 note is 30 frames.
+	setHitpoints({2969, 2970, 3000, 3030, 3031});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/32"}, {"beatsTolerance", 1.0}});
+	CHECK(active() == Json::array({2970, 3000, 3030}));
+	// The widest, 50 %, is half the beat value: every position is that close to a line, the midpoints too.
+	setHitpoints({1, 11999, 47999, 48000, 48001, 95999, 144000});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/1"}, {"beatsTolerance", 50.0}});
+	CHECK(active() == Json::array({1, 11999, 47999, 48000, 48001, 95999, 144000}));
+	// Just under half of it leaves out the midpoint of each bar.
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beatsTolerance", 49.0}});
+	CHECK(active() == Json::array({1, 11999, 95999}));
+}
+
+TEST_CASE("the beats filter of a clip that no event plays follows the project grid from its start", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	// At the clip's own sample rate: at 120 BPM a quarter is 22050 frames at 44.1 kHz.
+	const auto media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 44100}, {"channels", 1}, {"length", 88200}})
+			.at("media")
+			.at("id");
+	const auto clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	Json hitpoints = Json::array();
+	for (const int64_t position : {int64_t{11025}, int64_t{22050}, int64_t{24000}, int64_t{44100}})
+		hitpoints.push_back({{"position", position}, {"peak", -3.0}, {"intensity", 1.0}});
+	call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", hitpoints}});
+	// 5 % of a quarter is 1102.5 frames: 24000, a quarter at 48 kHz, is 1950 frames off its line.
+	const Json result = call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 5.0}});
+	Json positions = Json::array();
+	for (const Json& hitpoint : result.at("hitpoints"))
+		if (hitpoint.at("active").get<bool>())
+			positions.push_back(hitpoint.at("position"));
+	CHECK(positions == Json::array({22050, 44100}));
+}
+
 TEST_CASE("a beats filter announces clip.changed when tempo, signature or event moves change its grid", "[unit]")
 {
 	engine::Engine engine;

@@ -180,7 +180,10 @@ namespace gnubase::engine
 				item["position"] = controller.position - partStart;
 				// A file has no curve type: its events arrived as steps, whatever new events make now.
 				if (canCurve(controller.type))
+				{
 					item["curve"] = "step";
+					item.erase("bend");
+				}
 				result.push_back(std::move(item));
 			}
 			return result;

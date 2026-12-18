@@ -385,7 +385,6 @@ namespace gnubase::engine
 							const std::scoped_lock lock(m_cueMutex);
 							return m_cueState; // keeps the arranger plans alive while it cues
 						}();
-						cue.playing = state.playing;
 						cue.settings = state.settings;
 						// The plan of the generation the transport's published state walks, not the newest one: a
 						// chain edit the audio thread hasn't played yet must not make this cue walk the new plan
@@ -396,15 +395,19 @@ namespace gnubase::engine
 						// Read first: a request seen applied then shows where the audio thread went (transport.h). The
 						// count-in comes before the cursor because it ends after the cursor has moved.
 						const uint64_t applied = m_transport.appliedRequests();
+						const bool rolling = m_transport.rolling();
 						const time::Samples countInStart = m_transport.countInStart();
 						cue.position = m_transport.position();
+						// As playing while the audio thread still plays, as until it applies a stop: an exact cue
+						// would take the voices it reads (CueState::playsOn).
+						cue.playing = state.playing || rolling;
 						// At a locate the command thread has cued and not sent yet, as its cue did but over this
 						// window: exactly there, keeping the voices the transport plays on from (#1136). At a start the
 						// command thread cued, until the audio thread plays from there, and while it counts in, where
 						// playback starts after it; either may begin while this cues: the voice it reads stays.
 						if (state.locate >= 0)
 						{
-							cue.playsOn = state.playsOn(applied, countInStart, cue.position);
+							cue.playsOn = state.playsOn(applied, countInStart, cue.position, rolling);
 							cue.position = state.locate;
 							cue.playing = false;
 						}
@@ -465,6 +468,19 @@ namespace gnubase::engine
 		const std::scoped_lock order(m_cueOrderMutex); // after a cue the cue thread may be making for the old position
 		const std::scoped_lock lock(m_cueMutex);
 		m_cueState.locate = position;
+	}
+
+	time::Samples AudioEngine::playsOn()
+	{
+		const CueState state = [this]
+		{
+			const std::scoped_lock lock(m_cueMutex);
+			return m_cueState;
+		}();
+		const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
+		const bool rolling = m_transport.rolling();
+		const time::Samples countInStart = m_transport.countInStart();
+		return state.playsOn(applied, countInStart, m_transport.position(), rolling);
 	}
 
 	void AudioEngine::rotatePlans(const std::shared_ptr<const ArrangerPlan>& newest)
@@ -1412,9 +1428,31 @@ namespace gnubase::engine
 		return m_slots->closeEditor(slot);
 	}
 
+	plugins::SlotInstances::PendingEditor AudioEngine::resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->resizeEditor(slot, width, height);
+	}
+
 	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
 	{
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
+	}
+
+	std::vector<ObjectId> AudioEngine::takeClosedSlotEditors()
+	{
+		if (!m_slots)
+			return {};
+		const std::vector<uint64_t> closed = m_slots->takeClosedEditors();
+		return {closed.begin(), closed.end()};
 	}
 
 	void AudioEngine::adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
@@ -1581,12 +1619,16 @@ namespace gnubase::engine
 					track.channelKinds = channelChaseKinds(channel);
 			}
 			if (forInstrument && channel.type == TrackType::Midi)
+			{
 				for (const RenderAutomationLane& lane : channel.automation)
 					if (lane.target.type == AutomationTargetType::Mute)
 					{
 						track.muteLane = lane.points;
 						break;
 					}
+				if (const auto state = m_channelStates.find(channel.id); state != m_channelStates.end())
+					track.buttonMuted = state->second->automation.buttonMuted();
+			}
 			return track;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> sequencers;
@@ -1644,16 +1686,18 @@ namespace gnubase::engine
 					sequence->sends.slots[s].port.clear();
 			}
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
-			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, nor of one
-			// whose mute lane mutes where playback lands (ChaseTrack::muteLane). A routed track chases its own into
-			// its strip alone (MidiSequence::chaseIntoStrip), which learns its pedals from it and, muted where
-			// playback lands, keeps the values for unmuting (ChannelStrip::chaseFrom). Both are told when the track is
-			// heard again, so that its strip learns the pedals that the instrument's chase presses then.
+			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, as the
+			// automation of the block has it (ChaseTrack::buttonMuted), nor of one whose mute lane mutes where playback
+			// lands (ChaseTrack::muteLane); a track new to the engine has no automation yet, so its mute button in the
+			// snapshot decides. A routed track chases its own into its strip alone (MidiSequence::chaseIntoStrip),
+			// which learns its pedals from it and, muted where playback lands, keeps the values for unmuting
+			// (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its strip learns the
+			// pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));
 			sequence->chaseIntoStrip = routed.count(channel.id) != 0;
 			if (channel.type == TrackType::Instrument)
 				for (const ObjectId source : sources[channel.id])
-					if (!routed.at(source)->muted)
+					if (!routed.at(source)->muted || m_channelStates.count(source) != 0)
 						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
 			sequencer->setSequence(std::move(sequence));
 			sequencer->setChase(m_chase);
@@ -1908,7 +1952,7 @@ namespace gnubase::engine
 
 	void AudioEngine::updateWarps()
 	{
-		std::set<std::pair<const processors::Sample*, double>> wanted;
+		std::set<std::pair<const processors::Sample*, processors::WarpStyle>> wanted;
 		for (auto& entry : m_instruments)
 		{
 			auto* sampler = dynamic_cast<processors::Sampler*>(entry.second.player.get());
@@ -2100,7 +2144,7 @@ namespace gnubase::engine
 				channel.type == TrackType::Midi && sequencer != m_sequencers.end())
 			{
 				if (channel.output.kind == RenderTarget::Kind::Channel)
-					sourceStrip->chaseFrom(sequencer->second->stripChase(), channel.muted);
+					sourceStrip->chaseFrom(sequencer->second->stripChase());
 				// Every sequencer has the same chase settings (setChase).
 				const std::vector<uint32_t> chaseKinds = channelChaseKinds(channel);
 				std::vector<graph::ProcessEvent> kinds;
@@ -4561,9 +4605,10 @@ namespace gnubase::engine
 		}
 		if (m_device && !m_transport.playing())
 		{
+			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
 			cueStart(m_transport.startPosition(from), m_transport.playStart(from));
-			cue(m_transport.startPosition(from), false, m_device->format().blockSize, true,
-				m_transport.playStart(from));
+			cue(m_transport.startPosition(from), false, m_device->format().blockSize, true, m_transport.playStart(from),
+				on);
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
 		}
@@ -4611,8 +4656,9 @@ namespace gnubase::engine
 		const time::Samples from = m_transport.startPosition();
 		if (m_device)
 		{
+			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
 			cueStart(from, -1);
-			cue(from, false, m_device->format().blockSize, true);
+			cue(from, false, m_device->format().blockSize, true, -1, on);
 		}
 		return countInAt(from);
 	}
@@ -5008,15 +5054,7 @@ namespace gnubase::engine
 			cueLocate(position);
 			try
 			{
-				const CueState state = [this]
-				{
-					const std::scoped_lock lock(m_cueMutex);
-					return m_cueState;
-				}();
-				const uint64_t applied = m_transport.appliedRequests(); // in the order the cue thread reads them
-				const time::Samples countInStart = m_transport.countInStart();
-				cue(position, false, m_device->format().blockSize, true, -1,
-					state.playsOn(applied, countInStart, m_transport.position()));
+				cue(position, false, m_device->format().blockSize, true, -1, playsOn());
 				std::function<void()> hook;
 				{
 					const std::scoped_lock lock(m_locateCuedHookMutex);

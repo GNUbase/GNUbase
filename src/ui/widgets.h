@@ -28,6 +28,11 @@ namespace gnubase::ui
 	// that a click with a modifier key opens. Returns false, and does nothing, if the element isn't a <menu>.
 	bool openMenu(Rml::Element& menu, Rml::Vector2f at);
 
+	// Alt pressed and released alone opens the menu bar. This makes the Alt held now not count as pressed alone, as a
+	// key or a click with it does: the window system calls it when the Alt is not the user's, such as AltGr or one that
+	// a window manager's shortcut used (a window moved by Alt and a drag).
+	void cancelMenuBarAlt();
+
 	// Whether the element is the ancestor or inside it.
 	bool inside(const Rml::Element* element, const Rml::Element* ancestor);
 

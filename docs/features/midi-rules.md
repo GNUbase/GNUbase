@@ -10,6 +10,11 @@ input plays (the input transformers). A preset library holds named rules for bot
   and value, a program change's program, aftertouch's pressure as the subtype, pitch bend's low and high 7 bits), its
   secondary value (a note's note-off velocity) and its position and length, in ticks of 480 to a quarter note from the
   project's start, as the reference shows them, so a preset means the same in every project. SysEx isn't seen.
+  Registered (RPN) and assignable (NRPN) controllers (#737) are two more types, seen in parts as the subtype
+  (parameter number, 0-16383) and the main value (their 14-bit value, 0-16383), which stay in those ranges instead of
+  127; they turn into each other, not into other events. Live input has none: an event a rule would turn into one
+  stays as it is in the input transformers and the transformer MIDI effect, which see them as the control changes
+  (101 and 100, 99 and 98, 6, 38) they play as.
   - **Filter lines** each test a target: equal, unequal, bigger, bigger or equal, less, less or equal, inside or outside
     a range (parameters 1 and 2, both included in the range) and, for the subtype, note is equal to (the same pitch class
     in any octave); the type is equal or unequal to a type. Lines join with and or or, and binding more tightly than or,
@@ -113,7 +118,8 @@ pitches leaving the range, seeds), on controllers with type changes, `midi.findB
 (listing, saving, removing, the file in the settings folder, a preset that can't be read); input transformers in track
 and project mode through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change,
 modules in order, filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and
-what `channel.set` refuses; an input transformer inserting past its buffers' capacity ending every note it plays;
+what `channel.set` refuses; the rule editor finding, changing, retyping and deleting registered and assignable
+controllers with their 14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it plays;
 fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that
 `midi.setInputTransformer`'s message names (#1143); the rule commands' descriptions naming the bracket depth (#1203).
 `tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.

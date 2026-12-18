@@ -2,6 +2,7 @@
 // User settings (#51): where they live, their files with defaults, validation, atomic writes, backups and migrations,
 // and the settings.* commands.
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/settings/store.h"
 #include "engine/settings/usersettings.h"
 #include "mcp/server.h"
@@ -880,6 +881,27 @@ TEST_CASE("the user settings have typed keys with valid defaults", "[unit]")
 		CAPTURE(definition.key);
 		CHECK(definition.description.size() > 10);
 	}
+}
+
+TEST_CASE("the default hosting mode equals the documented one", "[unit]")
+{
+	const fs::path docs = fs::path(GNUBASE_RESOURCES_DIR).parent_path() / "docs/features/plugin-hosting.md";
+	const std::string documented = std::string("The default hosting mode is `") +
+		gnubase::engine::plugins::toString(gnubase::engine::plugins::g_defaultHostingMode) + "`.";
+	INFO(docs.u8string());
+	CHECK(readText(docs).find(documented) != std::string::npos);
+
+	const TempDir dir;
+	gnubase::engine::Engine engine(gnubase::audio::makeBackends(), dir.path());
+	gnubase::engine::Client client(engine);
+	const gnubase::engine::Result status = client.call("pluginhost.get");
+	REQUIRE(status.ok());
+	CHECK(status.value.at("defaultMode") ==
+		gnubase::engine::plugins::toString(gnubase::engine::plugins::g_defaultHostingMode));
+	const gnubase::engine::Result setting = client.call("settings.get", {{"key", "plugins.hostingMode"}});
+	REQUIRE(setting.ok());
+	CHECK(setting.value.at("value") ==
+		gnubase::engine::plugins::toString(gnubase::engine::plugins::g_defaultHostingMode));
 }
 
 TEST_CASE("settings are never read or written on an audio thread", "[unit]")

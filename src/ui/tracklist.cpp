@@ -2646,7 +2646,8 @@ namespace gnubase::ui
 		if (name == "write")
 		{
 			// While it writes, a click is the punch out, and the track stays write-enabled (reference manual pp.
-			// 872, 885).
+			// 872, 885). Otherwise W switches the track's write enable, which turns reading on for its lanes when
+			// enabling it (p. 871).
 			if (button.IsClassSet("writing"))
 			{
 				m_binding.send("automation.punchOut", {{"track", row.id}});

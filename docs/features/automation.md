@@ -61,29 +61,31 @@ instrument.
 - **Write passes** (#122, reference manual pp. 870-872, 885-894) record parameter changes while playback runs. A lane's
   `write` flag (`automationLane.add` and `automationLane.set`, saved with the project) is its write enable: with it on,
   a change of the lane's parameter through `channel.set` (volume, pan, panLeft, panRight or mute) or `parameter.set`
-  (any parameter of `parameter.list`: also those of the instrument, the plugins, the channel strip and the MIDI
-  effects) while the transport plays is written as a point of the lane's write pass at the project cursor, in the
-  track's time base; the points join that command's undo step. A plugin that changes a parameter itself in its editor
-  sends it with `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each
-  change at the sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the
-  pass out at the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of
-  gestures open at the same time. `channel.set`'s pre, eq and strip keys write the section parameters whose values they
-  change, and with `released` let go of the lanes of their sections' parameters.
-  A track's `writeAutomation` (`track.set`, its W, saved with the project; pp. 870-871) makes every parameter of its
-  channel write as a lane's `write` does, and a parameter without a lane gets one, reading, at its first write while
-  playback runs (no volume lane in trim mode, which changes only existing curves); turning it off punches out the
-  passes of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off
-  while the track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now, which with
-  `write` is the write status a W button shows: off, enabled, or writing; the event `automation.writing` announces
-  the list whenever it changes, so that the track list's W buttons follow it ([track-list.md](track-list.md)). The pass starts where the control is first
+  (any parameter of `parameter.list`: also those of the instrument, the plugins, the channel strip and the MIDI effects)
+  while the transport plays is written as a point of the lane's write pass at the project cursor, in the track's time
+  base; the points join that command's undo step. A plugin that changes a parameter itself in its editor sends it with
+  `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each change at the
+  sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the pass out at
+  the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of gestures open
+  at the same time. `channel.set`'s pre, eq and strip keys write the section parameters whose values they change, and
+  with `released` let go of the lanes of their sections' parameters. A track's `writeAutomation` (`track.set`, its W,
+  saved with the project; pp. 870-871) makes every parameter of its channel write as a lane's `write` does, and a
+  parameter without a lane gets one, reading, at its first write while playback runs (no volume lane in trim mode, which
+  changes only existing curves); turning it on turns reading on for the track's existing lanes (p. 871) in the same undo
+  step, passing it on to linked channels' lanes as `automationLane.set` does, and turning it off punches out the passes
+  of the track's lanes that don't write themselves. The lane's own `write` stays as it was, so turning it off while the
+  track writes punches nothing out. `automation.get`'s `writingLanes` lists the lanes a write pass of which runs now,
+  which with `write` is the write status a W button shows: off, enabled, or writing; the event `automation.writing`
+  announces the list whenever it changes, so that the track list's and mixer's W buttons follow it
+  ([track-list.md](track-list.md), [mixer-window.md](mixer-window.md)). The pass starts where the control is first
   touched, replaces the lane's points from there on as it writes them ("if you draw over existing events, a new curve is
-  created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch
-  mode (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch
-  and cross-over mode a release doesn't end the pass, it only lets go of the control),
-  `automation.punchOut` (Write clicked while automation is written), write turned off or the lane's `suspendWrite`
-  set (`automationLane.set`), playback stopped (every transport command ends the running passes when it leaves the
-  transport stopped), or in cross-over mode when a written value crosses the previous curve, which the pass's first
-  write never does. `suspendRead` suspends the reading: the lane doesn't play while it is set, whatever `read` says.
+  created", p. 872), and brings back the points past its end. It ends at a punch out: the control released in touch mode
+  (`channel.set` and `parameter.set` say the control was released with `released`, the mouse button up; in latch and
+  cross-over mode a release doesn't end the pass, it only lets go of the control), `automation.punchOut` (Write clicked
+  while automation is written), write turned off or the lane's `suspendWrite` set (`automationLane.set`), playback
+  stopped (every transport command ends the running passes when it leaves the transport stopped), or in cross-over mode
+  when a written value crosses the previous curve, which the pass's first write never does. `suspendRead` suspends the
+  reading: the lane doesn't play while it is set, whatever `read` says.
 
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
@@ -101,7 +103,7 @@ command makes, also an arranger jump that applies at once, which locates; the ch
 make writes stale, because the pass keeps the turn in its stamp and punches out where it jumped from (#2520, #2541).
 After such a punch out the lane writes nothing until the control is released (`channel.set`'s or `parameter.set`'s
 `released`, or `automation.punchOut`) or playback stops, as the Settings page's Continue Writing on Transport Jump
-describes (p. 894) — but only while the control is held across the jump: a pass records whether its control is held
+describes (p. 894), but only while the control is held across the jump: a pass records whether its control is held
 (every write holds it; a release in latch or cross-over mode lets go without punching the pass out), and a jump blocks
 only a held pass, so a control released in one cycle lap and touched again in the next, or released before a ruler click
 and touched again after it, writes there. With `automation.set`'s `continueOnTransportJump` a locate or an arranger jump
@@ -266,13 +268,15 @@ keeps ([track-list.md](track-list.md)). The strip gets that copy only on a MIDI 
 the only strip that reads it. The strip finds those values among what its source passes on at their sample, also when
 the source leaves one out. What doesn't fit into the block next to the block's own events follows at the start of the
 next block, after the values sent again there and unless an event of its kind came in between. A soloed-out or disabled
-track sends none of it: the values wait until it is heard again. Heard again after playback moved while it was muted or
-silent, it leaves the kinds its channel's program, MIDI volume, pan and MIDI automation send to the chase that follows
-the channel's values, if the chase settings chase that kind, and the kinds of its track's own chase in that block, and
-forgets what the mute kept of them before it sends the rest, also a value that the track's MIDI input sent into the
-mute, as a jump does ([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the
-track's sequencer finds a jump: its chase sets what is in effect where playback lands. That includes the controllers
-that the track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before
+track sends none of it: the values wait until it is heard again, as the automation of the block says
+(`AutomationPlayer::quietNow`): in the block in which the chase hears it too, also where a strip of the graph from
+before still runs. Heard again after playback moved while it was muted or silent, it leaves the kinds its channel's
+program, MIDI volume, pan and MIDI automation send to the chase that follows the channel's values, if the chase settings
+chase that kind, and the kinds of its track's own chase in that block, and forgets what the mute kept of them before it
+sends the rest, also a value that the track's MIDI input sent into the mute, as a jump does
+([track-list.md](track-list.md)). A start, a locate or a cycle jump forgets them, found as the track's sequencer finds a
+jump (`TransportJumps`): its chase sets what is in effect where playback lands. That includes the controllers that the
+track's MIDI input sent into the mute (a modulation wheel moved while it was muted): they were played before
 the jump, like the parts' values the mute kept, and the strip can't tell the two apart; no chase brings them back. A
 mute at the jump's own sample, where playback lands in a muted stretch from an unmuted one, releases the pedals that
 were down before the jump without keeping them for unmuting: the jump's chase sets the pedals that are down where it
@@ -353,12 +357,13 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   an individual setting added.
 - `tests/automationwrite_tests.cpp`: a write-enabled track (`writeAutomation`) writing `channel.set`'s volume and a
   `parameter.set` into new lanes that read, only while playback runs, its write turned off punching them out, undo
-  taking the lanes away, the flag saved with the project, `automation.writing` announcing each change of the lanes that
-  write; `channel.set`'s eq and strip keys writing only the section parameters they change, into write-enabled lanes or,
-  on a write-enabled track, a new lane with a step for a switch, and `released` with the eq key punching out only the
-  eq's lanes in touch mode, and the pre, eq and strip keys released on a track without their lanes keeping a held
-  fader's pass; a lane removed while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a
-  project reset ending the announced passes.
+  taking the lanes away, the flag saved with the project, enabling it turning its existing lanes to read (and linked
+  tracks' lanes) in the same undo step, `automation.writing` announcing each change of the lanes that write;
+  `channel.set`'s eq and strip keys writing only the section parameters they change, into write-enabled lanes or, on a
+  write-enabled track, a new lane with a step for a switch, and `released` with the eq key punching out only the eq's
+  lanes in touch mode, and the pre, eq and strip keys released on a track without their lanes keeping a held fader's
+  pass; a lane removed while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a project
+  reset ending the announced passes.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at

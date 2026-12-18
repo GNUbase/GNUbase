@@ -1051,6 +1051,110 @@ TEST_CASE("poly pressure and registered and assignable controllers ramp between 
 	CHECK(nrpnMsb.front().second < nrpnMsb.back().second);
 }
 
+TEST_CASE("a ramp bends into a curve with the event's bend", "[unit]")
+{
+	// #737, reference manual p. 1182: a handle moved up or down turns the ramp into a curve. The event's bend is
+	// -1 to 1, 0 straight; positive bulges toward higher values, whichever way the ramp goes.
+	Fixture f;
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 0}, {"type", "controller"}, {"number", 7}, {"value", 0.0}},
+					{{"position", g_quarter}, {"type", "controller"}, {"number", 7}, {"value", 1.0}, {"curve", "ramp"},
+						{"bend", 0.5}},
+					{{"position", 0}, {"type", "controller"}, {"number", 11}, {"value", 1.0}},
+					{{"position", g_quarter}, {"type", "controller"}, {"number", 11}, {"value", 0.0}, {"curve", "ramp"},
+						{"bend", 0.5}}}}});
+	CHECK(added.at("controllers").at(1).at("bend") == 0.5);
+	CHECK_FALSE(added.at("controllers").at(0).contains("bend"));
+	const uint64_t id = added.at("controllers").at(1).at("id").get<uint64_t>();
+
+	// Refused: out of range, and on events that can't curve.
+	CHECK_THAT(f.fails("controller.add",
+				   {{"part", f.part},
+					   {"controllers",
+						   {{{"position", 0}, {"type", "controller"}, {"number", 1}, {"value", 0.5}, {"bend", 2}}}}}),
+		ContainsSubstring("bend"));
+	CHECK_THAT(f.fails("controller.add",
+				   {{"part", f.part},
+					   {"controllers", {{{"position", 0}, {"type", "program"}, {"number", 1}, {"bend", 0.5}}}}}),
+		ContainsSubstring("bend"));
+
+	const auto lane = [&f](int number)
+	{
+		std::vector<engine::RenderController> events;
+		for (const engine::RenderController& controller : f.renderedControllers())
+			if (controller.type == engine::ControllerType::Control && controller.number == number)
+				events.push_back(controller);
+		std::stable_sort(events.begin(), events.end(),
+			[](const engine::RenderController& a, const engine::RenderController& b)
+			{ return a.position < b.position; });
+		return events;
+	};
+	const auto fraction = [](const engine::RenderController& event)
+	{ return static_cast<double>(event.value) / engine::g_maxControllerValue; };
+	// The share of the ramp's travel that a point has made, from 0 where it starts to 1 where it ends.
+	const auto travelled = [&](const std::vector<engine::RenderController>& events, bool rising)
+	{
+		std::vector<std::pair<double, double>> points; // position share, value share
+		for (const engine::RenderController& event : events)
+		{
+			const double travel = rising ? fraction(event) : 1.0 - fraction(event);
+			points.emplace_back(static_cast<double>(event.position) / 24000.0, travel);
+		}
+		return points;
+	};
+	for (const bool rising : {true, false})
+	{
+		const auto points = travelled(lane(rising ? 7 : 11), rising);
+		REQUIRE(points.size() > 4);
+		for (const auto& [x, travel] : points)
+		{
+			// Bulging up: a rising ramp is ahead of its straight line, a falling one behind it (it stays high).
+			if (x > 0.0 && x < 1.0)
+				CHECK((rising ? travel > x : travel < x));
+		}
+	}
+	// A bend of 0.5 puts the middle where midi::rampShare says.
+	const double middle = engine::midi::rampShare(0.5, 0.5, true);
+	CHECK(middle > 0.5);
+	CHECK(engine::midi::rampShare(0.5, 0.5, false) == Approx(1.0 - middle));
+	CHECK(engine::midi::rampShare(0.0, 0.5, true) == Approx(0.0));
+	CHECK(engine::midi::rampShare(1.0, -0.5, false) == Approx(1.0));
+	CHECK(engine::midi::rampShare(0.3, 0.0, true) == Approx(0.3));
+	CHECK(engine::midi::rampShare(0.5, -0.5, true) == Approx(1.0 - middle));
+	// rampBend is the inverse of the middle's offset.
+	CHECK(engine::midi::rampBend(middle - 0.5) == Approx(0.5));
+	CHECK(engine::midi::rampBend(-(middle - 0.5)) == Approx(-0.5));
+	CHECK(engine::midi::rampBend(0.0) == Approx(0.0));
+	CHECK(engine::midi::rampBend(0.49) == Approx(1.0)); // as far as the handle goes
+
+	// A negative bend bulges down.
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"bend", -0.5}}}}});
+	for (const auto& [x, travel] : travelled(lane(7), true))
+		if (x > 0.0 && x < 1.0)
+			CHECK(travel < x);
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Change controllers");
+	f.call("history.undo");
+	for (const Json& event : f.controllers())
+		if (event.at("id") == id)
+			CHECK(event.at("bend") == 0.5);
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"bend", 0.0}}}}});
+	for (const Json& event : f.controllers())
+		if (event.at("id") == id)
+			CHECK_FALSE(event.contains("bend"));
+	// The bend stays when the event goes back to a step, and is saved with the project.
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"bend", 0.25}, {"curve", "step"}}}}});
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	for (const Json& event : f.controllers())
+		if (event.at("id") == id)
+			CHECK(event.at("bend") == 0.25);
+	CHECK(lane(7).size() == 2); // a step plays no values in between
+}
+
 TEST_CASE("a poly pressure ramp sends nothing in the gap between notes of its pitch", "[unit]")
 {
 	// #2550: a poly pressure ramp only sends values while a note of its pitch plays.

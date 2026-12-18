@@ -7,6 +7,7 @@
 // is one undo step and changes nothing if it fails.
 #include "engine/midi/controllerlanes.h"
 
+#include "engine/audio/automation.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -673,10 +674,29 @@ namespace gnubase::engine::midi
 		}
 	}
 
-	uint32_t rampValue(uint32_t from, uint32_t to, double share)
+	namespace
+	{
+		// How strongly a bend of 1 curves, as in automationBend: the middle of the curve is at 0.5 + tanh(1.5 * bend) /
+		// 2 of the travel. rampBend inverts that.
+		constexpr double g_bendSteepness = 6.0;
+	}
+
+	double rampShare(double share, double bend, bool rising)
+	{
+		const double x = std::clamp(share, 0.0, 1.0);
+		return rising ? automationBend(x, bend) : 1.0 - automationBend(1.0 - x, bend);
+	}
+
+	double rampBend(double offset)
+	{
+		const double bend = std::atanh(std::clamp(2.0 * offset, -0.999, 0.999)) / (g_bendSteepness / 4.0);
+		return std::clamp(bend, -1.0, 1.0);
+	}
+
+	uint32_t rampValue(uint32_t from, uint32_t to, double share, double bend)
 	{
 		const double value = static_cast<double>(from) +
-			((static_cast<double>(to) - static_cast<double>(from)) * std::clamp(share, 0.0, 1.0));
+			((static_cast<double>(to) - static_cast<double>(from)) * rampShare(share, bend, to >= from));
 		return static_cast<uint32_t>(std::llround(std::clamp(value, 0.0, g_maxControllerValue)));
 	}
 

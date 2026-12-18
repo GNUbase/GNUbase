@@ -386,12 +386,13 @@ namespace gnubase::engine
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
-		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor and
-		// closeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
+		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
@@ -686,6 +687,9 @@ namespace gnubase::engine
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;
+		// Per slot, when its last plugin.openEditor or plugin.closeEditor job is done, so the next one announces after
+		// it.
+		std::map<ObjectId, std::shared_future<void>> m_editorJobs;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

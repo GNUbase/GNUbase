@@ -1073,6 +1073,7 @@ namespace gnubase::engine
 		std::string articulation;                      // Articulation
 		bool muted = false;                            // Articulation: muted (#1684, p. 1289), it selects no sound slot
 		ControllerCurve curve = ControllerCurve::Step; // canCurve types: how it changes from the event before it
+		double bend = 0.0; // canCurve types: -1 to 1, a ramp's curve, 0 straight (p. 1182); positive bulges up
 	};
 
 	// Holds notes and controllers on an instrument or MIDI track. Notes and controllers outside it are not played.
@@ -2600,9 +2601,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const Controller& a, const Controller& b)
 	{
-		return std::tie(
-				   a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted, a.curve) ==
-			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve);
+		return std::tie(a.id, a.position, a.type, a.number, a.value, a.channel, a.data, a.articulation, a.muted,
+				   a.curve, a.bend) ==
+			std::tie(b.id, b.position, b.type, b.number, b.value, b.channel, b.data, b.articulation, b.muted, b.curve,
+				b.bend);
 	}
 
 	// A MIDI part's own properties, without its notes and controllers.
@@ -2750,11 +2752,13 @@ namespace gnubase::engine
 		return std::tie(a.id, a.type, a.name, a.color, a.timeBase, a.parent, a.channel, a.children, a.groupEditing,
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
-				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents) ==
+				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
+				   a.trimAutomation) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
-				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents);
+				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
+				b.trimAutomation);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

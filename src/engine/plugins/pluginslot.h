@@ -131,6 +131,11 @@ namespace gnubase::engine::plugins
 		void destroy();
 		// [any] Whether the plugin is active for blocks of up to maxFrames at the sample rate.
 		bool activeFor(double sampleRate, uint32_t maxFrames) const;
+		// [any] Whether the plugin has failed: it fails its blocks, or a remote plugin's host process crashed, hung or
+		// broke the protocol.
+		bool failed() const noexcept;
+		// [any] Changes whenever the plugin's host instance is replaced, e.g. when it moves or is reloaded.
+		uint64_t epoch() const noexcept;
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
 		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
@@ -155,9 +160,6 @@ namespace gnubase::engine::plugins
 		// How blocks are processed: from now on for Process::mode, and for the plugin's own setProcessMode() from the
 		// next prepare on, which activates it again. Offline blocks get a longer deadline in a host process.
 		void setProcessMode(plugin::ProcessMode mode) noexcept { m_mode.store(mode, std::memory_order_relaxed); }
-
-		// [any] True while the plugin fails its blocks, so the slot outputs silence.
-		bool failed() const noexcept { return m_failed.load(std::memory_order_relaxed); }
 
 		void process(const graph::ProcessContext& context) noexcept override;
 		uint32_t latency() const override;

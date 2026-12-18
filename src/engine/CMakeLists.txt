@@ -121,6 +121,7 @@ add_library(gnubase-engine STATIC
 	audio/syncinput.cpp audio/syncinput.h
 	audio/syncoutput.cpp audio/syncoutput.h
 	audio/transport.cpp audio/transport.h
+	audio/transportjumps.h
 	audio/warploader.cpp audio/warploader.h
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h

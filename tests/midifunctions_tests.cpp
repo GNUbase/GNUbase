@@ -2,6 +2,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/controllerlanes.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
@@ -1112,6 +1113,35 @@ TEST_CASE("merge writes the values of controller ramps", "[unit]")
 		CHECK(ramp[i].first == static_cast<Ticks>(i) * (g_quarter / 4));
 		CHECK(ramp[i].second > ramp[i - 1].second);
 	}
+}
+
+TEST_CASE("merge writes the values of a bent controller ramp along its curve", "[unit]")
+{
+	// #737, reference manual p. 1182: a ramp's bend curves the values the merged part gets.
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	MidiPart content = PartBuilder().cc(1, 0, 7, 0).cc(2, g_quarter, 7, 127).part;
+	content.controllers.at(2).curve = ControllerCurve::Ramp;
+	content.controllers.at(2).bend = 0.5;
+	const uint32_t from = content.controllers.at(1).value;
+	const uint32_t to = content.controllers.at(2).value;
+	addPart(project, piano, 0, 8 * g_quarter, content);
+	MergeSettings settings;
+	settings.start = 0;
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<std::pair<Ticks, int>> ramp;
+	for (const auto& [id, controller] : project.midiParts.at(changes.addedParts[0]).controllers)
+		if (controller.type == ControllerType::Control && controller.number == 7)
+			ramp.emplace_back(controller.position, controllerToMidi1(controller.value));
+	std::sort(ramp.begin(), ramp.end());
+	REQUIRE(ramp.size() == 5);
+	for (size_t i = 1; i < ramp.size(); ++i)
+		CHECK(ramp[i].second == controllerToMidi1(rampValue(from, to, static_cast<double>(i) / 4.0, 0.5)));
+	// Bent up: the middle is well above the straight line's.
+	CHECK(ramp[2].second > 64 + 10);
 }
 
 TEST_CASE("merge writes the values of poly pressure and parameter controller ramps", "[unit]")

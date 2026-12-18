@@ -163,8 +163,10 @@ namespace gnubase::engine::processors
 			parameters.push_back(choice(Sampler::Turntable, "Turntable", {"33 rpm", "45 rpm", "78 rpm"}, 0.0));
 			parameters.push_back(number(Sampler::SliceFadeIn, "Slice fade in", 0.0, 1000.0, 0.0, "ms"));
 			parameters.push_back(number(Sampler::SliceFadeOut, "Slice fade out", 0.0, 1000.0, 0.0, "ms"));
-			// The slicing modes (p. 720): equal parts, a grid at the sample's tempo, or manual markers.
-			parameters.push_back(choice(Sampler::SliceMode, "Slice mode", {"Equal", "Grid", "Manual"}, 0.0));
+			// The slicing modes (p. 720): equal parts, a grid at the sample's tempo, manual markers, or markers where
+			// the transients are, alone or on the grid (sampler.slices finds them).
+			parameters.push_back(choice(
+				Sampler::SliceMode, "Slice mode", {"Equal", "Grid", "Manual", "Transient", "Transient + Grid"}, 0.0));
 			parameters.push_back(choice(Sampler::Grid, "Grid", noteNames(), 4.0)); // 1/16
 			parameters.push_back(number(Sampler::SampleTempo, "Sample tempo", 10.0, 300.0, 120.0, "BPM"));
 			// Warp (p. 718): the sample plays time-stretched, following the project tempo or a manual speed.
@@ -172,6 +174,12 @@ namespace gnubase::engine::processors
 			parameters.push_back(onOff(Sampler::WarpSync, "Sync", false));
 			parameters.push_back(number(Sampler::WarpTempo, "Original tempo", 10.0, 300.0, 120.0, "BPM"));
 			parameters.push_back(number(Sampler::WarpSpeed, "Speed", 12.5, 400.0, 100.0, "%"));
+			parameters.push_back(choice(
+				Sampler::WarpMode, "Warp mode", {"Music", "Solo", "Spectral", "Spectral HD", "Spectral Vocal"}, 2.0));
+			parameters.push_back(number(Sampler::WarpFormant, "Formant", -24.0, 24.0, 0.0, "st"));
+			parameters.push_back(number(Sampler::SliceThreshold, "Slice threshold", -60.0, 0.0, -40.0, "dB"));
+			parameters.push_back(number(Sampler::SliceMinLength, "Slice min length", 20.0, 2000.0, 50.0, "ms"));
+			parameters.push_back(number(Sampler::SliceGridCatch, "Slice grid catch", 0.0, 100.0, 25.0, "%"));
 			const std::array<const char*, 3> envelopeNames = {"Pitch envelope", "Filter envelope", "Amp envelope"};
 			for (int envelope = 0; envelope < 3; ++envelope)
 			{
