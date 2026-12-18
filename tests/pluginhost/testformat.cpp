@@ -227,18 +227,6 @@ namespace gnubase::testformat
 		public:
 			explicit Rescan(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
 
-		protected:
-			void paramChanged(uint32_t id, double value) override
-			{
-				if (id != g_rescanCommandId)
-					return;
-				const int command = static_cast<int>(std::lround(value));
-				if (command < 1 || command > 2)
-					return;
-				m_command.store(command, std::memory_order_release);
-				m_host.requestCallback();
-			}
-
 			void onMainThread() override
 			{
 				const int command = m_command.exchange(0, std::memory_order_acq_rel);
@@ -259,6 +247,18 @@ namespace gnubase::testformat
 					setParam(g_rescanTargetId, 0.75);
 					m_host.requestValuesRescan();
 				}
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != g_rescanCommandId)
+					return;
+				const int command = static_cast<int>(std::lround(value));
+				if (command < 1 || command > 2)
+					return;
+				m_command.store(command, std::memory_order_release);
+				m_host.requestCallback();
 			}
 
 		private:
