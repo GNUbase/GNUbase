@@ -53,7 +53,7 @@ namespace
 	}
 
 	// An audio part from 0 to 2 seconds on a linear audio track, with the events first (0 to 0.5 seconds) and second
-	// (1 to 1.5 seconds) of a sine, selected in the project window. Snap is on: at 120 BPM the quantize grid's
+	// (1 to 1.5 seconds) of a sine, selected in the project window. Snap is on, on the quantize grid: at 120 BPM its
 	// sixteenths are an eighth of a second.
 	struct Fixture
 	{
@@ -65,7 +65,7 @@ namespace
 					if (command == "event.previewResize")
 						++resizePreviews;
 				});
-			app.call("snap.set", {{"on", true}});
+			app.call("snap.set", {{"on", true}, {"grid", "quantize"}});
 			test::Audio sine;
 			for (int64_t frame = 0; frame < 2 * g_second; ++frame)
 				sine.samples.push_back(static_cast<float>(0.5 * std::sin(static_cast<double>(frame) * 0.01)));
@@ -3721,4 +3721,56 @@ TEST_CASE("the Audition button clears when another audition replaces it and clos
 	f.app.call("editor.close", {{"editor", "window"}});
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	CHECK(f.ran("audition.stop").size() == stops + 1);
+}
+
+TEST_CASE(
+	"the audio part editor's snap type and grid type menus set the project's snap settings and follow them", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto snap = [&] { return f.app.call("snap.get"); };
+	// The toolbar has both menus, showing the project's snap settings.
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".ape-snap-type").size() == 1 && f.elements(".ape-grid-type").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Grid"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Use Quantize"; }));
+	const size_t steps = f.steps();
+
+	// Picking a snap type sends it to the engine, and the button shows it.
+	f.click(of(".ape-snap-type"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-snap-type=eventsGridCursor]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-snap-type=eventsGridCursor]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("type") == "eventsGridCursor"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Events + Grid + Cursor"; }));
+	CHECK(f.has("menuitem[ape-snap-type=eventsGridCursor]", "checked"));
+	CHECK(!f.has("menuitem[ape-snap-type=grid]", "checked"));
+	f.app.ui().key(f.window, "Escape");
+
+	// Picking a grid type sends it too; the menu has the format's grid types.
+	f.click(of(".ape-grid-type"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("menuitem[ape-grid-type=beat]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-grid-type=beat]"));
+	REQUIRE(f.app.waitUntil([&] { return snap().at("grid") == "beat"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "Beat"; }));
+	CHECK(f.has("menuitem[ape-grid-type=beat]", "checked"));
+	CHECK(!f.has("menuitem[ape-grid-type=quantize]", "checked"));
+	f.app.ui().key(f.window, "Escape");
+	CHECK(f.steps() == steps);
+
+	// At 120 BPM the beat grid's lines are half a second apart: the first event dragged to 0.37 seconds goes to 0.5
+	// seconds, not to the quantize grid's 0.375.
+	f.drag(f.at(0.25, 0), f.at(0.62, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == g_second / 2; }));
+
+	// The menus follow changes from MCP: another snap type, grid and format.
+	f.app.call("snap.set", {{"type", "cursor"}, {"format", "seconds"}, {"grid", "10ms"}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-snap-type").at(0).value("text", "") == "Cursor"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-grid-type").at(0).value("text", "") == "10ms"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-grid-type=10ms]", "checked"); }));
+	CHECK(f.has("menuitem[ape-snap-type=cursor]", "checked"));
+	CHECK(!f.has("menuitem[ape-snap-type=eventsGridCursor]", "checked"));
+	CHECK(f.elements("menuitem[ape-grid-type=bar]").empty());
+	CHECK(f.elements("menuitem[ape-grid-type]").size() == 4);
 }

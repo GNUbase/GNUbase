@@ -29,6 +29,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ColorMenu;
+	class StringTable;
 	class Toolbox;
 
 	// The audio part editor's tools (pp. 694-695), in the toolbar's order.
@@ -53,7 +54,7 @@ namespace gnubase::ui
 	class AudioPartEditor final : private Rml::EventListener
 	{
 	public:
-		AudioPartEditor(EngineBinding& binding, Rml::Element& root, std::string view);
+		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view);
 		~AudioPartEditor() override;
 		AudioPartEditor(const AudioPartEditor&) = delete;
 		AudioPartEditor& operator=(const AudioPartEditor&) = delete;
@@ -95,11 +96,12 @@ namespace gnubase::ui
 			int64_t length = 0;
 			double rate = 0.0; // the clip's samples per second
 			bool locked = false;
-			std::string color;            // own color, or the track color when there is no override
-			time::Position position;      // in its track's time base
-			double mediaLength = 0.0;     // the clip's media frames
-			engine::ClipWarp warp;        // its clip's
-			double definitionTempo = 0.0; // its clip's definition tempo, from project.get
+			std::string color;               // own color, or the track color when there is no override
+			time::Position position;         // in its track's time base
+			double mediaLength = 0.0;        // the clip's media frames
+			engine::ClipWarp warp;           // its clip's
+			double definitionTempo = 0.0;    // its clip's definition tempo, from project.get
+			std::optional<double> snapPoint; // where its clip's snap point plays, when inside the event
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -180,11 +182,16 @@ namespace gnubase::ui
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
 		void makeNudgeMenu();
+		void makeSnapMenus();
 		void renderNudge();
+		void renderSnap();
+		void rebuildGridTypeMenu(engine::GridFormat format);
 		engine::GridFormat nudgeFormat() const;
 		void takeGridSettings(bool nudge, const engine::Json& settings);
 		void changeGridSettings(bool nudge, const engine::Json& settings);
 		void nudgeSetting(Rml::Element& item);
+		void snapSetting(Rml::Element& item);
+		void followTransport(const engine::Json& status);
 		void audition();
 		void startAudition(uint64_t track, int64_t position, int64_t end);
 		void renderAudition();
@@ -199,8 +206,8 @@ namespace gnubase::ui
 		std::pair<double, int> at(Rml::Vector2f mouse) const;
 		// The seconds and lane a move reads under the mouse, with the press on its event's lane.
 		std::pair<double, int> movedAt(Rml::Vector2f mouse) const;
-		// To the project's quantize grid.
-		double snap(double seconds) const;
+		// To the project's snap settings (snap.set), from where it was for Grid Relative.
+		double snap(double seconds, std::optional<double> from = std::nullopt) const;
 		// Whether the mouse has moved past the drag threshold since the press: until then a press is a click.
 		bool dragged(const Rml::Event& event);
 		int64_t samples(double seconds) const;
@@ -216,6 +223,7 @@ namespace gnubase::ui
 		void editInfo(const std::string& field, const std::string& text);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
@@ -236,13 +244,18 @@ namespace gnubase::ui
 		std::optional<Subscription> m_projectChanged;
 		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
 		Rml::ObserverPtr<Rml::Element> m_nudgeMenu;
+		Rml::ObserverPtr<Rml::Element> m_snapTypeMenu;
+		Rml::ObserverPtr<Rml::Element> m_gridTypeMenu;
+		std::optional<engine::GridFormat> m_gridMenuFormat; // the grid type menu's format
 		std::optional<engine::NudgeSettings> m_nudge;
 		std::optional<engine::SnapSettings> m_nudgeSnap;
+		int64_t m_cursor = 0; // the project cursor, in samples
 		std::array<int, 2>
 			m_gridSettingsPending{}; // snap.set and nudge.set: keep the latest local choice until answered
 		std::array<uint64_t, 2>
 			m_gridHanded{}; // EngineBinding::handed() when the last snap.changed, nudge.changed came
 		std::vector<Subscription> m_gridSubscriptions;
+		std::optional<Subscription> m_transportSubscription;
 		std::optional<Subscription> m_auditionSubscription;
 		bool m_auditioning = false;   // the Audition button's audition goes on
 		uint64_t m_auditionTrack = 0; // the track it auditions
