@@ -57,6 +57,20 @@ namespace gnubase::plugin::remote
 
 	const char* toString(Failure failure);
 
+	// What the audio connection of one remote plugin instance carried since it was created: messages on the event ring
+	// (ProcessInfo, Transport, events and Result), audio blocks, and the payload and sample bytes of both directions.
+	// Updated on the audio thread with relaxed atomics, so reading it is safe from any thread and cheap enough for
+	// the benchmark.
+	struct IpcStatistics
+	{
+		uint64_t messagesSent = 0;
+		uint64_t messagesReceived = 0;
+		uint64_t blocksSent = 0;
+		uint64_t blocksReceived = 0;
+		uint64_t bytesSent = 0;
+		uint64_t bytesReceived = 0;
+	};
+
 	// In the stored failure state: the instance itself caused the failure (its own block missed the deadline, or the
 	// host broke the protocol during one of its calls), rather than following another plugin's hang or a host crash.
 	inline constexpr uint8_t g_failureCaused = 0x80;
@@ -222,6 +236,9 @@ namespace gnubase::plugin::remote
 		// passes the notifications on to the engine's host extensions. Returns false if the host doesn't answer.
 		bool refresh();
 
+		// [any] What the audio connection has carried so far.
+		IpcStatistics ipcStatistics() const noexcept;
+
 		// [main] Called on the plugin control thread when the plugin has notifications for refresh(), e.g. to run it
 		// as a job. Must be quick and must not wait for the host.
 		void onNotification(std::function<void()> callback);
@@ -239,6 +256,9 @@ namespace gnubase::plugin::remote
 		}
 		// [any] Bypasses the plugin for good; the first failure is kept. `caused` says the instance itself saw it.
 		void fail(Failure failure, bool caused = false) noexcept;
+		// [any] Changes whenever the plugin's instance is replaced: on a failure, a move to another host process or a
+		// reload. The engine closes open editors when it changes.
+		uint64_t epoch() const noexcept { return m_epoch.load(std::memory_order_acquire); }
 
 		// [main] Called when the proxy is destroyed, before it releases its instance, e.g. to unregister it.
 		void onDestroy(std::function<void()> callback) { m_onDestroy = std::move(callback); }
@@ -295,6 +315,8 @@ namespace gnubase::plugin::remote
 		void keep(Binding& binding, const EventList& in) noexcept;
 		bool sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept;
 		bool sendActivations(ipc::Connection& audio, uint32_t& count) noexcept;
+		void sentMessage(uint64_t bytes) noexcept;
+		void receivedMessage(uint64_t bytes) noexcept;
 		bool readReply(Binding& binding, const ipc::AudioBlock& reply, const Process* process, EventList* out,
 			ProcessStatus& status) noexcept;
 		void sendTrackInfo(Binding& binding); // [main] under m_callMutex
@@ -388,6 +410,15 @@ namespace gnubase::plugin::remote
 
 		// The first failure and whether this instance caused it: a Failure in the low bits, g_failureCaused above them.
 		std::atomic<uint8_t> m_failure{0};
+		std::atomic<uint64_t> m_epoch{0};
+
+		// The audio connection's traffic, counted on the audio thread (IpcStatistics).
+		std::atomic<uint64_t> m_messagesSent{0};
+		std::atomic<uint64_t> m_messagesReceived{0};
+		std::atomic<uint64_t> m_blocksSent{0};
+		std::atomic<uint64_t> m_blocksReceived{0};
+		std::atomic<uint64_t> m_bytesSent{0};
+		std::atomic<uint64_t> m_bytesReceived{0};
 
 		// Port switches the engine asked for while the plugin processes. Only the audio thread touches them: it
 		// queues them and sends them with its next block, so they never cross on their own.

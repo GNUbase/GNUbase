@@ -31,15 +31,17 @@ strips above and below a row of zones, where the main zone takes what the others
 
 The project window (`resources/ui/project.rml`) has the menu bar ([main-menu.md](main-menu.md)), the toolbar, the info
 line, the Channel zone, the left zone, the main zone with the track list and the event display, the lower and right
-zones, the status line and the transport bar, which come in that order in the reference (pp. 54–56). The Channel zone (p. 73) has the panel
-Channel, empty until the channel strip fills it with the selected track's channel (#107). The lower zone has
-its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other zones have theirs
-at the top. Its toolbar has Show/Hide Channel, Show/Hide Left, Lower and Right Zone and the Set up Window Layout menu,
-which shows or hides the menu bar (the reference's Show Menu Bar, p. 55), the zones and the info line, overview line,
-status line and transport bar (p. 65). The overview line is
-part of the event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to
-hide it. The transport bar has the [transport controls](transport-bar.md). The [status line](status-line.md) shows the
-record format and a lost audio device. The [info line](inspector.md) shows the selected event or part.
+zones, the status line and the transport bar, which come in that order in the reference (pp. 54–56). The Channel zone
+(p. 73) has the panel Channel, empty until the channel strip fills it with the selected track's channel (#107). The
+lower zone has its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other
+zones have theirs at the top. The active tab of tabs at the bottom has its marker on its top edge, next to the panels
+(`[tabbar=bottom]`, #521): the flat default theme moves its accent line from the tab's bottom to its top, and the other
+themes use their own skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide Left, Lower
+and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show Menu Bar, p.
+55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line is part of the
+event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to hide it. The
+transport bar has the [transport controls](transport-bar.md). The [status line](status-line.md) shows the record format
+and a lost audio device. The [info line](inspector.md) shows the selected event or part.
 
 States are classes for the themes: zones, their splitters and strips get `.hidden`, and the zone with the keyboard
 focus gets `.focused`, whose `.zone-frame` (an element the docking system adds over each zone) the theme draws as a
@@ -333,11 +335,10 @@ Double-click opens Editor in a Window the last two open the editor window instea
 Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
 (p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
 transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
-then; a theme look for tabs at the bottom, whose active tab has its marker on the side away from the panels; dragging a
-tab out of its zone to open it in a window; and after live reload, what the app fills outside panels (the transport bar
-and its sections, the event display, the mixer, editor and transport panel windows) stays empty until GNUbase opens
-again. Of the movable strips (#1322): dragging a strip out of its window to float it; docking a strip inside a zone
-(left, right, lower).
+then; dragging a tab out of its zone to open it in a window; and after live reload, what the app fills outside panels
+(the transport bar and its sections, the event display, the mixer, editor and transport panel windows) stays empty
+until GNUbase opens again. Of the movable strips (#1322): dragging a strip out of its window to float it; docking a
+strip inside a zone (left, right, lower).
 
 ## Checks
 

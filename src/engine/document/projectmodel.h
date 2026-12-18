@@ -686,6 +686,9 @@ namespace gnubase::engine
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;
+		// Per slot, when its last plugin.openEditor or plugin.closeEditor job is done, so the next one announces after
+		// it.
+		std::map<ObjectId, std::shared_future<void>> m_editorJobs;
 		// What the chord pads' remote keys and chordPads.listen keep about the project, cleared when another one opens.
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste

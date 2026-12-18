@@ -304,10 +304,11 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
   engine whose host's main thread hangs, and send control messages in parts, halfway and over the limit; they also
   compare note ports, note names, the render requirement, the process mode, the port layouts and activation, voices,
   context menus, remote controls, the `Gui` extension and track info in process and in every hosting mode, open and
-  close the test format's fake editor with `plugin.openEditor` and `plugin.closeEditor` and check their events and a
-  host crash with the editor open, and check the note-port, note-name and voice-info rescans and a track-info change,
-  and that a configured plugin keeps its port layout, switched ports and track info when it moves or is reloaded. A
-  test in `rtcheck_tests.cpp` runs the proxy under the RT checker.
+  close the test format's fake editor with `plugin.openEditor` and `plugin.closeEditor` and check their events, that
+  opening an open editor or closing a closed one is a no-op and that a host crash, removal, replacement or reload
+  closes an open editor once, and check the note-port, note-name and voice-info rescans and a track-info change, and
+  that a configured plugin keeps its port layout, switched ports and track info when it moves or is reloaded. A test
+  in `rtcheck_tests.cpp` runs the proxy under the RT checker.
 - A watchdog gives every host process a deadline per audio cycle, so a plugin that stops answering delays one block at most before the recovery above takes over.
 - Plugin editors are windows of the host process, kept in front of and positioned relative to GNUbase's windows (#69).
 - Inside the host, every format is adapted to the **GNUbase plugin API**, modeled on CLAP: a core interface (`plugin::Plugin`, `plugin::Host`) plus extensions looked up by id, in `src/plugin`. [plugin-api.md](plugin-api.md) describes it, how each format maps onto it, and how it is split between the processes. GNUbase's own built-in plugins implement the same API but run inside the engine (#114).

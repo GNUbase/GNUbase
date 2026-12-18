@@ -131,7 +131,7 @@ NINE_NAMES = [
     "dropdown-button-normal", "dropdown-button-hover", "dropdown-button-pressed", "dropdown-button-disabled",
     "disclosure-open", "disclosure-closed",
     "menu", "menu-item-hover", "menu-separator", "list", "list-item-hover", "list-item-selected",
-    "tabbar", "tab-normal", "tab-hover", "tab-active",
+    "tabbar", "tab-normal", "tab-hover", "tab-active", "tab-active-bottom",
     "scrollbar-track-vertical", "scrollbar-track-horizontal", "scrollbar-thumb-vertical", "scrollbar-thumb-horizontal",
     "scrollbar-thumb-vertical-hover", "scrollbar-thumb-horizontal-hover", "slider-track", "slider-fill",
     "fader-track", "meter-background", "track-row-selected", "track-row-folder",
@@ -319,6 +319,11 @@ def nine_svg(name: str, theme: dict) -> tuple[int, int, str, dict]:
         bg = c["surfaceRaised"]; border = c["border"]
         extra = f'<rect x="2" y="{h-3}" width="{w-4}" height="2" rx="1" fill="{accent}"/>'
         if theme["glow"]: extra += f'<rect x="4" y="{h-4}" width="{w-8}" height="3" fill="{accent}" opacity=".16"/>'
+    elif name == "tab-active-bottom":
+        # The active tab of a tab bar below its panels (tabbar="bottom"): its marker at the top, the side next to them
+        bg = c["surfaceRaised"]; border = c["border"]
+        extra = f'<rect x="2" y="1" width="{w-4}" height="2" rx="1" fill="{accent}"/>'
+        if theme["glow"]: extra += f'<rect x="4" y="1" width="{w-8}" height="3" fill="{accent}" opacity=".16"/>'
     elif name == "tab-normal":
         bg = mix(c["surface"], c["surfaceRaised"], .4); border = "none"
     elif name.startswith("scrollbar-track"):
@@ -541,6 +546,12 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
          {"decorator": skin("tab-hover"), "color": c["text"]}),
         ("tabset tab:selected", {"decorator": "none", "color": c["text"], "border-bottom-color": accent},
          {"decorator": skin("tab-active"), "color": c["text"]}),
+        # In a tab bar below its panels the marker moves to the tab's top, the side next to them
+        ("[tabbar=bottom] tabset tab", {"border-top-width": "2dp", "border-top-color": "transparent",
+                                        "border-bottom-width": "0"}, {}),
+        ("[tabbar=bottom] tabset tab:selected", {"decorator": "none", "border-top-color": accent,
+                                                "border-bottom-color": "transparent"},
+         {"decorator": skin("tab-active-bottom")}),
         # Zones are raised panels with rounded corners, the window's background showing between them; the zone with
         # the keyboard focus framed more quietly
         (".docking [zone]", {"background-color": c["surface"], "border-radius": f"{r['panel']}dp"}, {}),
@@ -743,6 +754,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("tabset tab", {"decorator": skin("tab-normal"), "color": c["textMuted"]}),
         ("tabset tab:hover", {"decorator": skin("tab-hover"), "color": c["text"]}),
         ("tabset tab:selected", {"decorator": skin("tab-active"), "color": c["text"]}),
+        ("[tabbar=bottom] tabset tab:selected", {"decorator": skin("tab-active-bottom")}),
         # Buttons
         ("button", {"decorator": skin("button-normal"), "color": c["text"]}),
         ("button:hover", {"decorator": skin("button-hover")}),
