@@ -111,10 +111,15 @@ namespace gnubase::engine::plugins
 
 		plugin::Plugin& plugin() const { return *m_plugin; }
 
-		// [command thread] The plugin's parameters as it reported them when the engine made it and after it loaded a
-		// state, with their values then. A plugin's Params calls only happen on its main thread, so the slot keeps the
-		// copy.
+		// [command thread] The plugin's parameters as it reported them when the engine made it, after it loaded a
+		// state and after each rescan, with their values then. A plugin's Params calls only happen on its main thread,
+		// so the slot keeps the copy.
 		std::vector<PluginParameter> parameters() const;
+		// [main] Reads the plugin's parameters again after HostParams::rescanParams: names, modules, flags, ranges and
+		// values. A value the host set with setParameters stays set and isn't sent back to the plugin. A parameter
+		// list that changed (ids or order) is applied only while the plugin is inactive. False without a Params
+		// extension, for a failed plugin or for a list change while active.
+		bool refreshParameters(uint32_t what);
 		// [main] The plugin's own text for a parameter value, or nullopt if it has no text conversion or doesn't
 		// convert this value (Params::paramValueToText). A failed plugin is not asked.
 		ParameterText paramValueToText(uint32_t param, double value) const;
@@ -176,6 +181,7 @@ namespace gnubase::engine::plugins
 
 		void allocate(bool input, uint32_t maxFrames);
 		void addParameterChanges() noexcept;
+		bool readParameters(std::vector<PluginParameter>& parameters) const;
 		void captureParameters();
 		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
 		// not playing.
@@ -197,6 +203,7 @@ namespace gnubase::engine::plugins
 		std::atomic<bool> m_bypass{false};
 
 		// Parameter values from setParameters, by the plugin's parameter index.
+		mutable std::mutex m_parameterDataMutex; // guards the arrays below against capture, rescan and setParameters
 		std::vector<uint32_t> m_parameterIds;
 		std::vector<double> m_defaults;
 		std::vector<std::optional<double>> m_set; // command thread: what was set last

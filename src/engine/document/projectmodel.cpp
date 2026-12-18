@@ -7812,17 +7812,20 @@ namespace gnubase::engine
 				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
 				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
 			{"id", "value"});
-		const Json slotParameters =
-			objectSchema({{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}}, {"slot", "parameters"});
+		const Json slotParameters = objectSchema(
+			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
+			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
-				"them (docs/plugin-api.md, \"Parameters and automation\"), so that parameter.list, automation lanes "
-				"and "
-				"their texts reach plugins that aren't built in. The engine posts it when a plugin gets ready; it is "
-				"not part of the project file or of undo. Each slot's list updates the metadata; a parameter the "
-				"document already has keeps its value, which the plugin's own reports update, and a slot that is gone "
-				"is skipped.",
+				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
+				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
+				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
+				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
+				"reports update; a list with rescan true takes the plugin's freshly read values, while a value set "
+				"with "
+				"parameter.set stays the static value and isn't sent back to the plugin. A slot that is gone is "
+				"skipped.",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7841,6 +7844,7 @@ namespace gnubase::engine
 					const ObjectId id = slot.at("slot").get<ObjectId>();
 					if (project.slots.count(id) == 0)
 						continue; // the slot went before the posted list ran
+					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
 					for (const Json& each : slot.at("parameters"))
 					{
@@ -7869,7 +7873,20 @@ namespace gnubase::engine
 					}
 					const auto old = project.pluginParameters.find(id);
 					std::vector<PluginParameter>& stored = project.pluginParameters[id];
-					if (old != project.pluginParameters.end())
+					if (rescan)
+					{
+						// The values are fresh from the plugin and become static values that aren't sent back to it.
+						// A value set with parameter.set stays the static value it was.
+						const auto& set = project.slots.at(id).parameters;
+						for (PluginParameter& parameter : parameters)
+						{
+							if (const auto kept = set.find(parameter.id); kept != set.end())
+								parameter.value = kept->second;
+							parameter.fromPlugin = true;
+						}
+					}
+					else if (old != project.pluginParameters.end())
+					{
 						for (PluginParameter& parameter : parameters)
 							for (const PluginParameter& before : old->second)
 								if (before.id == parameter.id)
@@ -7879,6 +7896,7 @@ namespace gnubase::engine
 									parameter.value = before.value;
 									parameter.fromPlugin = before.fromPlugin;
 								}
+					}
 					changed = changed || old == project.pluginParameters.end() ||
 						old->second.size() != parameters.size() ||
 						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);

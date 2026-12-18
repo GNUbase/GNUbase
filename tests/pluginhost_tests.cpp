@@ -148,6 +148,7 @@ namespace
 		void latencyChanged() override { ++latencyChanges; }
 		void rescanParams(uint32_t what) override
 		{
+			paramRescans.fetch_or(what, std::memory_order_relaxed);
 			if ((what & plugin::HostParams::Values) != 0)
 				++valueRescans;
 		}
@@ -166,6 +167,7 @@ namespace
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> voiceChanges{0};
@@ -993,6 +995,45 @@ TEST_CASE(
 				return false;
 			plugin::NotePortInfo current;
 			return plugin.notePortInfo(true, 0, current) && current.name == "Notes B";
+		}));
+}
+
+TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh information", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:rescan", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	plugin::remote::RemotePlugin& proxy = *remote;
+	REQUIRE(proxy.paramCount() == 2);
+	plugin::ParamInfo info;
+	REQUIRE(proxy.paramInfo(1, info));
+	CHECK(info.name == "Before");
+	CHECK(info.module == "Old");
+	SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(64);
+
+	// Setting Command (id 1) to 1 renames Target (id 2) and asks for an Info rescan. The proxy reads the new info
+	// before it passes the rescan on to the engine host.
+	graph.render(input, {parameter(0, 1, 1.0)});
+	CHECK(eventually(
+		[&]
+		{
+			plugin::ParamInfo current;
+			return (engineHost.paramRescans.load() & plugin::HostParams::Info) != 0 && proxy.paramInfo(1, current) &&
+				current.name == "After" && current.module == "New";
+		}));
+
+	// Setting Command to 2 changes Target's value and asks for a Values rescan, which updates the proxy's mirror.
+	graph.render(input, {parameter(0, 1, 2.0)});
+	CHECK(eventually(
+		[&]
+		{
+			double value = 0.0;
+			return (engineHost.paramRescans.load() & plugin::HostParams::Values) != 0 && proxy.paramValue(2, value) &&
+				std::abs(value - 0.75) < 1e-9;
 		}));
 }
 

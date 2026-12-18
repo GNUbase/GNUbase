@@ -21,6 +21,8 @@
 // stereo layouts, it has a context menu whose actions change Value, its remote controls are one page of its first
 // parameters, its Gui extension is a fake editor that records the calls and its size without any OS window, and it can
 // switch ports while processing. Its state shows what reached it. The format has no files: it ignores plugin paths.
+// test:rescan only this format has too: its Command parameter (id 1), set to 1, renames its Target parameter
+// (id 2) and asks for an Info rescan, and set to 2, changes Target's value and asks for a Values rescan.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.
