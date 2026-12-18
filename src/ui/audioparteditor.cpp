@@ -1335,10 +1335,11 @@ namespace gnubase::ui
 		Rml::Element* root = m_root.get();
 		if (root == nullptr || !m_nudgeSnap)
 			return;
+		const engine::SnapSettings snap = *m_nudgeSnap;
 		Rml::Element* button = root->QuerySelector(".ape-snap-type");
 		if (const Rml::Element* menu = m_snapTypeMenu.get())
 		{
-			const std::string chosen = engine::snapTypeName(m_nudgeSnap->type);
+			const std::string chosen = engine::snapTypeName(snap.type);
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = menu->GetChild(i);
@@ -1348,13 +1349,13 @@ namespace gnubase::ui
 					setInner(button, item->GetInnerRML());
 			}
 		}
-		const engine::GridFormat format = m_nudgeSnap->format;
+		const engine::GridFormat format = snap.format;
 		if (!m_gridMenuFormat || *m_gridMenuFormat != format)
 			rebuildGridTypeMenu(format);
 		button = root->QuerySelector(".ape-grid-type");
 		if (const Rml::Element* menu = m_gridTypeMenu.get())
 		{
-			const engine::GridType chosen = m_nudgeSnap->grid();
+			const engine::GridType chosen = snap.grid();
 			for (int i = 0; i < menu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = menu->GetChild(i);
