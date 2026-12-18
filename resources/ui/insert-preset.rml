@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Names a plugin preset that the insert rack's Presets menu saves (docs/features/plugin-slots.md): ui::InsertRack
-     opens it from Save Preset... and saves the slot's plugin state under the name in #insert-preset-name when it
-     closes with OK, which is disabled while the name is empty. -->
+<!-- Names a plugin preset that the insert rack's Preset Management pop-up saves (docs/features/plugin-slots.md):
+     ui::InsertRack opens it from Save Preset... and saves the slot's plugin state under the name in #insert-preset-name
+     when it closes with OK, which is disabled while the name is empty. -->
 <rml>
 <head>
 	<title>Save Preset</title>

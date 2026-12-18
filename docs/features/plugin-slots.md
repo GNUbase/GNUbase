@@ -191,12 +191,12 @@ button opens its control panel, whose parameter controls send `parameter.set`. B
 text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
 ([localization.md](localization.md)).
 
-A loaded slot's Presets button (`.insert-presets`) opens `#<prefix>-preset-menu`, which lists the slot's plugin presets
-with `plugin.presets` and refreshes itself on `plugin.presetsChanged`: choosing a preset loads it with
-`plugin.loadPreset`, Save Preset... asks for a name in `insert-preset.rml` (OK waits for a nonempty name) and saves the
-live state with `plugin.savePreset`, and Delete Preset's submenu removes a user preset with `plugin.removePreset`.
-Preset names are user data, and the Delete Preset entry is disabled while the slot has no user preset; the open menu
-follows user presets another client saves or removes.
+A loaded slot's control panel has the Preset Management pop-up (`.insert-presets`) at its top; it opens
+`#<prefix>-preset-menu`, which lists the slot's plugin presets with `plugin.presets` and refreshes itself on
+`plugin.presetsChanged`: choosing a preset loads it with `plugin.loadPreset`, Save Preset... asks for a name in
+`insert-preset.rml` (OK waits for a nonempty name) and saves the live state with `plugin.savePreset`, and Delete
+Preset's submenu removes a user preset with `plugin.removePreset`. Preset names are user data, and the Delete Preset
+entry is disabled while the slot has no user preset; the open menu follows user presets another client saves or removes.
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
@@ -235,9 +235,10 @@ the divider is after every slot.
   search, the effect chosen into a slot with its control panel open, a parameter typed into it, bypass, deactivate, the
   split row and the slot's context menu removing it; in the channel settings window the section shown by default and a
   loaded slot's effect replaced in one undo step; and a pseudo-localization audit of the rack, its effect selector, its
-  preset menu, its preset save dialog and its slot context menu. It also scans test plugins and checks that the effect
-  selector lists the scanned third-party effect and not the scanned instrument, searches it, marks it as a favorite,
-  inserts it, leaves it out while hidden or outside the active effect collection, and lists it again.
+  Preset Management pop-up, its preset menu, its preset save dialog and its slot context menu. It also scans test
+  plugins and checks that the effect selector lists the scanned third-party effect and not the scanned instrument,
+  searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
+  and lists it again.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
@@ -246,11 +247,12 @@ the divider is after every slot.
   the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
   the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
   and the post-fader slot after it.
-- `tests/inserts_ui_tests.cpp` (`the insert rack's Presets menu lists, loads, saves and removes a slot's presets and
-  follows another client`): a loaded slot's Presets button lists the scanned test effect's factory presets once
-  discovery finishes, loads one into the slot, saves the state as a user preset through the name dialog and loads it
-  back, and follows another client's save and removal while the menu is open; Delete Preset's submenu removes a user
-  preset with `plugin.removePreset`, and the menu disables it again when none is left.
+- `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
+  presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
+  the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
+  presets once discovery finishes, loads one into the slot, saves the state as a user preset through the name dialog and
+  loads it back, and follows another client's save and removal while the menu is open; Delete Preset's submenu removes a
+  user preset with `plugin.removePreset`, and the menu disables it again when none is left.
 -  `tests/inserts_ui_tests.cpp` (`the insert rack divides pre-fader and post-fader slots, and its divider moves from a
   slot's menu and by drag`): the rack starts with the divider after slot 16, a pre-fader slot's context menu sets it as
   the last pre-fader slot (disabled on post-fader slots), the divider moves by drag in one undo step, and the rows
@@ -353,13 +355,13 @@ the divider is after every slot.
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
-  third-party effect has no parameter controls in its panel yet.
+  third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - FX chain presets, default effect presets, copying and pasting presets between effects, preset attributes, renaming and
   favorites, and a full preset browser UI are not in this slice; the insert rack offers each slot's presets in its
-  Presets menu, and the built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
-  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+  control panel's Preset Management pop-up, and the built-in instruments keep `instrument.loadProgram`,
+  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 

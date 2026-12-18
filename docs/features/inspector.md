@@ -174,11 +174,11 @@ no editor is displayed in the lower zone.
                                    .inactive, .open with its control panel, .split with its split output on),
                                    .insert-divider[gap=0..16] (.at at the divider's place), with
                                    button[control=inserts-0-bypass], button.insert-name,
-                                   button[control=inserts-0-active], button.insert-presets, button.insert-edit,
+                                   button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
-                                   while the split is off), and .insert-panel with [control=inserts-0-parameter-0]
-                                   etc.; a slot's context menu
+                                   while the split is off), and .insert-panel with .insert-presets at its top and
+                                   [control=inserts-0-parameter-0] etc.; a slot's context menu
                                    #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
                                    .insert-menu-remove), the preset menu #inspector-preset-menu with
                                    menuitem.insert-preset[preset-source][preset-name], .insert-preset-save and
@@ -317,9 +317,10 @@ no editor is displayed in the lower zone.
   the switch sends `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while
   the split was off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the
   other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own channel
-  and the ones whose audio comes back to it, which would close a loop. A loaded slot's Presets button lists its plugin
-  presets and saves, loads and removes them through `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and
-  `plugin.removePreset` ([plugin-slots.md](plugin-slots.md)).
+  and the ones whose audio comes back to it, which would close a loop. The Preset Management pop-up (`.insert-presets`)
+  at the top of a loaded slot's control panel lists its plugin presets and saves, loads and removes them through
+  `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
+  ([plugin-slots.md](plugin-slots.md)).
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends

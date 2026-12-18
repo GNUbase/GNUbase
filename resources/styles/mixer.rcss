@@ -300,15 +300,14 @@ menu input.mixer-find-search
 	padding: 1dp 0;
 }
 
-.mixer-inserts .insert .insert-bypass, .mixer-inserts .insert .insert-active, .mixer-inserts .insert .insert-presets,
-.mixer-inserts .insert .insert-edit
+.mixer-inserts .insert .insert-bypass, .mixer-inserts .insert .insert-active, .mixer-inserts .insert .insert-edit
 {
 	width: 14dp;
 	min-width: 0;
 	padding: 0;
 }
 
-.mixer-inserts .insert .insert-presets, .mixer-inserts .insert .insert-edit
+.mixer-inserts .insert .insert-edit
 {
 	margin-left: 1dp;
 }
@@ -327,6 +326,15 @@ menu input.mixer-find-search
 .mixer-inserts .insert-panel
 {
 	padding-left: 4dp;
+}
+
+.mixer-inserts .insert-panel .insert-presets
+{
+	display: block;
+	width: 100%;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .mixer-inserts .insert-panel .inspector-label

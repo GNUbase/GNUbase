@@ -129,6 +129,8 @@ TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a ch
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
 	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, gain).size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row button.insert-presets").empty());
+	REQUIRE(elements(app, window, first + " .insert-panel .insert-presets").size() == 1);
 	type(app, window, gain, "-6");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -289,7 +291,9 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 #endif
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
-TEST_CASE("the insert rack's Presets menu lists, loads, saves and removes a slot's presets and follows another client",
+TEST_CASE(
+	"the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's presets and follows another "
+	"client",
 	"[ui]")
 {
 	test::UiApp app({1280, 800});
@@ -355,7 +359,7 @@ TEST_CASE("the insert rack's Presets menu lists, loads, saves and removes a slot
 	};
 	const auto openPresets = [&]
 	{
-		click(app, window, first + " .insert-presets");
+		click(app, window, first + " .insert-panel .insert-presets");
 		REQUIRE(app.waitUntil([&] { return elements(app, window, menu + ".open").size() == 1; }));
 	};
 	const auto visible = [&](const std::string& selector)
@@ -364,10 +368,13 @@ TEST_CASE("the insert rack's Presets menu lists, loads, saves and removes a slot
 		return found.size() == 1 && found[0].value("visible", false);
 	};
 
-	// An empty slot has no Presets button; a loaded slot's lists the plugin's factory presets, added once the
-	// background discovery finishes.
-	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-presets").size() == 1; }));
-	CHECK(has(element(app, window, rack + " .insert[slot=1] .insert-presets"), "unavailable"));
+	// A loaded slot's control panel has the Preset Management pop-up at its top; the slot row has no presets button,
+	// and an empty slot has none. The pop-up lists the plugin's factory presets once the background discovery finishes.
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-panel .insert-presets").size() == 1; }));
+	CHECK(elements(app, window, first + " .inspector-row button.insert-presets").empty());
+	CHECK(elements(app, window, rack + " .insert[slot=1] .insert-presets").empty());
 	openPresets();
 	REQUIRE(app.waitUntil([&] { return elements(app, window, menu + " menuitem.insert-preset").size() == 3; }));
 	CHECK(elements(app, window, item("plugin", "Unity")).size() == 1);
@@ -538,7 +545,8 @@ TEST_CASE("the insert rack in the mixer and channel settings window has no untra
 	audit("#mixer-insert-menu");
 	app.ui().key(window, "Escape");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").empty(); }));
-	click(app, window, first + " .insert-presets");
+	REQUIRE(elements(app, window, first + " .insert-panel .insert-presets").size() == 1);
+	click(app, window, first + " .insert-panel .insert-presets");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-preset-menu.open").size() == 1; }));
 	app.shell().step(std::chrono::milliseconds(0));
 	audit("#mixer-preset-menu");

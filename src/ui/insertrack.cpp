@@ -313,10 +313,6 @@ namespace gnubase::ui
 			rml += text("inserts.activate");
 			rml += R"(">)";
 			rml += text("inserts.activateShort");
-			rml += R"(</button><button class="insert-presets" title=")";
-			rml += text("inserts.presetsTip");
-			rml += R"(">)";
-			rml += text("inserts.presetsShort");
 			rml += R"(</button><button class="insert-edit" title=")";
 			rml += text("inserts.editTip");
 			rml += R"(">)";
@@ -357,10 +353,14 @@ namespace gnubase::ui
 		return rml;
 	}
 
-	std::string InsertRack::panelRml(const std::string& slot, const Json& plugin)
+	std::string InsertRack::panelRml(const std::string& slot, const Json* plugin)
 	{
-		std::string rml;
-		for (const Json& parameter : plugin.at("parameters"))
+		std::string rml = R"(<button class="insert-presets" title=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsTip")) + R"(">)" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetsLabel")) + "</button>";
+		if (plugin == nullptr)
+			return rml;
+		for (const Json& parameter : plugin->at("parameters"))
 		{
 			const std::string id = parameter.at("id").dump();
 			const std::string label = Rml::StringUtilities::EncodeRml(parameter.at("name").get<std::string>());
@@ -524,8 +524,6 @@ namespace gnubase::ui
 				checked(*bypass, loaded && slot->at("bypass") == true);
 			if (Rml::Element* active = box->QuerySelector("button[control=" + name + "-active]"))
 				checked(*active, !loaded || slot->at("active") != false);
-			if (Rml::Element* presets = box->QuerySelector(".insert-presets"))
-				setClass(*presets, "unavailable", !loaded);
 			if (Rml::Element* edit = box->QuerySelector(".insert-edit"))
 				setClass(*edit, "unavailable", !loaded);
 			if (Rml::Element* splitRow = box->QuerySelector(".insert-split"))
@@ -568,10 +566,11 @@ namespace gnubase::ui
 				continue;
 			const std::string pluginId = loaded ? slot->at("plugin").get<std::string>() : std::string();
 			const Json* plugin = loaded ? builtinEffect(m_processors, pluginId) : nullptr;
-			if (panel->GetAttribute<Rml::String>("plugin", "") != pluginId || panel->GetNumChildren() == 0)
+			const std::string panelKey = pluginId + (plugin != nullptr ? "|builtin" : "");
+			if (panel->GetAttribute<Rml::String>("plugin", "") != panelKey)
 			{
-				panel->SetInnerRML(plugin != nullptr ? panelRml(name, *plugin) : std::string());
-				panel->SetAttribute("plugin", pluginId);
+				panel->SetInnerRML(loaded ? panelRml(name, plugin) : std::string());
+				panel->SetAttribute("plugin", panelKey);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
 				for (Rml::Element* control : controls)
