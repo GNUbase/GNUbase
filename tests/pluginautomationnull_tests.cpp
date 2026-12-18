@@ -107,6 +107,7 @@ TEST_CASE(
 		const int processor = 0;
 		player.play({true, 0, &segment, 1}, {&processor}, {77}, source, fader, plugins);
 		std::vector<graph::ProcessEvent> events;
+		events.reserve(plugins.size());
 		for (const graph::ProcessEvent& event : plugins)
 			if (event.type == Type::Parameter)
 				events.push_back(event);
@@ -115,6 +116,7 @@ TEST_CASE(
 	const auto offsets = [](const std::vector<graph::ProcessEvent>& events)
 	{
 		std::vector<uint32_t> result;
+		result.reserve(events.size());
 		for (const graph::ProcessEvent& event : events)
 			result.push_back(event.offset);
 		return result;
@@ -228,7 +230,7 @@ TEST_CASE("a linear automation segment rendered through VST3 and CLAP test plugi
 			player.play(transport, processors, slots, source, fader, events);
 			for (uint32_t i = 0; i < block; ++i)
 			{
-				const float input = static_cast<float>(0.25 + (0.25 * std::sin(0.01 * (rendered + i))));
+				const auto input = static_cast<float>(0.25 + (0.25 * std::sin(0.01 * (rendered + i))));
 				audio[0][i] = input;
 				audio[1][i] = -input;
 			}
@@ -254,7 +256,7 @@ TEST_CASE("a linear automation segment rendered through VST3 and CLAP test plugi
 		const double decibels =
 			startDecibels + ((endDecibels - startDecibels) * static_cast<double>(i) / static_cast<double>(rampFrames));
 		const double gain = std::pow(10.0, decibels / 20.0);
-		const float input = static_cast<float>(0.25 + (0.25 * std::sin(0.01 * i)));
+		const auto input = static_cast<float>(0.25 + (0.25 * std::sin(0.01 * i)));
 		const double expected = input * gain;
 		CHECK(std::abs(vst3Output[i] - expected) < 1e-5);
 		worst = std::max(worst, std::abs(static_cast<double>(vst3Output[i]) - clapOutput[i]));

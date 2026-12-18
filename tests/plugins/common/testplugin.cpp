@@ -169,14 +169,14 @@ namespace gnubase::testplugins
 
 	void TestPlugin::applyRamps(uint32_t frame)
 	{
-		for (ActiveRamp& ramp : m_ramps)
+		for (const ActiveRamp& ramp : m_ramps)
 		{
 			if (!ramp.active)
 				continue;
 			const ParamInfo* info = findParam(ramp.param);
 			if (info == nullptr)
 				continue;
-			const double span = static_cast<double>(ramp.endFrame - ramp.startFrame);
+			const auto span = static_cast<double>(ramp.endFrame - ramp.startFrame);
 			const double t = span > 0.0 ? static_cast<double>(frame - ramp.startFrame) / span : 1.0;
 			const double value = ramp.start + ((ramp.target - ramp.start) * std::min(t, 1.0));
 			m_values[static_cast<size_t>(info - m_params.data())].store(
@@ -200,7 +200,7 @@ namespace gnubase::testplugins
 		const ParamInfo* info = findParam(event.paramId);
 		if (info == nullptr || event.ramp == 0)
 			return;
-		const size_t index = static_cast<size_t>(info - m_params.data());
+		const auto index = static_cast<size_t>(info - m_params.data());
 		ActiveRamp& ramp = m_ramps[index];
 		if (!ramp.active)
 		{
