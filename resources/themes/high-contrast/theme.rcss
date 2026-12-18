@@ -188,6 +188,10 @@
 		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
 		color: #ffffff;
 	}
+	[tabbar=bottom] tabset tab:selected
+	{
+		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
+	}
 	button
 	{
 		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
@@ -2280,6 +2284,13 @@
 	{
 		decorator: svg-ninepatch(tab-active.svg, 6 6 6 6);
 		color: #ffffff;
+	}
+	[tabbar=bottom] tabset tab
+	{
+	}
+	[tabbar=bottom] tabset tab:selected
+	{
+		decorator: svg-ninepatch(tab-active-bottom.svg, 6 6 6 6);
 	}
 	.docking [zone]
 	{
