@@ -317,7 +317,6 @@ namespace gnubase::ui
 		std::function<void(Window&, const KeyPress&)> m_keyReleased;
 		std::function<void()> m_inputHandled;
 		std::function<void(Window&)> m_closeRequest;
-		std::function<void(WindowId)> m_raise;
 		std::function<void(float, float)> m_uiScaleChanged;
 		std::function<void(Window&)> m_quitRequest;
 		std::function<void(Window&)> m_signalQuit;
