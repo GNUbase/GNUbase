@@ -1130,7 +1130,8 @@ TEST_CASE("the gui extension reaches a plugin in every hosting mode", "[integrat
 	gui->guiDestroy();
 }
 
-TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hosting mode", "[integration]")
+TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every hosting mode",
+	"[integration]")
 {
 	Engine engine;
 	Client client(engine);
@@ -1193,6 +1194,31 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 		CHECK(openDone.at("result").at("height") == 480);
 		CHECK(openDone.at("result").at("canResize") == true);
 
+		const Json resized = run("plugin.resizeEditor", {{"slot", slot}, {"width", 801}, {"height", 601}});
+		const uint64_t resizeJob = resized.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> resizedEvent = test::waitForEvent(
+			client, "plugin.editorResized", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(resizedEvent.has_value());
+		CHECK(resizedEvent->at("slot") == slot);
+		CHECK(resizedEvent->at("width") == 816);
+		CHECK(resizedEvent->at("height") == 608);
+		const Json resizeDone = test::waitForJob(client, resizeJob);
+		INFO(resizeDone.dump());
+		REQUIRE(resizeDone.at("state") == "done");
+		CHECK(resizeDone.at("result").at("slot") == slot);
+		CHECK(resizeDone.at("result").at("width") == 816);
+		CHECK(resizeDone.at("result").at("height") == 608);
+
+		const Json reopened = run("plugin.openEditor", {{"slot", slot}, {"floating", floating}, {"scale", 1.5}});
+		const Json reopenDone = test::waitForJob(client, reopened.at("job").at("id").get<uint64_t>());
+		INFO(reopenDone.dump());
+		REQUIRE(reopenDone.at("state") == "done");
+		CHECK(reopenDone.at("result").at("slot") == slot);
+		CHECK(reopenDone.at("result").at("floating") == floating);
+		CHECK(reopenDone.at("result").at("width") == 816);
+		CHECK(reopenDone.at("result").at("height") == 608);
+		CHECK(reopenDone.at("result").at("canResize") == true);
+
 		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
 		const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
 		const std::optional<Json> closedEvent = test::waitForEvent(
@@ -1203,6 +1229,12 @@ TEST_CASE("plugin.openEditor and plugin.closeEditor drive an editor in every hos
 		INFO(closeDone.dump());
 		REQUIRE(closeDone.at("state") == "done");
 		CHECK(closeDone.at("result").at("slot") == slot);
+
+		const Json refused = run("plugin.resizeEditor", {{"slot", slot}, {"width", 800}, {"height", 600}});
+		const Json refusedDone = test::waitForJob(client, refused.at("job").at("id").get<uint64_t>());
+		INFO(refusedDone.dump());
+		REQUIRE(refusedDone.at("state") == "failed");
+		CHECK(refusedDone.at("error") == "the slot's editor isn't open");
 	};
 
 	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,
