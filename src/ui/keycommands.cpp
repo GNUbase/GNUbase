@@ -387,7 +387,10 @@ namespace gnubase::ui
 				{
 					if (keys.empty())
 						zone = binding.zone;
-					keys.push_back(keySetting(binding.keys, m_platform));
+					// A command bound in several zones with the same keys lists them once.
+					const Json setting = keySetting(binding.keys, m_platform);
+					if (std::find(keys.begin(), keys.end(), setting) == keys.end())
+						keys.push_back(setting);
 				}
 			found.push_back({{"command", command}, {"parameters", parameters}, {"description", about}, {"zone", zone},
 				{"keys", keys}});

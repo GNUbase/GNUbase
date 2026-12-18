@@ -3640,6 +3640,16 @@ TEST_CASE("the nudge key commands also act in the audio part editor of the lower
 	CHECK(f.app.call("event.get", {{"events", {f.part}}}).at("events").at(0).at("start") == 0);
 }
 
+TEST_CASE("the key commands list a default key bound in several zones once", "[ui]")
+{
+	Fixture f;
+	const Json commands = f.app.keys().commands();
+	const auto listed = std::find_if(
+		commands.begin(), commands.end(), [](const Json& entry) { return entry.at("command") == "edit.nudgeRight"; });
+	REQUIRE(listed != commands.end());
+	CHECK(listed->at("keys") == Json::array({"Mod+Right"}));
+}
+
 TEST_CASE("keys the user gives the nudge commands work in the audio part editor", "[ui]")
 {
 	Fixture f;
