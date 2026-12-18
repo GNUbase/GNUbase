@@ -21,10 +21,11 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 ## VST3 adapter
 
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
-controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` returns `kResultTrue`
-only for the interfaces the adapter implements on the host side: `IComponentHandler`, `IComponentHandler2`,
-`IUnitHandler` and `IHostApplication`. It returns `kResultFalse` for the rest, including `IComponentHandler3`,
-`IContextMenuTarget`, `IPlugFrame`, `IProgress`, `IAutomationState` and `IMidiLearn`, which are not implemented.
+controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
+host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping` and `IKeyswitchController`. It
+returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`,
+which are not used.
 
 ## Performance
 
@@ -70,5 +71,5 @@ There is no asynchronous mode: a block is still answered within the same cycle.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
   plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
-  `kResultTrue` for `IComponentHandler` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
+  `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.

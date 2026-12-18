@@ -230,10 +230,13 @@ namespace gnubase::pluginhost::vst3
 
 	vst::tresult PLUGIN_API HostApplication::InterfaceSupport::isPlugInterfaceSupported(const vst::TUID interfaceId)
 	{
-		const bool supported = vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IComponentHandler::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IComponentHandler2::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitHandler::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IHostApplication::iid);
+		const bool supported = vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IComponent::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IAudioProcessor::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IEditController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IConnectionPoint::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitInfo::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid);
 		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}
 }

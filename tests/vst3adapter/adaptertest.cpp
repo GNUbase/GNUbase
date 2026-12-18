@@ -549,7 +549,7 @@ namespace
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
 				m_values[HostSupported] =
-					support->isPlugInterfaceSupported(sv::IComponentHandler::iid) == kResultTrue ? 1.0 : 0.0;
+					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
 			}

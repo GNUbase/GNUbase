@@ -38,7 +38,7 @@ namespace gnubase::tests::vst3adapter
 		Pressure = 14,    // controlled by channel pressure, through the MIDI mapping
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
-		HostSupported = 17,   // read only: 1 if the host context's IPlugInterfaceSupport says IComponentHandler is
+		HostSupported = 17,   // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
 							  // supported, otherwise 0
 		HostUnsupported = 18, // read only: 1 if it says IMidiLearn is not supported, otherwise 0
 		ParamCount = 19,
