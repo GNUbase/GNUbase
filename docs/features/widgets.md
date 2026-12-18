@@ -256,9 +256,10 @@ rows are in the document's order. Each row has a `value` attribute (without comm
 
 `<splitter>` between two elements of a flex row or column moves the boundary between them when dragged: it sets the
 width or height of the element before it, or with `resize="next"` of the element after it (without its padding and
-borders), from its `min-width` or `min-height` to taking all of the other element down to that one's minimum, and
-sends `change` with that size in dp, e.g. for a workspace to keep. In a column it has the state class `.column`; the
-theme's grip shows which way it moves. The docking system's zones are sized with splitters ([docking.md](docking.md)).
+borders), between its `min-width` or `min-height` and taking all of the row's or column's flexible elements down to
+their minimums, or the element next to the splitter on the other side when none of them is flexible. It sends `change`
+with that size in dp, e.g. for a workspace to keep. In a column it has the state class `.column`; the theme's grip
+shows which way it moves. The docking system's zones are sized with splitters ([docking.md](docking.md)).
 
 ## Color picker
 
@@ -329,4 +330,6 @@ when that element is no longer `:active` without a dragend; splitters move the b
 below nothing. The color picker picks from its field, its hue strip and its numbers, draws the old and the new color,
 and follows its data. `widgets::fill` drops a fill of a drop-down list from the change that its own fill sends, also
 with a fill of another list in between, so the list keeps the options of the fill that sent it (#1719), and also from
-the change of another list that its change fills, at any depth (#1748).
+the change of another list that its change fills, at any depth (#1748). The splitters test also checks room taken from
+a flexible element that isn't next to the splitter, and the fallback to the element beside the splitter when no element
+of the row is flexible.

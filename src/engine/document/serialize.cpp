@@ -974,6 +974,14 @@ namespace gnubase::engine
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
 				{"color", drum.color}});
 		json["pads"] = std::move(pads);
+		if (!channel.instrumentSideChain.empty())
+		{
+			Json sideChain = Json::array();
+			for (const SideChainSource& source : channel.instrumentSideChain)
+				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}});
+			json["instrumentSideChain"] = std::move(sideChain);
+		}
 		return json;
 	}
 
@@ -1940,6 +1948,30 @@ namespace gnubase::engine
 			return values;
 		}
 
+		std::vector<SideChainSource> sideChainFromJson(
+			const Json& sideChain, const std::string& name, const char* field)
+		{
+			std::vector<SideChainSource> sources;
+			if (!sideChain.is_array())
+				throw std::invalid_argument(name + " has a " + field + " that isn't an array");
+			if (sideChain.size() > g_maxSideChainSources)
+				throw std::invalid_argument(
+					name + " has more side-chain sources than " + std::to_string(g_maxSideChainSources));
+			for (const Json& source : sideChain)
+			{
+				SideChainSource read;
+				read.input = source.value("input", 0U);
+				if (read.input >= g_maxSideChainInputs)
+					throw std::invalid_argument(
+						name + " has a side-chain input index of " + std::to_string(read.input));
+				read.channel = source.at("channel").get<ObjectId>();
+				read.level = source.value("level", 0.0);
+				read.preFader = source.value("preFader", false);
+				sources.push_back(read);
+			}
+			return sources;
+		}
+
 		Slot slotFromJson(const Json& item)
 		{
 			Slot slot;
@@ -1964,26 +1996,7 @@ namespace gnubase::engine
 				slot.splitRight = split.value("right", ObjectId{0});
 			}
 			if (item.contains("sideChain"))
-			{
-				const Json& sideChain = item.at("sideChain");
-				if (!sideChain.is_array())
-					throw std::invalid_argument(name + " has a sideChain that isn't an array");
-				if (sideChain.size() > g_maxSideChainSources)
-					throw std::invalid_argument(
-						name + " has more side-chain sources than " + std::to_string(g_maxSideChainSources));
-				for (const Json& source : sideChain)
-				{
-					SideChainSource read;
-					read.input = source.value("input", 0U);
-					if (read.input >= g_maxSideChainInputs)
-						throw std::invalid_argument(
-							name + " has a side-chain input index of " + std::to_string(read.input));
-					read.channel = source.at("channel").get<ObjectId>();
-					read.level = source.value("level", 0.0);
-					read.preFader = source.value("preFader", false);
-					slot.sideChain.push_back(read);
-				}
-			}
+				slot.sideChain = sideChainFromJson(item.at("sideChain"), name, "sideChain");
 			if (item.contains("state"))
 			{
 				std::optional<std::vector<uint8_t>> state = fromBase64(item.at("state").get<std::string>());
@@ -3158,6 +3171,9 @@ namespace gnubase::engine
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(
 				item.value("instrumentParameters", Json::array()), channel.instrument, name);
+			if (item.contains("instrumentSideChain"))
+				channel.instrumentSideChain =
+					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
@@ -3360,6 +3376,28 @@ namespace gnubase::engine
 									  found->second.format == ChannelFormat::None ||
 									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
 									  routingLoops(project, source.channel, channel);
+							  }),
+				sources.end());
+		}
+		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
+		for (auto& [id, channel] : project.channels)
+		{
+			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
+				!isPluginId(channel.instrument))
+			{
+				channel.instrumentSideChain.clear();
+				continue;
+			}
+			const ObjectId channelId = id;
+			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
+			sources.erase(std::remove_if(sources.begin(), sources.end(),
+							  [&project, channelId](const SideChainSource& source)
+							  {
+								  const auto found = project.channels.find(source.channel);
+								  return found == project.channels.end() ||
+									  found->second.format == ChannelFormat::None ||
+									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
+									  routingLoops(project, source.channel, channelId);
 							  }),
 				sources.end());
 		}

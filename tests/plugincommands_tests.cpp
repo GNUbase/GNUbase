@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/processors/gainpan.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -1006,6 +1007,237 @@ TEST_CASE("a side-chain source reaches a plugin's side-chain input in a mixdown"
 	CHECK(exportedPeak("sidechain") > 0.1);
 	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
 	CHECK(exportedPeak("silent") == 0.0f);
+}
+
+namespace
+{
+	void registerTestInstrument(Engine& engine, const std::string& name)
+	{
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		engine.pluginManager().noteLoaded({"test:" + name, "", "GNUbase"}, descriptor);
+	}
+
+	const Json* channelJson(const Json& project, ObjectId id)
+	{
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == id)
+				return &channel;
+		return nullptr;
+	}
+}
+
+TEST_CASE("instrument.setSideChain routes side-chain sources into a hosted instrument", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	registerTestInstrument(engine, "sidechaininstrument");
+	registerTestInstrument(engine, "synth");
+	const TestTrack source = addTrack(client, "effect");
+	const TestTrack destination = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", destination.channel}, {"instrument", "test:sidechaininstrument"}});
+	const Json sources =
+		Json::array({{{"input", 0}, {"channel", source.channel}, {"level", -3.0}, {"preFader", true}}});
+
+	events(client);
+	Json channel = run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", sources}})
+					   .at("channel");
+	REQUIRE(channel.contains("instrumentSideChain"));
+	CHECK(channel.at("instrumentSideChain") == sources);
+
+	// It is announced and is one undo step.
+	const std::map<std::string, std::vector<Json>> announced = events(client);
+	REQUIRE(announced.at("channel.changed").size() == 1);
+	CHECK(announced.at("channel.changed")[0].at("channel").at("id") == destination.channel);
+	run(client, "history.undo");
+	const Json afterUndo = run(client, "project.get");
+	const Json* undone = channelJson(afterUndo, destination.channel);
+	REQUIRE(undone != nullptr);
+	CHECK(!undone->contains("instrumentSideChain"));
+	run(client, "history.redo");
+	const Json afterRedo = run(client, "project.get");
+	const Json* redone = channelJson(afterRedo, destination.channel);
+	REQUIRE(redone != nullptr);
+	CHECK(redone->at("instrumentSideChain") == sources);
+
+	// The graph has no cycle: the send comes from the source channel and reaches the instrument's channel node as its
+	// side-chain input.
+	const Json graph = run(client, "graph.get");
+	const Json& nodes = graph.at("nodes");
+	const size_t instrumentNode = nodeOf(nodes, "channel", destination.channel);
+	REQUIRE(instrumentNode < nodes.size());
+	REQUIRE(nodes[instrumentNode].at("sideChainInputs").size() == 1);
+	CHECK(nodes[instrumentNode].at("sideChainInputs")[0].at("input") == 0);
+	const size_t sendNode = nodes[instrumentNode].at("sideChainInputs")[0].at("from").get<size_t>();
+	REQUIRE(sendNode < nodes.size());
+	CHECK(nodes[sendNode].at("kind") == "send");
+	CHECK(nodes[sendNode].at("object") == source.channel);
+	CHECK(nodes[sendNode].at("eventInputs") == Json::array({nodeOf(nodes, "channel", source.channel)}));
+
+	// With an insert slot, the instrument runs on the channel's source node, which receives the side-chain.
+	const ObjectId gain = insert(client, destination.channel, "builtin:gainPan");
+	const Json withSlot = run(client, "graph.get").at("nodes");
+	const size_t sourceNode = nodeOf(withSlot, "channelSource", destination.channel);
+	REQUIRE(sourceNode < withSlot.size());
+	CHECK(withSlot[sourceNode].at("sideChainInputs").size() == 1);
+	run(client, "plugin.remove", {{"slot", gain}});
+
+	// It is saved in the project and loaded back.
+	const Json saved = run(client, "project.get");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "instrument-sidechain.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json loadedProject = run(client, "project.get");
+	const Json* loaded = channelJson(loadedProject, destination.channel);
+	REQUIRE(loaded != nullptr);
+	CHECK(loaded->at("instrumentSideChain") == sources);
+
+	// The loop check knows the side-chain edge.
+	CHECK_THAT(reject(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}}),
+		ContainsSubstring("would make a loop"));
+	run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", nullptr}});
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}});
+	CHECK_THAT(reject(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", sources}}),
+		ContainsSubstring("would make a loop"));
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", 0}});
+
+	// A MIDI channel has no audio to send, and a level outside the fader's range is refused.
+	const TestTrack midi = addTrack(client, "midi");
+	CHECK_THAT(reject(client, "instrument.setSideChain",
+				   {{"channel", destination.channel}, {"sideChain", Json::array({{{"channel", midi.channel}}})}}),
+		ContainsSubstring("MIDI channel"));
+	CHECK_THAT(reject(client, "instrument.setSideChain",
+				   {{"channel", destination.channel},
+					   {"sideChain", Json::array({{{"channel", source.channel}, {"level", -200.0}}})}}),
+		ContainsSubstring("level"));
+
+	// An empty array or null turns side-chaining off, and changing the instrument loses the connections.
+	channel = run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", Json::array()}})
+				  .at("channel");
+	CHECK(!channel.contains("instrumentSideChain"));
+	run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", sources}});
+	channel = run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", nullptr}})
+				  .at("channel");
+	CHECK(!channel.contains("instrumentSideChain"));
+	run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", sources}});
+	channel =
+		run(client, "channel.set", {{"channel", destination.channel}, {"instrument", "test:synth"}}).at("channel");
+	CHECK(!channel.contains("instrumentSideChain"));
+	run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", sources}});
+
+	// A hand-edited source from a channel that isn't there or would close a loop is dropped, like a send's destination.
+	Json bad = run(client, "project.get");
+	for (Json& item : bad.at("channels"))
+		if (item.at("id") == destination.channel)
+			item["instrumentSideChain"] = Json::array({{{"channel", 9999}}});
+	const Json droppedProject = toJson(projectFromJson(bad));
+	const Json* dropped = channelJson(droppedProject, destination.channel);
+	REQUIRE(dropped != nullptr);
+	CHECK(!dropped->contains("instrumentSideChain"));
+	for (Json& item : bad.at("channels"))
+		if (item.at("id") == destination.channel)
+		{
+			item["instrumentSideChain"] = sources;
+			item["output"] = source.channel;
+		}
+	const Json loopedProject = toJson(projectFromJson(bad));
+	const Json* looped = channelJson(loopedProject, destination.channel);
+	REQUIRE(looped != nullptr);
+	CHECK(!looped->contains("instrumentSideChain"));
+
+	// A duplicated track loses the sources, and removing the source channel removes the source.
+	const Json copy = run(client, "track.duplicate", {{"track", destination.track}}).at("track");
+	const Json duplicatedProject = run(client, "project.get");
+	const Json* copiedChannel = channelJson(duplicatedProject, copy.at("channel").get<ObjectId>());
+	REQUIRE(copiedChannel != nullptr);
+	CHECK(!copiedChannel->contains("instrumentSideChain"));
+	run(client, "track.remove", {{"track", source.track}});
+	const Json removedProject = run(client, "project.get");
+	const Json* pruned = channelJson(removedProject, destination.channel);
+	REQUIRE(pruned != nullptr);
+	CHECK(!pruned->contains("instrumentSideChain"));
+}
+
+TEST_CASE("a side-chain source reaches a hosted instrument's side-chain input", "[integration]")
+{
+	for (const bool hosted : {false, true})
+	{
+		CAPTURE(hosted);
+		Engine engine;
+		if (hosted)
+		{
+			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+			gnubase::plugin::remote::Deadlines patient;
+			patient.realtimeMinimum = patient.offline;
+			patient.realtimeMaximum = patient.offline;
+			engine.pluginHosts().setDeadlines(patient);
+		}
+		else
+		{
+			engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+											  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+				{ return gnubase::testformat::createTestPlugin(plugin, host); });
+		}
+		registerTestInstrument(engine, "sidechaininstrument");
+		Client client(engine);
+		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		const gnubase::test::TempDir dir;
+
+		const TestTrack source = addTrack(client, "audio");
+		run(client, "track.set", {{"track", source.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.assign(4800, 0.5f);
+		const std::filesystem::path file = dir.path() / "source.wav";
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", source.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+
+		const TestTrack destination = addTrack(client, "instrument");
+		run(client, "channel.set", {{"channel", destination.channel}, {"instrument", "test:sidechaininstrument"}});
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+
+		const auto exportedPeak = [&client, &dir](const char* name)
+		{
+			const Json started = run(client, "mixdown.export",
+				{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 4000},
+					{"sampleFormat", "float32"}});
+			const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const std::unique_ptr<AudioFileReader> reader =
+				AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+			std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+			REQUIRE(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) ==
+				static_cast<size_t>(reader->info().frames));
+			float peak = 0.0f;
+			for (const float sample : samples)
+				peak = std::max(peak, std::abs(sample));
+			return peak;
+		};
+
+		run(client, "instrument.setSideChain",
+			{{"channel", destination.channel},
+				{"sideChain",
+					Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false}}})}});
+		CHECK(exportedPeak("sidechain") > 0.1);
+		run(client, "instrument.setSideChain", {{"channel", destination.channel}, {"sideChain", nullptr}});
+		CHECK(exportedPeak("silent") == 0.0f);
+	}
 }
 #endif
 
