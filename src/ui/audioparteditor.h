@@ -68,6 +68,12 @@ namespace gnubase::ui
 		// The project as show() last had it.
 		const engine::Json& project() const { return m_project; }
 		void setTool(AudioPartTool tool);
+		// The editor's focus zone: the key commands bound to it act on this editor.
+		Rml::Element* zone() const { return m_root.get(); }
+		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
+		static std::optional<std::string> nudgeAction(const std::string& command);
+		bool canNudge() const; // an editable event is selected
+		void nudge(const std::string& action);
 
 	private:
 		struct Event
@@ -179,7 +185,10 @@ namespace gnubase::ui
 		void takeGridSettings(bool nudge, const engine::Json& settings);
 		void changeGridSettings(bool nudge, const engine::Json& settings);
 		void nudgeSetting(Rml::Element& item);
-		void nudge(const std::string& action);
+		void audition();
+		void startAudition(uint64_t track, int64_t position, int64_t end);
+		void renderAudition();
+		bool zeroCrossing() const; // Snap to Zero Crossing is on
 		std::string partsRml() const;
 		void place(Rml::Element& element, double start, double end, int lane) const;
 		int lanes() const;
@@ -234,6 +243,9 @@ namespace gnubase::ui
 		std::array<uint64_t, 2>
 			m_gridHanded{}; // EngineBinding::handed() when the last snap.changed, nudge.changed came
 		std::vector<Subscription> m_gridSubscriptions;
+		std::optional<Subscription> m_auditionSubscription;
+		bool m_auditioning = false;   // the Audition button's audition goes on
+		uint64_t m_auditionTrack = 0; // the track it auditions
 
 		Gesture m_gesture = Gesture::None;
 		// The press's clip frame, which a resize or a split of the event during the drag keeps; the clip's warp maps it

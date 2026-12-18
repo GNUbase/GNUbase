@@ -12,6 +12,7 @@
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
+#include "ui/audioparteditor.h"
 #include "ui/keyeditor.h"
 
 #include <RmlUi/Core/Context.h>
@@ -647,6 +648,17 @@ namespace gnubase::app
 			for (const uint64_t track : m_inPlace->tracks())
 				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track); keys != nullptr && keys->zone() == zone)
 					return keys;
+		return nullptr;
+	}
+
+	// The audio part editor whose focus zone is this element, null when no editor's zone is it (the nudge key
+	// commands, p. 1567).
+	ui::AudioPartEditor* AppUi::audioPartEditorOf(Rml::Element* zone)
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+			if (ui::AudioPartEditor* audio = editor != nullptr ? editor->audioPartEditor() : nullptr;
+				audio != nullptr && zone != nullptr && audio->zone() == zone)
+				return audio;
 		return nullptr;
 	}
 }

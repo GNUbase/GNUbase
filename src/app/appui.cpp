@@ -1656,6 +1656,10 @@ namespace gnubase::app
 				// too (#2342); the handler and enableWhen above act on the focused key editor's selected notes.
 				if (std::string(command.id) == "edit.mute" || std::string(command.id) == "edit.unmute")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
+				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
+				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
+				if (ui::AudioPartEditor::nudgeAction(command.id) || std::string(command.id) == "edit.snap")
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				if (ui::SampleEditor::isProcessCommand(command.id))
 				{
 					const std::string sampleCommand = "sampleEditor." + std::string(command.id).substr(5);
@@ -4410,6 +4414,13 @@ namespace gnubase::app
 				keys->setMute(id == "edit.mute");
 				return;
 			}
+		// The nudge commands act on the focused audio part editor's selected events.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->nudge(*action);
+				return;
+			}
 		if (m_eventDisplay)
 			m_eventDisplay->actions().at(id)();
 	}
@@ -4429,6 +4440,9 @@ namespace gnubase::app
 		if (id == "edit.mute" || id == "edit.unmute")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->hasSelection();
+		if (ui::AudioPartEditor::nudgeAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canNudge();
 		return m_eventDisplay != nullptr && m_eventDisplay->canRun(id);
 	}
 

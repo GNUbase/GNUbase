@@ -191,8 +191,11 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679) counts as the zone it lies in: the lower zone or an in-place editor.
-		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "keyEditor")
+		// A key editor's own zone (#679) and the audio part editor's (#146) count as the zone they lie in: the editor
+		// window, the lower zone or an in-place editor.
+		if (zone != nullptr &&
+			(zone->GetAttribute<Rml::String>("focuszone", "") == "keyEditor" ||
+				zone->GetAttribute<Rml::String>("focuszone", "") == "audioPartEditor"))
 		{
 			zone = zone->GetParentNode();
 			while (zone != nullptr && !zone->HasAttribute("focuszone"))
