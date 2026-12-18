@@ -5,6 +5,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/eventdisplay.h"
+#include "ui/localization.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -12,6 +13,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/Property.h>
 #include <RmlUi/Core/SystemInterface.h>
 
 #include <algorithm>
@@ -1400,6 +1402,7 @@ namespace gnubase::ui
 		if (!m_dragMoved && std::abs(dx) < g_dragThreshold && std::abs(dy) < g_dragThreshold)
 			return;
 		m_dragMoved = true;
+		m_dragMouse = {m_pressX + dx, m_pressY + dy};
 		const bool constrained = restricts(event);
 		if (m_drag == Drag::Automation)
 		{
@@ -1865,7 +1868,74 @@ namespace gnubase::ui
 		if (shown)
 			showProject();
 		showPointer();
+		showDragInfo();
 		return true;
+	}
+
+	bool EventDisplay::cancelMove()
+	{
+		if (m_drag != Drag::Events || !m_dragMoved || !m_dragStarted)
+			return false;
+		m_drag = Drag::None;
+		m_dragMoved = false;
+		m_dragStarted = false;
+		m_dragToggles = false;
+		m_clickToggles = false;
+		m_dragDx = 0.0;
+		m_dragTicks.reset();
+		m_dragLanes = 0;
+		setLanes(); // without the drag's preview and its info tip
+		return true;
+	}
+
+	void EventDisplay::showDragInfo()
+	{
+		if (m_dragInfo == nullptr)
+			return;
+		const bool moving = m_drag == Drag::Events && m_dragMoved && m_dragStarted;
+		const bool resizing = (m_drag == Drag::ResizeStart || m_drag == Drag::ResizeEnd) && m_dragMoved;
+		const auto pressed = moving || resizing ? std::find_if(m_events.begin(), m_events.end(),
+													  [this](const Shown& shown) { return shown.id == m_dragEvent; })
+												: m_events.end();
+		const bool shown = pressed != m_events.end();
+		m_dragInfo->SetClass("shown", shown);
+		if (!shown)
+			return;
+		// A resize's events are already the preview's; a move's are where they are, and show where it takes them.
+		const TimeSpan span = movedSpan(*pressed);
+		const double start = span.start;
+		const double end = span.start + span.length;
+		// The positions are the user's data, as the pseudo localization sees them.
+		const std::array<std::pair<const char*, std::string>, 3> rows = {{
+			{"start",
+				localizedRml(m_strings, "eventDisplay.dragStart", {{"position", formatTime(m_format, start, m_time)}})},
+			{"end", localizedRml(m_strings, "eventDisplay.dragEnd", {{"position", formatTime(m_format, end, m_time)}})},
+			{"length",
+				localizedRml(
+					m_strings, "eventDisplay.dragLength", {{"length", formatLength(m_format, start, end, m_time)}})},
+		}};
+		for (const auto& [row, rml] : rows)
+			if (Rml::Element* element = m_dragInfo->QuerySelector(std::string(".") + row);
+				element != nullptr && element->GetInnerRML() != rml)
+				element->SetInnerRML(rml);
+		// At the mouse, on the sides of it with more room: below and right of it in the lanes' upper left quarter,
+		// above it in their lower half and left of it in their right half.
+		const auto [x, y] = m_dragMouse;
+		const bool before = x > width() / 2.0;
+		const bool above = y > height() / 2.0;
+		m_dragInfo->SetClass("before", before);
+		m_dragInfo->SetClass("above", above);
+		const auto dp = [](double at) { return Rml::Property(static_cast<float>(at), Rml::Unit::DP); };
+		m_dragInfo->RemoveProperty(before ? Rml::PropertyId::Left : Rml::PropertyId::Right);
+		m_dragInfo->RemoveProperty(above ? Rml::PropertyId::Top : Rml::PropertyId::Bottom);
+		if (before)
+			m_dragInfo->SetProperty(Rml::PropertyId::Right, dp(width() - x));
+		else
+			m_dragInfo->SetProperty(Rml::PropertyId::Left, dp(x));
+		if (above)
+			m_dragInfo->SetProperty(Rml::PropertyId::Bottom, dp(height() - y));
+		else
+			m_dragInfo->SetProperty(Rml::PropertyId::Top, dp(y));
 	}
 
 	bool EventDisplay::copyKeys(const std::string& keys) const

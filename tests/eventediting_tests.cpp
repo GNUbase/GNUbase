@@ -741,6 +741,154 @@ TEST_CASE("Escape during a drag of an event's edge doesn't reach the key command
 	CHECK(escaped == 1);
 }
 
+namespace
+{
+	// The text of the info tip's row of a kind ("start", "end" or "length"), empty while the tip doesn't show.
+	std::string dragInfo(Fixture& f, const std::string& row)
+	{
+		Rml::Element* tip = f.document.QuerySelector(".event-display .drag-info");
+		REQUIRE(tip != nullptr);
+		const Rml::Element* element = tip->QuerySelector("." + row);
+		if (!tip->IsClassSet("shown") || element == nullptr)
+			return {};
+		std::string text; // without the markup around the values
+		bool markup = false;
+		for (const char c : element->GetInnerRML())
+		{
+			if (c == '<' || c == '>')
+				markup = c == '<';
+			else if (!markup)
+				text += c;
+		}
+		return text;
+	}
+}
+
+// The info tip during drags of events (#799, reference manual pp. 69, 256, 265): the pressed event's new start, end and
+// length in the ruler's time format while it is moved or resized, gone with the release or Escape.
+TEST_CASE("an info tip shows a dragged event's new start, end and length until the drag ends", "[unit]")
+{
+	Fixture f;
+	ui::KeyCommands keys(f.engine, f.binding);
+	int escaped = 0;
+	keys.add(
+		{"test.escape", "Counts its runs.", [&escaped](ui::Window& /*window*/, Rml::Element* /*zone*/) { ++escaped; }});
+	keys.bind({"Escape", "test.escape"});
+	f.ui.shell.onUnusedKey([&keys](ui::Window& window, const ui::KeyPress& pressed) { keys.press(window, pressed); });
+	const std::shared_ptr<void> unhook(nullptr, [&f](void*) { f.ui.shell.onUnusedKey({}); });
+	Rml::Context& context = f.window.context();
+	Rml::Element* lanes = f.document.QuerySelector("event-lanes.events");
+	REQUIRE(lanes != nullptr);
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true); // RmlUi's time stands still but for advance()
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+	const auto move = [&context, lanes](double x, double y)
+	{
+		context.ProcessMouseMove(
+			static_cast<int>(lanes->GetAbsoluteLeft() + x), static_cast<int>(lanes->GetAbsoluteTop() + y), 0);
+	};
+	const auto press = [&context, &move, clock](double x, double y)
+	{
+		clock->advance(1.0); // no double click with the press before, and past the drag delay
+		move(x, y);
+		context.ProcessMouseButtonDown(0, 0);
+	};
+	CHECK(dragInfo(f, "start").empty());
+
+	SECTION("moving the part, in bars and beats")
+	{
+		f.display.select({f.part});
+		// Pressed and held past the drag delay: no tip until the part moves.
+		press(150, 60);
+		f.step();
+		CHECK(dragInfo(f, "start").empty());
+		clock->advance(0.5);
+		move(250, 60); // a second later: from 1 to 3 seconds to 2 to 4, bar 2 to bar 3
+		f.step();
+		CHECK(dragInfo(f, "start") == "Start: 2.1.1.0");
+		CHECK(dragInfo(f, "end") == "End: 3.1.1.0");
+		CHECK(dragInfo(f, "length") == "Length: 1.0.0.0");
+		// At the mouse, on the side of it with room: below and right of it in the upper left of the lanes, above and
+		// left of it in the lower right.
+		Rml::Element* tip = f.document.QuerySelector(".event-display .drag-info");
+		REQUIRE(tip != nullptr);
+		const auto left = [tip, lanes] { return tip->GetAbsoluteLeft() - lanes->GetAbsoluteLeft(); };
+		const auto top = [tip, lanes] { return tip->GetAbsoluteTop() - lanes->GetAbsoluteTop(); };
+		CHECK(left() > 250.0F);
+		CHECK(top() > 60.0F);
+		const float lanesBottom = lanes->GetBox().GetSize().y;
+		REQUIRE(lanesBottom > 300.0F);
+		move(750, 300);
+		f.step();
+		CHECK(left() + tip->GetOffsetWidth() < 750.0F);
+		CHECK(left() > 0.0F);
+		CHECK(top() + tip->GetOffsetHeight() < 300.0F);
+		move(200, 60); // half a second later than it is: two beats
+		f.step();
+		CHECK(dragInfo(f, "start") == "Start: 1.4.1.0");
+		CHECK(dragInfo(f, "end") == "End: 2.4.1.0");
+		CHECK(dragInfo(f, "length") == "Length: 1.0.0.0");
+
+		SECTION("the release moves it, and the tip goes")
+		{
+			context.ProcessMouseButtonUp(0, 0);
+			f.step();
+			CHECK(dragInfo(f, "start").empty());
+			REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 3 * g_quarter; }));
+		}
+		SECTION("Escape cancels the move, and the tip goes")
+		{
+			f.automation.key(std::nullopt, "Escape");
+			CHECK(escaped == 0); // the key commands don't get it
+			CHECK(dragInfo(f, "start").empty());
+			CHECK(std::abs(f.lanes("selected-events")[1].events.at(0).start - 1.0) < 1e-9); // shown where it is
+			context.ProcessMouseButtonUp(0, 0);
+			f.step();
+			f.run("edit.mute"); // after the move, if the release had sent one
+			REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("mute") == true; }));
+			CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+			f.automation.key(std::nullopt, "Escape"); // no drag: the key commands get it
+			CHECK(escaped == 1);
+		}
+	}
+
+	SECTION("resizing the audio event, in seconds")
+	{
+		f.display.setRulerFormat(ui::TimeFormat::Seconds);
+		f.display.select({f.event});
+		// Its end, from 2.5 to 2.8 seconds: the tip shows the size the preview shows.
+		press(248, 35);
+		move(278, 35);
+		f.step();
+		REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.8) < 1e-6; }));
+		CHECK(dragInfo(f, "start") == "Start: 0:00:02.000");
+		CHECK(dragInfo(f, "end") == "End: 0:00:02.800");
+		CHECK(dragInfo(f, "length") == "Length: 0:00:00.800");
+		context.ProcessMouseButtonUp(0, 0);
+		f.step();
+		CHECK(dragInfo(f, "start").empty());
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 38400 && resizeSettled(f); }));
+
+		// Its start, from 2 to 2.2 seconds; Escape cancels the drag and the tip goes.
+		press(202, 35);
+		move(222, 35);
+		f.step();
+		REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.2) - 2.8) < 1e-6; }));
+		CHECK(dragInfo(f, "start") == "Start: 0:00:02.200");
+		CHECK(dragInfo(f, "end") == "End: 0:00:02.800");
+		CHECK(dragInfo(f, "length") == "Length: 0:00:00.600");
+		f.automation.key(std::nullopt, "Escape");
+		CHECK(escaped == 0);
+		CHECK(dragInfo(f, "start").empty());
+		REQUIRE(f.waitUntil([&f] { return std::abs(drawnEnd(f, 2.0) - 2.8) < 1e-6; }));
+		context.ProcessMouseButtonUp(0, 0);
+		f.step();
+		CHECK(dragInfo(f, "start").empty());
+		CHECK(f.audioEvents()[0].at("position") == 96000);
+	}
+}
+
 // With Snap to Zero Crossing, the preview moves a dragged edge to the zero crossing that the release moves it to
 // (#799).
 TEST_CASE("a drag of an audio event's edge shows it at the zero crossing that the release gives it", "[unit]")
