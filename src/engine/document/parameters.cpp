@@ -799,9 +799,12 @@ namespace gnubase::engine
 						if (parameter.target.type == AutomationTargetType::Instrument)
 						{
 							const processors::BuiltinInfo* info = processors::findBuiltin(played->instrument);
-							add(parameter.target, describe(project, *played, parameter, texts),
-								info != nullptr ? info->name
-												: (parameter.module.empty() ? played->instrument : parameter.module));
+							std::string groupName = played->instrument;
+							if (info != nullptr)
+								groupName = info->name;
+							else if (!parameter.module.empty())
+								groupName = parameter.module;
+							add(parameter.target, describe(project, *played, parameter, texts), groupName);
 						}
 			if (track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument)
 				return {{"targets", std::move(targets)}};

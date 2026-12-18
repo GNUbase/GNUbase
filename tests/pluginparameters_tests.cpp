@@ -1332,7 +1332,7 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 	REQUIRE(until([&] { return !instrumentParameter("Volume").is_null(); }));
 
 	const Json volume = instrumentParameter("Volume");
-	const Json target = volume.at("target");
+	const Json& target = volume.at("target");
 	CHECK(target == Json{{"type", "instrument"}, {"parameter", 1}});
 	CHECK(volume.at("minimum").get<double>() == -60.0);
 	CHECK(volume.at("maximum").get<double>() == 0.0);
