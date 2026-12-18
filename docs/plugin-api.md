@@ -256,9 +256,10 @@ Plugin editors are windows of the host process (#69); GNUbase never embeds a plu
 GNUbase opens and closes an editor with `plugin.openEditor` and `plugin.closeEditor` and resizes it with
 `plugin.resizeEditor`, background jobs on the host manager's job thread that announce `plugin.editorOpened`,
 `plugin.editorResized` and `plugin.editorClosed`. The engine tracks each slot's open editor: opening an open editor is a
-no-op that answers its current state without an event, and closing a closed one is a no-op without an event; when the
-slot's plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over
-the control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
+no-op that answers its current state without an event, and closing a closed one is a no-op without an event; resizing
+an open editor updates the tracked size and resizing a closed one fails before calling the plugin, and when the slot's
+plugin is removed, replaced, fails or reloads, the editor closes once. The proxy forwards the `Gui` calls over the
+control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
 after `init`. The test format's fake editor exercises these calls and the commands without an OS window.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.

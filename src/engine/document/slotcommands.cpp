@@ -1086,9 +1086,10 @@ namespace gnubase::engine
 			{"plugin.resizeEditor", 1,
 				"Resizes a slot's plugin editor as a background job and returns its job. The plugin's Gui extension "
 				"adjusts the requested width and height to the nearest size it takes, sets it and reports the editor's "
-				"size in its host process. On success plugin.editorResized follows with the slot and the resulting "
-				"width and height, and the job's result is the same size. The job fails if the plugin has no editor, "
-				"the editor cannot be resized or the plugin refuses the size.",
+				"size in its host process. The slot's editor must be open; the tracked size follows the plugin's "
+				"reported size. On success plugin.editorResized follows with the slot and the resulting width and "
+				"height, and the job's result is the same size. The job fails if the slot has no plugin, the plugin "
+				"failed, the slot's editor isn't open, the editor cannot be resized or the plugin refuses the size.",
 				editorSizeSchema, jobResult, false},
 			[this, &engine](CommandContext& context)
 			{

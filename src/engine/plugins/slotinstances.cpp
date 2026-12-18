@@ -808,13 +808,27 @@ namespace gnubase::engine::plugins
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						bool editorOpen = false;
+						if (processor != nullptr && gui != nullptr)
+						{
+							const std::scoped_lock lock(instance->mutex);
+							editorOpen = instance->editor.has_value() && instance->guiOpen;
+						}
 						if (!processor)
 						{
 							result.error = "the slot has no plugin";
 						}
+						else if (processor->failed())
+						{
+							result.error = "the plugin failed";
+						}
 						else if (gui == nullptr)
 						{
 							result.error = "the plugin has no editor";
+						}
+						else if (!editorOpen)
+						{
+							result.error = "the slot's editor isn't open";
 						}
 						else if (!gui->guiCanResize())
 						{
@@ -839,6 +853,12 @@ namespace gnubase::engine::plugins
 							else
 							{
 								result.ok = true;
+								const std::scoped_lock lock(instance->mutex);
+								if (instance->editor)
+								{
+									instance->editor->width = result.width;
+									instance->editor->height = result.height;
+								}
 							}
 						}
 						promise->set_value(std::move(result));

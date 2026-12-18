@@ -156,9 +156,10 @@ and announces `plugin.editorClosed` once. Both commands require the same plugin 
 their internal completion commands check by plugin id and generation.
 `plugin.resizeEditor` resizes an open editor as a job on the plugin job thread: the plugin's `Gui` extension adjusts the
 requested `width` and `height` to the nearest size it takes (`guiAdjustSize`), sets them (`guiSetSize`) and reports the
-editor's size (`guiSize`) in its host process. The job's result and a `plugin.editorResized` event carry the slot and
-the resulting `width` and `height`. It requires the same plugin instance as its internal completion command checks, and
-fails when the slot's plugin has no editor, the editor cannot be resized or the plugin refuses the size.
+editor's size (`guiSize`) in its host process; the slot's tracked editor size follows what `guiSize` returned. It
+requires the same plugin instance as its internal completion command checks, and fails when the slot has no plugin, its
+plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
+size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
 Real OS windows, editor frames and embedding are not in this slice; the test format's fake editor records the `Gui`
 calls and its size so tests run without a window.
 
@@ -330,10 +331,13 @@ the divider is after every slot.
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
 - `tests/pluginhost_tests.cpp` (`plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every
-  hosting mode`): opens, resizes and closes the test format's fake editor through the three commands in every hosting
-  mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and `plugin.editorClosed` events,
-  checks that resizing a closed editor fails, and checks that a host crash while the editor is open closes the editor
-  and leaves GNUbase running.
+  hosting mode`): opens, resizes, opens again and closes the test format's fake editor through the three commands in
+  every hosting mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and
+  `plugin.editorClosed` events, that opening again answers the resized size, and that resizing a closed editor fails;
+  it also checks that a host crash while the editor is open closes the editor and leaves GNUbase running.
+- `tests/pluginslots_tests.cpp` (`resizing a slot's editor updates its tracked size and requires an open editor`): the
+  engine's slot instances track a resize, opening the editor again answers the resized size, and resizing after close
+  or after the plugin failed fails with the matching error before any `Gui` call reaches the editor.
 - `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
   event, that open then close and close then open sent without waiting take effect in that order, and that removing
