@@ -195,9 +195,11 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	CHECK(first.at("y") == elements(tracks.app, "event-lanes.events").at(0).at("box").at("y"));
 
 	// Each type's controls: audio and instrument tracks record and monitor, groups don't, marker tracks have their
-	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169).
-	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 6);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 5);
+	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
+	// tracks with a channel have Write Automation by default (#122).
+	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 6);
+	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.record").empty());
@@ -1912,7 +1914,7 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 		return names;
 	};
 	CHECK(controls(audio) ==
-		std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "channelConfiguration"});
+		std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"});
 	// The signature track's controls are fixed (reference manual p. 189): the dialog doesn't list them and OK keeps
 	// them.
 	const auto signatureControls = [&tracks, signature]
@@ -1933,13 +1935,13 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 	tracks.click("#hidden-controls > [value=timeBase]");
 	tracks.click("#controls-add");
 	tracks.click("#controls-up");
-	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 6);
+	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 7);
 	// MIDI: back to the defaults after hiding Read.
 	tracks.click("#controls-types > [value=midi]");
 	tracks.click("#visible-controls > [value=read]");
 	tracks.click("#controls-remove");
 	tracks.click("#controls-reset");
-	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 5);
+	CHECK(elements(tracks.app, "#visible-controls > listitem").size() == 6);
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
 
@@ -1947,12 +1949,12 @@ TEST_CASE("the track controls settings dialog chooses and orders each track type
 		[&]
 		{
 			return controls(audio) ==
-				std::vector<std::string>{"mute", "solo", "record", "read", "timeBase", "channelConfiguration"};
+				std::vector<std::string>{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"};
 		}));
-	CHECK(controls(midi) == std::vector<std::string>{"mute", "solo", "record", "monitor", "read"});
+	CHECK(controls(midi) == std::vector<std::string>{"mute", "solo", "record", "monitor", "read", "write"});
 	CHECK(signatureControls() == 2);
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").at("audio") ==
-		Json{"mute", "solo", "record", "read", "timeBase", "channelConfiguration"});
+		Json{"mute", "solo", "record", "read", "write", "timeBase", "channelConfiguration"});
 	// Switch Time Base switches the track's time base.
 	tracks.click(row(audio) + " button.timeBase");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(audio).at("timeBase") == "linear"; }));
@@ -2261,8 +2263,8 @@ TEST_CASE("the track name width and each track type's controls area width come f
 		REQUIRE(tracks.app.waitUntil([&] { return tracks.box("#track-list").at("width") == dp; }));
 		tracks.app.shell().step(std::chrono::milliseconds(0));
 	};
-	// By default names and controls areas are 120 dp wide, with audio's six controls on two lines. Two folders deep,
-	// the name gives way, so that the controls still show whole.
+	// By default names and controls areas are 120 dp wide, with audio's controls on two lines. Two folders deep, the
+	// name gives way, so that the controls still show whole.
 	CHECK(width(row(audio) + " .track-name") == 120);
 	CHECK(width(row(midi) + " .track-name") == 120);
 	CHECK(width(row(audio) + " .track-controls") == 120);
@@ -2329,14 +2331,14 @@ TEST_CASE("the track name width and each track type's controls area width come f
 	REQUIRE(tracks.app.waitUntil([&] { return width(row(audio) + " .track-name") == 130; }));
 	CHECK(width(row(midi) + " .track-name") == 130);
 
-	// Each controls area is as wide as its type's width, whatever the track list's: audio's six controls wrap onto
-	// three lines of two, MIDI's three fit on one. In a narrow track list the names give way.
+	// Each controls area is as wide as its type's width, whatever the track list's: audio's controls wrap onto four
+	// lines of two, MIDI's onto two. In a narrow track list the names give way.
 	CHECK(width(row(audio) + " .track-controls") == 48);
-	CHECK(lines(audio) == 3);
-	CHECK(lines(midi) == 1);
+	CHECK(lines(audio) == 4);
+	CHECK(lines(midi) == 2);
 	trackList(500);
 	CHECK(width(row(audio) + " .track-controls") == 48);
-	CHECK(lines(audio) == 3);
+	CHECK(lines(audio) == 4);
 	trackList(200);
 	CHECK(width(row(audio) + " .track-controls") == 48);
 	CHECK(width(row(midi) + " .track-controls") == 120);
@@ -3044,12 +3046,13 @@ TEST_CASE(
 
 	// A folder row deep in the list, below the open list, puts its toggle under an option: a narrow name column
 	// brings its toggle to the controls' column.
+	// Five levels: the list's options start right of a toggle that four levels of indent put left of them.
 	uint64_t deep = add({{"type", "folder"}, {"name", "Deep 0"}});
-	for (int level = 1; level <= 4; ++level)
+	for (int level = 1; level <= 5; ++level)
 		deep = add({{"type", "folder"}, {"name", "Deep " + std::to_string(level)}, {"parent", deep}});
 	add({{"type", "audio"}, {"name", "Deep leaf"}, {"parent", deep}});
 	REQUIRE(app.waitUntil(
-		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 11; }));
+		[&] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 12; }));
 	app.call("settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 20}}}});
 	REQUIRE(app.waitUntil([&] { return box(row(drums) + " .track-name").at("width") == 20; }));
 	settle();
@@ -3489,6 +3492,71 @@ TEST_CASE("Write Automation on tracks and automation tracks shows whether it is 
 	REQUIRE(app.waitUntil([&] { return !has(write, "writing") && !has(laneWrite, "writing"); }));
 	CHECK(has(write, "checked"));
 	CHECK(has(laneWrite, "checked"));
+}
+
+// #122: enabling Write Automation turns reading on for the track's existing lanes (reference manual p. 871), in one
+// undo step.
+TEST_CASE("Write Automation enables reading for the track's existing lanes", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	tracks.rows(1);
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["audio"] = {"read", "write"};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const Json lane =
+		app.call("automationLane.add", {{"track", audio}, {"target", {{"type", "volume"}}}, {"read", false}})
+			.at("lane")
+			.at("id");
+	const std::string write = row(audio) + " button.write";
+	const std::string read = row(audio) + " button.read";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, write).size() == 1 && !hasClass(elements(app, read).at(0), "checked") &&
+				!elements(app, read).at(0).at("attributes").contains("disabled");
+		}));
+	tracks.click(write);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return tracks.track(audio).at("writeAutomation") == true &&
+				app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("read") == true;
+		}));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, read).at(0), "checked"); }));
+	CHECK(app.call("history.get").at("steps").back().at("action") == "Change track");
+	app.call("history.undo");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return tracks.track(audio).at("writeAutomation") == false &&
+				app.call("automationLane.list", {{"track", audio}}).at("lanes").at(0).at("read") == false;
+		}));
+	REQUIRE(app.waitUntil([&] { return !hasClass(elements(app, read).at(0), "checked"); }));
+	CHECK(lane.get<uint64_t>() != 0);
+}
+
+// #122: folders leave Write Automation out of their default controls, since one without a group channel can't write;
+// a folder with a group channel can still add W.
+TEST_CASE("Write Automation is left out of a folder track's default controls", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t plain = tracks.add({{"type", "folder"}});
+	const uint64_t withChannel = tracks.add({{"type", "folder"}, {"groupChannel", true}});
+	tracks.rows(2);
+	Json controls = tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("folder") == Json{"mute", "solo", "read", "groupEditing"});
+	CHECK(elements(tracks.app, row(plain) + " button.write").empty());
+	CHECK(elements(tracks.app, row(withChannel) + " button.write").empty());
+
+	controls["folder"] = {"mute", "solo", "read", "write", "groupEditing"};
+	tracks.app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const std::string write = row(withChannel) + " button.write";
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, write).size() == 1; }));
+	CHECK(elements(tracks.app, row(plain) + " button.write").empty());
+	tracks.click(write);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(withChannel).at("writeAutomation") == true; }));
 }
 
 // #122: W in the writing color inverted while only plugin parameters are written (reference manual p. 871).

@@ -47,6 +47,8 @@
 	"addWorkspace.global": "Global Workspace",
 	"addWorkspace.project": "Project Workspace",
 	"addWorkspace.title": "New Workspace",
+	"automation.read": "Read Automation",
+	"automation.write": "Write Automation",
 	"backup.keepActive": "Keep Current Project Active",
 	"backup.minimize": "Minimize Audio Files",
 	"backup.offline": "Make Offline Processing Permanent",

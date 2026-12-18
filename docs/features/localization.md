@@ -58,6 +58,8 @@ of the UI follows in later slices of #52.
   the `inserts.*` table entries; plugin, parameter, destination and track names stay user data, marked `data-i18n-user`
   where the audit reads them. Its selector, slot context menu and rack are audited in pseudo mode by
   `tests/inserts_ui_tests.cpp`.
+- **Mixer Read/Write Automation tooltips.** The R and W buttons on a track's mixer strip take their tooltips from
+  `automation.read` and `automation.write`; the rest of the mixer's text stays as before.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
