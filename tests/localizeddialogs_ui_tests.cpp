@@ -821,15 +821,16 @@ TEST_CASE("the start screen and the Windows dialog have no untranslated text in 
 	const ui::WindowId windows = audit(app, "windows");
 	// The rows are user data for the audit, but the windows' names come from their documents' titles, which are
 	// translated: the project window's and the script console's rows are checked here.
-	const Json rows = app.ui().dom(windows, "#windows-list", 32).at("elements").at(0).at("children");
+	const Json rows = app.ui().dom(windows, "#windows-list listitem", 0).at("elements");
 	size_t named = 0;
 	for (const Json& row : rows)
-		if (row.contains("tag") && row.at("tag") == "listitem")
-		{
-			INFO(row.dump());
-			CHECK(test::translated(row.value("text", std::string())));
-			++named;
-		}
+	{
+		INFO(row.dump());
+		const std::string text = row.value("text", std::string());
+		CHECK(!text.empty());
+		CHECK(test::translated(text));
+		++named;
+	}
 	CHECK(named >= 2);
 	click(app, windows, "#windows-ok");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "windows"); }));
