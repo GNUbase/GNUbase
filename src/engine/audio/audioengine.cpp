@@ -1639,9 +1639,9 @@ namespace gnubase::engine
 			// An instrument chases the controller events of the MIDI tracks routed to it with its own, so the latest of
 			// each kind wins, whichever track it is on; not those of a track that its mute button mutes, as the
 			// automation of the block has it (ChaseTrack::buttonMuted), nor of one whose mute lane mutes where playback
-			// lands (ChaseTrack::muteLane); a new track has no automation yet, so its mute button in the snapshot
-			// decides. A routed track chases its own into its strip alone (MidiSequence::chaseIntoStrip), which learns
-			// its pedals from it and, muted where playback lands, keeps the values for unmuting
+			// lands (ChaseTrack::muteLane); a track new to the engine has no automation yet, so its mute button in the
+			// snapshot decides. A routed track chases its own into its strip alone (MidiSequence::chaseIntoStrip),
+			// which learns its pedals from it and, muted where playback lands, keeps the values for unmuting
 			// (ChannelStrip::chaseFrom). Both are told when the track is heard again, so that its strip learns the
 			// pedals that the instrument's chase presses then.
 			sequence->chase.push_back(chaseTrack(channel, *sequence));

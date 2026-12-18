@@ -110,9 +110,9 @@ namespace gnubase::engine
 		// one its mute button mutes, and its strip keeps its own chase for unmuting. Empty when the track's own
 		// sequencer chases it into its strip.
 		std::vector<RenderAutomationPoint> muteLane;
-		// A routed MIDI track's AutomationPlayer::buttonMuted, when the track is chased by its instrument and has no
-		// mute lane, or none: while it is set, the instrument leaves the track out of its chase. The flag comes with
-		// the automation that the track's strip plays in the block, as the mute that keeps the strip's own chase for
+		// A routed MIDI track's AutomationPlayer::buttonMuted when its instrument chases it, or none: while it is set
+		// and the track has no mute lane, the instrument leaves the track out of its chase. The flag comes with the
+		// automation that the track's strip plays in the block, as the mute that keeps the strip's own chase for
 		// unmuting does, so the two agree whichever of the new sequence, automation and graph comes first.
 		std::shared_ptr<const std::atomic<bool>> buttonMuted;
 	};
