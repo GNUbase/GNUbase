@@ -1962,7 +1962,6 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller after init and
 	CHECK(textOf(*plugin, ContextName) == "Lead");
 	CHECK(textOf(*plugin, ContextNameLength) == "4");
 	CHECK(textOf(*plugin, ContextColor) == "FF123456");
-	CHECK(textOf(*plugin, ContextChannels) == "6");
 	CHECK(textOf(*plugin, ContextIndex) == "unset"); // the wrapper's track info has no index
 	CHECK(textOf(*plugin, ContextCalls) == "1");
 
@@ -1973,7 +1972,6 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller after init and
 	CHECK(textOf(*plugin, ContextName) == "Drums");
 	CHECK(textOf(*plugin, ContextNameLength) == "5");
 	CHECK(textOf(*plugin, ContextColor) == "FFABCDEF");
-	CHECK(textOf(*plugin, ContextChannels) == "2");
 	CHECK(textOf(*plugin, ContextCalls) == "2");
 
 	// Without track info from the host, the controller gets no call.
@@ -2008,7 +2006,6 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin ho
 	CHECK(textOf(*remote, ContextName) == "Lead");
 	CHECK(textOf(*remote, ContextNameLength) == "4");
 	CHECK(textOf(*remote, ContextColor) == "FF123456");
-	CHECK(textOf(*remote, ContextChannels) == "6");
 	CHECK(textOf(*remote, ContextCalls) == "1");
 
 	host.track = {"Drums", 0xabcdef, 2, false};
@@ -2018,6 +2015,5 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin ho
 	CHECK(textOf(*remote, ContextName) == "Drums");
 	CHECK(textOf(*remote, ContextNameLength) == "5");
 	CHECK(textOf(*remote, ContextColor) == "FFABCDEF");
-	CHECK(textOf(*remote, ContextChannels) == "2");
 	CHECK(textOf(*remote, ContextCalls) == "2");
 }

@@ -66,10 +66,10 @@ There is no asynchronous mode: a block is still answered within the same cycle.
 
 When the controller implements `ChannelContext::IInfoListener`, the VST3 adapter calls `setChannelContextInfos` after
 the controller initializes and again whenever the host reports a track info change through `TrackInfoListener`. The
-attribute list carries the channel's name and its length (`kChannelNameKey`, `kChannelNameLengthKey`), its color
-(`kChannelColorKey`, an ARGB value with full alpha), its channel count (under the key `channel num channels`, as the SDK
-defines no constant for it) and, where available, its index, all read from the host's `HostTrackInfo` extension. The
-adapter offers `TrackInfoListener` only for such a controller; a controller without `IInfoListener` gets no calls.
+attribute list carries the channel's name and its length (`kChannelNameKey`, `kChannelNameLengthKey`) and its color
+(`kChannelColorKey`, an ARGB value with full alpha), all read from the host's `HostTrackInfo` extension. The index is
+not sent: the wrapper's `TrackInfo` has no channel index, so `kChannelIndexKey` is absent. The adapter offers
+`TrackInfoListener` only for such a controller; a controller without `IInfoListener` gets no calls.
 
 The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context reaches its controller after init and on
 changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process

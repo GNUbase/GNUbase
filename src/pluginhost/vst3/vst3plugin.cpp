@@ -178,8 +178,6 @@ namespace gnubase::pluginhost::vst3
 		}
 
 		constexpr uint32_t g_pressure = plugin::expressionId(plugin::NoteExpression::Pressure);
-		// The VST3 SDK has no constant for a channel's channel count.
-		constexpr const char* g_channelNumChannelsKey = "channel num channels";
 
 		// A per-note expression id as a VST3 note expression type and its normalized value. The plugin's own
 		// expressions (from g_firstPluginExpression on) are its VST3 types, with normalized values. False for
@@ -722,7 +720,6 @@ namespace gnubase::pluginhost::vst3
 		// VST3's ColorSpec is ARGB; the wrapper's color is 0xRRGGBB.
 		const uint32_t color = 0xff000000u | (info.color & 0x00ffffffu);
 		list->setInt(vst::Vst::ChannelContext::kChannelColorKey, static_cast<vst::int64>(color));
-		list->setInt(g_channelNumChannelsKey, static_cast<vst::int64>(info.channelCount));
 		// The wrapper's TrackInfo has no channel index, so kChannelIndexKey is not sent.
 		m_infoListener->setChannelContextInfos(list);
 	}

@@ -536,8 +536,8 @@ namespace
 				m_values[static_cast<size_t>(i)] = info.defaultNormalizedValue;
 				m_infos[static_cast<size_t>(i)] = info;
 			}
-			static constexpr std::array<const char*, g_contextParamCount> titles{"Context name", "Context name length",
-				"Context color", "Context channels", "Context index", "Context calls"};
+			static constexpr std::array<const char*, g_contextParamCount> titles{
+				"Context name", "Context name length", "Context color", "Context index", "Context calls"};
 			for (uint32_t i = 0; i < g_contextParamCount; ++i)
 			{
 				sv::ParameterInfo info{};
@@ -623,10 +623,6 @@ namespace
 					copy(text.data(), "unset", text.size());
 				else
 					std::snprintf(text.data(), text.size(), "%08X", static_cast<uint32_t>(m_contextColor));
-			}
-			else if (id == ContextChannels)
-			{
-				contextIntText(text.data(), text.size(), m_contextChannels);
 			}
 			else if (id == ContextIndex)
 			{
@@ -918,7 +914,6 @@ namespace
 			m_contextNameSet = false;
 			m_contextNameLength = -1;
 			m_contextColor = -1;
-			m_contextChannels = -1;
 			m_contextIndex = -1;
 			if (list == nullptr)
 				return kResultOk;
@@ -929,7 +924,6 @@ namespace
 				m_contextName = ascii(name);
 			list->getInt(sv::ChannelContext::kChannelNameLengthKey, m_contextNameLength);
 			list->getInt(sv::ChannelContext::kChannelColorKey, m_contextColor);
-			list->getInt(g_channelNumChannelsKey, m_contextChannels);
 			list->getInt(sv::ChannelContext::kChannelIndexKey, m_contextIndex);
 			return kResultOk;
 		}
@@ -955,7 +949,6 @@ namespace
 		bool m_contextNameSet = false;
 		vst::int64 m_contextNameLength = -1;
 		vst::int64 m_contextColor = -1;
-		vst::int64 m_contextChannels = -1;
 		vst::int64 m_contextIndex = -1;
 		int32_t m_contextCalls = 0;
 	};
