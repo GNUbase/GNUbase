@@ -2228,7 +2228,7 @@ namespace gnubase::engine
 						sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
 					{
 						const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
-						if (sideChain.channel != static_cast<int>(i))
+						if (sideChain.channel != static_cast<int>(i) || sideChain.via != SideChainVia::Channel)
 							continue;
 						if (sideChain.preFader && !tap)
 						{

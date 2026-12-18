@@ -203,13 +203,16 @@ namespace gnubase::engine
 		bool fromPlugin = true;
 	};
 
-	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs.
+	// A side-chain source of a slot (#74): a send from another channel into one of the plugin's side-chain inputs, or
+	// one of that channel's sends or output routes.
 	struct RenderSideChainSource
 	{
 		uint32_t input = 0; // the plugin's side-chain input, 0 for its first
 		int channel = -1;   // an index into RenderSnapshot::channels
 		float gain = 0.0f;  // linear; 0 while the source is silent
 		bool preFader = false;
+		SideChainVia via = SideChainVia::Channel;
+		int send = -1; // the source channel's send index, for SideChainVia::Send
 	};
 
 	// A plugin slot of a channel, as the engine makes and runs its plugin.

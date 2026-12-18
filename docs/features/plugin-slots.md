@@ -113,6 +113,30 @@ side-chain input counts in the node's path latency like any other input: the lon
 latency, and every input whose path is shorter, main or side-chain, gets a delay line of the difference, so the main
 and side-chain signals line up and the output stays bit-identical for any number of processing threads.
 
+## Side-chain sources via sends and output routes (#74)
+
+A side-chain source item may also take the audio that one of the source channel's routes carries instead of an implicit
+send of its own: `via: "send"` with `send`, the index of a send in that channel's sends (0 for the first), takes the
+send's audio after its level and before or after the fader as the send is set, and `via: "output"` with `output`, the
+destination of one of that channel's active output routes, takes the channel's post-fader and post-panner audio. The
+shapes of the two routes follow the reference manual (pp. 996-997). `level` and `preFader` apply only to a source with
+no `via`; a routed source gets the route's own level and position. A missing send, an output destination that is not an
+active route, a MIDI channel, a level out of range and a source that would close a loop through `routingLoops` are
+refused; a file's source with a missing send, an inactive or missing output route, an out-of-range send index or an
+unknown `via` is dropped or refused on load. The `via`, `send` and `output` fields are written with the source only
+when `via` is set, so files written before them load unchanged. In the render snapshot the source keeps its `via` and
+send index, and in
+`graph::describe` a send source keeps the channel's existing send node and adds an edge to the slot's node with the
+side-chain input as its port, while an output route source adds that edge from the channel's output node; neither adds
+a side-chain send node. The mixdown remaps the source channel index as for any side-chain source.
+
+- `tests/plugincommands_tests.cpp`: `plugin.set` sets and announces a side-chain source via a send and via an output
+  route, `graph.get` shows the send node or output node feeding the slot's side-chain input with no extra side-chain
+  node, undo and redo and project save/load keep it, missing sends, missing output routes, an unknown `via` and loops
+  are refused, hand-edited files drop invalid route sources and refuse an invalid send index or `via`, and a mixdown
+  plays the send's signal at its level and the output route's audio at its source level; a send-sourced side-chain
+  renders bit-identically at one and four processing threads.
+
 ## Presets (#72)
 
 `plugin.presets` lists a slot plugin's presets: the presets its `plugin::Presets` extension reports (source `plugin`:
@@ -346,8 +370,7 @@ the divider is after every slot.
   are not wired yet.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
-  `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
-  manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
+  `instrument.setSideChain`). Side-chains of built-in instruments are not in this slice either.
 - The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
   third-party effect has no parameter controls in its panel yet.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops

@@ -817,6 +817,127 @@ TEST_CASE("plugin.set routes side-chain sources from other channels", "[unit]")
 			CHECK(!toJson(each).contains("sideChain"));
 }
 
+TEST_CASE("plugin.set routes a side-chain source via a send or an output route", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const TestTrack source = addTrack(client, "effect");
+	const TestTrack destination = addTrack(client, "audio");
+	const TestTrack sent = addTrack(client, "effect");
+	run(client, "channel.set",
+		{{"channel", source.channel},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", sent.channel}, {"on", true}, {"level", -6.0},
+					{"preFader", false}}})}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gainPan");
+	const Json sendSource = {
+		{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false}, {"via", "send"}, {"send", 0}};
+
+	events(client);
+	Json slotJson = run(client, "plugin.set", {{"slot", slot}, {"sideChain", Json::array({sendSource})}}).at("slot");
+	REQUIRE(slotJson.contains("sideChain"));
+	CHECK(slotJson.at("sideChain") == Json::array({sendSource}));
+	CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("sideChain") == Json::array({sendSource}));
+	CHECK(events(client)["plugin.changed"].at(0).at("slot").at("sideChain") == Json::array({sendSource}));
+
+	// The side-chain input comes from the channel's send node, with no side-chain send node of its own.
+	Json graph = run(client, "graph.get");
+	const Json& nodes = graph.at("nodes");
+	const size_t slotNode = nodeOf(nodes, "pluginSlot", slot);
+	REQUIRE(slotNode < nodes.size());
+	REQUIRE(nodes[slotNode].at("sideChainInputs").size() == 1);
+	CHECK(nodes[slotNode].at("sideChainInputs")[0].at("input") == 0);
+	size_t sendNodes = 0;
+	size_t sendNode = nodes.size();
+	for (size_t i = 0; i < nodes.size(); ++i)
+		if (nodes[i].at("kind") == "send" && nodes[i].at("object") == source.channel)
+		{
+			++sendNodes;
+			sendNode = i;
+		}
+	CHECK(sendNodes == 1);
+	CHECK(nodes[slotNode].at("sideChainInputs")[0].at("from") == sendNode);
+
+	// Undo and redo it.
+	run(client, "history.undo");
+	CHECK(!run(client, "plugin.get", {{"slot", slot}}).at("slot").contains("sideChain"));
+	run(client, "history.redo");
+	CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("sideChain") == Json::array({sendSource}));
+
+	// It is saved with the project and loaded back, natively and in a project file.
+	const Json saved = run(client, "project.get");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sidechain-via.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("sideChain") == Json::array({sendSource}));
+
+	// An output route source takes the channel's audio after its fader, from its output node.
+	run(client, "channel.set", {{"channel", source.channel}, {"output", sent.channel}});
+	const Json outputSource = {{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false},
+		{"via", "output"}, {"output", sent.channel}};
+	slotJson = run(client, "plugin.set", {{"slot", slot}, {"sideChain", Json::array({outputSource})}}).at("slot");
+	CHECK(slotJson.at("sideChain") == Json::array({outputSource}));
+	graph = run(client, "graph.get");
+	const size_t routeSlotNode = nodeOf(graph.at("nodes"), "pluginSlot", slot);
+	REQUIRE(routeSlotNode < graph.at("nodes").size());
+	CHECK(graph.at("nodes").at(routeSlotNode).at("sideChainInputs").at(0).at("from") ==
+		nodeOf(graph.at("nodes"), "channel", source.channel));
+
+	// Missing sends and output routes are refused, and so is a loop through routingLoops.
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", slot},
+					   {"sideChain", Json::array({{{"channel", source.channel}, {"via", "send"}, {"send", 1}}})}}),
+		ContainsSubstring("send"));
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", slot},
+					   {"sideChain", Json::array({{{"channel", source.channel}, {"via", "send"}, {"send", 8}}})}}),
+		ContainsSubstring("send"));
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", slot},
+					   {"sideChain",
+						   Json::array({{{"channel", source.channel}, {"via", "output"}, {"output", sent.channel}}})}}),
+		ContainsSubstring("output route"));
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", slot}, {"sideChain", Json::array({{{"channel", source.channel}, {"via", "nowhere"}}})}}),
+		ContainsSubstring("via"));
+	run(client, "channel.set", {{"channel", source.channel}, {"output", sent.channel}});
+	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}});
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", slot},
+					   {"sideChain", Json::array({{{"channel", source.channel}, {"via", "send"}, {"send", 0}}})}}),
+		ContainsSubstring("would make a loop"));
+	run(client, "channel.set", {{"channel", destination.channel}, {"output", 0}});
+
+	// A file's sources with a missing send, a missing output route or an unknown via are dropped or refused.
+	Json badSend = saved;
+	for (Json& channel : badSend["channels"])
+		if (channel.at("id") == source.channel)
+			for (Json& send : channel.at("sends"))
+				send["destination"] = 0;
+	const Project loaded = projectFromJson(badSend);
+	for (const auto& [id, each] : loaded.slots)
+		if (each.id == slot)
+			CHECK(!toJson(each).contains("sideChain"));
+	Json badOutput = saved;
+	badOutput["slots"][0]["sideChain"] = Json::array({outputSource});
+	const Project noRoute = projectFromJson(badOutput);
+	for (const auto& [id, each] : noRoute.slots)
+		if (each.id == slot)
+			CHECK(!toJson(each).contains("sideChain"));
+	Json badIndex = saved;
+	badIndex["slots"][0]["sideChain"] = Json::array({{{"channel", source.channel}, {"via", "send"}, {"send", 8}}});
+	CHECK_THROWS_AS(projectFromJson(badIndex), std::invalid_argument);
+	Json badVia = saved;
+	badVia["slots"][0]["sideChain"] = Json::array({{{"channel", source.channel}, {"via", "nowhere"}}});
+	CHECK_THROWS_AS(projectFromJson(badVia), std::invalid_argument);
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("channel.set divides a channel's insert slots between pre-fader and post-fader", "[unit]")
 {
@@ -939,6 +1060,26 @@ TEST_CASE("plugin.insert accepts a scanned effect plugin and follows its kind an
 	run(client, "plugin.insert", {{"channel", audio.channel}, {"plugin", "test:gain"}});
 }
 
+namespace
+{
+	// Saves the project, names the slot's plugin in the native entry and loads it back, so that the render factory
+	// makes a test plugin in that slot.
+	void replaceSlotPlugin(Client& client, const gnubase::test::TempDir& dir, ObjectId slot, const char* plugin)
+	{
+		const std::string saved = (dir.path() / "replace.dawproject").u8string();
+		run(client, "project.save", {{"path", saved}, {"embedMedia", false}});
+		std::map<std::string, std::string> entries = gnubase::test::readZip(saved);
+		Json extension = Json::parse(entries.at("gnubase.json"));
+		for (Json& item : extension.at("project").at("slots"))
+			if (item.at("id") == slot)
+				item["plugin"] = plugin;
+		entries["gnubase.json"] = extension.dump();
+		const std::string loaded = (dir.path() / "replaced.dawproject").u8string();
+		gnubase::test::writeZip(loaded, entries);
+		run(client, "project.load", {{"path", loaded}});
+	}
+}
+
 TEST_CASE("a side-chain source reaches a plugin's side-chain input in a mixdown", "[integration]")
 {
 	Engine engine;
@@ -1007,6 +1148,123 @@ TEST_CASE("a side-chain source reaches a plugin's side-chain input in a mixdown"
 	CHECK(exportedPeak("sidechain") > 0.1);
 	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
 	CHECK(exportedPeak("silent") == 0.0f);
+}
+
+TEST_CASE("a side-chain source via a send or an output route plays that route's audio", "[integration]")
+{
+	Engine engine;
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+
+	const TestTrack source = addTrack(client, "audio");
+	run(client, "track.set", {{"track", source.track}, {"timeBase", "linear"}});
+	gnubase::test::Audio audio;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path file = dir.path() / "source.wav";
+	gnubase::test::writeWav(file, audio);
+	const ObjectId media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", source.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+
+	const TestTrack destination = addTrack(client, "audio");
+	const TestTrack sent = addTrack(client, "effect");
+	run(client, "channel.set", {{"channel", sent.channel}, {"output", 0}});
+	run(client, "channel.set",
+		{{"channel", source.channel},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", sent.channel}, {"on", true}, {"level", 0.0},
+					{"preFader", false}}})}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gainPan");
+	replaceSlotPlugin(client, dir, slot, "test:sidechain");
+
+	const auto exportedPeak = [&client, &dir](const char* name)
+	{
+		const Json started = run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 4000},
+				{"sampleFormat", "float32"}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+		REQUIRE(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) ==
+			static_cast<size_t>(reader->info().frames));
+		float peak = 0.0f;
+		for (const float sample : samples)
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+
+	// The send's audio reaches the side-chain at the send's level: -6.02 dB halves it.
+	run(client, "plugin.set",
+		{{"slot", slot},
+			{"sideChain",
+				Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false},
+					{"via", "send"}, {"send", 0}}})}});
+	const float full = exportedPeak("send-full");
+	CHECK(full > 0.1f);
+	run(client, "channel.set",
+		{{"channel", source.channel}, {"sends", Json::array({{{"send", 1}, {"level", -6.0206}}})}});
+	const float half = exportedPeak("send-half");
+	CHECK(half > 0.1f);
+	CHECK(std::abs(half / full - 0.5f) < 0.01f);
+
+	// The channel's output route directly into the side-chain carries its post-fader audio, at the send level or not.
+	run(client, "channel.set", {{"channel", source.channel}, {"output", sent.channel}});
+	run(client, "plugin.set",
+		{{"slot", slot},
+			{"sideChain",
+				Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false},
+					{"via", "output"}, {"output", sent.channel}}})}});
+	const float routed = exportedPeak("output-route");
+	CHECK(std::abs(routed / full - 1.0f) < 0.01f);
+	run(client, "plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
+	CHECK(exportedPeak("route-off") == 0.0f);
+}
+
+TEST_CASE("a side-chain via a send renders bit-identically at any number of processing threads", "[integration]")
+{
+	const auto render = [](int threads)
+	{
+		Engine engine;
+		engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+										  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+			{ return gnubase::testformat::createTestPlugin(plugin, host); });
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const gnubase::test::TempDir dir;
+		const TestTrack source = addTrack(client, "audio");
+		run(client, "channel.set", {{"channel", source.channel}, {"monitor", true}});
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const TestTrack sent = addTrack(client, "effect");
+		run(client, "channel.set", {{"channel", sent.channel}, {"output", 0}});
+		run(client, "channel.set",
+			{{"channel", source.channel},
+				{"sends", Json::array({{{"send", 1}, {"destination", sent.channel}, {"on", true}, {"level", -6.0}}})}});
+		const TestTrack destination = addTrack(client, "audio");
+		const ObjectId slot = insert(client, destination.channel, "builtin:gainPan");
+		replaceSlotPlugin(client, dir, slot, "test:sidechain");
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain",
+					Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false},
+						{"via", "send"}, {"send", 0}}})}});
+		gnubase::test::waitForPlugin(client, slot, "active");
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		run(client, "audio.render", {{"frames", 4800}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 4800}}).at("samples");
+	};
+	const Json single = render(1);
+	CHECK(single == render(4));
+	CHECK(single.at(4799).get<double>() != 0.0);
 }
 
 namespace

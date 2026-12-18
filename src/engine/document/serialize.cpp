@@ -920,6 +920,28 @@ namespace gnubase::engine
 		return json;
 	}
 
+	Json sideChainToJson(const std::vector<SideChainSource>& sources)
+	{
+		Json list = Json::array();
+		for (const SideChainSource& source : sources)
+		{
+			Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+				{"preFader", source.preFader}};
+			if (source.via == SideChainVia::Send)
+			{
+				item["via"] = "send";
+				item["send"] = source.send;
+			}
+			else if (source.via == SideChainVia::Output)
+			{
+				item["via"] = "output";
+				item["output"] = source.output;
+			}
+			list.push_back(std::move(item));
+		}
+		return list;
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -975,13 +997,7 @@ namespace gnubase::engine
 				{"color", drum.color}});
 		json["pads"] = std::move(pads);
 		if (!channel.instrumentSideChain.empty())
-		{
-			Json sideChain = Json::array();
-			for (const SideChainSource& source : channel.instrumentSideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
-			json["instrumentSideChain"] = std::move(sideChain);
-		}
+			json["instrumentSideChain"] = sideChainToJson(channel.instrumentSideChain);
 		return json;
 	}
 
@@ -995,13 +1011,7 @@ namespace gnubase::engine
 		if (slot.splitLeft != 0 || slot.splitRight != 0)
 			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
 		if (!slot.sideChain.empty())
-		{
-			Json sideChain = Json::array();
-			for (const SideChainSource& source : slot.sideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
-			json["sideChain"] = std::move(sideChain);
-		}
+			json["sideChain"] = sideChainToJson(slot.sideChain);
 		if (slot.state)
 			json["state"] = toBase64(*slot.state);
 		return json;
@@ -1972,9 +1982,50 @@ namespace gnubase::engine
 				read.channel = source.at("channel").get<ObjectId>();
 				read.level = source.value("level", 0.0);
 				read.preFader = source.value("preFader", false);
+				if (source.contains("via"))
+				{
+					const std::string via = source.at("via").get<std::string>();
+					if (via == "send")
+					{
+						if (!source.contains("send"))
+							throw std::invalid_argument(name + " has a side-chain source via send without send");
+						const int64_t send = source.at("send").get<int64_t>();
+						if (send < 0 || send >= static_cast<int64_t>(g_maxSends))
+							throw std::invalid_argument(
+								name + " has a side-chain send index of " + std::to_string(send));
+						read.via = SideChainVia::Send;
+						read.send = static_cast<size_t>(send);
+					}
+					else if (via == "output")
+					{
+						if (!source.contains("output"))
+							throw std::invalid_argument(name + " has a side-chain source via output without output");
+						read.via = SideChainVia::Output;
+						read.output = source.at("output").get<ObjectId>();
+					}
+					else
+					{
+						throw std::invalid_argument(name + " has a side-chain source with unknown via " + via);
+					}
+				}
 				sources.push_back(read);
 			}
 			return sources;
+		}
+
+		// Whether a side-chain source still has its channel, audio, level, route and no loop to target.
+		bool sideChainSourceValid(const Project& project, ObjectId target, const SideChainSource& source)
+		{
+			const auto found = project.channels.find(source.channel);
+			if (found == project.channels.end() || found->second.format == ChannelFormat::None ||
+				source.level < g_minChannelVolume || source.level > project.maxVolume ||
+				routingLoops(project, source.channel, target))
+				return false;
+			if (source.via == SideChainVia::Send)
+				return source.send < g_maxSends && found->second.sends[source.send].destination != 0;
+			if (source.via == SideChainVia::Output)
+				return activeOutputRoute(found->second, source.output);
+			return true;
 		}
 
 		Slot slotFromJson(const Json& item)
@@ -3373,15 +3424,9 @@ namespace gnubase::engine
 			// that would close a loop go (#74), like a send's destination.
 			std::vector<SideChainSource>& sources = slot.sideChain;
 			const ObjectId channel = slot.channel;
-			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channel](const SideChainSource& source)
-							  {
-								  const auto found = project.channels.find(source.channel);
-								  return found == project.channels.end() ||
-									  found->second.format == ChannelFormat::None ||
-									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, channel);
-							  }),
+			sources.erase(
+				std::remove_if(sources.begin(), sources.end(), [&project, channel](const SideChainSource& source)
+					{ return !sideChainSourceValid(project, channel, source); }),
 				sources.end());
 		}
 		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
@@ -3395,15 +3440,9 @@ namespace gnubase::engine
 			}
 			const ObjectId channelId = id;
 			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
-			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channelId](const SideChainSource& source)
-							  {
-								  const auto found = project.channels.find(source.channel);
-								  return found == project.channels.end() ||
-									  found->second.format == ChannelFormat::None ||
-									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, channelId);
-							  }),
+			sources.erase(
+				std::remove_if(sources.begin(), sources.end(), [&project, channelId](const SideChainSource& source)
+					{ return !sideChainSourceValid(project, channelId, source); }),
 				sources.end());
 		}
 		for (const Json& item : json.at("media"))

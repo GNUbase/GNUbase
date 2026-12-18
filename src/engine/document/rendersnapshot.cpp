@@ -1785,8 +1785,22 @@ namespace gnubase::engine
 					const auto found = channelIndex.find(source.channel);
 					if (found == channelIndex.end())
 						continue;
-					sideChain.push_back(
-						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+					const Channel& sourceChannel = project.channels.at(source.channel);
+					int send = -1;
+					if (source.via == SideChainVia::Send)
+					{
+						if (source.send >= g_maxSends || sourceChannel.sends[source.send].destination == 0)
+							continue;
+						send = static_cast<int>(source.send);
+					}
+					else if (source.via == SideChainVia::Output)
+					{
+						if (!activeOutputRoute(sourceChannel, source.output))
+							continue;
+					}
+					sideChain.push_back({source.input, found->second,
+						source.via == SideChainVia::Channel ? static_cast<float>(volumeGain(source.level)) : 1.0f,
+						source.preFader, source.via, send});
 					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
 					feeds[static_cast<size_t>(found->second)].push_back(
 						static_cast<size_t>(channelIndex.at(render.id)));

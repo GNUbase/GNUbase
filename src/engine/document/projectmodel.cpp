@@ -1870,10 +1870,22 @@ namespace gnubase::engine
 						slot.output = 0;
 						send = true;
 					}
+				const auto sideChainGone = [&project, &isGone](const SideChainSource& source)
+				{
+					if (isGone(source.channel))
+						return true;
+					const auto found = project.channels.find(source.channel);
+					if (found == project.channels.end())
+						return true;
+					if (source.via == SideChainVia::Send)
+						return source.send >= g_maxSends || found->second.sends[source.send].destination == 0;
+					if (source.via == SideChainVia::Output)
+						return !activeOutputRoute(found->second, source.output);
+					return false;
+				};
 				const size_t sideChains = channel.instrumentSideChain.size();
-				channel.instrumentSideChain.erase(
-					std::remove_if(channel.instrumentSideChain.begin(), channel.instrumentSideChain.end(),
-						[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+				channel.instrumentSideChain.erase(std::remove_if(channel.instrumentSideChain.begin(),
+													  channel.instrumentSideChain.end(), sideChainGone),
 					channel.instrumentSideChain.end());
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
@@ -1893,7 +1905,20 @@ namespace gnubase::engine
 				const size_t sources = slot.sideChain.size();
 				std::vector<SideChainSource>& sideChain = slot.sideChain;
 				sideChain.erase(std::remove_if(sideChain.begin(), sideChain.end(),
-									[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
+									[&project, &isGone](const SideChainSource& source)
+									{
+										if (isGone(source.channel))
+											return true;
+										const auto found = project.channels.find(source.channel);
+										if (found == project.channels.end())
+											return true;
+										if (source.via == SideChainVia::Send)
+											return source.send >= g_maxSends ||
+												found->second.sends[source.send].destination == 0;
+										if (source.via == SideChainVia::Output)
+											return !activeOutputRoute(found->second, source.output);
+										return false;
+									}),
 					sideChain.end());
 				const bool splitGone = (slot.splitLeft != 0 && isGone(slot.splitLeft)) ||
 					(slot.splitRight != 0 && isGone(slot.splitRight));

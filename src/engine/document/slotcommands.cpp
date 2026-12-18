@@ -220,7 +220,8 @@ namespace gnubase::engine
 		}
 
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
-		// in the fader's range and no loop back to the slot's or instrument's channel.
+		// in the fader's range, an existing send or active output route for a source through one, and no loop back to
+		// the slot's or instrument's channel.
 		std::vector<SideChainSource> sideChainSources(
 			const Project& project, ObjectId target, const Json& sideChain, const char* what)
 		{
@@ -238,6 +239,29 @@ namespace gnubase::engine
 				source.channel = item.at("channel").get<ObjectId>();
 				source.level = item.value("level", 0.0);
 				source.preFader = item.value("preFader", false);
+				if (item.contains("via"))
+				{
+					const std::string via = item.at("via").get<std::string>();
+					if (via == "send")
+					{
+						require(item.contains("send"), "a side-chain source via a send needs send");
+						const auto send = item.at("send").get<int64_t>();
+						require(send >= 0 && send < static_cast<int64_t>(g_maxSends),
+							"a side-chain send index must be from 0 to " + std::to_string(g_maxSends - 1));
+						source.via = SideChainVia::Send;
+						source.send = static_cast<size_t>(send);
+					}
+					else if (via == "output")
+					{
+						require(item.contains("output"), "a side-chain source via an output route needs output");
+						source.via = SideChainVia::Output;
+						source.output = item.at("output").get<ObjectId>();
+					}
+					else
+					{
+						throw CommandError("a side-chain source via must be \"send\" or \"output\"");
+					}
+				}
 				require(source.input < g_maxSideChainInputs,
 					"a side-chain input index must be below " + std::to_string(g_maxSideChainInputs));
 				const auto channel = project.channels.find(source.channel);
@@ -247,6 +271,18 @@ namespace gnubase::engine
 				require(source.level >= g_minChannelVolume && source.level <= project.maxVolume,
 					"a side-chain level must be from " + std::to_string(g_minChannelVolume) + " to " +
 						std::to_string(project.maxVolume) + " dB");
+				if (source.via == SideChainVia::Send)
+				{
+					require(channel->second.sends[source.send].destination != 0,
+						"channel " + std::to_string(source.channel) + " has no send " + std::to_string(source.send) +
+							" for a side-chain source");
+				}
+				else if (source.via == SideChainVia::Output)
+				{
+					require(activeOutputRoute(channel->second, source.output),
+						"channel " + std::to_string(source.channel) + " has no output route to " +
+							std::to_string(source.output));
+				}
 				require(!routingLoops(project, source.channel, target),
 					"a side-chain from channel " + std::to_string(source.channel) + " would make a loop");
 				sources.push_back(source);
@@ -525,7 +561,9 @@ namespace gnubase::engine
 			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
 			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
 			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
-			"channel, level and preFader, absent when off) and the status of its plugin in the audio engine: "
+			"channel, level and preFader, or via \"send\" with send (its index in the channel's sends, 0 for the "
+			"first) or via \"output\" with output (the destination of an active output route), absent when off) and "
+			"the status of its plugin in the audio engine: "
 			"\"loading\" (being made or "
 			"activated, while the audio passes it unchanged), \"active\", \"inactive\", \"failed\" (it couldn't be "
 			"made or activated), \"unavailable\" (this build has no such plugin) or \"noDevice\" (no audio device is "
@@ -590,10 +628,13 @@ namespace gnubase::engine
 				"the "
 				"plugin's side-chain inputs, each a send from a channel into the side-chain input named by its index "
 				"(0 "
-				"for the first), at a level in dB, before or after that channel's fader. A channel that would come "
-				"back "
-				"to the slot's channel through other routing is refused as a loop, and so is a MIDI channel or a level "
-				"outside the fader's range. sideChain null or an empty array turns side-chaining off. Emits "
+				"for the first), at a level in dB, before or after that channel's fader, or through one of that "
+				"channel's routes: via \"send\" with send (its index in the channel's sends, 0 for the first) takes "
+				"the send's audio after its level, and via \"output\" with output (the destination of an active "
+				"output route) takes the channel's post-fader audio; level and preFader apply only to a channel "
+				"source. A channel that would come back to the slot's channel through other routing is refused as a "
+				"loop, and so is a MIDI channel, a level outside the fader's range, a missing send or a missing "
+				"output route. sideChain null or an empty array turns side-chaining off. Emits "
 				"plugin.changed with the slot, and for every slot it passed the change on to. Returns the slot.",
 				objectSchema(
 					{{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
@@ -607,7 +648,12 @@ namespace gnubase::engine
 									{{"type", "object"},
 										{"properties",
 											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
-												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
+												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}},
+												{"via", enumSchema({"send", "output"})},
+												{"send",
+													{{"type", "integer"}, {"minimum", 0},
+														{"maximum", static_cast<int64_t>(g_maxSends - 1)}}},
+												{"output", idSchema}}},
 										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
 					{"slot"}),
 				slotResult, false},
@@ -626,11 +672,16 @@ namespace gnubase::engine
 				"Gives the hosted instrument of an instrument track or rack return (a plugin instrument, see "
 				"channel.set) the sources of its side-chain inputs: each is a send from a channel into the "
 				"instrument's side-chain input named by input (0 for the first), at a level in dB, before or after "
-				"that channel's fader, and sources into one input add up in their list order. A channel that would "
-				"come back to the instrument's channel through other routing is refused as a loop, and so is a MIDI "
-				"channel or a level outside the fader's range. sideChain null or an empty array turns side-chaining "
-				"off; the channel's instrumentSideChain is absent then. Loading another instrument clears it. One undo "
-				"step; emits channel.changed and returns the channel. It is saved in native project data.",
+				"that channel's fader, or through one of that channel's routes: via \"send\" with send (its index in "
+				"the channel's sends, 0 for the first) takes the send's audio after its level, and via \"output\" "
+				"with output (the destination of an active output route) takes the channel's post-fader audio; level "
+				"and preFader apply only to a channel source. Sources into one input add up in their list order. A "
+				"channel that would come back to the instrument's channel through other routing is refused as a loop, "
+				"and so is a MIDI channel, a level outside the fader's range, a missing send or a missing output "
+				"route. sideChain null or an empty array turns side-chaining off; the channel's instrumentSideChain "
+				"is absent then. Loading another instrument clears it. One undo step; emits channel.changed and "
+				"returns "
+				"the channel. It is saved in native project data.",
 				objectSchema(
 					{{"channel", idSchema},
 						{"sideChain",
@@ -639,7 +690,12 @@ namespace gnubase::engine
 									{{"type", "object"},
 										{"properties",
 											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
-												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
+												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}},
+												{"via", enumSchema({"send", "output"})},
+												{"send",
+													{{"type", "integer"}, {"minimum", 0},
+														{"maximum", static_cast<int64_t>(g_maxSends - 1)}}},
+												{"output", idSchema}}},
 										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
 					{"channel", "sideChain"}),
 				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},

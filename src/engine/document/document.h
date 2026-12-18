@@ -332,19 +332,32 @@ namespace gnubase::engine
 	// The most side-chain input buses a plugin can have (#74).
 	inline constexpr uint32_t g_maxSideChainInputs = 64;
 
-	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
-	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
+	// How a side-chain source takes its audio from its channel (#74): as a send of its own, or from one of the
+	// channel's sends or output routes.
+	enum class SideChainVia : uint8_t
+	{
+		Channel, // a send from the channel into the side-chain input, at level, before or after the fader
+		Send,    // the channel's send at index send, after that send's level
+		Output,  // the channel's output route to output, after the fader and panner
+	};
+
+	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): audio from another channel
+	// into one of the plugin's side-chain inputs, as a send of its own or through one of the channel's sends or output
+	// routes.
 	struct SideChainSource
 	{
 		uint32_t input = 0;    // the plugin's side-chain input, 0 for its first
 		ObjectId channel = 0;  // the channel its audio comes from
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
-		bool preFader = false; // from before the channel's fader
+		bool preFader = false; // from before the channel's fader (SideChainVia::Channel)
+		SideChainVia via = SideChainVia::Channel;
+		size_t send = 0;     // its index in Channel::sends, 0 for the first (SideChainVia::Send)
+		ObjectId output = 0; // the destination of the output route (SideChainVia::Output)
 
 		bool operator==(const SideChainSource& other) const
 		{
 			return input == other.input && channel == other.channel && level == other.level &&
-				preFader == other.preFader;
+				preFader == other.preFader && via == other.via && send == other.send && output == other.output;
 		}
 	};
 
@@ -461,6 +474,20 @@ namespace gnubase::engine
 		// The loaded instrument stays in the document while its live source is inactive.
 		bool instrumentActive = true;
 	};
+
+	// Whether destination is an active output route of channel: its output or a direct routing destination.
+	inline bool activeOutputRoute(const Channel& channel, ObjectId destination)
+	{
+		if (destination == 0)
+			return false;
+		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+		{
+			const ObjectId target = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+			if (target == destination && ((channel.directRouting.actives >> slot) & 1) != 0)
+				return true;
+		}
+		return false;
+	}
 
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.

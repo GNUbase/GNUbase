@@ -111,6 +111,44 @@ namespace gnubase::engine
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
+			// A side-chain source via a send needs that send's node, so keep the send's destination in the snapshot
+			// even when it doesn't play into the exported targets; otherwise the send node would be missing and the
+			// side-chain silent.
+			for (bool added = true; added;)
+			{
+				added = false;
+				for (const RenderChannel& channel : snapshot.channels)
+				{
+					if (objects.count(channel.id) == 0)
+						continue;
+					const auto keep = [&](const std::vector<RenderSideChainSource>& sources)
+					{
+						for (const RenderSideChainSource& source : sources)
+						{
+							if (source.via != SideChainVia::Send || source.channel < 0 ||
+								static_cast<size_t>(source.channel) >= snapshot.channels.size())
+								continue;
+							const RenderChannel& from = snapshot.channels[static_cast<size_t>(source.channel)];
+							const auto send = std::find_if(from.sends.begin(), from.sends.end(),
+								[&source](const RenderSend& candidate) { return candidate.number == source.send; });
+							if (send == from.sends.end())
+								continue;
+							ObjectId destination = 0;
+							if (send->bus >= 0 && static_cast<size_t>(send->bus) < snapshot.busses.size())
+								destination = snapshot.busses[static_cast<size_t>(send->bus)].id;
+							else if (send->destination >= 0 &&
+								static_cast<size_t>(send->destination) < snapshot.channels.size())
+								destination = snapshot.channels[static_cast<size_t>(send->destination)].id;
+							if (destination != 0 && objects.insert(destination).second)
+								added = true;
+						}
+					};
+					for (const RenderSlot& slot : channel.slots)
+						keep(slot.sideChain);
+					if (channel.instrumentSlot)
+						keep(channel.instrumentSlot->sideChain);
+				}
+			}
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
 			RenderSnapshot result = snapshot;
 			result.busses.clear();

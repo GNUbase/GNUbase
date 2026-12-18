@@ -264,9 +264,16 @@ namespace gnubase::engine::graph
 				else if (out >= 0)
 					graph.audio.push_back({out, node});
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
+				return node;
 			};
+			std::array<int, g_maxSends> sendNodes;
+			sendNodes.fill(-1);
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.preFader, send.bus, static_cast<uint32_t>(send.number));
+			{
+				const int node = addSend(send.destination, send.preFader, send.bus, static_cast<uint32_t>(send.number));
+				if (send.number >= 0 && send.number < static_cast<int>(g_maxSends))
+					sendNodes[static_cast<size_t>(send.number)] = node;
+			}
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
 					addSend(send.destination, send.preFader, send.bus,
@@ -274,7 +281,8 @@ namespace gnubase::engine::graph
 			// A side-chain source is a send from its channel into a slot's side-chain input (#74), whichever channel
 			// the slot is on. It comes after the channel's other sends and follows them by an event connection when
 			// it is pre-fader, as those do. Its identity continues past the sends' numbers, so it doesn't collide
-			// with them.
+			// with them. A source via a send uses the existing send node, and one via an output route the channel's
+			// output node, each adding an edge with the side-chain input as its port.
 			uint32_t sideChainIdentity = static_cast<uint32_t>(g_maxSends) * 3;
 			const auto addSideChain = [&](const std::vector<RenderSideChainSource>& sources, int target)
 			{
@@ -282,6 +290,21 @@ namespace gnubase::engine::graph
 				{
 					if (source.channel != static_cast<int>(i))
 						continue;
+					if (source.via == SideChainVia::Send)
+					{
+						if (source.send < 0 || source.send >= static_cast<int>(g_maxSends))
+							continue;
+						const int node = sendNodes[static_cast<size_t>(source.send)];
+						if (node >= 0)
+							graph.audio.push_back({node, target, static_cast<int>(source.input)});
+						continue;
+					}
+					if (source.via == SideChainVia::Output)
+					{
+						if (out >= 0)
+							graph.audio.push_back({out, target, static_cast<int>(source.input)});
+						continue;
+					}
 					const int node = static_cast<int>(graph.nodes.size());
 					graph.nodes.push_back({NodeKind::Send, channel.id,
 						source.preFader || output == ChannelFormat::None ? channel.format : output, nullptr,
