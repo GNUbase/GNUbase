@@ -318,7 +318,7 @@ namespace gnubase::ui
 		// of VkKeyScanEx's high byte). SDL drops the Ctrl that AltGr sends first, so the key can't be told by its
 		// events.
 		constexpr std::array<wchar_t, 9> probes = {L'@', L'{', L'}', L'[', L']', L'\\', L'|', L'~', L'\u20ac'};
-		const HKL layout = GetKeyboardLayout(0);
+		auto* const layout = GetKeyboardLayout(0);
 		return std::any_of(probes.begin(), probes.end(),
 			[layout](wchar_t probe)
 			{
