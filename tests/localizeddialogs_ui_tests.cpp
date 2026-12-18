@@ -1020,9 +1020,10 @@ TEST_CASE("the markers window has no untranslated text in pseudo mode", "[ui]")
 	run(app, "window.markers");
 	REQUIRE(app.waitUntil(
 		[&app] { return app.appUi().markers() != nullptr && app.appUi().markers()->markers().size() == 2; }));
-	const auto [window, title] = shownDocument(app, "markers");
+	const auto markersWindow = shownDocument(app, "markers");
+	const ui::WindowId window = markersWindow.first;
 	REQUIRE(window != 0);
-	CHECK(test::translated(title));
+	CHECK(test::translated(markersWindow.second));
 	const auto auditPart = [&app, window](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(window, selector, 32).at("elements");
@@ -1179,7 +1180,10 @@ TEST_CASE("the quick control preset dialog has no untranslated text in pseudo mo
 		app.shell().step(std::chrono::milliseconds(0));
 		for (const std::string& submenu : submenus)
 		{
-			const std::string parent = menu + "menuitem[submenu=" + submenu + "]";
+			std::string parent = menu;
+			parent += "menuitem[submenu=";
+			parent += submenu;
+			parent += "]";
 			REQUIRE(app.waitUntil(
 				[&]
 				{
