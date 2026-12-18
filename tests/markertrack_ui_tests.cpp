@@ -13,6 +13,7 @@
 #include "ui/markers.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -178,7 +179,8 @@ namespace
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
 		Rml::ElementDocument& document = load();
 		ui::ProjectReads reads{binding};
-		ui::EventDisplay display{engine, binding, reads, *document.GetElementById("display")};
+		const ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::EventDisplay display{engine, binding, reads, strings, *document.GetElementById("display")};
 		ui::MarkerLines markers{display, binding, reads};
 		ui::Automation automation{ui.shell};
 		uint64_t audio = 0;

@@ -9,6 +9,7 @@
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/keyeditor.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
@@ -328,8 +329,10 @@ namespace gnubase::ui
 			type == "registered" || type == "assignable";
 	}
 
-	ControllerLanes::ControllerLanes(EngineBinding& binding, Rml::Element& root, std::string view)
-		: m_binding(binding), m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
+	ControllerLanes::ControllerLanes(
+		EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view)
+		: m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr()), m_name(std::move(view)),
+		  m_menuSuffix(menuIdSuffix(m_name))
 	{
 		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
 						 R"(<div class="controller-lanes-footer">)"
@@ -1752,8 +1755,8 @@ namespace gnubase::ui
 			std::string rows;
 			for (size_t i = 0; i < m_organized.size(); ++i)
 				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].value("name", std::string())) +
-					R"("/><button>Delete</button></div>)";
+					Rml::StringUtilities::EncodeRml(m_organized[i].value("name", std::string())) + R"("/><button>)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
 			list->SetInnerRML(rows);
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);

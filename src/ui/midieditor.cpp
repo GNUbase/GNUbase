@@ -3,6 +3,7 @@
 
 #include "engine/midi/chords.h"
 #include "platform/text.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -88,10 +89,10 @@ namespace gnubase::ui
 		constexpr int g_indent = 12;
 	}
 
-	MidiEditor::MidiEditor(EngineBinding& binding, ProjectReads& reads, Rml::Element& root, std::string view,
-		EditorPart part, std::function<void()> moved)
-		: m_binding(binding), m_reads(reads), m_root(root.GetObserverPtr()), m_name(std::move(view)), m_part(part),
-		  m_moved(std::move(moved))
+	MidiEditor::MidiEditor(EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root,
+		std::string view, EditorPart part, std::function<void()> moved)
+		: m_binding(binding), m_strings(strings), m_reads(reads), m_root(root.GetObserverPtr()),
+		  m_name(std::move(view)), m_part(part), m_moved(std::move(moved))
 	{
 		if (m_part == EditorPart::Editor)
 		{
@@ -437,7 +438,7 @@ namespace gnubase::ui
 		{
 			// The drum editor (#129) is the key editor with the drum map's sounds as its rows.
 			added->SetClass("key-editor", true);
-			m_keys = std::make_unique<KeyEditor>(m_binding, *added, m_name, shown == "drum");
+			m_keys = std::make_unique<KeyEditor>(m_binding, m_strings, *added, m_name, shown == "drum");
 			m_keys->setDrumMapSetup(m_drumMapSetup);
 			m_keys->setPlaybackPosition(m_playbackPosition);
 		}
