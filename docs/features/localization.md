@@ -192,10 +192,10 @@ are migrated. The rest of the UI follows in later slices of #52.
   fields, and opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus,
   the setup pane and the time display window; the project window test audits the menu bar, the migrated toolbar
   sections, the status line, the transport bar with its grip and dock items, and the Workspaces, Window, window layout
-  and toolbar setup menus, and the File through Studio menu tests open each menu and every submenu in turn, with a user
-  macro, the example scripts and two track versions so that user data sits beside fixed items, skipping `.menu-keys`
-  spans because they show key bindings; the Track Versions pop-up menu test opens the pop-up with two versions, and the
-  Track Visibility Configurations test audits the configurations menu, the name dialog with a taken name and the
-  Visibility tab's tabs, sync menu and track names; the Windows dialog is audited with the script console open. Existing
-  font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`.
+  and toolbar setup menus, and the File through Studio menu tests open each menu and all 31 of its submenus in turn
+  through the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and
+  two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key
+  bindings; the Track Versions pop-up menu test opens the pop-up with two versions, and the Track Visibility
+  Configurations test audits the configurations menu, the name dialog with a taken name and the Visibility tab's tabs,
+  sync menu and track names; the Windows dialog is audited with the script console open. Existing font tests remain in
+  `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
