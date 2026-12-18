@@ -990,7 +990,7 @@ namespace gnubase::ui
 			return;
 		if (item->IsClassSet("insert-preset"))
 		{
-			const std::string source = item->GetAttribute<Rml::String>("preset-source", "");
+			const auto source = item->GetAttribute<Rml::String>("preset-source", "");
 			Json parameters = {{"slot", m_presetSlot}, {"name", item->GetAttribute<Rml::String>("preset-name", "")},
 				{"source", source}};
 			if (source == "plugin")
@@ -1002,17 +1002,21 @@ namespace gnubase::ui
 			m_binding.send("plugin.loadPreset", std::move(parameters), whenRefused());
 		}
 		else if (item->IsClassSet("insert-preset-save"))
+		{
 			openPresetDialog(m_presetSlot);
+		}
 		else if (item->IsClassSet("insert-preset-remove"))
+		{
 			m_binding.send("plugin.removePreset",
 				{{"slot", m_presetSlot}, {"name", item->GetAttribute<Rml::String>("preset-name", "")}}, whenRefused());
+		}
 	}
 
 	void InsertRack::openPresetDialog(uint64_t slot)
 	{
 		if (m_presetDialog || !m_root || m_root->GetContext() == nullptr)
 			return;
-		Rml::ElementDocument* owner = m_root->GetOwnerDocument();
+		const Rml::ElementDocument* owner = m_root->GetOwnerDocument();
 		if (owner == nullptr)
 			return;
 		const std::string path =
