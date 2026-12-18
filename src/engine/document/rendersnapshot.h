@@ -256,6 +256,12 @@ namespace gnubase::engine
 		int bus = -1;       // a group/effect child in RenderSnapshot::busses; destination is its parent channel's index
 		double level = 1.0; // the static level as a linear gain, also while off
 		bool on = false;
+		double pan = 0.0;
+		double panLeft = -1.0;
+		double panRight = 1.0;
+		StereoPanner stereo = StereoPanner::Balance;
+		bool linkPan = false;
+		Panner panner = Panner::None;
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

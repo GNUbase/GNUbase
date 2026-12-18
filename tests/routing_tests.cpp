@@ -145,6 +145,115 @@ namespace
 
 }
 
+TEST_CASE("send panners persist and refuse edits while linked to the channel", "[integration][send-panners]")
+{
+	Sends mixer;
+	mixer.set(
+		{{"sends", {{{"send", 1}, {"pan", 0.75}, {"panner", "combined"}, {"panLeft", -0.5}, {"panRight", 0.5}}}}});
+	mixer.set({{"sends", {{{"send", 1}, {"linkPan", true}}}}});
+	const Json before = channel(mixer.client, mixer.track).at("sends");
+	CHECK_THAT(reject(mixer.client, "channel.set", sends(mixer.track, {{{"send", 1}, {"pan", 0.0}}})),
+		ContainsSubstring("linked send panner"));
+	CHECK(channel(mixer.client, mixer.track).at("sends") == before);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "send-panners.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", file}});
+	run(mixer.client, "project.load", {{"path", file}});
+	CHECK(channel(mixer.client, mixer.track).at("sends") == before);
+	mixer.set({{"sends", {{{"send", 1}, {"linkPan", false}, {"pan", 0.0}}}}});
+	run(mixer.client, "history.undo");
+	CHECK(channel(mixer.client, mixer.track).at("sends") == before);
+}
+
+TEST_CASE(
+	"send panners take independent audio before the dry panner and post fader inserts", "[integration][send-panners]")
+{
+	const bool pre = GENERATE(false, true);
+	const std::string format = GENERATE("mono", "stereo");
+	const bool combined = GENERATE(false, true);
+	Sends mixer(64, format);
+	run(mixer.client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 2}, {"outputChannels", 4}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	const Json wet =
+		run(mixer.client, "bus.add", {{"direction", "output"}, {"ports", {"Output 3", "Output 4"}}}).at("bus").at("id");
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"output", wet}});
+	const Json slot = run(mixer.client, "plugin.insert", {{"channel", mixer.track}, {"plugin", "builtin:gainPan"}})
+						  .at("slot")
+						  .at("id");
+	gnubase::test::waitForPlugin(mixer.client, slot);
+	run(mixer.client, "parameter.set",
+		{{"channel", mixer.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+			{"value", -12.0}});
+	mixer.set({{"preFaderSlots", 0}, {"pan", -1.0}, {"volume", -6.020599913279624},
+		{"sends",
+			{{{"send", 1}, {"destination", mixer.effect}, {"on", true}, {"preFader", pre}, {"pan", 1.0},
+				{"panner", combined ? "combined" : "balance"}, {"panLeft", 1.0}, {"panRight", 1.0}}}}});
+	const auto peaks = [&]
+	{
+		const Json start = run(mixer.client, "audio.get").at("capturedFrames");
+		run(mixer.client, "audio.render", {{"frames", 1024}});
+		std::vector<float> result;
+		for (int c = 0; c < 4; ++c)
+		{
+			const std::vector<float> audio = run(
+				mixer.client, "audio.capture", {{"channel", c}, {"start", start.get<int64_t>() + 512}, {"frames", 512}})
+												 .at("samples")
+												 .get<std::vector<float>>();
+			float maximum = 0.0f;
+			for (const float sample : audio)
+				maximum = std::max(maximum, std::abs(sample));
+			result.push_back(maximum);
+		}
+		return result;
+	};
+	const std::vector<float> independent = peaks();
+	const double wetLevel = pre ? 0.5 : 0.25;
+	CHECK(std::abs(independent[0] - (0.25 * gain(-12.0))) < 0.001);
+	CHECK(independent[1] == 0.0f);
+	CHECK(independent[2] == 0.0f);
+	CHECK(std::abs(independent[3] - (wetLevel * (combined && format == "stereo" ? 2.0 : 1.0))) < 0.001);
+	mixer.set({{"sends", {{{"send", 1}, {"linkPan", true}}}}});
+	const std::vector<float> linked = peaks();
+	CHECK(std::abs(linked[0] - independent[0]) < 0.001);
+	CHECK(linked[1] == 0.0f);
+	CHECK(std::abs(linked[2] - wetLevel) < 0.001);
+	CHECK(linked[3] == 0.0f);
+}
+
+TEST_CASE("linked send panners follow channel pan automation sample by sample", "[integration][send-panners]")
+{
+	const int blockSize = GENERATE(64, 127);
+	const bool pre = GENERATE(false, true);
+	Sends mixer(blockSize);
+	run(mixer.client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 2}, {"outputChannels", 4},
+		{"captureSeconds", 1}, {"input", {{"processor", "sine"},
+		{"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	const Json wet = run(mixer.client, "bus.add", {{"direction", "output"},
+		{"ports", {"Output 3", "Output 4"}}}).at("bus").at("id");
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"output", wet}});
+	mixer.set({{"sends", {{{"send", 1}, {"destination", mixer.effect}, {"on", true},
+		{"preFader", pre}, {"linkPan", true}}}}});
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	const Json lane = run(mixer.client, "automationLane.add",
+		{{"track", mixer.trackId}, {"target", {{"type", "pan"}}}}).at("lane").at("id");
+	run(mixer.client, "automationPoint.add", {{"lane", lane}, {"points", {
+		{{"position", 0}, {"value", -1.0}, {"shape", "linear"}},
+		{{"position", 1024}, {"value", 1.0}, {"shape", "step"}}}}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1536}});
+	for (int c = 0; c < 2; ++c)
+	{
+		const auto capture = [&](int output)
+		{ return run(mixer.client, "audio.capture", {{"channel", output}, {"frames", 1536}, {"start", 0}})
+			.at("samples").get<std::vector<float>>(); };
+		const std::vector<float> dry = capture(c);
+		const std::vector<float> sent = capture(c + 2);
+		CHECK(std::any_of(dry.begin(), dry.end(), [](float value) { return std::abs(value) > 0.1f; }));
+		CHECK(gnubase::test::compareAudio({sent, 1, 48000}, {dry, 1, 48000}, 1e-6f).equal);
+	}
+}
+
 TEST_CASE("audio send automation plays sample accurate ramps and returns to the static level",
 	"[integration][send-automation]")
 {
@@ -367,7 +476,7 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 	// Eight sends, off and without a destination; MIDI channels have none.
 	const Json fresh = channel(client, audio).at("sends");
 	REQUIRE(fresh.size() == 8);
-	CHECK(fresh[0] == Json({{"destination", 0}, {"on", false}, {"level", 0.0}, {"preFader", false}}));
+	CHECK(fresh[0] == toJson(Send{}));
 	CHECK(channel(client, midi).at("sends") == Json::array());
 
 	// Each send changes only what it has.
@@ -377,8 +486,8 @@ TEST_CASE("channel.set sets a channel's sends, refuses what can't be a destinati
 				{{"send", 8}, {"destination", group}, {"preFader", true}}}))
 						 .at("channel")
 						 .at("sends");
-	CHECK(set[0] == Json({{"destination", effect}, {"on", true}, {"level", -6.0}, {"preFader", false}}));
-	CHECK(set[7] == Json({{"destination", group}, {"on", false}, {"level", 0.0}, {"preFader", true}}));
+	CHECK(set[0] == toJson(Send{effect, true, -6.0, false}));
+	CHECK(set[7] == toJson(Send{group, false, 0.0, true}));
 	run(client, "channel.set", sends(audio, {{{"send", 1}, {"level", -12.0}}}));
 	CHECK(channel(client, audio).at("sends")[0].at("destination") == effect);
 	CHECK(channel(client, audio).at("sends")[0].at("level") == -12.0);
@@ -599,7 +708,8 @@ TEST_CASE("send nodes take a channel's output after its fader, or before it from
 	REQUIRE(nodes.size() == 6); // in, out, the track's channel, the effect channel, two sends
 	CHECK(nodes[4].at("kind") == "send");
 	CHECK(nodes[4].at("object") == audio);
-	CHECK(nodes[4].at("audioInputs") == Json::array({2}));
+	CHECK(nodes[4].at("audioInputs") == Json::array());
+	CHECK(nodes[4].at("eventInputs") == Json::array({2}));
 	CHECK(nodes[5].at("audioInputs") == Json::array());
 	CHECK(nodes[5].at("eventInputs") == Json::array({2})); // only after the channel, which hands it the audio
 	CHECK(nodes[3].at("audioInputs") == Json::array({4, 5}));

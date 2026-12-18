@@ -2154,6 +2154,8 @@ namespace gnubase::engine
 			// The send nodes come in the order of the channels and their sends, then those gliding out
 			// (graph::describe).
 			std::shared_ptr<PreFaderTap> tap;
+			std::shared_ptr<PreFaderTap> post;
+			std::shared_ptr<PreFaderTap> positions;
 			std::shared_ptr<PreFaderTap> levels;
 			const auto automatedSend = [&channel](size_t number)
 			{
@@ -2169,19 +2171,32 @@ namespace gnubase::engine
 				levels = std::make_shared<PreFaderTap>(static_cast<int>(g_maxSends));
 				sourceStrip->tapSendLevels(levels);
 			}
-			const auto addSend =
-				[&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence, bool on = false)
+			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
+									 bool on = false, const RenderSend* settings = nullptr)
 			{
 				if (preFader && !tap)
 				{
 					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
 					fader->tapPreFader(tap, m_mutePreSends);
 				}
+				if (!preFader && !post)
+					post = fader->tapPostFader(channelCount(channel.format));
+				if (!positions)
+				{
+					positions = std::make_shared<PreFaderTap>(3);
+					fader->tapSendPans(positions);
+				}
+				RenderSend& saved = state->sendPanners[number][slot].settings;
+				if (settings != nullptr)
+					saved = *settings;
 				while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
 					++sendNode;
-				desc.nodes[sendNode++].processor =
-					std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
-						preFader ? tap : nullptr, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
+				auto strip = std::make_shared<SendStrip>(state, static_cast<int>(number), static_cast<int>(slot), gain,
+					preFader ? tap : post, fromSilence, on && automatedSend(number) ? levels : nullptr, on);
+				strip->pan(saved,
+					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo, false, snapshot.panLaw},
+					positions);
+				desc.nodes[sendNode++].processor = std::move(strip);
 			};
 			// A send keeps the gain slot that has its destination. A new destination takes the other slot, which
 			// isn't gliding out, and the send glides into it from silence once the channel played.
@@ -2209,7 +2224,7 @@ namespace gnubase::engine
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on && !channel.quiet);
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on && !channel.quiet, &send);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)

@@ -173,6 +173,7 @@ namespace gnubase::engine
 					checkedNumber(sends[s].value("level", Json(0.0)), 0.0, g_minChannelVolume, g_maxChannelVolume,
 						name + " send " + std::to_string(s + 1) + " level"),
 					sends[s].value("preFader", false)};
+				readSendPanning(settings.sends[s], sends[s]);
 				saved.sendNames[s] = sends[s].value("destinationName", std::string());
 			}
 			const Json slots = entry.value("slots", Json::array());

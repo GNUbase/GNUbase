@@ -1771,7 +1771,11 @@ namespace gnubase::engine
 					continue;
 				render.sends.push_back({static_cast<int>(s), destination->second,
 					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child,
-					volumeGain(sends[s].level), sends[s].on});
+					volumeGain(sends[s].level), sends[s].on, sends[s].pan, sends[s].panLeft, sends[s].panRight,
+					sends[s].panner, sends[s].linkPan,
+					pannerFor(render.format,
+						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
+								   : snapshot->channels[static_cast<size_t>(destination->second)].format)});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}

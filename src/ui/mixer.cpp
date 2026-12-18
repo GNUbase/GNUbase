@@ -356,7 +356,8 @@ namespace gnubase::ui
 					knob(path + "q", "Q-Factor", 0.1, 12.0, 1.0) +
 					(band == 1 || band == 4 ? choice(path + "type", "EQ Type") : std::string()));
 			}
-			std::string sends;
+			std::string sends = row(R"(<button control="sendPanning" title="Send Panning">Panning</button>)"
+									R"(<button control="linkSendPanners" title="Link Panners">Link</button>)");
 			for (int send = 1; send <= g_sends; ++send)
 			{
 				const std::string path = "sends." + std::to_string(send) + ".";
@@ -369,6 +370,12 @@ namespace gnubase::ui
 					.append(R"(" contextmenu="mixer-send-slot-menu">)")
 					.append(controls)
 					.append("</div>");
+				sends += R"(<div class="mixer-row hidden" send-pan=")" + std::to_string(send) + R"(">)";
+				sends += toggle(path + "linkPan", "Link Send Panner to Channel Panner", "Link");
+				sends += choice(path + "panner", "Send Panner");
+				sends += knob(path + "pan", "Send Pan", -1.0, 1.0, 0.0);
+				sends += knob(path + "panLeft", "Send Left Pan", -1.0, 1.0, 0.0);
+				sends += knob(path + "panRight", "Send Right Pan", -1.0, 1.0, 0.0) + "</div>";
 			}
 			std::string rml = section("pre", "Pre",
 				knob("pre.gain", "Pre-Gain", -24.0, 24.0, 0.0) + toggle("pre.phase", "Phase", "Ø") +
@@ -440,6 +447,8 @@ namespace gnubase::ui
 		// type of EQ band 1 or 4.
 		widgets::Options sectionChoices(const std::string& param)
 		{
+			if (endsWith(param, ".panner"))
+				return {{"balance", "Balance"}, {"combined", "Combined"}};
 			if (endsWith(param, ".slope"))
 				return {{"6", "6 dB"}, {"12", "12 dB"}, {"24", "24 dB"}, {"36", "36 dB"}, {"48", "48 dB"}};
 			if (param == "eq.bands.1.type")
@@ -2597,6 +2606,12 @@ namespace gnubase::ui
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass(
 			"no-panner", channel.channel != nullptr && json.at("format") != "none" && !hasPanner(m_project, json));
+		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
+		{
+			const Json& sends = json.at("sends");
+			setChecked(*link, std::all_of(sends.begin(), sends.end(),
+				[](const Json& send) { return send.value("linkPan", false); }));
+		}
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");
 		m_updating = true; // filling a drop-down list sends a change
@@ -2617,6 +2632,29 @@ namespace gnubase::ui
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
 			Json value = paramValue(json, param);
+			if (param.rfind("sends.", 0) == 0)
+			{
+				const std::vector<std::string> keys = paramPath(param);
+				const std::string& field = keys.back();
+				if (field == "pan" || field == "panLeft" || field == "panRight" || field == "panner")
+				{
+					const Json& send = json.at("sends").at(std::stoul(keys[1]) - 1);
+					const bool linked = send.value("linkPan", false);
+					if (linked)
+						value = json.at(field);
+					setEnabled(*control,
+						!linked &&
+							hasPanner(m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
+					const bool combined =
+						json.at("format") == "stereo" && (linked ? json.at("panner") : send.at("panner")) == "combined";
+					bool hidden = !combined;
+					if (field == "pan")
+						hidden = combined;
+					else if (field == "panner")
+						hidden = json.at("format") != "stereo";
+					control->SetClass("hidden", hidden);
+				}
+			}
 			if (param == "midiPan" && value.is_null())
 				value = 64; // no MIDI pan, as before the first change: the knob shows its default, the center
 			if (param == "input" || param == "output")
@@ -2637,7 +2675,7 @@ namespace gnubase::ui
 						std::to_string(value.get<uint64_t>()));
 				}
 			}
-			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) != 0)
+			else if (control->GetTagName() == "select" && (param.rfind("sends.", 0) != 0 || endsWith(param, ".panner")))
 			{
 				if (!value.is_null())
 					widgets::fill(*control, sectionChoices(param),
@@ -4080,7 +4118,7 @@ namespace gnubase::ui
 						Json value;
 						if (given->GetType() == Rml::Variant::BOOL)
 							value = given->Get<bool>();
-						else if (endsWith(param, ".type"))
+						else if (endsWith(param, ".type") || endsWith(param, ".panner"))
 							value = given->Get<Rml::String>();
 						else
 							value = std::stoull(given->Get<Rml::String>("0"));
@@ -4106,7 +4144,36 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
-			if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
+			if (attribute(*target, "control") == "sendPanning")
+			{
+				Rml::Element* section = target->GetParentNode();
+				while (section != nullptr && attribute(*section, "section") != "sends")
+					section = section->GetParentNode();
+				if (section != nullptr)
+				{
+					const bool panning = !section->IsClassSet("panning");
+					section->SetClass("panning", panning);
+					target->SetClass("checked", panning);
+					Rml::ElementList rows;
+					section->QuerySelectorAll(rows, "[send], [send-pan]");
+					for (Rml::Element* row : rows)
+						row->SetClass("hidden", row->HasAttribute("send-pan") != panning);
+				}
+			}
+			else if (attribute(*target, "control") == "linkSendPanners")
+			{
+				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+				{
+					const Json& sends = channel->channel->at("sends");
+					const bool linked = std::all_of(
+						sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); });
+					Json changes = Json::array();
+					for (size_t n = 0; n < sends.size(); ++n)
+						changes.push_back({{"send", n + 1}, {"linkPan", !linked}});
+					m_binding.send("channel.set", {{"channel", channel->id}, {"sends", std::move(changes)}});
+				}
+			}
+			else if (target->GetId() == "mixer-send-position" || target->GetId() == "mixer-send-add-effect")
 			{
 				sendMenuClick(target->GetId() == "mixer-send-add-effect");
 			}
