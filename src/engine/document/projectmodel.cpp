@@ -3192,6 +3192,8 @@ namespace gnubase::engine
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
 			try
 			{
+				if (parameters.contains("directRouting"))
+					changeHardwareRouting(bus, parameters.at("directRouting"));
 				bus.sections = sectionsFromJson(parameters, bus.sections);
 			}
 			catch (const std::invalid_argument& error)
@@ -3300,11 +3302,17 @@ namespace gnubase::engine
 			{
 				if (bus.direction != direction)
 					continue;
-				const std::vector<std::string> before = bus.ports;
-				for (std::string& port : bus.ports)
-					if (const auto to = ports.find(port); to != ports.end())
-						port = to->get<std::string>();
-				if (bus.ports != before)
+				const Bus before = bus;
+				const auto remap = [&ports](std::vector<std::string>& mapping)
+				{
+					for (std::string& port : mapping)
+						if (const auto to = ports.find(port); to != ports.end())
+							port = to->get<std::string>();
+				};
+				remap(bus.ports);
+				for (HardwareRoute& route : bus.directRouting.destinations)
+					remap(route.ports);
+				if (!(bus == before))
 					changed.push_back(toJson(bus));
 			}
 			announceBusses(previous, project.busses, context);
@@ -3333,6 +3341,8 @@ namespace gnubase::engine
 					}
 				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
 					{"children", std::move(children)}, {"volume", bus.volume}};
+				if (bus.direction == BusDirection::Output)
+					entry["directRouting"] = toJson(bus).at("directRouting");
 				if (!(bus.sections == ChannelSections{}))
 					entry.update(toJson(bus.sections));
 				if (mainMix)
@@ -3419,6 +3429,8 @@ namespace gnubase::engine
 						item.value("ports", std::vector<std::string>()), 0, {}, false,
 						std::clamp(item.value("volume", 0.0), g_minChannelVolume, project.maxVolume),
 						sectionsFromJson(item)});
+					if (item.contains("directRouting"))
+						changeHardwareRouting(created.back(), item.at("directRouting"));
 					for (const Json& child : item.value("children", Json::array()))
 						created.push_back({project.newId(), child.at("name").get<std::string>(), direction,
 							format(child), {}, parent, parentChannelsFromJson(child.at("parentChannels")), false,
@@ -6492,18 +6504,28 @@ namespace gnubase::engine
 				resultSchema({"bus"}), false},
 			addBus);
 		const std::array<Json, 3> sections = sectionSchemas();
+		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
+			{"routes",
+				arraySchema(objectSchema({{"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
+											 {"format", {{"type", "string"}, {"enum", formatNames()}}},
+											 {"ports", portNames}, {"active", booleanSchema}},
+					{"slot"}))}});
 		add(engine,
 			{"bus.set", 1,
 				"Renames a bus, changes its ports (as in bus.add; [] for consecutive ports in bus order), its volume "
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
+				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
+				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
+				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
+				"to it unless summing; leaving summing keeps the lowest active slot, or slot 1 if none. "
 				"Input bus processing is printed into recordings while graph capture has room; overflowing inputs "
 				"record their device ports without bus processing. Enabling the limiter adds 1 ms of look-ahead "
 				"latency.",
-				objectSchema(
-					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
-						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}},
+				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
+								 {"mainMix", booleanSchema}, {"volume", numberSchema}, {"pre", sections[0]},
+								 {"eq", sections[1]}, {"strip", sections[2]}, {"directRouting", hardwareRouting}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			setBus);
@@ -6541,7 +6563,7 @@ namespace gnubase::engine
 				"from the audio device's ports (all mono, or stereo pairs), and the user's own (bus.savePreset), "
 				"which hide others of their name. Each has a name, a kind and its busses: name, format, ports, volume "
 				"in dB, pre, eq and strip section objects, and children (name, format, parentChannels, volume, pre, "
-				"eq and strip).",
+				"eq and strip), and directRouting hardware mappings and active slots on output busses.",
 				objectSchema({{"direction", directions}}, {"direction"}),
 				{{"type", "object"}, {"properties", {{"presets", {{"type", "array"}}}}}, {"required", {"presets"}}},
 				true},

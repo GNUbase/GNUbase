@@ -1138,6 +1138,9 @@ namespace gnubase::ui
 			requestHistory();
 		}
 		requestProject();
+		requestHardwarePorts();
+		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
+			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestHardwarePorts(); }));
 	}
 
 	Mixer::~Mixer()
@@ -1444,6 +1447,118 @@ namespace gnubase::ui
 	}
 
 	// ponytail: reads the whole project after every change but the channels' (#1881), as the event display does.
+	void Mixer::requestHardwarePorts()
+	{
+		m_binding.send("audio.ports", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_hardwarePorts = result.value;
+				for (const MixerChannel& channel : m_channels)
+					if (channel.bus != nullptr)
+						showChannel(channel.id);
+			});
+	}
+
+	void Mixer::showHardwareRouting(Rml::Element& strip, const Json& bus)
+	{
+		Rml::Element* section = strip.QuerySelector("[section=directRouting]");
+		if (section == nullptr || !bus.contains("directRouting"))
+			return;
+		const std::string state = bus.at("directRouting").dump() + m_hardwarePorts.dump();
+		if (attribute(*section, "hardware-state") == state)
+			return;
+		std::string rml;
+		const auto select = [](const std::string& attributes, const widgets::Options& choices, const std::string& value)
+		{
+			std::string rml = "<select " + attributes + ">";
+			for (const auto& [key, text] : choices)
+				rml += "<option value=\"" + encode(key) + "\"" + (key == value ? " selected" : "") + ">" +
+					encode(text) + "</option>";
+			return rml + "</select>";
+		};
+		widgets::Options formats{{"", "No Destination"}};
+		for (const std::string& format : engine::formatNames())
+			formats.emplace_back(format, format);
+		for (const Json& route : bus.at("directRouting").at("routes"))
+		{
+			const std::string slot = std::to_string(route.at("slot").get<int>());
+			const std::string attr = "hardware-route=\"" + slot + "\" ";
+			const std::string format = route.at("format").get<std::string>();
+			std::vector<std::string> ports = route.at("ports").get<std::vector<std::string>>();
+			if (slot == "1" && ports.empty())
+				for (const Json& resolved : m_hardwarePorts.value("busses", Json::array()))
+					if (resolved.at("bus") == bus.at("id"))
+						for (const Json& name : resolved.at("ports"))
+							ports.push_back(name.is_string() ? name.get<std::string>() : "");
+			const auto parsed = engine::formatFromName(format);
+			if (!parsed.has_value())
+				continue;
+			ports.resize(static_cast<size_t>(engine::channelCount(parsed.value())));
+			rml += "<div class=\"mixer-row\"><button type=\"toggle\" class=\"toggle\" param=\"directRouting.routes." +
+				slot + ".active\"" + (route.at("active").get<bool>() ? " checked" : "") +
+				(slot != "1" && route.at("ports").empty() ? " disabled" : "") + ">" + slot + "</button>";
+			rml += select(attr + "hardware-format title=\"Hardware Format\"" + (slot == "1" ? " disabled" : ""),
+				formats, slot != "1" && route.at("ports").empty() ? "" : format);
+			rml += "</div>";
+			for (size_t c = 0; c < ports.size(); ++c)
+			{
+				widgets::Options choices{{"", "Not Connected"}};
+				bool found = ports[c].empty();
+				for (const Json& port : m_hardwarePorts.value("outputs", Json::array()))
+				{
+					const std::string name = port.at("name").get<std::string>();
+					if (port.at("visible").get<bool>() || name == ports[c])
+						choices.emplace_back(name, port.at("showAs").get<std::string>());
+					found = found || name == ports[c];
+				}
+				if (!found)
+					choices.emplace_back(ports[c], ports[c] + " (Missing)");
+				rml += "<div class=\"mixer-row\">" +
+					select(attr + "hardware-port=\"" + std::to_string(c) + "\" title=\"Hardware Port\"", choices,
+						ports[c]) +
+					"</div>";
+			}
+		}
+		const bool updating = std::exchange(m_updating, true);
+		section->SetInnerRML(rml);
+		section->SetAttribute("hardware-state", state);
+		m_updating = updating;
+	}
+
+	void Mixer::changeHardwareRoute(Rml::Element& control, const Rml::Event& event)
+	{
+		const MixerChannel* channel = channelOf(&control);
+		if (channel == nullptr || channel->bus == nullptr)
+			return;
+		const int slot = std::stoi(attribute(control, "hardware-route"));
+		Json route = channel->bus->at("directRouting").at("routes").at(static_cast<size_t>(slot - 1));
+		const std::string value = event.GetParameter<Rml::String>("value", "");
+		if (control.HasAttribute("hardware-format") && value.empty())
+		{
+			m_binding.send("bus.set",
+				{{"bus", channel->id}, {"directRouting", {{"routes", {{{"slot", slot}, {"ports", Json::array()}}}}}}});
+			return;
+		}
+		if (control.HasAttribute("hardware-format"))
+			route["format"] = value;
+		const auto format = engine::formatFromName(route.at("format").get<std::string>());
+		if (!format.has_value())
+			return;
+		std::vector<std::string> ports = route.at("ports").get<std::vector<std::string>>();
+		if (slot == 1 && ports.empty())
+			for (const Json& bus : m_hardwarePorts.value("busses", Json::array()))
+				if (bus.at("bus") == channel->id)
+					for (const Json& name : bus.at("ports"))
+						ports.push_back(name.is_string() ? name.get<std::string>() : "");
+		ports.resize(static_cast<size_t>(engine::channelCount(format.value())));
+		if (control.HasAttribute("hardware-port"))
+			ports.at(static_cast<size_t>(std::stoul(attribute(control, "hardware-port")))) = value;
+		route["ports"] = std::move(ports);
+		m_binding.send("bus.set", {{"bus", channel->id}, {"directRouting", {{"routes", {std::move(route)}}}}});
+	}
+
 	void Mixer::requestProject()
 	{
 		if (m_loading)
@@ -2426,6 +2541,8 @@ namespace gnubase::ui
 
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
 	{
+		if (channel.bus != nullptr)
+			showHardwareRouting(strip, *channel.bus);
 		if (Rml::Element* name = strip.QuerySelector(".mixer-channel-name"))
 		{
 			setText(*name, channel.name);
@@ -2794,10 +2911,12 @@ namespace gnubase::ui
 		Rml::Element* slotMenu = menu("mixer-direct-routing-menu");
 		Rml::Element* item = slotMenu != nullptr ? slotMenu->QuerySelector("[direct-routing=summing]") : nullptr;
 		const MixerChannel* channel = channelOf(&section);
-		if (item == nullptr || channel == nullptr || channel->channel == nullptr)
+		if (item == nullptr || channel == nullptr ||
+			(channel->channel == nullptr && (channel->bus == nullptr || !channel->bus->contains("directRouting"))))
 			return;
 		m_directSource = section.GetObserverPtr();
-		setChecked(*item, channel->channel->value("directRouting", Json::object()).value("summing", false));
+		const Json& json = channel->channel != nullptr ? *channel->channel : *channel->bus;
+		setChecked(*item, json.value("directRouting", Json::object()).value("summing", false));
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -3839,17 +3958,21 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Change:
-			if (target->HasAttribute("direct-routing"))
+			if (target->HasAttribute("hardware-route") && !m_updating)
+				changeHardwareRoute(*target, event);
+			else if (target->HasAttribute("direct-routing"))
 			{
 				Rml::Element* source = m_directSource.get();
 				m_directSource.reset();
 				if (source == nullptr || !m_root || !m_root->Contains(source))
 					break;
 				const MixerChannel* channel = channelOf(source);
-				if (channel == nullptr || channel->channel == nullptr)
+				if (channel == nullptr)
 					break;
-				m_binding.send("channel.set",
-					{{"channel", channel->id}, {"directRouting", {{"summing", event.GetParameter("value", true)}}}});
+				const bool bus = channel->bus != nullptr;
+				m_binding.send(bus ? "bus.set" : "channel.set",
+					{{bus ? "bus" : "channel", channel->id},
+						{"directRouting", {{"summing", event.GetParameter("value", true)}}}});
 			}
 			else if (target->GetId() == "mixer-channel-count") // Set Number of Channels (reference manual p. 448)
 			{

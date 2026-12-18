@@ -4806,6 +4806,63 @@ TEST_CASE(
 	CHECK(selected() == std::vector<uint64_t>{b.channel});
 }
 
+TEST_CASE("output bus direct routing edits hardware ports and switches and sums slots in the mixer", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	const uint64_t out = bus(app, "output");
+	app.call("bus.set",
+		{{"bus", out}, {"directRouting", {{"routes", {{{"slot", 2}, {"ports", {"Output 3", "Output 4"}}}}}}}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	const std::string section = strip(out) + " [section=directRouting]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=directRouting]");
+	for (const char* hidden : {"pre", "eq", "strip"})
+		if (!has(element(app, window, strip(out) + " [section=" + hidden + "]"), "hidden"))
+			click(app, window, std::string("#mixer-layout-pane [setup-section=") + hidden + "]");
+	app.ui().key(window, "Escape");
+	const std::string port = section + " select[hardware-route=2][hardware-port=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, port).size() == 1; }));
+	click(app, window, port);
+	app.ui().screenshot(window, {});
+	auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, port));
+	REQUIRE(list != nullptr);
+	Rml::Element* option = nullptr;
+	for (int i = 0; i < list->GetNumOptions(); ++i)
+		if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == "Output 5")
+			option = list->GetOption(i);
+	REQUIRE(option != nullptr);
+	const Rml::Vector2f at =
+		option->GetAbsoluteOffset(Rml::BoxArea::Border) + (option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+	app.ui().click(window, {"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+		ui::MouseButton::Left, 1, {});
+	const auto routes = [&] { return busJson(app, out).at("directRouting").at("routes"); };
+	REQUIRE(app.waitUntil([&] { return routes()[1].at("ports")[0] == "Output 5"; }));
+	CHECK(routes()[1].at("ports")[1] == "Output 4");
+	const auto active = [&](int slot)
+	{ return section + " [param='directRouting.routes." + std::to_string(slot) + ".active']"; };
+	click(app, window, active(2));
+	REQUIRE(app.waitUntil([&] { return routes()[1].at("active") == true && routes()[0].at("active") == false; }));
+	app.ui().click(window, {section, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return findElement(app, window, "#mixer-direct-routing-menu")->IsClassSet("open"); }));
+	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
+	REQUIRE(app.waitUntil([&] { return busJson(app, out).at("directRouting").at("summing") == true; }));
+	click(app, window, active(1));
+	REQUIRE(app.waitUntil([&] { return routes()[0].at("active") == true && routes()[1].at("active") == true; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, active(1)), "checked"); }));
+	app.call("bus.set", {{"bus", out}, {"ports", {"Output 2", "Output 1"}}});
+	const std::string mainPort = section + " select[hardware-route=1][hardware-port=0]";
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, mainPort).at("attributes").value("value", "") == "Output 2"; }));
+	CHECK(elements(app, window, strip(bus(app, "input")) + " [hardware-route]").empty());
+}
+
 TEST_CASE("the Direct Routing section picks destinations, switches and sums them and omits used ones", "[ui]")
 {
 	test::UiApp app({1200, 900});

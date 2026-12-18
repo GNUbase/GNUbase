@@ -161,6 +161,25 @@ namespace gnubase::engine
 		StripLimiter limiter;
 	};
 
+	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
+	struct HardwareRoute
+	{
+		ChannelFormat format = ChannelFormat::Stereo;
+		std::vector<std::string> ports;
+		bool operator==(const HardwareRoute& other) const { return format == other.format && ports == other.ports; }
+	};
+
+	struct HardwareRouting
+	{
+		std::array<HardwareRoute, 7> destinations = {};
+		uint8_t actives = 1;
+		bool summing = false;
+		bool operator==(const HardwareRouting& other) const
+		{
+			return destinations == other.destinations && actives == other.actives && summing == other.summing;
+		}
+	};
+
 	// A connection to the audio hardware, e.g. "Stereo Out" (docs/features/busses.md).
 	struct Bus
 	{
@@ -176,6 +195,7 @@ namespace gnubase::engine
 		bool mainMix = false;            // the default output; exactly one top-level output bus has it
 		double volume = 0.0;             // the fader, in dB from g_minChannelVolume to the project's maximum volume
 		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -2424,9 +2444,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections) ==
+				   a.sections, a.directRouting) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections);
+				b.sections, b.directRouting);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

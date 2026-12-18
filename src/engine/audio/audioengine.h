@@ -267,6 +267,7 @@ namespace gnubase::engine
 		{
 			int node = 0;
 			std::vector<int> ports; // the device channel each channel of the bus uses, or -1
+			bool mainMix = false;   // all active hardware destinations of the main mix follow Listen dim
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
