@@ -502,6 +502,17 @@ namespace gnubase::engine
 				lanes.push_back({{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
 					parameter.id, value, parameter.minimum, parameter.maximum, {}});
 			}
+		// The hosted plugin instrument's reported parameters (#73), for its slot.
+		if (channel.instrumentSlot)
+			for (const RenderPluginParameter& parameter : channel.instrumentSlot->parameterInfos)
+			{
+				const auto set = channel.instrumentSlot->parameters.find(parameter.id);
+				const bool reported = parameter.fromPlugin || set == channel.instrumentSlot->parameters.end();
+				PlayedLane lane{{AutomationTargetType::Instrument, parameter.id, 0, 0, 0}, Kind::Instrument,
+					parameter.id, reported ? parameter.value : set->second, parameter.minimum, parameter.maximum, {}};
+				lane.reported = reported;
+				lanes.push_back(std::move(lane));
+			}
 		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer.
 		if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)

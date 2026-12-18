@@ -2440,6 +2440,23 @@ namespace gnubase::engine
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 		}
+
+		// A plugin's reported parameters as plugin.parameters takes them.
+		Json reportedParametersJson(const std::vector<plugins::PluginParameter>& parameters)
+		{
+			Json list = Json::array();
+			for (const plugins::PluginParameter& parameter : parameters)
+				list.push_back(
+					{{"id", parameter.info.id}, {"name", parameter.info.name}, {"module", parameter.info.module},
+						{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
+						{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
+						{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
+						{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
+						{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
+						{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+						{"value", parameter.value}});
+			return list;
+		}
 	}
 
 	void AudioEngine::monitorDirectly(
@@ -4220,19 +4237,20 @@ namespace gnubase::engine
 						const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot.id);
 						if (parameters.empty())
 							continue;
-						Json list = Json::array();
-						for (const plugins::PluginParameter& parameter : parameters)
-							list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
-								{"module", parameter.info.module}, {"minimum", parameter.info.minimum},
-								{"maximum", parameter.info.maximum}, {"default", parameter.info.defaultValue},
-								{"stepCount", parameter.info.stepCount},
-								{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
-								{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
-								{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-								{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
-								{"value", parameter.value}});
-						slots.push_back({{"slot", slot.id}, {"parameters", std::move(list)}});
+						slots.push_back({{"slot", slot.id}, {"parameters", reportedParametersJson(parameters)}});
 					}
+				// The instrument slot of each channel has the channel's id (#73).
+				for (const RenderChannel& channel : snapshot.channels)
+				{
+					if (!channel.instrumentSlot)
+						continue;
+					const std::vector<plugins::PluginParameter> parameters =
+						m_slots->pluginParameters(channel.instrumentSlot->id);
+					if (parameters.empty())
+						continue;
+					slots.push_back(
+						{{"slot", channel.instrumentSlot->id}, {"parameters", reportedParametersJson(parameters)}});
+				}
 				m_engine->post("plugin.parameters", {{"slots", std::move(slots)}});
 				context.leaveOutOfLog();
 				return Json::object();

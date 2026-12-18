@@ -1536,6 +1536,14 @@ namespace gnubase::engine
 				RenderSlot slot;
 				slot.id = channel.id;
 				slot.plugin = render.instrument;
+				slot.parameters = channel.instrumentParameters;
+				slot.state = channel.instrumentState;
+				if (const auto reported = project.pluginParameters.find(channel.id);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& parameter : reported->second)
+						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
+							slot.parameterInfos.push_back({parameter.id, parameter.minimum, parameter.maximum,
+								parameter.defaultValue, parameter.value, parameter.stepped, parameter.fromPlugin});
 				render.instrumentSlot = std::move(slot);
 			}
 			const auto path = [&project](ObjectId id)
