@@ -16,6 +16,15 @@
 
 #include <string>
 
+#ifdef _WIN32
+#include <algorithm>
+#include <vector>
+
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 using namespace gnubase;
 
 #ifndef __APPLE__ // the system menu bar has the keys there
@@ -55,6 +64,56 @@ namespace
 	{
 		app.main().context().ProcessKeyUp(key, 0);
 	}
+
+	// Right Alt opens the menu bar where it is Alt and not AltGr; Left Alt opens it on every layout.
+	void checkRightAndLeftAlt(test::UiApp& app, bool rightOpens)
+	{
+		pressAlt(app, SDLK_RALT);
+		releaseAlt(app, Rml::Input::KI_RMENU);
+		CHECK(visible(app, "#file") == rightOpens);
+		app.ui().key(std::nullopt, "Escape");
+
+		pressAlt(app);
+		releaseAlt(app);
+		CHECK(visible(app, "#file"));
+		app.ui().key(std::nullopt, "Escape");
+	}
+
+#ifdef _WIN32
+	// Makes a keyboard layout the thread's, as when the user switches to it, and gives the thread its layout back
+	// after. Loads the layout for the test if the user hasn't, and unloads it then.
+	class ThreadLayout
+	{
+	public:
+		explicit ThreadLayout(const wchar_t* id) : m_previous(GetKeyboardLayout(0))
+		{
+			std::vector<HKL> loaded(static_cast<size_t>(GetKeyboardLayoutList(0, nullptr)));
+			loaded.resize(static_cast<size_t>(GetKeyboardLayoutList(static_cast<int>(loaded.size()), loaded.data())));
+			m_layout = LoadKeyboardLayoutW(id, KLF_NOTELLSHELL);
+			if (m_layout == nullptr)
+				return;
+			m_unload = std::find(loaded.begin(), loaded.end(), m_layout) == loaded.end();
+			ActivateKeyboardLayout(m_layout, 0);
+		}
+		ThreadLayout(const ThreadLayout&) = delete;
+		ThreadLayout& operator=(const ThreadLayout&) = delete;
+		ThreadLayout(ThreadLayout&&) = delete;
+		ThreadLayout& operator=(ThreadLayout&&) = delete;
+		~ThreadLayout()
+		{
+			ActivateKeyboardLayout(m_previous, 0);
+			if (m_unload)
+				UnloadKeyboardLayout(m_layout);
+		}
+
+		bool active() const { return m_layout != nullptr && GetKeyboardLayout(0) == m_layout; }
+
+	private:
+		HKL m_previous;
+		HKL m_layout = nullptr;
+		bool m_unload = false;
+	};
+#endif
 }
 
 TEST_CASE("Alt that a window manager's shortcut moved or resized the window with doesn't open the menu bar", "[ui]")
@@ -71,7 +130,8 @@ TEST_CASE("Alt that a window manager's shortcut moved or resized the window with
 
 	// Alt and a mouse drag that the window manager takes moves the window: GNUbase sees only Alt, and the move.
 	for (const SDL_EventType change : {SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_RESIZED,
-			 SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_ENTER_FULLSCREEN, SDL_EVENT_WINDOW_MAXIMIZED})
+			 SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_ENTER_FULLSCREEN, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
+			 SDL_EVENT_WINDOW_MAXIMIZED, SDL_EVENT_WINDOW_MINIMIZED, SDL_EVENT_WINDOW_RESTORED})
 	{
 		CAPTURE(static_cast<int>(change));
 		pressAlt(app);
@@ -92,17 +152,21 @@ TEST_CASE("AltGr doesn't open the menu bar on a layout that has it", "[ui]")
 	test::UiApp app;
 	app.show("popups.rml");
 
-	pressAlt(app, SDLK_RALT);
-	releaseAlt(app, Rml::Input::KI_RMENU);
-	// Right Alt on a layout without AltGr is Alt.
-	CHECK(visible(app, "#file") == !ui::SdlWindowSystem::hasAltGr());
-	app.ui().key(std::nullopt, "Escape");
-
-	// Left Alt is Alt on every layout.
-	pressAlt(app);
-	releaseAlt(app);
-	CHECK(visible(app, "#file"));
-	app.ui().key(std::nullopt, "Escape");
+#ifdef _WIN32
+	// US has no AltGr, German has it. Windows runners have a US layout: the test gives its thread each of them.
+	for (const bool german : {false, true})
+	{
+		CAPTURE(german);
+		const ThreadLayout layout(german ? L"00000407" : L"00000409");
+		REQUIRE(layout.active());
+		CHECK(ui::SdlWindowSystem::hasAltGr() == german);
+		checkRightAndLeftAlt(app, !german);
+	}
+#else
+	// AltGr isn't told from Right Alt here yet (#568): Right Alt is Alt.
+	CHECK(!ui::SdlWindowSystem::hasAltGr());
+	checkRightAndLeftAlt(app, true);
+#endif
 }
 
 #endif
