@@ -86,16 +86,21 @@ namespace gnubase::plugin::remote
 			{
 				pending.detail = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
 			}
-			else if (pending.notification == Notification::GuiRequestResize)
-			{
-				pending.detail = m_guiResizeWidth.exchange(0, std::memory_order_relaxed);
-				pending.extra = m_guiResizeHeight.exchange(0, std::memory_order_relaxed);
-			}
-			else if (pending.notification == Notification::GuiClosed)
-			{
-				pending.detail =
-					m_guiClosedDestroyed.exchange(false, std::memory_order_relaxed) ? uint32_t{1} : uint32_t{0};
-			}
+			notifications.push_back(pending);
+		}
+		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel); resize != 0)
+		{
+			PluginNotification pending;
+			pending.notification = Notification::GuiRequestResize;
+			pending.detail = static_cast<uint32_t>(resize >> 32);
+			pending.extra = static_cast<uint32_t>(resize);
+			notifications.push_back(pending);
+		}
+		if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel); closed != 0)
+		{
+			PluginNotification pending;
+			pending.notification = Notification::GuiClosed;
+			pending.detail = closed == uint8_t{2} ? uint32_t{1} : uint32_t{0};
 			notifications.push_back(pending);
 		}
 		return notifications;
@@ -103,9 +108,7 @@ namespace gnubase::plugin::remote
 
 	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
 	{
-		m_guiResizeWidth.store(width, std::memory_order_relaxed);
-		m_guiResizeHeight.store(height, std::memory_order_relaxed);
-		notify(Notification::GuiRequestResize);
+		m_guiResize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
 		return true;
 	}
 
@@ -123,8 +126,7 @@ namespace gnubase::plugin::remote
 
 	void PluginStub::guiClosed(bool destroyed)
 	{
-		m_guiClosedDestroyed.store(destroyed, std::memory_order_relaxed);
-		notify(Notification::GuiClosed);
+		m_guiClosed.store(static_cast<uint8_t>(destroyed ? 2 : 1), std::memory_order_release);
 	}
 
 	// ---- Timers and file descriptor watches ----

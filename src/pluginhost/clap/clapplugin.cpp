@@ -424,6 +424,7 @@ namespace gnubase::pluginhost::clap
 		if (m_processing.load(std::memory_order_acquire))
 			stopProcessing();
 		deactivate();
+		guiDestroy();
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -575,15 +576,16 @@ namespace gnubase::pluginhost::clap
 			tailChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
-		if ((deferred & DeferredGuiResize) != 0 && m_hostGui != nullptr)
-			m_hostGui->guiRequestResize(m_guiResizeWidth.exchange(0, std::memory_order_relaxed),
-				m_guiResizeHeight.exchange(0, std::memory_order_relaxed));
+		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
+			resize != 0 && m_hostGui != nullptr)
+			m_hostGui->guiRequestResize(static_cast<uint32_t>(resize >> 32), static_cast<uint32_t>(resize));
 		if ((deferred & DeferredGuiShow) != 0 && m_hostGui != nullptr)
 			m_hostGui->guiRequestShow();
 		if ((deferred & DeferredGuiHide) != 0 && m_hostGui != nullptr)
 			m_hostGui->guiRequestHide();
-		if ((deferred & DeferredGuiClosed) != 0 && m_hostGui != nullptr)
-			m_hostGui->guiClosed(m_guiClosedDestroyed.exchange(false, std::memory_order_relaxed));
+		if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
+			closed != 0 && m_hostGui != nullptr)
+			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
 	}
@@ -1647,32 +1649,20 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::guiCanResize() const
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->can_resize == nullptr || !m_gui->can_resize(m_plugin))
-			return false;
-		clap_gui_resize_hints_t hints{};
-		if (m_gui->get_resize_hints != nullptr && m_gui->get_resize_hints(m_plugin, &hints))
-			return hints.can_resize_horizontally || hints.can_resize_vertically;
-		return true;
+		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
+		return false;
 	}
 
-	bool ClapPlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
+	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->adjust_size == nullptr)
-			return false;
-		uint32_t w = width;
-		uint32_t h = height;
-		if (!m_gui->adjust_size(m_plugin, &w, &h))
-			return false;
-		width = w;
-		height = h;
-		return true;
+		// adjust_size is embedded-only in CLAP, like guiCanResize.
+		return false;
 	}
 
-	bool ClapPlugin::guiSetSize(uint32_t width, uint32_t height)
+	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->set_size == nullptr)
-			return false;
-		return m_gui->set_size(m_plugin, width, height);
+		// set_size is embedded-only in CLAP, like guiCanResize.
+		return false;
 	}
 
 	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
@@ -1759,9 +1749,8 @@ namespace gnubase::pluginhost::clap
 			return false;
 		if (!isMainThread())
 		{
-			m_guiResizeWidth.store(width, std::memory_order_relaxed);
-			m_guiResizeHeight.store(height, std::memory_order_relaxed);
-			defer(DeferredGuiResize);
+			m_guiResize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
+			m_host.requestCallback();
 			return true; // CLAP: off the main thread this only acknowledges the request
 		}
 		return m_hostGui->guiRequestResize(width, height);
@@ -1797,8 +1786,8 @@ namespace gnubase::pluginhost::clap
 			return;
 		if (!isMainThread())
 		{
-			m_guiClosedDestroyed.store(destroyed, std::memory_order_relaxed);
-			defer(DeferredGuiClosed);
+			m_guiClosed.store(static_cast<uint8_t>(destroyed ? 2 : 1), std::memory_order_release);
+			m_host.requestCallback();
 			return;
 		}
 		m_hostGui->guiClosed(destroyed);

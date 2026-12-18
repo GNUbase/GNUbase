@@ -185,10 +185,8 @@ namespace gnubase::pluginhost::clap
 			DeferredLatency = 1,
 			DeferredTail = 2,
 			DeferredDirty = 4,
-			DeferredGuiResize = 8,
-			DeferredGuiShow = 16,
-			DeferredGuiHide = 32,
-			DeferredGuiClosed = 64,
+			DeferredGuiShow = 8,
+			DeferredGuiHide = 16,
 		};
 
 		// While an [audio] call runs: the calling thread is the instance's audio thread.
@@ -260,9 +258,10 @@ namespace gnubase::pluginhost::clap
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_audioPortRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
-		std::atomic<uint32_t> m_guiResizeWidth{0};
-		std::atomic<uint32_t> m_guiResizeHeight{0};
-		std::atomic<bool> m_guiClosedDestroyed{false};
+		// Pending clap_host_gui calls from another thread: the resize size is width in the high 32 bits and height
+		// in the low 32 bits, 0 meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
+		std::atomic<uint64_t> m_guiResize{0};
+		std::atomic<uint8_t> m_guiClosed{0};
 		bool m_guiCreated = false;
 	};
 }

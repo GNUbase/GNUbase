@@ -173,9 +173,10 @@ namespace gnubase::plugin::remote
 		std::atomic<uint32_t> m_notifications{0};
 		std::atomic<uint32_t> m_paramRescan{0};
 		std::atomic<uint32_t> m_notePortRescan{0};
-		std::atomic<uint32_t> m_guiResizeWidth{0};
-		std::atomic<uint32_t> m_guiResizeHeight{0};
-		std::atomic<bool> m_guiClosedDestroyed{false};
+		// Pending HostGui calls: the resize size is width in the high 32 bits and height in the low 32 bits, 0
+		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
+		std::atomic<uint64_t> m_guiResize{0};
+		std::atomic<uint8_t> m_guiClosed{0};
 		std::atomic<uint32_t> m_resultFlags{0}; // ResultFlags for the next block's result
 
 		// While active: the audio connection, the ports, and what the audio thread works with, allocated here.

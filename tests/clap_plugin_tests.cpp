@@ -786,9 +786,7 @@ TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to
 		REQUIRE(gui.get_size(plugin.get(), &width, &height));
 		CHECK(width == 800);
 		CHECK(height == 600);
-		CHECK(host.guiResizeRequests == 1);
-		CHECK(host.guiResizeWidth == 800);
-		CHECK(host.guiResizeHeight == 600);
+		CHECK(host.guiResizeRequests == 0);
 		CHECK(!gui.set_size(plugin.get(), 0, 600));
 		CHECK(gui.set_scale(plugin.get(), 1.5));
 		CHECK(!gui.set_scale(plugin.get(), 0.0));
@@ -806,6 +804,9 @@ TEST_CASE("the CLAP test plugins' fake editor reports sizes and asks the host to
 		gui.suggest_title(plugin.get(), "Title");
 		REQUIRE(gui.show(plugin.get()));
 		CHECK(host.guiShowRequests == 1);
+		CHECK(host.guiResizeRequests == 1);
+		CHECK(host.guiResizeWidth == 800);
+		CHECK(host.guiResizeHeight == 600);
 		REQUIRE(gui.hide(plugin.get()));
 		CHECK(host.guiHideRequests == 1);
 		CHECK(host.guiClosedCalls == 1);

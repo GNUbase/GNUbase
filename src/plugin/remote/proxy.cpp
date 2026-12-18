@@ -450,12 +450,11 @@ namespace gnubase::plugin::remote
 		}
 		else if (notification == Notification::GuiRequestResize)
 		{
-			m_guiResizeWidth.store(detail, std::memory_order_relaxed);
-			m_guiResizeHeight.store(extra, std::memory_order_relaxed);
+			m_guiResize.store((static_cast<uint64_t>(detail) << 32) | extra, std::memory_order_release);
 		}
 		else if (notification == Notification::GuiClosed)
 		{
-			m_guiClosedDestroyed.store(detail != 0, std::memory_order_relaxed);
+			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
 		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		std::function<void()> callback;
@@ -550,15 +549,22 @@ namespace gnubase::plugin::remote
 			m_hostVoices->voiceInfoChanged();
 		if (has(Notification::StateDirty) && m_hostState != nullptr)
 			m_hostState->markStateDirty();
-		if (has(Notification::GuiRequestResize) && m_hostGui != nullptr)
-			m_hostGui->guiRequestResize(m_guiResizeWidth.exchange(0, std::memory_order_relaxed),
-				m_guiResizeHeight.exchange(0, std::memory_order_relaxed));
+		if (has(Notification::GuiRequestResize))
+		{
+			if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
+				resize != 0 && m_hostGui != nullptr)
+				m_hostGui->guiRequestResize(static_cast<uint32_t>(resize >> 32), static_cast<uint32_t>(resize));
+		}
 		if (has(Notification::GuiRequestShow) && m_hostGui != nullptr)
 			m_hostGui->guiRequestShow();
 		if (has(Notification::GuiRequestHide) && m_hostGui != nullptr)
 			m_hostGui->guiRequestHide();
-		if (has(Notification::GuiClosed) && m_hostGui != nullptr)
-			m_hostGui->guiClosed(m_guiClosedDestroyed.exchange(false, std::memory_order_relaxed));
+		if (has(Notification::GuiClosed))
+		{
+			if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
+				closed != 0 && m_hostGui != nullptr)
+				m_hostGui->guiClosed(closed == uint8_t{2});
+		}
 		return ok;
 	}
 
@@ -2057,6 +2063,8 @@ namespace gnubase::plugin::remote
 		m_notifications.store(0, std::memory_order_relaxed);
 		m_paramRescan.store(0, std::memory_order_relaxed);
 		m_notePortRescan.store(0, std::memory_order_relaxed);
+		m_guiResize.store(0, std::memory_order_relaxed);
+		m_guiClosed.store(0, std::memory_order_relaxed);
 		m_late = false;
 		m_stopSent.store(false, std::memory_order_relaxed);
 		if (old->active)

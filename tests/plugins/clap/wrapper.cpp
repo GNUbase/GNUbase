@@ -538,9 +538,6 @@ namespace gnubase::testplugins
 					return false;
 				self->m_guiWidth = width;
 				self->m_guiHeight = height;
-				// The plugin tells the host its new size, as a floating editor whose user resized it would.
-				if (self->m_hostGui != nullptr && self->m_hostGui->request_resize != nullptr)
-					self->m_hostGui->request_resize(self->m_host, width, height);
 				return true;
 			}
 
@@ -568,9 +565,11 @@ namespace gnubase::testplugins
 				const ClapPlugin* self = ClapPlugin::self(plugin);
 				if (!self->m_guiCreated)
 					return false;
-				// The test editor reports the request so tests can see it reach the host.
+				// The test editor reports the requests so tests can see them reach the host.
 				if (self->m_hostGui != nullptr && self->m_hostGui->request_show != nullptr)
 					self->m_hostGui->request_show(self->m_host);
+				if (self->m_hostGui != nullptr && self->m_hostGui->request_resize != nullptr)
+					self->m_hostGui->request_resize(self->m_host, self->m_guiWidth, self->m_guiHeight);
 				return true;
 			}
 
