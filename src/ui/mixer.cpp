@@ -1129,6 +1129,9 @@ namespace gnubase::ui
 					requestQuickControls();
 			}));
 
+		requestHardwarePorts();
+		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
+			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestHardwarePorts(); }));
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		if (!settings)
@@ -1138,9 +1141,6 @@ namespace gnubase::ui
 			requestHistory();
 		}
 		requestProject();
-		requestHardwarePorts();
-		for (const char* name : {"audio.changed", "audio.portsChanged", "bus.added", "bus.removed", "project.reset"})
-			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestHardwarePorts(); }));
 	}
 
 	Mixer::~Mixer()
@@ -1496,9 +1496,14 @@ namespace gnubase::ui
 			if (!parsed.has_value())
 				continue;
 			ports.resize(static_cast<size_t>(engine::channelCount(parsed.value())));
-			rml += "<div class=\"mixer-row\"><button type=\"toggle\" class=\"toggle\" param=\"directRouting.routes." +
-				slot + ".active\"" + (route.at("active").get<bool>() ? " checked" : "") +
-				(slot != "1" && route.at("ports").empty() ? " disabled" : "") + ">" + slot + "</button>";
+			rml += R"(<div class="mixer-row"><button type="toggle" class="toggle" param="directRouting.routes.)";
+			rml += slot + ".active\"";
+			if (route.at("active").get<bool>())
+				rml += " checked";
+			if (slot != "1" && route.at("ports").empty())
+				rml += " disabled";
+			rml += ">";
+			rml += slot + "</button>";
 			rml += select(attr + "hardware-format title=\"Hardware Format\"" + (slot == "1" ? " disabled" : ""),
 				formats, slot != "1" && route.at("ports").empty() ? "" : format);
 			rml += "</div>";
@@ -1516,7 +1521,7 @@ namespace gnubase::ui
 				if (!found)
 					choices.emplace_back(ports[c], ports[c] + " (Missing)");
 				rml += "<div class=\"mixer-row\">" +
-					select(attr + "hardware-port=\"" + std::to_string(c) + "\" title=\"Hardware Port\"", choices,
+					select(attr + "hardware-port=\"" + std::to_string(c) + R"(" title="Hardware Port")", choices,
 						ports[c]) +
 					"</div>";
 			}
@@ -1534,7 +1539,7 @@ namespace gnubase::ui
 			return;
 		const int slot = std::stoi(attribute(control, "hardware-route"));
 		Json route = channel->bus->at("directRouting").at("routes").at(static_cast<size_t>(slot - 1));
-		const std::string value = event.GetParameter<Rml::String>("value", "");
+		const auto value = event.GetParameter<Rml::String>("value", "");
 		if (control.HasAttribute("hardware-format") && value.empty())
 		{
 			m_binding.send("bus.set",
@@ -3959,7 +3964,9 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Change:
 			if (target->HasAttribute("hardware-route") && !m_updating)
+			{
 				changeHardwareRoute(*target, event);
+			}
 			else if (target->HasAttribute("direct-routing"))
 			{
 				Rml::Element* source = m_directSource.get();

@@ -868,7 +868,7 @@ namespace gnubase::engine
 
 	void changeHardwareRouting(Bus& bus, const Json& json)
 	{
-		static_assert(std::tuple_size<decltype(HardwareRouting::destinations)>::value + 1 == g_maxDirectRoutes);
+		static_assert(std::tuple_size_v<decltype(HardwareRouting::destinations)> + 1 == g_maxDirectRoutes);
 		const auto require = [](bool condition, const char* message)
 		{
 			if (!condition)
@@ -895,7 +895,8 @@ namespace gnubase::engine
 				if (item.contains("format"))
 				{
 					const auto format = formatFromName(item.at("format").get<std::string>());
-					require(format.has_value() && *format != ChannelFormat::None, "route needs an audio format");
+					if (!format.has_value() || *format == ChannelFormat::None)
+						throw std::invalid_argument("route needs an audio format");
 					route.format = format.value();
 				}
 				if (item.contains("ports"))
