@@ -1611,6 +1611,26 @@
 	{
 		background-color: #f3f4f5;
 	}
+	.sampler-envelope-graph
+	{
+		background-color: #1e2022;
+	}
+	.sampler-node-stem
+	{
+		background-color: #b7bbc0;
+	}
+	.sampler-node-dot
+	{
+		background-color: #5ea7b3;
+	}
+	.sampler-node.sustain .sampler-node-dot
+	{
+		background-color: #7896bd;
+	}
+	.sampler-node.dragged .sampler-node-dot
+	{
+		background-color: #f3f4f5;
+	}
 	.sampler-bar:hover, .sampler-bar.dragged
 	{
 		background-color: #5ea7b380;
