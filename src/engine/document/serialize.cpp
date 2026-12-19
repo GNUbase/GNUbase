@@ -2008,6 +2008,23 @@ namespace gnubase::engine
 			return values;
 		}
 
+		// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has none.
+		std::shared_ptr<const std::vector<uint8_t>> instrumentStateFromJson(
+			const Json& json, const std::string& instrument, const std::string& name)
+		{
+			if (!isPluginId(instrument) || processors::findBuiltin(instrument) != nullptr)
+				return nullptr;
+			const auto stored = json.find("instrumentState");
+			if (stored == json.end() || stored->is_null())
+				return nullptr;
+			if (!stored->is_string())
+				throw std::invalid_argument(name + " instrumentState must be base64 text");
+			std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
+			if (!state.has_value())
+				throw std::invalid_argument(name + " instrumentState isn't base64");
+			return std::make_shared<const std::vector<uint8_t>>(std::move(*state));
+		}
+
 		// The values of a slot's parameters from a file. A built-in plugin's are checked like instrument parameters;
 		// the values of other plugins, which this build may not have, are kept as long as they are numbers.
 		std::map<uint32_t, double> slotParametersFromJson(const Json& json, const Slot& slot, const std::string& name)
@@ -3283,19 +3300,7 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
-			// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has
-			// none.
-			channel.instrumentState.reset();
-			if (const auto stored = item.find("instrumentState"); stored != item.end() && !stored->is_null() &&
-				isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
-			{
-				if (!stored->is_string())
-					throw std::invalid_argument(name + " instrumentState must be base64 text");
-				std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
-				if (!state.has_value())
-					throw std::invalid_argument(name + " instrumentState isn't base64");
-				channel.instrumentState = std::make_shared<const std::vector<uint8_t>>(std::move(*state));
-			}
+			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
