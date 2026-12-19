@@ -121,6 +121,15 @@ namespace gnubase::ui
 		std::vector<uint64_t> tracks;
 	};
 
+	// The project window's selection for the transport (transport.setSelection): its range's start and end in project
+	// samples, or the selected events' earliest start and latest end, and the tracks it is on.
+	struct SelectionBounds
+	{
+		int64_t start = 0;
+		int64_t end = 0;
+		std::vector<uint64_t> tracks;
+	};
+
 	// Fills an element of a document with the event display and follows the project through the engine binding: an
 	// overview line, the ruler, a lane of events per track, the project cursor and the cross-hair cursor, classed for
 	// the style sheets. While playing it reads the playback position once a frame. It reads the whole project after a
@@ -295,6 +304,9 @@ namespace gnubase::ui
 		// Where the selection starts, in ticks: the selection range's start, else the first selected event's; none
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
+		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
+		// events; none without a range or selected events.
+		std::optional<SelectionBounds> selectionBounds() const;
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -623,6 +635,8 @@ namespace gnubase::ui
 		double dpFrom(Rml::Element& element, float x) const;
 
 		void requestProject();
+		// Tells the engine the selection changed (transport.setSelection), when its bounds or tracks changed.
+		void sendSelection();
 		// Puts a channel-only step's channel into the project, as its channel.changed brought it (#1881).
 		void takeChannel(const engine::Event& channelChanged);
 		// Shows m_project, with event.previewResize's answer over it while an edge is dragged.
@@ -1257,6 +1271,9 @@ namespace gnubase::ui
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
 		std::vector<uint64_t> m_selection;
+		int64_t m_sentSelectionStart = -1;
+		int64_t m_sentSelectionEnd = -1;
+		std::vector<uint64_t> m_sentSelectionTracks;
 		EventLanes* m_mutedLanes = nullptr;    // muted events over the others
 		EventLanes* m_selectedLanes = nullptr; // selected events over those
 		EventLanes* m_folderLanes = nullptr;   // folders' data blocks, under the events

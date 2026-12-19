@@ -2998,3 +2998,176 @@ TEST_CASE(
 	click(app, "#stop");
 	REQUIRE(waitFor(app, [](const Json& stopped) { return stopped.at("playing") == false; }));
 }
+
+TEST_CASE(
+	"Start Mode and the Transport menu's Play Project Range commands act on the project window's selection", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	ui::EventDisplay& display = showBar(app);
+	app.call("audio.setDevice", {{"blockSize", 64}});
+	const Json first = app.call("track.add", {{"type", "midi"}});
+	const Json second = app.call("track.add", {{"type", "midi"}});
+	const uint64_t firstTrack = first.at("track").at("id").get<uint64_t>();
+	const uint64_t firstChannel = first.at("channel").at("id").get<uint64_t>();
+	const uint64_t secondChannel = second.at("channel").at("id").get<uint64_t>();
+	const Json part =
+		app.call("midiPart.add", {{"track", firstTrack}, {"position", 6 * g_quarter}, {"length", 2 * g_quarter}});
+	const uint64_t partId = part.at("part").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			auto* lanes =
+				dynamic_cast<ui::EventLanes*>(app.main().context().GetDocument(0)->QuerySelector("event-lanes.events"));
+			return lanes != nullptr && !lanes->lanes().empty() && !lanes->lanes()[0].events.empty();
+		}));
+	const time::Samples start = 144000; // bar 1, beat 4 at 120 BPM and 48 kHz
+	const time::Samples end = 192000;
+
+	const auto disabled = [&app](const std::string& selector)
+	{ return element(app, selector).value("attributes", Json::object()).contains("disabled"); };
+	const auto menuChecked = [&app](const std::string& selector)
+	{ return element(app, selector).value("attributes", Json::object()).contains("checked"); };
+	const auto openSubmenu = [&app](const std::string& name)
+	{
+		click(app, "#menu-bar button[menu=transport-menu]");
+		app.ui().move(std::nullopt, {"#" + name, 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto clickMenu = [&app, &openSubmenu](const std::string& submenu, const std::string& item)
+	{
+		openSubmenu(submenu);
+		REQUIRE(app.waitUntil([&app, &item] { return visible(app, item); }));
+		click(app, item);
+	};
+	const auto solo = [&app](uint64_t channel)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id").get<uint64_t>() == channel)
+				return each.at("solo").get<bool>();
+		return false;
+	};
+
+	// Without a selection, Start from Selection does nothing; Start from Selection or Cycle Start is accepted.
+	openSubmenu("start-mode-submenu");
+	REQUIRE(app.waitUntil([&app] { return visible(app, "#start-mode-cursor"); }));
+	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-cursor"); }));
+	CHECK(!menuChecked("#start-mode-selection"));
+	click(app, "#start-mode-selection");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(transport(app).at("startMode") == "cursor");
+	CHECK(menuChecked("#start-mode-cursor"));
+	clickMenu("start-mode-submenu", "#start-mode-selection-or-cycle");
+	REQUIRE(waitFor(app, [](const Json& state) { return state.at("startMode") == "selectionOrCycleStart"; }));
+	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
+	CHECK(!menuChecked("#start-mode-cursor"));
+	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
+	app.call("transport.locate", {{"position", 0}});
+	click(app, "#start");
+	REQUIRE(waitFor(app, [](const Json& state) { return state.at("playing") == true; }));
+	CHECK(transport(app).at("position") == 48000); // no selection: the left locator
+	app.call("transport.stop");
+
+	// Play Project Range items are disabled without a selection and do nothing.
+	openSubmenu("play-project-range-submenu");
+	REQUIRE(app.waitUntil([&app] { return visible(app, "#play-selection"); }));
+	for (const char* item : {"#play-from-selection-start", "#play-from-selection-end", "#play-until-selection-start",
+			 "#play-until-selection-end", "#play-selection", "#loop-selection", "#play-selection-solo",
+			 "#loop-selection-solo"})
+		CHECK(disabled(item));
+	click(app, "#play-selection");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(transport(app).at("playing") == false);
+	CHECK(transport(app).at("left") == 48000);
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Select the part in the project window: the commands act on its bounds and tracks.
+	display.select({partId});
+	REQUIRE(app.waitUntil([&app, &disabled] { return !disabled("#play-selection"); }));
+
+	const auto runRange = [&app, &clickMenu](const std::string& item)
+	{
+		clickMenu("play-project-range-submenu", item);
+		REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("playing") == true; }));
+		return transport(app);
+	};
+	Json state = runRange("#play-from-selection-start");
+	CHECK(state.at("position") == start);
+	CHECK(state.at("start") == start);
+	app.call("audio.render", {{"frames", 640}});
+	CHECK(transport(app).at("position") == start + 640);
+	app.call("transport.stop");
+	state = runRange("#play-from-selection-end");
+	CHECK(state.at("position") == end);
+	app.call("transport.stop");
+
+	state = runRange("#play-until-selection-start");
+	CHECK(state.at("position") == start - 96000);
+	app.call("audio.render", {{"frames", 100000}});
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == false; }));
+	CHECK(transport(app).at("position") == start);
+	state = runRange("#play-until-selection-end");
+	CHECK(state.at("position") == end - 96000);
+	app.call("audio.render", {{"frames", 100000}});
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == false; }));
+	CHECK(transport(app).at("position") == end);
+
+	state = runRange("#play-selection");
+	CHECK(state.at("position") == start);
+	app.call("audio.render", {{"frames", 60000}});
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == false; }));
+	CHECK(transport(app).at("position") == end);
+
+	state = runRange("#loop-selection");
+	CHECK(state.at("cycle") == true);
+	CHECK(state.at("left") == start);
+	CHECK(state.at("right") == end);
+	CHECK(state.at("position") == start);
+	app.call("audio.render", {{"frames", 60000}});
+	CHECK(transport(app).at("playing") == true);
+	CHECK(transport(app).at("position") == start + 12000);
+	CHECK(transport(app).at("laps") == 1);
+	app.call("transport.stop");
+
+	// The solo variants solo the selection's tracks while playing and restore the previous solo state afterwards.
+	app.call("channel.set", {{"channel", secondChannel}, {"solo", true}});
+	state = runRange("#play-selection-solo");
+	CHECK(state.at("position") == start);
+	CHECK(solo(firstChannel) == true);
+	CHECK(solo(secondChannel) == false);
+	app.call("audio.render", {{"frames", 60000}});
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == false; }));
+	REQUIRE(app.waitUntil([&app, &solo, firstChannel] { return !solo(firstChannel); }));
+	CHECK(solo(secondChannel) == true);
+	state = runRange("#loop-selection-solo");
+	CHECK(state.at("cycle") == true);
+	CHECK(state.at("left") == start);
+	CHECK(state.at("right") == end);
+	CHECK(solo(firstChannel) == true);
+	CHECK(solo(secondChannel) == false);
+	app.call("transport.stop");
+	REQUIRE(app.waitUntil([&app, &solo, firstChannel] { return !solo(firstChannel); }));
+	CHECK(solo(secondChannel) == true);
+
+	// Start from Selection and Start from Selection or Cycle Start start at the selection's start, checked in the menu.
+	clickMenu("start-mode-submenu", "#start-mode-selection");
+	REQUIRE(waitFor(app, [](const Json& transportState) { return transportState.at("startMode") == "selection"; }));
+	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection"); }));
+	CHECK(!menuChecked("#start-mode-selection-or-cycle"));
+	app.call("transport.locate", {{"position", 0}});
+	click(app, "#start");
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == true; }));
+	CHECK(transport(app).at("position") == start);
+	app.call("transport.stop");
+	clickMenu("start-mode-submenu", "#start-mode-selection-or-cycle");
+	REQUIRE(waitFor(
+		app, [](const Json& transportState) { return transportState.at("startMode") == "selectionOrCycleStart"; }));
+	REQUIRE(app.waitUntil([&app, &menuChecked] { return menuChecked("#start-mode-selection-or-cycle"); }));
+	CHECK(!menuChecked("#start-mode-selection"));
+	app.call("transport.locate", {{"position", 0}});
+	click(app, "#start");
+	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == true; }));
+	CHECK(transport(app).at("position") == start);
+	app.call("transport.stop");
+}

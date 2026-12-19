@@ -1778,8 +1778,18 @@ namespace gnubase::app
 				if (parameters.size() != 1 || !m_transport.is_object())
 					return false;
 				const std::string key = parameters.begin().key();
-				return (key == "audioRecordMode" || key == "midiRecordMode" || key == "midiCycleRecordMode") &&
+				return (key == "audioRecordMode" || key == "midiRecordMode" || key == "midiCycleRecordMode" ||
+						   key == "startMode") &&
 					m_transport.value(key, engine::Json()) == parameters.begin().value();
+			});
+		// Play Project Range acts on the project window's current selection.
+		m_keys.enableWhen("transport.playProjectRange",
+			[this](ui::Window&, Rml::Element*)
+			{
+				return m_eventDisplay != nullptr &&
+					(!m_eventDisplay->selection().empty() ||
+						(m_eventDisplay->range().has_value() &&
+							m_eventDisplay->range()->end > m_eventDisplay->range()->start));
 			});
 
 		// Use Pre-roll and Use Post-roll show whether they are on (#583).

@@ -1138,6 +1138,7 @@ namespace gnubase::ui
 		m_rangeVolume->SetClass("shown", visible && rangeHasAudio());
 		m_root->SetAttribute("range", ends);
 		m_root->SetAttribute("range-tracks", tracks);
+		sendSelection();
 	}
 
 	void EventDisplay::showRectangle(bool shown, double left, double top, double right, double bottom)

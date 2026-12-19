@@ -5527,10 +5527,78 @@ namespace gnubase::engine
 		return frozen;
 	}
 
+	void ProjectModel::beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context)
+	{
+		if (m_selectionSoloActive)
+			restoreSelectionSolo(context);
+		std::set<ObjectId> targets;
+		for (const ObjectId track : tracks)
+		{
+			const auto found = m_project.trackById.find(track);
+			if (found == m_project.trackById.end() || found->second.channel == 0 ||
+				m_project.channels.count(found->second.channel) == 0)
+				continue;
+			targets.insert(found->second.channel);
+		}
+		if (targets.empty())
+			return;
+		m_selectionSoloBefore.clear();
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			m_selectionSoloBefore.emplace(id, channel.solo);
+			const bool solo = targets.count(id) != 0;
+			if (channel.solo == solo)
+				continue;
+			channel.solo = solo;
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			changed = true;
+		}
+		m_selectionSoloActive = true;
+		if (!changed)
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+	}
+
+	void ProjectModel::restoreSelectionSolo(CommandContext& context)
+	{
+		if (!m_selectionSoloActive)
+			return;
+		m_selectionSoloActive = false;
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			const auto found = m_selectionSoloBefore.find(id);
+			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
+				continue;
+			channel.solo = found->second;
+			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			changed = true;
+		}
+		m_selectionSoloBefore.clear();
+		if (!changed)
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+	}
+
 	void ProjectModel::transportCommandRan(
 		CommandContext& context, const std::string& command, const Json& before, const Json& transport)
 	{
 		const bool stopped = !transport.at("playing").get<bool>();
+		if (stopped)
+			restoreSelectionSolo(context);
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
 		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";

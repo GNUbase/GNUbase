@@ -439,6 +439,11 @@ namespace gnubase::engine
 		// while playing (reference manual p. 885). Only on the command thread, as part of that transport command.
 		void transportCommandRan(
 			CommandContext& context, const std::string& command, const Json& before, const Json& transport);
+		// Play Selection Solo and Loop Selection Solo: solos the channels of the selected tracks for playback, keeping
+		// the channels' solo states, and restores them when playback stops. Temporary view state, not an undo step: the
+		// project stays as saved and auto saved. Only on the command thread.
+		void beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context);
+		void restoreSelectionSolo(CommandContext& context);
 
 	private:
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
@@ -709,6 +714,9 @@ namespace gnubase::engine
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
+		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
+		std::map<ObjectId, bool> m_selectionSoloBefore;
+		bool m_selectionSoloActive = false;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};
