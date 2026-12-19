@@ -471,6 +471,7 @@ namespace gnubase::pluginhost::vst3
 			out.id = info.id;
 			out.name = toUtf8(info.title);
 			out.module = unitPath(info.unitId);
+			out.unit = toUtf8(info.units);
 			out.minimum = 0.0;
 			out.maximum = 1.0;
 			out.stepCount = static_cast<uint32_t>(param.stepCount);
@@ -1852,6 +1853,7 @@ namespace gnubase::pluginhost::vst3
 					{
 						param.info.name = toUtf8(info.title);
 						param.info.module = unitPath(info.unitId);
+						param.info.unit = toUtf8(info.units);
 						break;
 					}
 				}

@@ -89,6 +89,7 @@ namespace gnubase::engine
 			AutomationTarget target;
 			processors::ParameterInfo info; // its range, default, unit and options
 			std::string module;             // the plugin parameter's group path, as the plugin reported it
+			std::string unit;               // the plugin parameter's unit, metadata only: its values are 0 to 1 here
 			bool pluginText = false;        // use the slot plugin's own value and text conversion
 		};
 
@@ -213,6 +214,7 @@ namespace gnubase::engine
 					each.info.defaultValue = parameter.defaultValue;
 					each.info.stepped = parameter.stepped;
 					each.info.stepCount = parameter.stepCount;
+					each.unit = parameter.unit;
 					each.module = parameter.module;
 					each.pluginText = true;
 					parameters.push_back(std::move(each));
@@ -492,8 +494,8 @@ namespace gnubase::engine
 			const double current = value(project, channel, parameter);
 			return {{"target", toJson(parameter.target)}, {"name", info.name}, {"module", parameter.module},
 				{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
-				{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
-				{"text", displayText(parameter, current, texts)}};
+				{"unit", parameter.pluginText ? parameter.unit : info.unit}, {"stepped", info.stepped},
+				{"options", info.options}, {"value", current}, {"text", displayText(parameter, current, texts)}};
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:

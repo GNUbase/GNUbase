@@ -18,8 +18,10 @@ then its defaults.
   `automationLane.add` takes (`{"type": "volume"}`, `{"type": "instrument", "parameter": 1}`). Each comes with its
   range, default, unit, whether it is stepped, the names of a stepped parameter's values, its `module` (the group path a
   plugin reported for the parameter, empty for the others), its static value and its display text. For a parameter a
-  plugin reported, the text comes from the plugin's `Params::paramValueToText` when it converts the value, and from the
-  generic number text otherwise.
+  plugin reported, its `unit` is the unit the plugin reports (VST3's `ParameterInfo::units`, e.g. `dB`; empty when the
+  plugin gives none) and is metadata only, since the value stays 0 to 1: the text comes from the plugin's
+  `Params::paramValueToText` when it converts the value, and from the generic number text, without the unit,
+  otherwise.
 - `parameter.set` takes a `value` or a `text`, one undo step, and `linked` (true by default). Text is the name of one of
   the parameter's options, or a number optionally followed by the unit, in any case and with any spacing (`"-6 dB"`,
   `"2.5s"`, `"rms"`); for a parameter a plugin reported, the plugin's own `Params::paramTextToValue` is tried first,
@@ -61,11 +63,12 @@ then its defaults.
   `automationLane.targets` groups, values and lanes.
 - `tests/pluginparameters_tests.cpp`: a plugin's gestures write touch automation at their samples, its reported
   parameters use its own value and text conversion with the generic fallback, its `module` groups them in
-  `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), and the same texts reach
-  the engine through a plugin host process; a failed slot's parameters use the generic texts without asking its plugin,
-  and a hung host stalls `parameter.list`, `automationLane.targets` and `quickControl.list` for at most one query
-  deadline each, with generic texts; `quickControl.loadDefaults` taking a hosted plug-in's first automatable,
-  non-hidden, writable parameters in its reported order, skipping read-only, hidden and non-automatable ones, in one
-  undo step; and a plugin's `rescanParams` updating its names, texts and values transiently in the document,
-  taking the plugin's value for a parameter set with `parameter.set` without sending values back, and adding a
-  parameter while inactive, in process and through a host process.
+  `parameter.list`, quick controls and `automationLane.targets` (else the plugin's slot name), its `unit` reaches
+  `parameter.list` and quick controls in process and through a plugin host process (including an Info rescan that
+  changes it), and the same texts reach the engine through a plugin host process; a failed slot's parameters use the
+  generic texts without asking its plugin, and a hung host stalls `parameter.list`, `automationLane.targets` and
+  `quickControl.list` for at most one query deadline each, with generic texts; `quickControl.loadDefaults` taking a
+  hosted plug-in's first automatable, non-hidden, writable parameters in its reported order, skipping read-only, hidden
+  and non-automatable ones, in one undo step; and a plugin's `rescanParams` updating its names, texts and values
+  transiently in the document, taking the plugin's value for a parameter set with `parameter.set` without sending values
+  back, and adding a parameter while inactive, in process and through a host process.
