@@ -1916,9 +1916,46 @@ meter .meter-peak
 	left: 0;
 	right: 0;
 	top: 44dp;
-	bottom: 0;
+	bottom: 24dp;
 	overflow: hidden;
 	clip: always;
+}
+
+/* The track controls preset in use at the left and Switch Presets at the right, under the rows, which end level with
+   the event display's lanes above it. */
+.track-list .track-list-footer
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 24dp;
+	padding: 1dp 4dp;
+	box-sizing: border-box;
+}
+
+/* The event display's lanes next to the track list end level with its rows, above the footer. */
+#main-zone .event-display .timeline
+{
+	bottom: 24dp;
+}
+
+.track-list .track-list-footer .track-preset-name
+{
+	float: left;
+	line-height: 22dp;
+}
+
+.track-list .track-list-footer button
+{
+	float: right;
+}
+
+/* A group of the track's controls (ui.trackControlGroups) stays on one line: it wraps as a whole. */
+.track-list .track-controls .control-group
+{
+	display: flex;
+	flex-wrap: nowrap;
 }
 
 .no-overviewLine .track-list .track-list-header
@@ -2153,6 +2190,34 @@ meter .meter-peak
 	height: 18dp;
 	margin-left: 2dp;
 	padding: 0 2dp;
+}
+
+/* The MIDI output and channel controls side by side are one unit, which code gives the width of ui.trackWidths'
+   output (reference manual p. 191): the channel control keeps its width and the output control takes the rest. */
+.track-list .track-controls .output-group
+{
+	display: flex;
+	flex-wrap: nowrap;
+	margin-left: 2dp;
+}
+
+.track-list .track-controls .output-group select.midi-output,
+.track-list .track-controls .output-group select.midi-channel
+{
+	margin-left: 0;
+}
+
+.track-list .track-controls .output-group select.midi-output + select.midi-channel,
+.track-list .track-controls .output-group select.midi-channel + select.midi-output
+{
+	margin-left: 2dp;
+}
+
+.track-list .track-controls .output-group select.midi-output
+{
+	flex: 1 1 0;
+	width: auto;
+	min-width: 0;
 }
 
 /* MIDI Output Routing (docs/features/midi-output.md). */
@@ -3089,6 +3154,16 @@ splitter.column .splitter-grip-horizontal
 .insert.open .insert-panel
 {
 	display: block;
+}
+
+/* The Preset Management pop-up at the top of a loaded slot's control panel (reference manual pp. 563-569,
+   docs/features/plugin-slots.md). */
+.insert-panel .insert-presets
+{
+	min-width: 0;
+	height: 20dp;
+	padding: 2dp 8dp;
+	margin-bottom: 2dp;
 }
 
 /* A loaded slot's split row (#638, docs/features/plugin-slots.md): the switch that routes the slot's stereo output to

@@ -59,9 +59,9 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   diagnostics stay as supplied. `data-i18n-user` marks these user-data subtrees for the pseudo audit.
 - **Insert rack.** The Inserts rack shared by the inspector, the mixer strips and the channel settings window
   (`ui::InsertRack`, [plugin-slots.md](plugin-slots.md)) takes its labels, tooltips, menu items and selector text from
-  the `inserts.*` table entries; plugin, parameter, destination and track names stay user data, marked `data-i18n-user`
-  where the audit reads them. Its selector, slot context menu and rack are audited in pseudo mode by
-  `tests/inserts_ui_tests.cpp`.
+  the `inserts.*` table entries; plugin, parameter, destination, preset and track names stay user data, marked
+  `data-i18n-user` where the audit reads them. Its selector, Preset Management pop-up, preset menu and save dialog, slot
+  context menu and rack are audited in pseudo mode by `tests/inserts_ui_tests.cpp`.
 - **Mixer Read/Write Automation tooltips.** The R and W buttons on a track's mixer strip take their tooltips from
   `automation.read` and `automation.write`; the rest of the mixer's text stays as before.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
@@ -155,6 +155,19 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   quantize section and the strip grips and Dock at Top and Bottom items that `ui::Docking` writes still use English and
   migrate in later slices. The Track Versions pop-up menu at a track's name and the track list's context menu still use
   English too.
+- **Markers window, Statistics and small dialogs.** The Markers window takes its toolbar labels, tooltips, menu items,
+  column headers and marker types from the table (`markers.*`), and its marker track drop-down marks track names as
+  user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from
+  the table (`statistics.*`), with each clip's name as user data; `analysis-job.lua` takes its progress and cancelled
+  text from it too (`analysis.*`). The project error dialog takes its title and OK button from the table
+  (`projectError.*`), its message is a `data-i18n-user` element, and a notice's title is a string id the caller passes
+  (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table
+  (`autoFades.*`), keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events
+  and Import MIDI File take their titles, labels, question and buttons from the table (`repeatEvents.*`,
+  `importMidi.*`), as do the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
+  `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
+  Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
+  dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title

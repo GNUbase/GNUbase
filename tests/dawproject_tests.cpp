@@ -2575,6 +2575,9 @@ TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allow
 
 TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integration][send-automation]")
 {
+	const std::string type = GENERATE("sendLevel", "sendOn");
+	const double first = type == "sendLevel" ? -12.0 : 0.0;
+	const double last = type == "sendLevel" ? -3.0 : 1.0;
 	Engine engine;
 	Client client(engine);
 	const Json audio = run(client, "track.add", {{"type", "audio"}});
@@ -2582,14 +2585,14 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	run(client, "channel.set",
 		{{"channel", audio.at("channel").at("id")}, {"sends", {{{"send", 8}, {"destination", effect}, {"on", true}}}}});
 	const Json lane = run(client, "automationLane.add",
-		{{"track", audio.at("track").at("id")}, {"target", {{"type", "sendLevel"}, {"number", 8}}}})
+		{{"track", audio.at("track").at("id")}, {"target", {{"type", type}, {"number", 8}}}})
 						  .at("lane")
 						  .at("id");
 	run(client, "automationPoint.add",
 		{{"lane", lane},
 			{"points",
-				{{{"position", 0}, {"value", -12.0}, {"shape", "linear"}},
-					{{"position", 960}, {"value", -3.0}, {"shape", "step"}}}}});
+				{{{"position", 0}, {"value", first}, {"shape", "linear"}},
+					{{"position", 960}, {"value", last}, {"shape", "step"}}}}});
 	const test::TempDir dir;
 	const std::string path = (dir.path() / "send-curve.dawproject").u8string();
 	run(client, "project.save", {{"path", path}});
@@ -2600,9 +2603,9 @@ TEST_CASE("audio send automation survives the DAWproject XML fallback", "[integr
 	const Json automation = run(client, "project.get").at("automation");
 	REQUIRE(automation.size() == 1);
 	// XML packs configured sends into consecutive slots; the curve follows the send's Volume parameter.
-	CHECK(automation.at(0).at("target") == Json{{"type", "sendLevel"}, {"number", 1}});
+	CHECK(automation.at(0).at("target") == Json{{"type", type}, {"number", 1}});
 	const Json& points = automation.at(0).at("points");
 	REQUIRE(points.size() == 2);
-	CHECK(std::abs(points.at(0).at("value").get<double>() + 12.0) < 1e-9);
-	CHECK(std::abs(points.at(1).at("value").get<double>() + 3.0) < 1e-9);
+	CHECK(std::abs(points.at(0).at("value").get<double>() - first) < 1e-9);
+	CHECK(std::abs(points.at(1).at("value").get<double>() - last) < 1e-9);
 }

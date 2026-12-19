@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The markers window (ui/markers.h): the active marker track's markers in a table, to locate, edit, add and remove.
 #include "ui/markers.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -30,9 +31,10 @@ namespace gnubase::ui
 			Rml::EventId::Keydown, Rml::EventId::Mousedown, Rml::EventId::Dragstart, Rml::EventId::Drag,
 			Rml::EventId::Dragend};
 
-		// The columns after the locate column, in their usual order, and their headers.
+		// The columns after the locate column, in their usual order, and their headers' string ids.
 		constexpr std::array<const char*, 6> g_columns = {"number", "type", "position", "end", "length", "description"};
-		constexpr std::array<const char*, 6> g_headers = {"ID", "Type", "Position", "End", "Length", "Description"};
+		constexpr std::array<const char*, 6> g_headerIds = {"markers.columnId", "markers.columnType",
+			"markers.columnPosition", "markers.columnEnd", "markers.columnLength", "markers.columnDescription"};
 
 		// The columns that can be hidden: all but the position (and the locate column, which is none of them).
 		bool hideable(const std::string& column)
@@ -199,11 +201,12 @@ namespace gnubase::ui
 		return {{"order", order}, {"hidden", hidden}, {"widths", widths}, {"sort", sort}, {"descending", descending}};
 	}
 
-	MarkersWindow::MarkersWindow(
-		engine::Engine& engine, EngineBinding& binding, ProjectReads& reads, Rml::ElementDocument& document)
-		: m_engine(engine), m_binding(binding), m_reads(reads), m_document(document.GetObserverPtr()),
-		  m_list(document.GetElementById("marker-list")), m_head(document.GetElementById("marker-head")),
-		  m_rows(document.GetElementById("marker-rows")), m_tracks(document.GetElementById("marker-track")),
+	MarkersWindow::MarkersWindow(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads,
+		const StringTable& strings, Rml::ElementDocument& document)
+		: m_engine(engine), m_binding(binding), m_reads(reads), m_strings(strings),
+		  m_document(document.GetObserverPtr()), m_list(document.GetElementById("marker-list")),
+		  m_head(document.GetElementById("marker-head")), m_rows(document.GetElementById("marker-rows")),
+		  m_tracks(document.GetElementById("marker-track")),
 		  m_functions(document.GetElementById("marker-functions-menu")),
 		  m_userFrames(binding,
 			  [this](int rate)
@@ -407,7 +410,7 @@ namespace gnubase::ui
 			cells += R"(" column=")";
 			cells += column;
 			cells += R"(">)";
-			cells += g_headers[index];
+			cells += text(m_strings.text(g_headerIds[index]));
 			if (column == m_columns.sort)
 				cells += R"(<span class="sort-arrow"/>)";
 			cells += "</td>";
@@ -455,6 +458,9 @@ namespace gnubase::ui
 			for (const ProjectMarkers::Track& track : m_markers.tracks)
 				if (track.marker)
 					tracks->Add(text(track.name), std::to_string(track.id));
+			for (int i = 0; i < tracks->GetNumOptions(); ++i)
+				if (Rml::Element* option = tracks->GetOption(i))
+					option->SetAttribute("data-i18n-user", "");
 			tracks->SetValue(std::to_string(m_markers.active));
 		}
 
@@ -480,7 +486,8 @@ namespace gnubase::ui
 				if (column == "number")
 					rows += field(column, std::to_string(marker.number));
 				else if (column == "type")
-					rows += R"(<td class="type">)" + std::string(marker.cycle ? "Cycle" : "Position") + "</td>";
+					rows += R"(<td class="type">)" +
+						text(m_strings.text(marker.cycle ? "markers.typeCycle" : "markers.typePosition")) + "</td>";
 				else if (column == "position")
 					rows += field(column, formatTime(m_format, marker.start, context));
 				else if (column == "end" && marker.cycle)

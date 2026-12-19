@@ -135,6 +135,8 @@ namespace gnubase::engine
 			{AutomationTargetType::MidiEffect, "midiEffect"},
 			{AutomationTargetType::PolyPressure, "polyPressure"},
 			{AutomationTargetType::SendLevel, "sendLevel"},
+			{AutomationTargetType::SendOn, "sendOn"},
+			{AutomationTargetType::SendPreFader, "sendPreFader"},
 		};
 
 		constexpr struct
@@ -1609,6 +1611,8 @@ namespace gnubase::engine
 			json["number"] = target.number;
 			json["parameter"] = target.parameter;
 			break;
+		case AutomationTargetType::SendOn:
+		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
 			json["number"] = target.number;
 			break;
@@ -2238,6 +2242,11 @@ namespace gnubase::engine
 			double maximum = 1.0;
 			switch (lane.target.type)
 			{
+			case AutomationTargetType::SendOn:
+			case AutomationTargetType::SendPreFader:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxSends;
+				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;

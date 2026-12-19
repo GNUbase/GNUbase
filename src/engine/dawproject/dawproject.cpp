@@ -97,7 +97,8 @@ namespace gnubase::engine
 		{
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
-				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect;
+				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
+				target.type != AutomationTargetType::SendPreFader;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -1053,7 +1054,7 @@ namespace gnubase::engine
 				std::vector<const AutomationLane*> automation;
 				for (const auto& [id, lane] : m_project.automation)
 					if (lane.track == track.id && exportable(lane.target) &&
-						(lane.target.type != AutomationTargetType::SendLevel ||
+						(!isSendAutomation(lane.target.type) ||
 							m_project.channels.at(track.channel).sends[lane.target.number - 1].destination != 0))
 						automation.push_back(&lane);
 				if (!events && automation.empty())
@@ -1086,7 +1087,8 @@ namespace gnubase::engine
 			void writeAutomation(pugi::xml_node trackLanes, const Track& track, const AutomationLane& lane) const
 			{
 				const AutomationTarget& target = lane.target;
-				const bool mute = target.type == AutomationTargetType::Mute;
+				const bool mute =
+					target.type == AutomationTargetType::Mute || target.type == AutomationTargetType::SendOn;
 				pugi::xml_node points = trackLanes.append_child("Points");
 				points.append_attribute("id") = xmlId("al", lane.id).c_str();
 				const char* unit = "normalized";
@@ -1098,6 +1100,10 @@ namespace gnubase::engine
 				const ObjectId channel = track.channel;
 				switch (target.type)
 				{
+				case AutomationTargetType::SendOn:
+					element.append_attribute("parameter") =
+						(xmlId("cs", channel) + "_" + std::to_string(target.number) + "e").c_str();
+					break;
 				case AutomationTargetType::SendLevel:
 					element.append_attribute("parameter") =
 						(xmlId("cs", channel) + "_" + std::to_string(target.number) + "v").c_str();
@@ -1134,6 +1140,7 @@ namespace gnubase::engine
 				case AutomationTargetType::Strip:
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
+				case AutomationTargetType::SendPreFader:
 				case AutomationTargetType::MidiEffect:
 					break;
 				}
@@ -1822,7 +1829,11 @@ namespace gnubase::engine
 					send.linkPan = false;
 					const pugi::xml_node volume = node.child("Volume");
 					if (const pugi::xml_attribute id = volume.attribute("id"))
-						m_sendParameters[id.as_string()] = {channel.track, static_cast<uint8_t>(index + 1)};
+						m_sendParameters[id.as_string()] = {
+							channel.track, {AutomationTargetType::SendLevel, 0, static_cast<uint8_t>(index + 1), 0, 0}};
+					if (const pugi::xml_attribute id = node.child("Enable").attribute("id"))
+						m_sendParameters[id.as_string()] = {
+							channel.track, {AutomationTargetType::SendOn, 0, static_cast<uint8_t>(index + 1), 0, 0}};
 					const double value = finiteNumber(volume.attribute("value"), 1.0);
 					send.level = std::string(volume.attribute("unit").as_string("linear")) == "decibel"
 						? std::clamp(value, g_minChannelVolume, m_project.maxVolume)
@@ -1912,8 +1923,7 @@ namespace gnubase::engine
 						send != m_sendParameters.end())
 					{
 						track = send->second.first;
-						automated.type = AutomationTargetType::SendLevel;
-						automated.number = send->second.second;
+						automated = send->second.second;
 					}
 					else
 					{
@@ -1959,7 +1969,9 @@ namespace gnubase::engine
 				for (const pugi::xml_node element : points.children("BoolPoint"))
 				{
 					const double at = element.attribute("time").as_double(0.0);
-					if (automated.type != AutomationTargetType::Mute || !std::isfinite(at))
+					if ((automated.type != AutomationTargetType::Mute &&
+							automated.type != AutomationTargetType::SendOn) ||
+						!std::isfinite(at))
 						continue;
 					AutomationPoint point;
 					point.id = m_project.newId();
@@ -1993,6 +2005,8 @@ namespace gnubase::engine
 					case AutomationTargetType::Instrument:
 					case AutomationTargetType::Plugin:
 					case AutomationTargetType::Strip:
+					case AutomationTargetType::SendOn:
+					case AutomationTargetType::SendPreFader:
 					case AutomationTargetType::Mute:
 					case AutomationTargetType::Controller:
 					case AutomationTargetType::PitchBend:
@@ -2005,7 +2019,7 @@ namespace gnubase::engine
 					point.shape = std::string(element.attribute("interpolation").as_string("linear")) == "hold"
 						? AutomationShape::Step
 						: AutomationShape::Linear;
-					if (automated.type == AutomationTargetType::Mute) // a step curve
+					if (automated.type == AutomationTargetType::Mute || automated.type == AutomationTargetType::SendOn)
 					{
 						point.shape = AutomationShape::Step;
 						point.value = std::round(point.value);
@@ -2517,7 +2531,7 @@ namespace gnubase::engine
 			std::map<ObjectId, std::vector<ObjectId>> m_warpedCopies; // a file's clip -> the copies readWarps made
 			// project.xml parameter id -> the track whose channel has it, and which one it is
 			std::map<std::string, std::pair<ObjectId, AutomationTargetType>> m_parameters;
-			std::map<std::string, std::pair<ObjectId, uint8_t>> m_sendParameters;
+			std::map<std::string, std::pair<ObjectId, AutomationTarget>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
 		};

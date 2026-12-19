@@ -1842,17 +1842,20 @@ namespace gnubase::engine::settings
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. A width "
-					"outside those limits, such as one a later GNUbase widened them for, is held at the limit when the "
-					"file is read.",
+					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. output is "
+					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
+					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
+					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
+					"when the file is read.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
+								{"output", {{"type", "number"}, {"minimum", 60}, {"maximum", 400}}},
 								{"controls",
 									{{"type", "object"},
 										{"additionalProperties",
 											{{"type", "number"}, {"minimum", 0}, {"maximum", 800}}}}}}}},
-					Json{{"name", 120},
+					Json{{"name", 120}, {"output", 142},
 						{"controls",
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
@@ -1862,7 +1865,8 @@ namespace gnubase::engine::settings
 					"The track list's controls that stay side by side, by track type: each a list of two or more "
 					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "
 					"Group and Ungroup, reference manual p. 190). The dialog keeps each group's controls adjacent. "
-					"The track list doesn't follow the groups yet: only the dialog's list and preview show them.",
+					"The track list keeps a group's controls side by side when its controls area wraps them onto "
+					"more lines.",
 					Json{{"type", "object"},
 						{"additionalProperties",
 							{{"type", "array"},
@@ -1871,7 +1875,7 @@ namespace gnubase::engine::settings
 				{"ui.trackControlPresets",
 					"The track controls settings dialog's presets (reference manual p. 191), by name: each the "
 					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
-					"sets.",
+					"sets. Switch Presets in the track list recalls one of them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
@@ -2024,6 +2028,9 @@ namespace gnubase::engine::settings
 							else if (width > 400.0)
 								*name = 400.0;
 						}
+						if (const auto output = accepted.find("output");
+							output != accepted.end() && output->is_number())
+							*output = std::clamp(output->get<double>(), 60.0, 400.0);
 						if (const auto controls = accepted.find("controls");
 							controls != accepted.end() && controls->is_object())
 							for (auto width = controls->begin(); width != controls->end(); ++width)

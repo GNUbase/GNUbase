@@ -33,13 +33,13 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="preset.saveDialogTitle">
 	<dialog id="quick-control-preset-dialog">
-		<div class="dialog-titlebar">Save Preset</div>
+		<div class="dialog-titlebar" data-i18n="preset.saveDialogTitle">Save Preset</div>
 		<div class="row"><input type="text" id="quick-control-preset-name" autofocus="autofocus"/></div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" result="ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>
