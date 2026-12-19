@@ -272,6 +272,11 @@ namespace gnubase::engine
 		{
 			m_soloNotesSource = std::move(source);
 		}
+		// The same for Project::soloParts, Solo Editor of the audio part editors.
+		void setSoloPartsSource(std::function<std::optional<std::vector<ObjectId>>()> source)
+		{
+			m_soloPartsSource = std::move(source);
+		}
 		// Runs after every change of the project: an edit, an undo or redo, another project opened. For view state kept
 		// outside the project, such as the editor views (editors.cpp), to announce what the change did to it.
 		void setChangeFollower(std::function<void(CommandContext& context)> follower)
@@ -695,6 +700,7 @@ namespace gnubase::engine
 		// what automation.copy copied, for automation.paste
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
+		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};

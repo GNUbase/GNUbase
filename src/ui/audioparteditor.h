@@ -122,7 +122,8 @@ namespace gnubase::ui
 			ResizeEnd,
 			SelectRectangle,
 			MuteRectangle,
-			Zoom, // a drag in the ruler
+			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
+			Zoom,          // a drag in the ruler
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -154,6 +155,7 @@ namespace gnubase::ui
 		std::pair<Rml::Vector2f, Rml::Vector2f> rectangleBounds() const;
 		void renderRectangle();
 		void releaseRectangle(Rml::Event& event);
+		void releaseZoomRectangle(Rml::Event& event);
 		bool resizing() const;
 		void clearResize();
 		engine::Json resizeParameters(Rml::Vector2f mouse) const;
@@ -180,6 +182,9 @@ namespace gnubase::ui
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
 		void makeNudgeMenu();
+		// Solo Editor and its mode (p. 693): editor.set soloEditor and soloEditorMode.
+		void makeSoloMenu();
+		void renderSolo();
 		void renderNudge();
 		engine::GridFormat nudgeFormat() const;
 		void takeGridSettings(bool nudge, const engine::Json& settings);
@@ -236,6 +241,8 @@ namespace gnubase::ui
 		std::optional<Subscription> m_projectChanged;
 		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
 		Rml::ObserverPtr<Rml::Element> m_nudgeMenu;
+		Rml::ObserverPtr<Rml::Element> m_soloMenu;
+		double m_auditionLevel = 1.0; // Audition Volume (p. 694), linear: the next auditions play at it
 		std::optional<engine::NudgeSettings> m_nudge;
 		std::optional<engine::SnapSettings> m_nudgeSnap;
 		std::array<int, 2>
@@ -285,6 +292,7 @@ namespace gnubase::ui
 		bool m_resizeCommitted = false;
 		std::pair<double, double> m_rectangleStart;    // seconds and dp down the lanes, before scrolling
 		std::vector<uint64_t> m_rectangleBase;         // the selection a rectangle with Shift or Ctrl adds to
+		bool m_zoomOut = false;                        // the Zoom tool's click had Alt (Opt) down
 		Rml::ObserverPtr<Rml::Element> m_colorPalette; // belongs to the document, outside the editor's clipped zone
 		std::unique_ptr<ColorMenu> m_colorMenu;
 		std::unique_ptr<Toolbox> m_toolbox;
