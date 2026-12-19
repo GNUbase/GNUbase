@@ -1105,7 +1105,7 @@ namespace gnubase::engine
 	{
 	}
 
-	void SendStrip::prepare(double sampleRate, uint32_t)
+	void SendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
 		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 	}

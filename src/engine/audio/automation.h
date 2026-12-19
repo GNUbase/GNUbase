@@ -685,8 +685,8 @@ namespace gnubase::engine
 		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};
 
-	// The processor of a send node (graph::NodeKind::Send): a post-fader send's input is its channel's output, a
-	// pre-fader send's the channel's PreFaderTap. It scales it by the send's gain, gliding over a block from the gain
+	// The processor of a send node (graph::NodeKind::Send): its tap is immediately before or after the fader,
+	// before the channel panner and post-fader inserts. It scales it by the send's gain, gliding from the gain
 	// of the last block, which the channel's state keeps across graphs in the gain slot `slot` (0 or 1) of the send's
 	// number, or from silence when fromSilence.
 	class SendStrip : public graph::Processor
@@ -696,7 +696,6 @@ namespace gnubase::engine
 			std::shared_ptr<PreFaderTap> tap, bool fromSilence, std::shared_ptr<PreFaderTap> levels = {},
 			bool on = false);
 
-		void prepare(double sampleRate, uint32_t maxFrames) override;
 		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
 		{
 			m_settings = settings;
@@ -704,6 +703,9 @@ namespace gnubase::engine
 			m_positions = settings.linkPan ? std::move(positions) : nullptr;
 		}
 		void process(const graph::ProcessContext& context) noexcept override;
+
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
 		RenderSend m_settings;
