@@ -228,12 +228,14 @@ requires the same plugin instance as its internal completion command checks, and
 plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
-and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change
-`shown` and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor
-and announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report
-destroying it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and
-embedding are not in this slice; the test format's fake editor records the `Gui` calls and its size so tests run
-without a window.
+and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
+and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
+announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying
+it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and embedding are not
+in this slice; the test format's fake editor records the `Gui` calls and its size so tests run without a window.
+`plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
+instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
+insert slot's, follows its plugin's visibility and closes once when another instrument loads.
 
 ## Status and events
 
@@ -356,6 +358,13 @@ the divider is after every slot.
   `test:gain` into a slot and waits until it is active, sets its reported Gain with `parameter.set` and renders the sine
   6 dB lower, lists and loads its factory presets and saves and loads a user preset through jobs, automates the Gain
   through a lane, and opens and closes the plugin host's fake editor through jobs and checks their events.
+- `tests/mcptools_tests.cpp` (`MCP clients drive hosted effect and instrument editors and follow editor state`): an MCP
+  client scans the test format's editor and synth plugin files, opens, resizes and closes the hosted effect's editor
+  through jobs and checks `plugin.editorOpened`, `plugin.editorResized` and `plugin.editorClosed`; the plugin asks its
+  host through `HostGui` to resize, hide, show and close its editor and the client follows `plugin.editorResized`,
+  `plugin.editorHidden`, `plugin.editorShown` and `plugin.editorClosed`, sees that opening a hidden editor and closing a
+  closed one are no-ops without events, and does the same for a hosted instrument slot by its channel id, whose editor
+  closes once when another instrument loads.
 - `tests/instrumenthosting_tests.cpp`: renders a MIDI phrase of the test synth on an instrument track offline, in the
   tests' plugin factory (in process) and through the test plugin host in every hosting mode (shared, per vendor, per
   plugin and per instance), at 1 and 8 processing threads; all renders are bit-identical and match
@@ -450,8 +459,8 @@ the divider is after every slot.
   `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host
   process and `HostGui` requests update the engine's editor state, but there is no OS window yet, and the MCP UI tools
   reach them later.
-- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots; instrument slots and editor
-  headers are follow-ups in #69.
+- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots and hosted instrument slots;
+  editor headers are follow-ups in #69.
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state and automation wired; its
   extra outputs (Activate Outputs) and its presets are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
