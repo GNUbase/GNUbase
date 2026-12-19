@@ -298,9 +298,15 @@ display, left to right, so that the document zooms it by choosing what the displ
 `in-span` (the parts of the events shown) and `out-fade` and `in-fade` (the stretches the fades play over), each
 `from:to`, which may reach beyond 0 and 1; `out-splice` and `in-splice`, the splice points through their stretches;
 `out-peaks` and `in-peaks`, the waveforms of the spans; and `out-shape`, `out-interpolation`, `out-points` and the
-same for `in-` as a fade display has them. A press within 6 dp of a splice point's line grabs it (the nearer one), a
-drag moves it within its stretch and sends `change` with the `side` (`in` or `out`) and the splice point as `value`,
-after setting its attribute.
+same for `in-` as a fade display has them. Each fade has four handles, the points of its `<curve class="handles">`
+in this order: `splice` (the top of its dashed line), `length` (at the top, the fade out's start or the fade in's
+end), `resize` (at the bottom, the area's edge: the fade out's end, the fade in's start) and `middle` (on the curve at
+the splice point). A press within 6 dp of a handle grabs the nearest; a drag of a splice point moves it within its
+stretch and sets its attribute, and all four send `change` with the `side` (`in` or `out`), the `kind`, `start` (where
+the handle was grabbed across the display), `final` (true on release) and `value`: the new splice point for `splice`,
+else where the handle is across the display. `splice` and `length` send each move, `resize` and `middle` only the
+release, and are drawn where the mouse holds them until then. The document makes of `length` what it likes by setting
+the fade attributes.
 
 ## Checks
 
