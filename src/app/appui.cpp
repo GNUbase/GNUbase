@@ -256,13 +256,16 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
-			{"zoom.in", "Zooms the project window in.", "H"},
-			{"zoom.out", "Zooms the project window out.", "G"},
+			{"zoom.in", "Zooms the project window, or the focused audio part editor, in.", "H"},
+			{"zoom.out", "Zooms the project window, or the focused audio part editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
-			{"zoom.full", "Shows the whole project in the project window.", "Shift+F"},
-			{"zoom.undo", "Undoes the project window's last zoom.", nullptr},
-			{"zoom.redo", "Redoes the project window's last undone zoom.", nullptr},
+			{"zoom.full",
+				"Shows the whole project in the project window, or the whole range of the focused audio part editor.",
+				"Shift+F"},
+			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part editor.", nullptr},
+			{"zoom.redo", "Redoes the last undone zoom of the project window or the focused audio part editor.",
+				nullptr},
 			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},

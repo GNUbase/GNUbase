@@ -3875,13 +3875,83 @@ TEST_CASE("Show Part Borders grays out the other parts and marks the active part
 	const Json end = f.box(border("end"));
 	CHECK(std::abs(end.at("x").get<double>() + end.at("width").get<double>() - second.at("x").get<double>() -
 			  (2.0 * second.at("width").get<double>())) < 1.5);
-	// Another part active moves them, and switching it off puts everything back.
+	// Another part active moves them to its start and end (3 to 3.5 seconds) with its name, and switching it off puts
+	// everything back.
 	f.app.call("editor.set", {{"editor", "window"}, {"activePart", f.other}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(eventSelector(f.first), "other-part"); }));
 	CHECK_FALSE(f.has(eventSelector(f.third), "other-part"));
+	const Json third = f.box(eventSelector(f.third));
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(border("start")).at("x").get<double>() - third.at("x").get<double>()) < 1.5; }));
+	const Json otherEnd = f.box(border("end"));
+	CHECK(std::abs(otherEnd.at("x").get<double>() + otherEnd.at("width").get<double>() - third.at("x").get<double>() -
+			  third.at("width").get<double>()) < 1.5);
+	std::string otherName;
+	for (const Json& each : f.display.project().at("audioParts"))
+		if (each.at("id").get<uint64_t>() == f.other)
+			otherName = each.at("name").get<std::string>();
+	CHECK_FALSE(otherName.empty());
+	CHECK(f.elements(border("start")).at(0).value("text", "") == otherName);
+	CHECK(f.elements(border("end")).at(0).value("text", "") == otherName);
 	f.click(of(".ape-part-borders-toggle"));
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".audio-part-editor", "part-borders"); }));
 	CHECK_FALSE(f.has(".ape-part-borders-toggle", "checked"));
+}
+
+TEST_CASE("a part border outside the stretch the audio part editor shows is hidden", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.click(of(eventSelector(f.first))); // the focus is in the editor
+	f.selects({f.first});
+	f.click(of(".ape-part-borders-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".audio-part-editor", "part-borders"); }));
+	const auto border = [&](const char* edge) { return ".ape-part-border[edge=" + std::string(edge) + "]"; };
+	// The part's start and end are the edges of the whole range, which shows at first.
+	CHECK_FALSE(f.has(border("start"), "hidden"));
+	CHECK_FALSE(f.has(border("end"), "hidden"));
+	// Zoomed in around the middle (1 second), neither of the part's ends (0 and 2 seconds) shows.
+	f.app.ui().key(f.window, "H");
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return f.has(border("start"), "hidden") && f.has(border("end"), "hidden"); }));
+	f.app.ui().key(f.window, "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(border("start"), "hidden") && !f.has(border("end"), "hidden"); }));
+}
+
+TEST_CASE("scrolling the audio part editor with Shift and the wheel is no step of its zoom history", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	f.click(of(eventSelector(f.first))); // the focus is in the editor
+	f.selects({f.first});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	// A tenth of what shows per line: scrolled, and still the one step.
+	const Json box = f.box(".ape-display");
+	const Json lane = f.box(".ape-lane[lane=\"0\"]");
+	const ui::Target target{"", 0,
+		ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2))),
+			static_cast<int>(std::lround(lane.at("y").get<double>() + (lane.at("height").get<double>() / 2)))}};
+	f.app.ui().wheel(f.window, target, 0.0F, 2.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.7, 1.7); }));
+	CHECK(f.app.keys().canRun("zoom.undo", *window, zone));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	CHECK(!f.app.keys().canRun("zoom.undo", *window, zone));
 }
 
 TEST_CASE("Create Groove Quantize Preset acts on the selected event of the audio part editor", "[ui]")

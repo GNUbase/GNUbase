@@ -299,7 +299,8 @@ the window's size, not yet one of the lower zone's.
 - `tests/audioparteditor_ui_tests.cpp` drives the app with `ui::Automation`: the toolbar's Quantize section applying
   quantize to the selected event only, choosing a preset, switching Soft Quantize and Warp Quantize and opening the
   panel; Show Part Borders graying out the other parts' events, placing the borders at the active part's start and end
-  with its name, following the active part and switching off; the Solo Editor button and its mode menu
+  with its name, hiding a border outside the stretch shown, following the active part and switching off; the Solo
+  Editor button and its mode menu
   following the engine, the Audition Volume slider's `level` on the Audition button and the play tool, the zoom tool's
   rectangle and Escape dropping it; Open Audio Part Editor with an audio part
   selected, the events at their time and lane, the extra lane, a waveform each, the part row and the Visibility tab's
@@ -369,7 +370,8 @@ the window's size, not yet one of the lower zone's.
   behavior; `tests/stylerules_tests.cpp` allows only user-data background colors in the audio part editor.
 
 - `tests/audioparteditor_ui_tests.cpp` checks the zoom key commands (H, G, Shift+F) and the zoom history through
-  undo and redo, a ruler drag as one step, and a new zoom dropping the redo steps; it checks the ruler's stretch with
+  undo and redo, a ruler drag as one step, Shift and the wheel scrolling without a step, and a new zoom dropping the
+  redo steps; it checks the ruler's stretch with
   the Zoom tool zooming in by 2 around a click and
   with Alt out, no further than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel
   scrolling as far as the parts' end, the plain wheel leaving it, the same over the ruler, a drag in the ruler's lower
