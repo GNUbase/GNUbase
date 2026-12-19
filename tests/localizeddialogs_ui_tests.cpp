@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -769,4 +770,211 @@ TEST_CASE("the recording and click dialogs have no untranslated text in pseudo m
 	audit(app, "metronome-setup", "#metronome-setup");
 	click(app, setup, "#metronome-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
+}
+
+TEST_CASE("the start screen and the Windows dialog have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	const test::TempDir dir;
+
+	// A template and a recent project so that the lists have rows, a user location for a list of its own, and the
+	// hub's Project Location fields.
+	const fs::path library = dir.path() / "library";
+	fs::create_directories(library);
+	app.call("project.saveTemplate", {{"name", "Band"}});
+	app.call("project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}, {"embedMedia", false}});
+	app.call("project.save", {{"path", (library / "Take.dawproject").u8string()}, {"embedMedia", false}});
+	app.call("settings.set", {{"key", "hub.userLocations"}, {"value", Json::array({library.u8string()})}});
+	app.call("settings.set", {{"key", "hub.showProjectLocation"}, {"value", true}});
+	app.appUi().openStartScreen();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "start-screen"); }));
+	waitForElement(app, std::nullopt, "#start-templates listitem");
+	waitForElement(app, std::nullopt, "#start-recent listitem");
+	const ui::WindowId window = audit(app, "start-screen", "#start-screen");
+	CHECK(app.ui().dom(window, "#start-columns .column", 0).at("elements").size() == 3);
+
+	// The context menus of the lists, each open in turn.
+	for (const auto& [list, menu] : {std::pair{"start-templates", "start-templates-menu"},
+			 std::pair{"start-recent", "start-recent-menu"}, std::pair{"start-location-0", "start-locations-menu"}})
+	{
+		INFO(list);
+		waitForElement(app, window, std::string("#") + list + " listitem");
+		app.ui().click(window, {std::string("#") + list + " listitem", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		const Json opened = app.ui().dom(window, std::string("#") + menu, 32).at("elements");
+		REQUIRE(opened.size() == 1);
+		CHECK(opened[0].at("visible") == true);
+		audit(app, "start-screen", "#start-screen");
+		app.ui().key(window, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	click(app, window, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "start-screen"); }));
+
+	// The Windows dialog, listing the project window and the script console.
+	run(app, "window.scriptConsole");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "script-console"); }));
+	run(app, "window.windows");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "windows"); }));
+	waitForElement(app, std::nullopt, "#windows-list listitem");
+	const ui::WindowId windows = audit(app, "windows");
+	// The rows are user data for the audit, but the windows' names come from their documents' titles, which are
+	// translated: the project window's and the script console's rows are checked here.
+	const Json rows = app.ui().dom(windows, "#windows-list listitem", 0).at("elements");
+	size_t named = 0;
+	for (const Json& row : rows)
+	{
+		INFO(row.dump());
+		const std::string text = row.value("text", std::string());
+		CHECK(!text.empty());
+		CHECK(test::translated(text));
+		++named;
+	}
+	CHECK(named >= 2);
+	click(app, windows, "#windows-ok");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "windows"); }));
+}
+
+TEST_CASE("the transport controls and the time display have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 700}, true);
+	app.setDpRatio(0.7F); // the panel's sections, longer in pseudo mode, still fit the smallest runner window
+	app.appUi().showProject();
+
+	// The panel's controls with the menus of the primary time format and of Tap Tempo, and the setup pane that lists
+	// the sections by their labels.
+	run(app, "window.transportPanel");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().transportPanel() != nullptr; }));
+	const ui::WindowId panel = app.appUi().transportPanel()->id();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "transport-panel").second));
+	const auto auditPanel = [&app, panel](const std::string& selector)
+	{
+		const Json elements = app.ui().dom(panel, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements[0].dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	auditPanel("#transport");
+	for (const auto& [button, menu] : {std::pair{"#primary-format", "#primary-format-menu"},
+			 std::pair{"#secondary-format", "#secondary-format-menu"}})
+	{
+		click(app, panel, button);
+		const Json opened = app.ui().dom(panel, menu, 32).at("elements");
+		REQUIRE(opened.size() == 1);
+		CHECK(opened[0].at("visible") == true);
+		auditPanel(menu);
+		app.ui().key(panel, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	app.ui().click(panel, {"#tap-tempo", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.ui().dom(panel, "#tap-tempo-mode-menu", 0).at("elements").at(0).at("visible") == true);
+	auditPanel("#tap-tempo-mode-menu");
+	app.ui().key(panel, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().click(panel, {"#transport", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.ui().dom(panel, "#transport-setup", 0).at("elements").at(0).at("visible") == true);
+	auditPanel("#transport-setup");
+	app.ui().key(panel, "Escape");
+	run(app, "window.transportPanel");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().transportPanel() == nullptr; }));
+
+	// The time display window and its context menu.
+	run(app, "window.timeDisplay");
+	REQUIRE(app.waitUntil([&app] { return app.appUi().timeDisplay() != nullptr; }));
+	const ui::WindowId display = app.appUi().timeDisplay()->id();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::translated(shownDocument(app, "time-display").second));
+	app.ui().click(display, {"#time-display", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json menu = app.ui().dom(display, "#time-display-menu", 32).at("elements");
+	REQUIRE(menu.size() == 1);
+	CHECK(menu[0].at("visible") == true);
+	CHECK(test::translatedTree(menu[0]));
+}
+
+TEST_CASE("the project window's menu bar, toolbar and layout menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.appUi().docking().setVisible("project", "statusLine", true);
+	// A global and a project workspace, so that the Workspaces menu lists items with their type badges.
+	app.call("workspace.add", {{"name", "Two Monitors"}, {"type", "global"}});
+	app.call("workspace.add", {{"name", "Mixing"}, {"type", "project"}});
+	waitForElement(app, std::nullopt, "#workspaces-menu menuitem[workspace-type=project]");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A strip's contents; the grip that docking.cpp adds, with its tooltip, isn't migrated yet.
+	const auto audited = [&app](const std::string& selector)
+	{
+		const Json elements = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		for (const Json& child : elements[0].value("children", Json::array()))
+		{
+			const Json classes = child.value("classes", Json::array());
+			if (std::find(classes.begin(), classes.end(), "strip-grip") != classes.end())
+				continue;
+			INFO(child.dump());
+			CHECK(test::translatedTree(child));
+		}
+	};
+	audited("#menu-bar");
+	audited("#track-list .track-list-header");
+	audited("#status-line");
+	audited("#transport-bar");
+	// The toolbar's sections that show nothing from menus or from C++ that isn't migrated yet: Snap and Grid Type show
+	// the chosen menu entry, Quantize is filled by ui::QuantizePanel and Track Visibility Configurations shows the
+	// active configuration.
+	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
+	REQUIRE(sections.size() >= 8);
+	size_t checked = 0;
+	for (const Json& section : sections)
+	{
+		const std::string id = section.at("attributes").value("section", std::string());
+		if (id == "snap" || id == "gridType" || id == "quantize" || id == "trackVisibility")
+			continue;
+		INFO(section.dump());
+		CHECK(test::translatedTree(section));
+		++checked;
+	}
+	CHECK(checked >= 6);
+
+	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
+	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
+			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
+			 std::pair{"#window-layout", "#window-layout-menu"}, std::pair{"#toolbar-setup", "#toolbar-setup"}})
+	{
+		INFO(button);
+		if (std::string(button) == "#toolbar-setup")
+			app.ui().click(std::nullopt, {"#toolbar", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		else
+			click(app, std::nullopt, button);
+		app.shell().step(std::chrono::milliseconds(0));
+		const Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
+		REQUIRE(opened.size() == 1);
+		CHECK(opened[0].at("visible") == true);
+		INFO(opened[0].dump());
+		// The Dock at Top, Dock at Bottom and Float in Window items that docking.cpp adds aren't migrated yet.
+		Json shownMenu = opened[0];
+		const std::function<void(Json&)> dropDocking = [&dropDocking](Json& node)
+		{
+			Json kept = Json::array();
+			for (Json& child : node.value("children", Json::array()))
+				if (!child.value("attributes", Json::object()).contains("strip-place"))
+				{
+					dropDocking(child);
+					kept.push_back(child);
+				}
+			if (node.contains("children"))
+				node["children"] = kept;
+		};
+		dropDocking(shownMenu);
+		CHECK(test::translatedTree(shownMenu));
+		app.ui().key(std::nullopt, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
 }

@@ -160,55 +160,55 @@
 		}
 	</style>
 </head>
-<body>
+<body data-i18n-document-title="start.title">
 	<dialog id="start-screen">
-		<div class="dialog-titlebar">Projects</div>
+		<div class="dialog-titlebar" data-i18n="start.title"/>
 		<div class="columns" id="start-columns"><!-- the lists of the Projects page, in hub.projectsPageOrder's order --></div>
 		<div class="row audio-settings">
-			<label for="hub-audio-driver">Audio Driver</label>
+			<label for="hub-audio-driver" data-i18n="start.audioDriver"/>
 			<select id="hub-audio-driver"></select>
-			<button id="hub-control-panel">Control Panel...</button>
-			<label for="hub-stereo-output">Select Stereo Output</label>
+			<button id="hub-control-panel" data-i18n="start.controlPanel"/>
+			<label for="hub-stereo-output" data-i18n="start.stereoOutput"/>
 			<select id="hub-stereo-output"></select>
-			<button id="hub-test-signal" type="toggle">Play Test Signal</button>
-			<div id="hub-output-level" title="Output Level"><meter/><meter/></div>
+			<button id="hub-test-signal" type="toggle" data-i18n="start.testSignal"/>
+			<div id="hub-output-level" data-i18n-title="start.outputLevel"><meter/><meter/></div>
 		</div>
 		<div id="start-location" class="hidden">
 			<div class="row">
-				<label for="hub-use-default">Use Default Location</label>
+				<label for="hub-use-default" data-i18n="start.useDefaultLocation"/>
 				<input type="checkbox" id="hub-use-default"/>
 			</div>
 			<div class="row">
-				<label for="hub-default-location">Default Location</label>
+				<label for="hub-default-location" data-i18n="start.defaultLocation"/>
 				<input type="text" id="hub-default-location"/>
-				<button id="hub-browse">Browse...</button>
+				<button id="hub-browse" data-i18n="start.browse"/>
 			</div>
 			<div class="row">
-				<label for="hub-folder-name">Project Folder Name</label>
+				<label for="hub-folder-name" data-i18n="start.projectFolderName"/>
 				<input type="text" id="hub-folder-name"/>
 			</div>
 		</div>
 		<div class="row">
-			<button id="hub-settings" result="hub-settings">Hub Settings...</button>
-			<button result="cancel">Close</button>
+			<button id="hub-settings" result="hub-settings" data-i18n="start.hubSettings"/>
+			<button result="cancel" data-i18n="common.close"/>
 		</div>
 		<menu id="start-templates-menu">
-			<menuitem id="rename-template" result="rename-template">Rename...</menuitem>
-			<menuitem id="delete-template" result="delete-template">Delete...</menuitem>
-			<menuitem id="reveal-template" class="reveal">Show in File Explorer</menuitem>
+			<menuitem id="rename-template" result="rename-template" data-i18n="start.rename"/>
+			<menuitem id="delete-template" result="delete-template" data-i18n="start.delete"/>
+			<menuitem id="reveal-template" class="reveal" data-i18n="start.revealWindows"/>
 		</menu>
 		<menu id="start-recent-menu">
-			<menuitem id="play-preview">Play Project Preview</menuitem>
-			<menuitem id="forget-recent" result="forget-recent">Remove from List</menuitem>
-			<menuitem id="reveal-recent" class="reveal">Show in File Explorer</menuitem>
-			<menuitem id="rename-recent" result="rename-recent">Rename...</menuitem>
-			<menuitem id="delete-recent" result="delete-recent">Delete...</menuitem>
-			<menuitem id="clear-recent" result="clear-recent">Clear List</menuitem>
+			<menuitem id="play-preview" data-i18n="start.playPreview"/>
+			<menuitem id="forget-recent" result="forget-recent" data-i18n="start.removeFromList"/>
+			<menuitem id="reveal-recent" class="reveal" data-i18n="start.revealWindows"/>
+			<menuitem id="rename-recent" result="rename-recent" data-i18n="start.rename"/>
+			<menuitem id="delete-recent" result="delete-recent" data-i18n="start.delete"/>
+			<menuitem id="clear-recent" result="clear-recent" data-i18n="start.clearList"/>
 		</menu>
 		<menu id="start-locations-menu">
-			<menuitem id="reveal-location" class="reveal">Show in File Explorer</menuitem>
-			<menuitem id="rename-location" result="rename-location">Rename...</menuitem>
-			<menuitem id="delete-location" result="delete-location">Delete...</menuitem>
+			<menuitem id="reveal-location" class="reveal" data-i18n="start.revealWindows"/>
+			<menuitem id="rename-location" result="rename-location" data-i18n="start.rename"/>
+			<menuitem id="delete-location" result="delete-location" data-i18n="start.delete"/>
 		</menu>
 	</dialog>
 </body>

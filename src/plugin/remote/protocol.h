@@ -79,7 +79,7 @@ namespace gnubase::plugin::remote
 	inline constexpr std::string_view g_processingError = "the plugin is processing";
 
 	// What a plugin asks of the engine, from its host process: its calls of Host::requestRestart and of the host
-	// extensions. A Notify message carries one with a detail, the flags of the rescan where there are any.
+	// extensions. A Notify message carries one with a detail and, where it needs one, an extra value.
 	enum class Notification : uint8_t
 	{
 		RequestRestart = 1,
@@ -90,9 +90,13 @@ namespace gnubase::plugin::remote
 		RescanAudioPorts = 6, // HostAudioPorts::rescanAudioPorts
 		RescanNotePorts = 7,  // HostNotePorts::rescanNotePorts; detail: HostNotePorts::Rescan flags
 		VoicesChanged = 8,    // HostVoices::voiceInfoChanged
+		GuiRequestResize = 9, // HostGui::guiRequestResize; detail: width, extra: height
+		GuiRequestShow = 10,  // HostGui::guiRequestShow
+		GuiRequestHide = 11,  // HostGui::guiRequestHide
+		GuiClosed = 12,       // HostGui::guiClosed; detail: 1 if the editor was destroyed
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::VoicesChanged);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiClosed);
 
 	struct ControlHeader
 	{

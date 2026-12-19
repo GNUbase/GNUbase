@@ -6,89 +6,89 @@
      context menu is the setup pane #transport-setup (docs/features/docking.md). Tap Tempo's own context menu is the
      Tap Tempo Mode menu #tap-tempo-mode-menu (docs/features/tempo-track.md). The Left and Right Divider (pp. 307, 310)
      keep the sections outside them shown in a transport bar too narrow for all; the transport panel has none. -->
-<div class="transport-section" section="midiAutoQuantize" label="MIDI Auto Quantize" title="MIDI Auto Quantize" default="hidden">
-	<button id="auto-quantize" class="icon-only" field="autoQuantize" title="Automatic MIDI Record Quantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>
+<div class="transport-section" section="midiAutoQuantize" data-i18n-label="transport.section.midiAutoQuantize" data-i18n-title="transport.section.midiAutoQuantize" default="hidden">
+	<button id="auto-quantize" class="icon-only" field="autoQuantize" data-i18n-title="transport.autoQuantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>
 </div>
-<div class="transport-section transport-divider" section="leftDivider" label="Left Divider" title="Left Divider" divider="left" default="hidden"/>
-<div class="transport-section" section="locators" label="Locators" title="Locators">
-	<button id="go-to-left" command="transport.locate" parameters='{"target": "leftLocator"}' title="Go to Left Locator Position">L</button>
-	<textdisplay id="left-locator" class="display" time="left" title="Left Locator Position"/>
-	<button id="go-to-right" command="transport.locate" parameters='{"target": "rightLocator"}' title="Go to Right Locator Position">R</button>
-	<textdisplay id="right-locator" class="display" time="right" title="Right Locator Position"/>
+<div class="transport-section transport-divider" section="leftDivider" data-i18n-label="transport.section.leftDivider" data-i18n-title="transport.section.leftDivider" divider="left" default="hidden"/>
+<div class="transport-section" section="locators" data-i18n-label="transport.section.locators" data-i18n-title="transport.section.locators">
+	<button id="go-to-left" command="transport.locate" parameters='{"target": "leftLocator"}' data-i18n-title="transport.goToLeft" data-i18n="transport.left"/>
+	<textdisplay id="left-locator" class="display" time="left" data-i18n-title="transport.leftLocator"/>
+	<button id="go-to-right" command="transport.locate" parameters='{"target": "rightLocator"}' data-i18n-title="transport.goToRight" data-i18n="transport.right"/>
+	<textdisplay id="right-locator" class="display" time="right" data-i18n-title="transport.rightLocator"/>
 </div>
-<div class="transport-section" section="locatorRange" label="Locator Range Duration" title="Locator Range Duration">
-	<button id="locators-to-selection" command="edit.locatorsToSelection" title="Locators to Selection">Sel</button>
-	<textdisplay id="locator-range" class="display" time="length" title="Locator Range Duration"/>
+<div class="transport-section" section="locatorRange" data-i18n-label="transport.section.locatorRange" data-i18n-title="transport.section.locatorRange">
+	<button id="locators-to-selection" command="edit.locatorsToSelection" data-i18n-title="transport.locatorsToSelection" data-i18n="transport.selection"/>
+	<textdisplay id="locator-range" class="display" time="length" data-i18n-title="transport.section.locatorRange"/>
 </div>
-<div class="transport-section" section="punchPoints" label="Punch Points" title="Punch Points">
-	<button id="punch-in" class="icon-only" command="transport.toggle" parameters='{"setting": "punchIn"}' state="punchIn" title="Punch In"><svg class="icon" src="../icons/transport-punch-in.svg"/></button>
-	<button id="punch-out" class="icon-only" command="transport.toggle" parameters='{"setting": "punchOut"}' state="punchOut" title="Punch Out"><svg class="icon" src="../icons/transport-punch-out.svg"/></button>
+<div class="transport-section" section="punchPoints" data-i18n-label="transport.section.punchPoints" data-i18n-title="transport.section.punchPoints">
+	<button id="punch-in" class="icon-only" command="transport.toggle" parameters='{"setting": "punchIn"}' state="punchIn" data-i18n-title="transport.punchIn"><svg class="icon" src="../icons/transport-punch-in.svg"/></button>
+	<button id="punch-out" class="icon-only" command="transport.toggle" parameters='{"setting": "punchOut"}' state="punchOut" data-i18n-title="transport.punchOut"><svg class="icon" src="../icons/transport-punch-out.svg"/></button>
 </div>
-<div class="transport-section" section="transportControls" label="Transport Controls" title="Transport Controls">
-	<button id="previous-marker" class="icon-only" command="locate.previousMarker" title="Go to Previous Marker/Zero"><svg class="icon" src="../icons/transport-to-start.svg"/></button>
-	<button id="next-marker" class="icon-only" command="locate.nextMarker" title="Go to Next Marker/Project End"><svg class="icon" src="../icons/transport-to-end.svg"/></button>
-	<button id="rewind" class="icon-only" command="wind.rewind" hold="" title="Rewind"><svg class="icon" src="../icons/transport-rewind.svg"/></button>
-	<button id="forward" class="icon-only" command="wind.forward" hold="" title="Forward"><svg class="icon" src="../icons/transport-forward.svg"/></button>
-	<button id="cycle" class="icon-only" command="transport.toggle" parameters='{"setting": "cycle"}' state="cycle" title="Cycle"><svg class="icon" src="../icons/transport-loop.svg"/></button>
-	<button id="stop" class="icon-only" command="transport.stop" title="Stop"><svg class="icon" src="../icons/transport-stop.svg"/></button>
-	<button id="start" class="icon-only" command="transport.play" state="playing" title="Start"><svg class="icon" src="../icons/transport-play.svg"/></button>
-	<button id="record" class="icon-only" command="transport.toggle" parameters='{"setting": "record"}' state="recording" waiting="recordWaiting" title="Record"><svg class="icon" src="../icons/transport-record.svg"/></button>
+<div class="transport-section" section="transportControls" data-i18n-label="transport.section.transportControls" data-i18n-title="transport.section.transportControls">
+	<button id="previous-marker" class="icon-only" command="locate.previousMarker" data-i18n-title="transport.previousMarker"><svg class="icon" src="../icons/transport-to-start.svg"/></button>
+	<button id="next-marker" class="icon-only" command="locate.nextMarker" data-i18n-title="transport.nextMarker"><svg class="icon" src="../icons/transport-to-end.svg"/></button>
+	<button id="rewind" class="icon-only" command="wind.rewind" hold="" data-i18n-title="transport.rewind"><svg class="icon" src="../icons/transport-rewind.svg"/></button>
+	<button id="forward" class="icon-only" command="wind.forward" hold="" data-i18n-title="transport.forward"><svg class="icon" src="../icons/transport-forward.svg"/></button>
+	<button id="cycle" class="icon-only" command="transport.toggle" parameters='{"setting": "cycle"}' state="cycle" data-i18n-title="transport.cycle"><svg class="icon" src="../icons/transport-loop.svg"/></button>
+	<button id="stop" class="icon-only" command="transport.stop" data-i18n-title="transport.stop"><svg class="icon" src="../icons/transport-stop.svg"/></button>
+	<button id="start" class="icon-only" command="transport.play" state="playing" data-i18n-title="transport.start"><svg class="icon" src="../icons/transport-play.svg"/></button>
+	<button id="record" class="icon-only" command="transport.toggle" parameters='{"setting": "record"}' state="recording" waiting="recordWaiting" data-i18n-title="transport.record"><svg class="icon" src="../icons/transport-record.svg"/></button>
 </div>
-<div class="transport-section" section="timeDisplays" label="Time Displays" title="Time Displays">
-	<button id="primary-format" class="icon-only" menu="primary-format-menu" title="Select Primary Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
-	<textdisplay id="primary-time" class="display primary-time" time="position" format="primary" title="Primary Time Display"/>
-	<button id="exchange-formats" class="icon-only" command="time.exchangeFormats" title="Exchange Time Formats"><svg class="icon" src="../icons/general-redo.svg"/></button>
-	<button id="secondary-format" class="icon-only" menu="secondary-format-menu" title="Select Secondary Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
-	<textdisplay id="secondary-time" class="display" time="position" format="secondary" title="Secondary Time Display"/>
+<div class="transport-section" section="timeDisplays" data-i18n-label="transport.section.timeDisplays" data-i18n-title="transport.section.timeDisplays">
+	<button id="primary-format" class="icon-only" menu="primary-format-menu" data-i18n-title="transport.selectPrimary"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+	<textdisplay id="primary-time" class="display primary-time" time="position" format="primary" data-i18n-title="transport.primaryTime"/>
+	<button id="exchange-formats" class="icon-only" command="time.exchangeFormats" data-i18n-title="transport.exchange"><svg class="icon" src="../icons/general-redo.svg"/></button>
+	<button id="secondary-format" class="icon-only" menu="secondary-format-menu" data-i18n-title="transport.selectSecondary"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
+	<textdisplay id="secondary-time" class="display" time="position" format="secondary" data-i18n-title="transport.secondaryTime"/>
 </div>
-<div class="transport-section" section="prePostRoll" label="Pre-roll &amp; Post-roll" title="Pre-roll &amp; Post-roll" default="hidden">
-	<button id="pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}' state="preRoll" title="Activate Pre-roll">Pre</button>
-	<textdisplay id="pre-roll-amount" class="display" time="preRollAmount" title="Pre-roll Amount"/>
-	<button id="post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}' state="postRoll" title="Activate Post-roll">Post</button>
-	<textdisplay id="post-roll-amount" class="display" time="postRollAmount" title="Post-roll Amount"/>
+<div class="transport-section" section="prePostRoll" data-i18n-label="transport.section.prePostRoll" data-i18n-title="transport.section.prePostRoll" default="hidden">
+	<button id="pre-roll" command="transport.toggle" parameters='{"setting": "preRoll"}' state="preRoll" data-i18n-title="transport.preRoll" data-i18n="transport.pre"/>
+	<textdisplay id="pre-roll-amount" class="display" time="preRollAmount" data-i18n-title="transport.preRollAmount"/>
+	<button id="post-roll" command="transport.toggle" parameters='{"setting": "postRoll"}' state="postRoll" data-i18n-title="transport.postRoll" data-i18n="transport.post"/>
+	<textdisplay id="post-roll-amount" class="display" time="postRollAmount" data-i18n-title="transport.postRollAmount"/>
 </div>
-<div class="transport-section" section="tempoSignature" label="Tempo &amp; Time Signature" title="Tempo &amp; Time Signature">
-	<button id="tempo-track" class="icon-only" field="tempoTrack" title="Activate Tempo Track"><svg class="icon" src="../icons/transport-tempo-track.svg"/></button>
-	<valuefield id="tempo" field="tempo" min="1" max="999" step="1" decimals="3" title="Tempo"/>
-	<button id="tap-tempo" class="icon-only" field="tap" contextmenu="tap-tempo-mode-menu" title="Tap Tempo"><svg class="icon" src="../icons/transport-tap-tempo.svg"/></button>
-	<textdisplay id="signature" class="display" field="signature" title="Time Signature"/>
+<div class="transport-section" section="tempoSignature" data-i18n-label="transport.section.tempoSignature" data-i18n-title="transport.section.tempoSignature">
+	<button id="tempo-track" class="icon-only" field="tempoTrack" data-i18n-title="transport.tempoTrack"><svg class="icon" src="../icons/transport-tempo-track.svg"/></button>
+	<valuefield id="tempo" field="tempo" min="1" max="999" step="1" decimals="3" data-i18n-title="transport.tempo"/>
+	<button id="tap-tempo" class="icon-only" field="tap" contextmenu="tap-tempo-mode-menu" data-i18n-title="transport.tapTempo"><svg class="icon" src="../icons/transport-tap-tempo.svg"/></button>
+	<textdisplay id="signature" class="display" field="signature" data-i18n-title="transport.signature"/>
 </div>
-<div class="transport-section transport-divider" section="rightDivider" label="Right Divider" title="Right Divider" divider="right" default="hidden"/>
-<div class="transport-section" section="click" label="Click &amp; Count-in" title="Click &amp; Count-in">
-	<button id="metronome" class="icon-only" command="transport.toggle" parameters='{"setting": "metronome"}' state="metronome" title="Activate Metronome Click"><svg class="icon" src="../icons/transport-metronome.svg"/></button>
-	<button id="count-in" class="icon-only" field="countIn" title="Activate Count-in">123</button>
-	<button id="metronome-setup-button" class="icon-only" command="window.metronomeSetup" title="Open Metronome Setup"><svg class="icon" src="../icons/general-settings.svg"/></button>
+<div class="transport-section transport-divider" section="rightDivider" data-i18n-label="transport.section.rightDivider" data-i18n-title="transport.section.rightDivider" divider="right" default="hidden"/>
+<div class="transport-section" section="click" data-i18n-label="transport.section.click" data-i18n-title="transport.section.click">
+	<button id="metronome" class="icon-only" command="transport.toggle" parameters='{"setting": "metronome"}' state="metronome" data-i18n-title="transport.metronome"><svg class="icon" src="../icons/transport-metronome.svg"/></button>
+	<button id="count-in" class="icon-only" field="countIn" data-i18n-title="transport.countIn">123</button>
+	<button id="metronome-setup-button" class="icon-only" command="window.metronomeSetup" data-i18n-title="transport.metronomeSetup"><svg class="icon" src="../icons/general-settings.svg"/></button>
 </div>
-<div class="transport-section" section="clickPattern" label="Click Pattern" title="Click Pattern" default="hidden">
-	<button id="click-pattern" field="clickPattern" title="Click Pattern at Project Cursor"/>
+<div class="transport-section" section="clickPattern" data-i18n-label="transport.section.clickPattern" data-i18n-title="transport.section.clickPattern" default="hidden">
+	<button id="click-pattern" field="clickPattern" data-i18n-title="transport.clickPatternAtCursor"/>
 </div>
 <menu id="transport-setup" class="setup-pane">
 	<div setup-presets="transport"/>
-	<button setup-preset-save="transport">Save Preset</button>
-	<button setup-all="transport">Show All</button>
-	<button setup-reset="transport">Reset All</button>
+	<button setup-preset-save="transport" data-i18n="setup.savePreset"/>
+	<button setup-all="transport" data-i18n="setup.showAll"/>
+	<button setup-reset="transport" data-i18n="setup.resetAll"/>
 	<div setup="transport"/>
 </menu>
 <!-- Where the tempo that Tap Tempo beats goes (reference manual p. 1458) -->
 <menu id="tap-tempo-mode-menu">
-	<menuitem tap-mode="auto">Automatic</menuitem>
-	<menuitem tap-mode="selection">Insert Tempo Event at Selection Start</menuitem>
-	<menuitem tap-mode="playbackStart">Insert Tempo Event at Last Playback Start Position</menuitem>
-	<menuitem tap-mode="cursor">Insert Tempo Event at Cursor Position</menuitem>
-	<menuitem tap-mode="project">Set Project Tempo</menuitem>
-	<menuitem tap-mode="display">Display Only</menuitem>
+	<menuitem tap-mode="auto" data-i18n="transport.tapAuto"/>
+	<menuitem tap-mode="selection" data-i18n="transport.tapSelection"/>
+	<menuitem tap-mode="playbackStart" data-i18n="transport.tapPlaybackStart"/>
+	<menuitem tap-mode="cursor" data-i18n="transport.tapCursor"/>
+	<menuitem tap-mode="project" data-i18n="transport.tapProject"/>
+	<menuitem tap-mode="display" data-i18n="transport.tapDisplay"/>
 </menu>
 <menu id="primary-format-menu">
-	<menuitem slot="primary" format="barsBeats">Bars+Beats</menuitem>
-	<menuitem slot="primary" format="seconds">Seconds</menuitem>
-	<menuitem slot="primary" format="timecode">Timecode</menuitem>
-	<menuitem slot="primary" format="samples">Samples</menuitem>
-	<menuitem slot="primary" format="userFrames">fps (User)</menuitem>
+	<menuitem slot="primary" format="barsBeats" data-i18n="timeFormat.barsBeats"/>
+	<menuitem slot="primary" format="seconds" data-i18n="timeFormat.seconds"/>
+	<menuitem slot="primary" format="timecode" data-i18n="timeFormat.timecode"/>
+	<menuitem slot="primary" format="samples" data-i18n="timeFormat.samples"/>
+	<menuitem slot="primary" format="userFrames" data-i18n="timeFormat.userFrames"/>
 </menu>
 <menu id="secondary-format-menu">
-	<menuitem slot="secondary" format="barsBeats">Bars+Beats</menuitem>
-	<menuitem slot="secondary" format="seconds">Seconds</menuitem>
-	<menuitem slot="secondary" format="timecode">Timecode</menuitem>
-	<menuitem slot="secondary" format="samples">Samples</menuitem>
-	<menuitem slot="secondary" format="userFrames">fps (User)</menuitem>
+	<menuitem slot="secondary" format="barsBeats" data-i18n="timeFormat.barsBeats"/>
+	<menuitem slot="secondary" format="seconds" data-i18n="timeFormat.seconds"/>
+	<menuitem slot="secondary" format="timecode" data-i18n="timeFormat.timecode"/>
+	<menuitem slot="secondary" format="samples" data-i18n="timeFormat.samples"/>
+	<menuitem slot="secondary" format="userFrames" data-i18n="timeFormat.userFrames"/>
 </menu>

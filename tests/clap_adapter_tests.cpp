@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -71,6 +73,7 @@ namespace
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
+								public plugin::HostGui,
 								public plugin::HostTimers,
 								public plugin::HostFileDescriptors
 	{
@@ -81,8 +84,8 @@ namespace
 		void* extension(std::string_view id) override
 		{
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostTimers, plugin::HostFileDescriptors>(
-				this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostGui, plugin::HostTimers,
+				plugin::HostFileDescriptors>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -92,6 +95,29 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans |= what; }
+		bool guiRequestResize(uint32_t width, uint32_t height) override
+		{
+			guiResizeWidth = width;
+			guiResizeHeight = height;
+			++guiResizeRequests;
+			return allowGuiRequests;
+		}
+		bool guiRequestShow() override
+		{
+			++guiShowRequests;
+			return allowGuiRequests;
+		}
+		bool guiRequestHide() override
+		{
+			++guiHideRequests;
+			return allowGuiRequests;
+		}
+		void guiClosed(bool destroyed) override
+		{
+			guiClosedDestroyed = destroyed;
+			++guiClosedCalls;
+		}
+		void guiKeyUnhandled(const plugin::KeyEvent& /*key*/) override {}
 		uint32_t registerTimer(uint32_t periodMs) override
 		{
 			timerPeriod = periodMs;
@@ -130,6 +156,14 @@ namespace
 		std::atomic<int> dirty{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
+		std::atomic<int> guiResizeRequests{0};
+		std::atomic<uint32_t> guiResizeWidth{0};
+		std::atomic<uint32_t> guiResizeHeight{0};
+		std::atomic<int> guiShowRequests{0};
+		std::atomic<int> guiHideRequests{0};
+		std::atomic<int> guiClosedCalls{0};
+		std::atomic<bool> guiClosedDestroyed{false};
+		std::atomic<bool> allowGuiRequests{true};
 		std::atomic<uint32_t> timerPeriod{0};
 		std::atomic<uint32_t> registeredTimer{0};
 		std::atomic<uint32_t> unregisteredTimer{0};
@@ -151,6 +185,19 @@ namespace
 		double value = -1.0;
 		REQUIRE(ext<plugin::Params>(plugin).paramValue(param, value));
 		return value;
+	}
+
+	template <typename Condition>
+	bool eventually(Condition condition, std::chrono::milliseconds timeout = test::g_waitTimeout)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return true;
 	}
 
 	// A test plugin twice, initialized: through the CLAP adapter from its file, and through the test format.
@@ -499,9 +546,27 @@ namespace
 			int fdCallbacks = 0;
 			int lastFd = -1;
 			uint32_t lastFdFlags = 0;
+			// The fake editor.
+			bool guiCreated = false;
+			bool guiFloating = false;
+			std::string guiApi;
+			std::string guiTitle;
+			std::string guiTransientApi;
+			uint64_t guiTransientHandle = 0;
+			uint32_t guiWidth = 640;
+			uint32_t guiHeight = 480;
+			bool guiResizeHints = true; // what get_resize_hints says
+			int guiResizeHintCalls = 0;
+			int guiCanResizeCalls = 0;
+			int guiAdjustSizeCalls = 0;
+			int guiSetSizeCalls = 0;
+			int guiSetParentCalls = 0;
+			bool guiResizeResult = false;  // what the plugin's request_resize got
+			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
 		};
 
 		Record g_record;
+		bool g_offerGui = true;
 
 		const clap_host_t* g_host = nullptr;
 
@@ -597,6 +662,14 @@ namespace
 			hostExtension<clap_host_state_t>(CLAP_EXT_STATE)->mark_dirty(g_host);
 			hostExtension<clap_host_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)->rescan(g_host, CLAP_AUDIO_PORTS_RESCAN_NAMES);
 			hostExtension<clap_host_note_ports_t>(CLAP_EXT_NOTE_PORTS)->rescan(g_host, CLAP_NOTE_PORTS_RESCAN_NAMES);
+			if (const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI); hostGui != nullptr)
+			{
+				hostGui->resize_hints_changed(g_host);
+				static_cast<void>(hostGui->request_resize(g_host, 300, 200));
+				static_cast<void>(hostGui->request_show(g_host));
+				static_cast<void>(hostGui->request_hide(g_host));
+				hostGui->closed(g_host, true);
+			}
 		}
 
 		clap_process_status process(const clap_plugin_t* /*plugin*/, const clap_process_t* process)
@@ -802,6 +875,180 @@ namespace
 			return true;
 		}
 
+		// ---- Gui: a fake editor, so tests can drive the adapter's Gui extension and its host requests ----
+
+		const char* const g_windowApis[] = {
+			CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_X11, CLAP_WINDOW_API_WAYLAND};
+
+		bool knownWindowApi(const char* api)
+		{
+			if (api == nullptr)
+				return false;
+			return std::any_of(std::begin(g_windowApis), std::end(g_windowApis),
+				[api](const char* each) { return std::strcmp(api, each) == 0; });
+		}
+
+		uint64_t windowHandle(const clap_window_t* window)
+		{
+			if (window == nullptr || window->api == nullptr)
+				return 0;
+			if (std::strcmp(window->api, CLAP_WINDOW_API_X11) == 0)
+				return static_cast<uint64_t>(window->x11);
+			return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(window->ptr));
+		}
+
+		bool guiIsApiSupported(const clap_plugin_t* /*plugin*/, const char* api, bool floating)
+		{
+			if (!knownWindowApi(api))
+				return false;
+			return std::strcmp(api, CLAP_WINDOW_API_WAYLAND) != 0 || floating;
+		}
+
+		bool guiCreate(const clap_plugin_t* /*plugin*/, const char* api, bool floating)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (g_record.guiCreated || !guiIsApiSupported(nullptr, api, floating))
+				return false;
+			g_record.guiCreated = true;
+			g_record.guiFloating = floating;
+			g_record.guiApi = api;
+			g_record.guiWidth = 640;
+			g_record.guiHeight = 480;
+			return true;
+		}
+
+		void guiDestroy(const clap_plugin_t* /*plugin*/)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.guiCreated = false;
+			g_record.guiApi.clear();
+			g_record.guiTitle.clear();
+		}
+
+		bool guiSetScale(const clap_plugin_t* /*plugin*/, double scale)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			return g_record.guiCreated && scale > 0.0;
+		}
+
+		bool guiGetSize(const clap_plugin_t* /*plugin*/, uint32_t* width, uint32_t* height)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (!g_record.guiCreated || width == nullptr || height == nullptr)
+				return false;
+			*width = g_record.guiWidth;
+			*height = g_record.guiHeight;
+			return true;
+		}
+
+		bool guiCanResize(const clap_plugin_t* /*plugin*/)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.guiCanResizeCalls;
+			return g_record.guiCreated;
+		}
+
+		bool guiGetResizeHints(const clap_plugin_t* /*plugin*/, clap_gui_resize_hints_t* hints)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.guiResizeHintCalls;
+			if (!g_record.guiCreated || hints == nullptr)
+				return false;
+			*hints = clap_gui_resize_hints_t{};
+			hints->can_resize_horizontally = g_record.guiResizeHints;
+			hints->can_resize_vertically = g_record.guiResizeHints;
+			return true;
+		}
+
+		bool guiAdjustSize(const clap_plugin_t* /*plugin*/, uint32_t* width, uint32_t* height)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.guiAdjustSizeCalls;
+			if (!g_record.guiCreated || width == nullptr || height == nullptr)
+				return false;
+			*width = ((*width + 15) / 16) * 16;
+			*height = ((*height + 15) / 16) * 16;
+			return true;
+		}
+
+		bool guiSetSize(const clap_plugin_t* /*plugin*/, uint32_t width, uint32_t height)
+		{
+			{
+				const std::scoped_lock lock(g_record.mutex);
+				++g_record.guiSetSizeCalls;
+				if (!g_record.guiCreated || width == 0 || height == 0)
+					return false;
+				g_record.guiWidth = width;
+				g_record.guiHeight = height;
+			}
+			const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI);
+			const bool accepted = hostGui != nullptr && hostGui->request_resize != nullptr &&
+				hostGui->request_resize(g_host, width, height);
+			const std::scoped_lock lock(g_record.mutex);
+			g_record.guiResizeResult = accepted;
+			return true;
+		}
+
+		bool guiSetParent(const clap_plugin_t* /*plugin*/, const clap_window_t* window)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			++g_record.guiSetParentCalls;
+			if (!g_record.guiCreated || g_record.guiFloating || window == nullptr || window->api == nullptr)
+				return false;
+			return g_record.guiApi == window->api && windowHandle(window) != 0;
+		}
+
+		bool guiSetTransient(const clap_plugin_t* /*plugin*/, const clap_window_t* window)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (!g_record.guiCreated || !g_record.guiFloating || window == nullptr || window->api == nullptr)
+				return false;
+			if (g_record.guiApi != window->api || windowHandle(window) == 0)
+				return false;
+			g_record.guiTransientApi = window->api;
+			g_record.guiTransientHandle = windowHandle(window);
+			return true;
+		}
+
+		void guiSuggestTitle(const clap_plugin_t* /*plugin*/, const char* title)
+		{
+			const std::scoped_lock lock(g_record.mutex);
+			if (g_record.guiCreated && title != nullptr)
+				g_record.guiTitle = title;
+		}
+
+		bool guiShow(const clap_plugin_t* /*plugin*/)
+		{
+			{
+				const std::scoped_lock lock(g_record.mutex);
+				if (!g_record.guiCreated)
+					return false;
+			}
+			if (const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI);
+				hostGui != nullptr && hostGui->request_show != nullptr)
+				hostGui->request_show(g_host);
+			return true;
+		}
+
+		bool guiHide(const clap_plugin_t* /*plugin*/)
+		{
+			bool floating = false;
+			{
+				const std::scoped_lock lock(g_record.mutex);
+				if (!g_record.guiCreated)
+					return false;
+				floating = g_record.guiFloating;
+			}
+			if (const auto* hostGui = hostExtension<clap_host_gui_t>(CLAP_EXT_GUI); hostGui != nullptr)
+			{
+				if (hostGui->request_hide != nullptr)
+					hostGui->request_hide(g_host);
+				if (floating && hostGui->closed != nullptr)
+					hostGui->closed(g_host, false);
+			}
+			return true;
+		}
+
 		const clap_plugin_audio_ports_t g_audioPorts = {audioPortCount, audioPortInfo};
 		const clap_plugin_note_ports_t g_notePorts = {
 			[](const clap_plugin_t*, bool) -> uint32_t { return 1; }, notePortInfo};
@@ -827,6 +1074,9 @@ namespace
 				g_record.renderMode = mode;
 				return true;
 			}};
+		const clap_plugin_gui_t g_gui = {guiIsApiSupported, [](const clap_plugin_t*, const char**, bool*)
+			{ return false; }, guiCreate, guiDestroy, guiSetScale, guiGetSize, guiCanResize, guiGetResizeHints,
+			guiAdjustSize, guiSetSize, guiSetParent, guiSetTransient, guiSuggestTitle, guiShow, guiHide};
 
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
@@ -841,6 +1091,8 @@ namespace
 
 		const void* extension(const clap_plugin_t* /*plugin*/, const char* id)
 		{
+			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
+				return g_offerGui ? &g_gui : nullptr;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_NOTE_PORTS, &g_notePorts}, {CLAP_EXT_NOTE_NAME, &g_noteNames},
 				{CLAP_EXT_REMOTE_CONTROLS, &g_remoteControls}, {CLAP_EXT_TIMER_SUPPORT, &g_timerSupport},
@@ -861,6 +1113,12 @@ namespace
 		const char* const g_features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_FILTER, nullptr};
 		const clap_plugin_descriptor_t g_descriptor = {CLAP_VERSION, "org.gnubase.test.recorder", "Recorder", "GNUbase",
 			"", "", "", "2.1.0", "Records what reaches it", g_features};
+
+		void destroy(const clap_plugin_t* /*plugin*/)
+		{
+			g_record.guiOpenAtDestroy = g_record.guiCreated;
+			g_host = nullptr;
+		}
 
 		bool init(const clap_plugin_t* /*plugin*/)
 		{
@@ -963,7 +1221,7 @@ namespace
 		const clap_preset_discovery_factory_t g_presetFactory = {
 			presetFactoryCount, presetFactoryDescriptor, presetFactoryCreate};
 
-		const clap_plugin_t g_plugin = {&g_descriptor, nullptr, init, [](const clap_plugin_t*) { g_host = nullptr; },
+		const clap_plugin_t g_plugin = {&g_descriptor, nullptr, init, destroy,
 			[](const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }, [](const clap_plugin_t*) {},
 			[](const clap_plugin_t*) { return true; }, [](const clap_plugin_t*) {}, [](const clap_plugin_t*) {},
 			process, extension, [](const clap_plugin_t*) { ++g_record.mainThreadCalls; }};
@@ -1241,6 +1499,199 @@ TEST_CASE("each CLAP test plugin sounds the same in the shipped host's CLAP form
 		CHECK(sounded);
 		CHECK(!hosted.slot().failed());
 		CHECK(valueOf(hosted.slot().plugin(), first.id) == valueOf(inProcess.slot().plugin(), first.id));
+	}
+}
+
+TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the host", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.guiCreated = false;
+		recorder::g_record.guiResizeHints = true;
+		recorder::g_record.guiResizeHintCalls = 0;
+		recorder::g_record.guiCanResizeCalls = 0;
+		recorder::g_record.guiAdjustSizeCalls = 0;
+		recorder::g_record.guiSetSizeCalls = 0;
+		recorder::g_record.guiSetParentCalls = 0;
+		recorder::g_record.guiTitle.clear();
+		recorder::g_record.guiTransientApi.clear();
+		recorder::g_record.guiTransientHandle = 0;
+		recorder::g_record.guiOpenAtDestroy = false;
+	}
+	auto* gui = plugin::extension<plugin::Gui>(*plugin);
+	REQUIRE(gui != nullptr);
+
+	// The adapter supports floating editors only; embedded parenting waits for the editor window design of #69.
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	uint32_t width = 0;
+	uint32_t height = 0;
+	CHECK(!gui->guiSize(width, height));
+	CHECK(!gui->guiCanResize());
+	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiCreated);
+	}
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
+	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.guiCreated);
+		CHECK(recorder::g_record.guiFloating);
+		CHECK(recorder::g_record.guiApi == CLAP_WINDOW_API_WIN32);
+		CHECK(recorder::g_record.guiTitle == "Recorder"); // suggested from the descriptor's name
+	}
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 640);
+	CHECK(height == 480);
+	// CLAP allows can_resize, get_resize_hints, adjust_size and set_size only on embedded windows, so the adapter
+	// does not call them on its floating editors and reports that they cannot be resized by the host.
+	CHECK(!gui->guiCanResize());
+	width = 101;
+	height = 37;
+	CHECK(!gui->guiAdjustSize(width, height));
+	CHECK(width == 101);
+	CHECK(height == 37);
+	CHECK(!gui->guiSetSize(800, 600));
+	width = 0;
+	height = 0;
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 640);
+	CHECK(height == 480);
+	CHECK(host.guiResizeRequests == 0);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.guiResizeHintCalls == 0);
+		CHECK(recorder::g_record.guiCanResizeCalls == 0);
+		CHECK(recorder::g_record.guiAdjustSizeCalls == 0);
+		CHECK(recorder::g_record.guiSetSizeCalls == 0);
+	}
+	CHECK(gui->guiSetScale(1.5));
+	CHECK(!gui->guiSetScale(0.0));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.guiSetParentCalls == 0);
+	}
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Wayland, 0, "xdg-7"}));
+	CHECK(gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.guiTransientApi == CLAP_WINDOW_API_WIN32);
+		CHECK(recorder::g_record.guiTransientHandle == 0x1234);
+	}
+	CHECK(gui->guiShow());
+	CHECK(host.guiShowRequests == 1);
+	CHECK(gui->guiHide());
+	CHECK(host.guiHideRequests == 1);
+	CHECK(host.guiClosedCalls == 1);
+	CHECK(!host.guiClosedDestroyed);
+	gui->guiDestroy();
+	CHECK(!gui->guiSize(width, height));
+	CHECK(!gui->guiShow());
+	CHECK(!gui->guiCanResize());
+
+	// An editor still open when the plugin is destroyed is destroyed first.
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
+	plugin = nullptr;
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiOpenAtDestroy);
+		CHECK(!recorder::g_record.guiCreated);
+	}
+
+	// A plugin without clap.gui has no Gui extension through the adapter.
+	plugin = nullptr;
+	struct NoGui
+	{
+		NoGui() { recorder::g_offerGui = false; }
+		~NoGui() { recorder::g_offerGui = true; }
+		NoGui(const NoGui&) = delete;
+		NoGui& operator=(const NoGui&) = delete;
+	};
+	const NoGui noGui;
+	plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	CHECK(plugin::extension<plugin::Gui>(*plugin) == nullptr);
+}
+
+TEST_CASE("a CLAP test plugin's editor passes through a host process in every hosting mode", "[integration]")
+{
+	engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	engine::plugins::HostManager manager(options);
+	RecordingHost host;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({clapId("gain"), testPlugin("gain"), "GNUbase"}, &host);
+	REQUIRE(remote->init());
+	auto* gui = plugin::extension<plugin::Gui>(*remote);
+	REQUIRE(gui != nullptr);
+	for (const engine::plugins::HostingMode mode :
+		{engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
+			engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
+	{
+		INFO(engine::plugins::toString(mode));
+		CHECK(manager.setMode(mode).get().empty());
+		host.guiResizeRequests = 0;
+		host.guiResizeWidth = 0;
+		host.guiResizeHeight = 0;
+		host.guiShowRequests = 0;
+		host.guiHideRequests = 0;
+		host.guiClosedCalls = 0;
+		host.guiClosedDestroyed = false;
+		host.allowGuiRequests = true;
+
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
+		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
+		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		uint32_t width = 0;
+		uint32_t height = 0;
+		CHECK(!gui->guiSize(width, height));
+		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
+		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
+		REQUIRE(gui->guiSize(width, height));
+		CHECK(width == 640);
+		CHECK(height == 480);
+		CHECK(!gui->guiCanResize());
+		width = 101;
+		height = 37;
+		CHECK(!gui->guiAdjustSize(width, height));
+		CHECK(width == 101);
+		CHECK(height == 37);
+		CHECK(!gui->guiSetSize(800, 600));
+		width = 0;
+		height = 0;
+		REQUIRE(gui->guiSize(width, height));
+		CHECK(width == 640);
+		CHECK(height == 480);
+		CHECK(gui->guiSetScale(1.5));
+		CHECK(!gui->guiSetScale(0.0));
+		CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+		CHECK(!gui->guiSetTransient({plugin::WindowApi::Wayland, 0, "xdg-7"}));
+		CHECK(gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+		CHECK(gui->guiShow());
+		CHECK(gui->guiHide());
+		CHECK(eventually(
+			[&]
+			{
+				return host.guiResizeRequests.load() == 1 && host.guiShowRequests.load() == 1 &&
+					host.guiHideRequests.load() == 1 && host.guiClosedCalls.load() == 1;
+			}));
+		CHECK(host.guiResizeWidth == 640);
+		CHECK(host.guiResizeHeight == 480);
+		CHECK(!host.guiClosedDestroyed);
+		gui->guiDestroy();
+		CHECK(!gui->guiSize(width, height));
 	}
 }
 
@@ -1997,6 +2448,10 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.dirty == 0);
 	CHECK(host.audioPortRescans == 0);
 	CHECK(host.notePortRescans == 0);
+	CHECK(host.guiResizeRequests == 0);
+	CHECK(host.guiShowRequests == 0);
+	CHECK(host.guiHideRequests == 0);
+	CHECK(host.guiClosedCalls == 0);
 	plugin->onMainThread();
 	CHECK(host.rescans == plugin::HostParams::Values);
 	CHECK(host.latencyChanges == 1);
@@ -2004,15 +2459,28 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.dirty == 1);
 	CHECK(host.audioPortRescans == 1);
 	CHECK(host.notePortRescans == plugin::HostNotePorts::Names);
+	CHECK(host.guiResizeRequests == 1);
+	CHECK(host.guiResizeWidth == 300);
+	CHECK(host.guiResizeHeight == 200);
+	CHECK(host.guiShowRequests == 1);
+	CHECK(host.guiHideRequests == 1);
+	CHECK(host.guiClosedCalls == 1);
+	CHECK(host.guiClosedDestroyed);
 	CHECK(recorder::g_record.mainThreadCalls == 1); // the plugin asked for its callback
 	plugin->onMainThread();
 	CHECK(recorder::g_record.mainThreadCalls == 1); // and only then
 	CHECK(host.latencyChanges == 1);
+	CHECK(host.guiResizeRequests == 1); // a later pass has no resize of its own
+	CHECK(host.guiClosedCalls == 1);
 
 	// On the main thread, nothing waits.
 	recorder::askHost();
 	CHECK(host.latencyChanges == 2);
 	CHECK(host.dirty == 2);
 	CHECK(host.audioPortRescans == 2);
+	CHECK(host.guiResizeRequests == 2);
+	CHECK(host.guiShowRequests == 2);
+	CHECK(host.guiHideRequests == 2);
+	CHECK(host.guiClosedCalls == 2);
 	stop(*plugin);
 }

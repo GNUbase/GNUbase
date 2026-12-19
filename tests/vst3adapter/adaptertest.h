@@ -38,8 +38,27 @@ namespace gnubase::tests::vst3adapter
 		Pressure = 14,    // controlled by channel pressure, through the MIDI mapping
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
-		ParamCount = 17,
+		HostSupported = 17,   // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping is
+							  // supported, otherwise 0
+		HostUnsupported = 18, // read only: 1 if it says IMidiLearn is not supported, otherwise 0
+		ParamCount = 19,
 	};
+
+	// Channel context facts the controller received through IInfoListener, reported as read-only parameter texts. The
+	// ids start above the parameters above so the two groups can grow separately.
+	enum ContextParam : uint8_t
+	{
+		ContextName = 128,       // the channel name, or "unset"
+		ContextNameLength = 129, // kChannelNameLengthKey in characters, or "unset"
+		ContextColor = 130,      // kChannelColorKey as 8 hex digits of ARGB, or "unset"
+		ContextIndex = 131,      // kChannelIndexKey, or "unset"
+		ContextCalls = 132,      // how many times setChannelContextInfos was called
+		ContextParamEnd = 133,
+	};
+
+	inline constexpr uint32_t g_contextParamCount =
+		static_cast<uint32_t>(ContextParamEnd) - static_cast<uint32_t>(ContextName);
+	inline constexpr uint32_t g_paramCount = static_cast<uint32_t>(ParamCount) + g_contextParamCount;
 
 	inline constexpr uint32_t g_maxLatency = 1000;
 	inline constexpr uint32_t g_tail = 4800;
