@@ -259,7 +259,7 @@ that the plugin scan knows (#66, #282).
   again doesn't lose them (#72).
 - `HostState::markStateDirty` reports changes that parameters don't show, such as a sample loaded in the editor.
 - Host features built on state, without a plugin extension: A/B settings and copying between them, copy and paste of settings between instances of a plugin, the default preset of a plugin (pp. 564–570), and reloading a crashed plugin with its last state (#65): `RemotePlugin` keeps the bytes of the last state the engine knew of it (the one it was loaded with, or the one saved or moved), and `pluginhost.reload` loads them into a fresh instance in a new host process ([features/plugin-recovery.md](features/plugin-recovery.md)).
-- `Presets` lists a plugin's factory programs and the preset files in its format's folders, and loads one; next and previous preset (p. 563) step through the list. GNUbase's preset browser adds its own preset files and those of other formats' folders (#72). Insert chain presets are lists of plugins with their states, handled by the engine.
+- `Presets` lists a plugin's factory programs and the preset files in its format's folders, and loads one; next and previous preset (p. 563) step through the list. GNUbase's preset browser adds its own preset files and those of other formats' folders (#72), and its plugin preset commands also address hosted instrument slots by their channel's id (#73). Insert chain presets are lists of plugins with their states, handled by the engine as GNUbase FX chain preset files (#72).
 
 ## Latency and tail
 

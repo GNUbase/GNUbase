@@ -4935,7 +4935,9 @@ namespace gnubase::engine
 		};
 		if (!listed())
 			return std::nullopt;
-		// The values text and the static values follow the plugin, as its own changes reach it.
+		// The values text and the static values follow the plugin, as its own changes reach it. They are no part of the
+		// undo step.
+		context.ignorePluginParameters();
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -5717,6 +5719,8 @@ namespace gnubase::engine
 						m_project = std::move(before);
 						return result;
 					}
+					if (context.ignoresPluginParameters())
+						before.pluginParameters = m_project.pluginParameters;
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
