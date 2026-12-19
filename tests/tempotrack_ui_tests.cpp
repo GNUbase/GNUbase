@@ -327,10 +327,14 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 	Rml::ElementList points;
 	document.QuerySelectorAll(points, ".tempo-point");
 	REQUIRE(points.size() == 2);
-	const ui::Target from = centre(*points[1]);
-	const ui::Point at = from.point.value();
+	const auto centrePoint = [](Rml::Element& element)
+	{
+		return ui::Point{static_cast<int>(element.GetAbsoluteLeft() + (element.GetOffsetWidth() / 2.0F)),
+			static_cast<int>(element.GetAbsoluteTop() + (element.GetOffsetHeight() / 2.0F))};
+	};
+	const ui::Point at = centrePoint(*points[1]);
 	// Dragged from 101 s to 105.4 s, the event snaps to the bar at 106 s, 212 quarters.
-	app.ui().drag(window, from, ui::Target{"", 0, ui::Point{xOf(105.4), at.y}});
+	app.ui().drag(window, ui::Target{"", 0, at}, ui::Target{"", 0, ui::Point{xOf(105.4), at.y}});
 	app.shell().step(milliseconds(0));
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("project.get").at("tempoTrack")[1].at("position").get<int64_t>() == 212 * g_quarter; }));
@@ -349,9 +353,8 @@ TEST_CASE("the tempo track editor snaps new and moved tempo events to the projec
 	points.clear();
 	document.QuerySelectorAll(points, ".tempo-point");
 	REQUIRE(points.size() == 2);
-	const ui::Target moved = centre(*points[1]);
-	const int y = moved.point.value().y;
-	app.ui().drag(window, moved, ui::Target{"", 0, ui::Point{xOf(111.0), y}});
+	const ui::Point moved = centrePoint(*points[1]);
+	app.ui().drag(window, ui::Target{"", 0, moved}, ui::Target{"", 0, ui::Point{xOf(111.0), moved.y}});
 	app.shell().step(milliseconds(0));
 	REQUIRE(app.waitUntil(
 		[&app]
