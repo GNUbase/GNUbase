@@ -1315,7 +1315,7 @@ TEST_CASE("channel FX chain presets save a channel's inserts and load them onto 
 	const Json loading = run(client, "channel.loadFxChainPreset", {{"channel", target}, {"name", "Vocal"}});
 	CHECK(loading.at("channel").at("id") == target);
 	CHECK(loading.at("channel").at("preFaderSlots") == 1);
-	const Json loadedSlots = loading.at("slots");
+	const Json& loadedSlots = loading.at("slots");
 	REQUIRE(loadedSlots.size() == 2);
 	CHECK(loadedSlots.at(0).at("plugin") == "builtin:eq");
 	CHECK(run(client, "history.get").at("position").get<int>() == beforeLoad + 1);

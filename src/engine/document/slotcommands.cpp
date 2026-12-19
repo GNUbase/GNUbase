@@ -689,7 +689,8 @@ namespace gnubase::engine
 			std::error_code error;
 			require(std::filesystem::is_regular_file(file, error) && !error, "there is no FX chain preset " + name);
 			const std::optional<std::string> text = files::readFile(file);
-			require(text.has_value(), "cannot read FX chain preset " + name);
+			if (!text.has_value())
+				throw CommandError("cannot read FX chain preset " + name);
 			const Json json = Json::parse(*text, nullptr, false);
 			require(json.is_object(), "the FX chain preset " + name + " isn't readable");
 			require(json.contains("version") && json.at("version").is_number_integer() &&
@@ -1546,7 +1547,7 @@ namespace gnubase::engine
 				Json described;
 				if (target.instrument)
 				{
-					Channel& channel = *hostedInstrumentChannel(project, target.id);
+					Channel& channel = project.channels.at(target.id);
 					channel.instrumentParameters.clear();
 					channel.instrumentState = bytes;
 					if (parsed.empty())
