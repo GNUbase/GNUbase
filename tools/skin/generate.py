@@ -1308,9 +1308,15 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Its envelope editors (pp. 722-727): the graph, the nodes as dots on stems, the sustain node in the second accent
         (".sampler-envelope-graph", {"background-color": c["surface"]}),
         (".sampler-node-stem", {"background-color": c["textMuted"]}),
-        (".sampler-node-dot", {"background-color": c["accent"]}),
+        (".sampler-node-dot", {"background-color": c["accent"], "border-width": f"{widths['control']}px",
+                               "border-color": c["surface"]}),
         (".sampler-node.sustain .sampler-node-dot", {"background-color": c["accent2"]}),
-        (".sampler-node.dragged .sampler-node-dot", {"background-color": c["text"]}),
+        (".sampler-node.selected .sampler-node-dot", {"border-color": c["text"]}),
+        (".sampler-node.focused .sampler-node-dot, .sampler-node.dragged .sampler-node-dot",
+         {"background-color": c["text"]}),
+        # and the rectangle that a drag on the curve selects with
+        (".sampler-node-rect", {"background-color": c["text"] + "33", "border-width": f"{widths['hairline']}px",
+                                "border-color": c["text"]}),
         (".sampler-bar:hover, .sampler-bar.dragged", {"background-color": c["accent"] + "80"}),
         (".sampler-bar.loop:hover, .sampler-bar.loop.dragged", {"background-color": c["accent2"] + "80"}),
         (".sampler-section-title, .sampler-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
