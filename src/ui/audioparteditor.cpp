@@ -156,7 +156,8 @@ namespace gnubase::ui
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar">)"
 			R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
-			R"(<button class="ape-solo-mode" title="Solo Editor Mode">Solo Editor Mode</button>)" +
+			R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)" +
 			tools +
 			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
 			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
