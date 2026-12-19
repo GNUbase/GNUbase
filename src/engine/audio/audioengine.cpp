@@ -1075,6 +1075,35 @@ namespace gnubase::engine
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
 		attachMetronome(snapshot, desc, generation);
+		std::vector<std::vector<BusLink>> hardware(snapshot.busses.size());
+		for (size_t b = 0; b < snapshot.busses.size(); ++b)
+		{
+			const RenderBus& bus = snapshot.busses[b];
+			if (bus.direction != BusDirection::Output || bus.parent >= 0 || bus.parentChannel != 0)
+				continue;
+			if ((bus.directRouting.actives & 1u) != 0)
+				hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}});
+			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			{
+				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
+				if ((bus.directRouting.actives & (1u << slot)) == 0 || route.ports.empty())
+					continue;
+				graph::NodeDesc node;
+				node.kind = graph::NodeKind::Builtin;
+				node.format = route.format;
+				const int index = static_cast<int>(desc.nodes.size());
+				desc.nodes.push_back(std::move(node));
+				desc.audio.push_back({static_cast<int>(b), index});
+				BusLink link{index, {}, bus.mainMix, {}};
+				for (const std::string& name : route.ports)
+				{
+					const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
+					link.ports.push_back(
+						found == m_outputPorts.end() ? -1 : static_cast<int>(found - m_outputPorts.begin()));
+				}
+				hardware[b].push_back(std::move(link));
+			}
+		}
 
 		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
@@ -1165,7 +1194,19 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
 			{
-				program->mainPorts = ports[b];
+				if (!hardware[b].empty())
+					program->mainPorts = hardware[b].front().ports;
+				const int channels = channelCount(snapshot.busses[b].format);
+				program->monitorBuffer.resize(static_cast<size_t>(channels) * format.blockSize);
+				for (int c = 0; c < channels; ++c)
+				{
+					program->monitorAudio.push_back(
+						program->monitorBuffer.data() + (static_cast<size_t>(c) * format.blockSize));
+					program->monitorPorts.push_back(c);
+				}
+				for (BusLink& link : hardware[b])
+					link.monitorGains = conversionGains(snapshot.busses[b].format,
+						desc.nodes.at(static_cast<size_t>(link.node)).format, desc.centerGain);
 				program->stereoMain = playsTestSignal(snapshot.busses[b]);
 			}
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
@@ -1174,8 +1215,11 @@ namespace gnubase::engine
 				continue;
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
-			(snapshot.busses[b].direction == BusDirection::Input ? program->inputs : program->outputs)
-				.push_back({static_cast<int>(b), std::move(ports[b])});
+			if (snapshot.busses[b].direction == BusDirection::Input)
+				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}});
+			else
+				for (BusLink& link : hardware[b])
+					program->outputs.push_back(std::move(link));
 		}
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::ListenBus)
@@ -2443,8 +2487,15 @@ namespace gnubase::engine
 	{
 		// The tracks that direct monitoring is for: groups aren't on the device, so what plays into one is
 		// monitored through the graph, and so is a track with mute automation, which the device can't follow.
-		bool monitoredDirectly(const RenderChannel& channel)
+		bool monitoredDirectly(const RenderChannel& channel, const RenderSnapshot& snapshot)
 		{
+			if (channel.output.kind != RenderTarget::Kind::Bus)
+				return false;
+			int bus = channel.output.index;
+			while (snapshot.busses[static_cast<size_t>(bus)].parent >= 0)
+				bus = snapshot.busses[static_cast<size_t>(bus)].parent;
+			if (snapshot.busses[static_cast<size_t>(bus)].directRouting.actives != 1)
+				return false; // hardware monitoring cannot follow switched or summed output-bus destinations
 			const bool mainOnly = channel.outputs.empty()
 				? channel.output.kind == RenderTarget::Kind::Bus
 				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
@@ -2461,7 +2512,7 @@ namespace gnubase::engine
 	{
 		for (const RenderChannel& channel : snapshot.channels)
 		{
-			if (!monitoredDirectly(channel))
+			if (!monitoredDirectly(channel, snapshot))
 				continue;
 			const int node = sourceNode(channel.id);
 			desc.audio.erase(std::remove_if(desc.audio.begin(), desc.audio.end(),
@@ -2480,7 +2531,7 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			const Monitoring monitoring{channel.monitor, channel.recordEnable, m_autoMonitoring};
-			if (!monitoredDirectly(channel) || channel.silent ||
+			if (!monitoredDirectly(channel, snapshot) || channel.silent ||
 				!monitoring.active(m_transport.playing(), m_transport.recording()))
 				continue;
 			const std::vector<int>& inputs = ports[static_cast<size_t>(channel.input)];
@@ -2717,8 +2768,7 @@ namespace gnubase::engine
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
-		m_audition.process(block.outputs, format.outputChannels, program.mainPorts, block.frames);
-		playTestSignal(block, program.mainPorts, program.stereoMain);
+		outputMonitoring(block, program);
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program.mainPorts, transport.playing);
 
@@ -2741,13 +2791,10 @@ namespace gnubase::engine
 		const float dimFrom = m_dim;
 		const float dimTo = program.listening ? program.listen.dim : 1.0f;
 		m_dim = dimTo;
-		const float levelFrom = m_listenLevel;
-		const float levelTo = program.listen.level;
-		m_listenLevel = levelTo;
 		for (size_t l = 0; l < program.outputs.size(); ++l)
 		{
 			const BusLink& link = program.outputs[l];
-			const bool dims = static_cast<int>(l) == program.mainOutput && (dimFrom != 1.0f || dimTo != 1.0f);
+			const bool dims = link.mainMix && (dimFrom != 1.0f || dimTo != 1.0f);
 			float* const* bus = program.graph.audio(link.node);
 			for (size_t c = 0; c < link.ports.size(); ++c)
 			{
@@ -2767,19 +2814,48 @@ namespace gnubase::engine
 					out[i] += in[i] * (dimFrom + (step * static_cast<float>(i + 1)));
 			}
 		}
-		if (program.listenNode < 0)
-			return;
+	}
+
+	void AudioEngine::outputMonitoring(const audio::DeviceBlock& block, const Program& program) noexcept
+	{
+		// Audition and the test oscillator advance once, regardless of the number of active speaker sets.
+		for (float* channel : program.monitorAudio)
+			std::fill_n(channel, block.frames, 0.0f);
+		const float levelFrom = m_listenLevel;
+		const float levelTo = program.listen.level;
+		m_listenLevel = levelTo;
 		const float step = (levelTo - levelFrom) / static_cast<float>(block.frames);
-		float* const* listen = program.graph.audio(program.listenNode);
-		for (size_t c = 0; c < program.mainPorts.size(); ++c)
+		if (program.listenNode >= 0)
 		{
-			const int port = program.mainPorts[c];
-			if (port < 0 || port >= outputChannels)
+			const float* const* listen = program.graph.audio(program.listenNode);
+			for (size_t c = 0; c < program.monitorAudio.size(); ++c)
+				for (uint32_t i = 0; i < block.frames; ++i)
+					program.monitorAudio[c][i] += listen[c][i] * (levelFrom + (step * static_cast<float>(i + 1)));
+		}
+		m_audition.process(program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
+			program.monitorPorts, block.frames);
+		audio::DeviceBlock monitoring = block;
+		monitoring.outputs = program.monitorAudio.data();
+		playTestSignal(monitoring, program.monitorPorts, program.stereoMain);
+		const int outputChannels = m_device->format().outputChannels;
+		for (const BusLink& link : program.outputs)
+		{
+			if (!link.mainMix)
 				continue;
-			float* out = block.outputs[port];
-			const float* in = listen[c];
-			for (uint32_t i = 0; i < block.frames; ++i)
-				out[i] += in[i] * (levelFrom + (step * static_cast<float>(i + 1)));
+			for (size_t c = 0; c < link.ports.size(); ++c)
+			{
+				const int port = link.ports[c];
+				if (port < 0 || port >= outputChannels)
+					continue;
+				for (size_t s = 0; s < program.monitorAudio.size(); ++s)
+				{
+					const float gain = link.monitorGains[(c * program.monitorAudio.size()) + s];
+					if (gain == 0.0f)
+						continue;
+					for (uint32_t i = 0; i < block.frames; ++i)
+						block.outputs[port][i] += program.monitorAudio[s][i] * gain;
+				}
+			}
 		}
 	}
 
@@ -3496,10 +3572,21 @@ namespace gnubase::engine
 			if (!silent.empty())
 				beyond.push_back(
 					{{"bus", bus.id}, {"direction", input ? "input" : "output"}, {"channels", std::move(silent)}});
-			for (const std::string& name : bus.ports)
+			std::vector<std::string> configured = bus.ports;
+			for (const HardwareRoute& route : bus.directRouting.destinations)
+				configured.insert(configured.end(), route.ports.begin(), route.ports.end());
+			for (const std::string& name : configured)
 			{
-				if (name.empty() || std::find(names.begin(), names.end(), name) != names.end())
+				if (name.empty())
 					continue;
+				const auto at = std::find(names.begin(), names.end(), name);
+				if (at != names.end())
+				{
+					Json& users = (input ? inputs : outputs)[static_cast<size_t>(at - names.begin())]["busses"];
+					if (users.empty() || users.back() != bus.id)
+						users.push_back(bus.id);
+					continue;
+				}
 				const auto entry = std::find_if(missing.begin(), missing.end(), [&name, input](const Json& port)
 					{ return port.at("name") == name && (port.at("direction") == "input") == input; });
 				if (entry == missing.end())

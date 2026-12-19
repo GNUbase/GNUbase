@@ -91,6 +91,8 @@ namespace gnubase::engine
 	std::optional<MarkerType> markerTypeFromName(const std::string& name);
 
 	Json toJson(const Bus& bus);
+	// Partial hardware routing edit; throws invalid_argument for inconsistent slots or mappings.
+	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
 	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
