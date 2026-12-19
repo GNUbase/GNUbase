@@ -1406,6 +1406,14 @@ namespace gnubase::engine::settings
 						{"instrument", Json{{"active", "Default"}, {"collections", Json::object()}}},
 						{"note-effect", Json{{"active", "Default"}, {"collections", Json::object()}}},
 						{"other", Json{{"active", "Default"}, {"collections", Json::object()}}}}},
+				{"plugins.defaultPresets",
+					"The default preset of each plugin that has one (Default Preset, reference manual p. 569), by "
+					"plugin id: the name of a GNUbase user preset saved with plugin.savePreset. plugin.insert gives "
+					"each "
+					"new slot of the plugin the preset's state in the same undo step; plugin.setDefaultPreset, "
+					"plugin.clearDefaultPreset and plugin.defaultPresets change and list them.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",

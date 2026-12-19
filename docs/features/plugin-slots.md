@@ -170,11 +170,41 @@ copied state to another slot whose plugin is the same plugin, with the duplicate
 `plugin.finishPresetLoad`'s path: one undo step named Load plugin preset. It refuses a missing or empty slot, a
 different plugin and an empty clipboard. Copying and pasting settings keeps no project or undo data of its own.
 
+## Default presets and A/B settings (#72)
+
+`plugin.setDefaultPreset` makes a GNUbase user preset (`plugin.savePreset`) the default preset of a plugin id, and
+`plugin.clearDefaultPreset` clears it; `plugin.defaultPresets` lists every plugin that has one with its `plugin`, `name`
+and `file`. `plugin.setDefaultPreset` refuses a preset that doesn't exist. The defaults are the user setting
+`plugins.defaultPresets`, an object from plugin id to user preset name, not project data. `plugin.insert` starts a new
+slot of a plugin that has a default preset with the preset's state in the same undo step as the creation; a missing or
+unreadable preset file leaves the slot at the plugin's defaults. `plugin.removePreset` also clears the default when it
+removed that plugin's default, and the commands announce `plugin.presetsChanged` with the plugin id.
+
+`plugin.compare` (`slot`) switches a slot between its A and B settings (reference manual pp. 565-566) as a background
+job and returns its job. It saves the live plugin's state with the duplicate state context: on the first switch into
+both banks, with the copy in B made active so edits after it change B, and on later switches into the bank being left;
+it then loads the other bank's state into the running plugin and makes its parameter values active. A slot's `settingsB`
+says which bank is active, and once there are two banks, the inactive bank's `otherParameters` lists the parameter
+values it has on top of its state. The completion is one undo step named Switch plugin A/B settings that emits
+`plugin.changed` and returns the slot; the job fails if the plugin cannot save or load its state, and an empty slot is
+refused. Both banks' state and parameters are saved in native project data and in GNUbase's entry in DAWproject files,
+with the reported parameter values the inactive bank had; a file's state from which a plugin is made again loads the
+active bank's parameters as before. `plugin.compare` keeps a bank's parameters set with `parameter.set`, loaded with
+`plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
+live state, so switching plays the settings of the bank it shows.
+
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
 in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
 `plugin.pasteSettings` copy a slot plugin's state into the clipboard and paste it into another slot of the same plugin
-in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin.
+in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin;
+`plugin.setDefaultPreset`, `plugin.clearDefaultPreset` and `plugin.defaultPresets` store the default in
+`plugins.defaultPresets`, apply it to a new slot in its creation's undo step that undoes and redoes, list the file,
+refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop the default when its user preset is
+removed; `plugin.compare` switches a slot's parameter bank and its preset-loaded state bank between A and B in one undo
+step each, restores both values and the active bank from a DAWproject file's GNUbase entry, and switches them again
+after loading; a plugin that changes its own settings keeps the other bank's settings in the running plugin when
+switching, with each bank's state loaded into the plugin.
 
 ## Editors (#69)
 
@@ -381,6 +411,8 @@ the divider is after every slot.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
+  `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject file,
+  and loads the other bank into a plugin whose settings changed in its own editor.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -416,10 +448,12 @@ the divider is after every slot.
   third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- FX chain presets, default effect presets, copying and pasting presets between effects, preset attributes, renaming and
-  favorites, and a full preset browser UI are not in this slice; the insert rack offers each slot's presets in its
-  control panel's Preset Management pop-up, and the built-in instruments keep `instrument.loadProgram`,
-  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- FX chain presets, copying and pasting presets between effects, preset attributes, renaming and favorites, and a full
+  preset browser UI are not in this slice; the insert rack offers each slot's presets in its control panel's Preset
+  Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B button, Apply
+  current settings to A and B, and Default Preset menu item) and key commands are not in this slice either. The
+  built-in instruments keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and
+  `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 
