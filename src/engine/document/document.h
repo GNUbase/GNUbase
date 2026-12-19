@@ -436,6 +436,10 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		// A hosted plugin instrument's own state from a file (#73), loaded before instrumentParameters; none: its
+		// defaults. Shared, since copies of the project (undo, render snapshots) don't change it.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> instrumentState = {};
 		// Sampler tracks, instrument tracks that play the built-in sampler (#180): the pool clip whose media file the
 		// sampler plays, or 0 for none (docs/features/sampler-track.md).
 		ObjectId sample = 0;
@@ -488,6 +492,19 @@ namespace gnubase::engine
 		bool instrumentActive = true;
 	};
 
+	// A reported plugin parameter's value and whether the plugin itself or the host set it, as an inactive A/B bank
+	// keeps them.
+	struct SlotParameterValue
+	{
+		double value = 0.0;
+		bool fromPlugin = true;
+	};
+
+	inline bool operator==(const SlotParameterValue& a, const SlotParameterValue& b)
+	{
+		return std::tie(a.value, a.fromPlugin) == std::tie(b.value, b.fromPlugin);
+	}
+
 	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
 	// engine's process and any other in a plugin host process; the document keeps what makes it again.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -515,6 +532,16 @@ namespace gnubase::engine
 		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<SideChainSource> sideChain = {};
+		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
+		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
+		// which starts B as a copy of A.
+		bool settingsB = false;
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
+		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
+		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
+		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
+		std::map<uint32_t, SlotParameterValue> otherValues;
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -538,6 +565,8 @@ namespace gnubase::engine
 		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
 		// to the plugin it came from (#70).
 		bool fromPlugin = true;
+		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated).
+		bool interpolates = false;
 	};
 
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
@@ -2471,12 +2500,15 @@ namespace gnubase::engine
 
 	inline bool operator==(const Channel& a, const Channel& b)
 	{
-		return std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				   a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
-				   a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
-				   a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				   a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
-				   a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+		const bool sameInstrumentState = a.instrumentState == b.instrumentState ||
+			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
+		return sameInstrumentState &&
+			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
+				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
+				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
+				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
+				a.midiInput, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots, a.notes, a.sections,
+				a.sends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
@@ -2488,11 +2520,13 @@ namespace gnubase::engine
 	inline bool operator==(const Slot& a, const Slot& b)
 	{
 		const bool sameState = a.state == b.state || (a.state && b.state && *a.state == *b.state);
-		return sameState &&
+		const bool sameOtherState =
+			a.otherState == b.otherState || (a.otherState && b.otherState && *a.otherState == *b.otherState);
+		return sameState && sameOtherState &&
 			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
-				a.sideChain) ==
+				a.sideChain, a.settingsB, a.otherParameters, a.otherValues) ==
 			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
-				b.sideChain);
+				b.sideChain, b.settingsB, b.otherParameters, b.otherValues);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)

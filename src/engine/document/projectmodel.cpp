@@ -878,10 +878,23 @@ namespace gnubase::engine
 				require(!played->instrument.empty(), "track " + idText(track.id) + " plays no instrument");
 				require(json.contains("parameter"), "target.parameter is required");
 				const auto parameter = json.at("parameter").get<int64_t>();
+				require(isParameterId(json.at("parameter")), "target.parameter must be a parameter id");
 				const processors::BuiltinInfo* info = processors::findBuiltin(played->instrument);
-				require(info != nullptr && isParameterId(json.at("parameter")) &&
-						processors::findParameter(*info, static_cast<uint32_t>(parameter)) != nullptr,
-					played->instrument + " has no parameter " + std::to_string(parameter));
+				bool known =
+					info != nullptr && processors::findParameter(*info, static_cast<uint32_t>(parameter)) != nullptr;
+				if (!known && isPluginId(played->instrument))
+				{
+					// A hosted plugin instrument reported its parameters when the engine made it (#73).
+					const auto reported = project.pluginParameters.find(played->id);
+					known = reported != project.pluginParameters.end() &&
+						std::any_of(reported->second.begin(), reported->second.end(),
+							[&parameter](const PluginParameter& each)
+							{
+								return each.id == static_cast<uint32_t>(parameter) && each.automatable &&
+									!each.hidden && !each.readOnly;
+							});
+				}
+				require(known, played->instrument + " has no parameter " + std::to_string(parameter));
 				target.parameter = static_cast<uint32_t>(parameter);
 				break;
 			}
@@ -999,8 +1012,26 @@ namespace gnubase::engine
 			}
 			const processors::BuiltinInfo* info = nullptr;
 			if (lane.target.type == AutomationTargetType::Instrument)
-				if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
-					info = processors::findBuiltin(played->instrument);
+			{
+				const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track));
+				if (played == nullptr)
+					return std::nullopt;
+				info = processors::findBuiltin(played->instrument);
+				if (info == nullptr)
+				{
+					// A hosted plugin instrument reported its parameters when the engine made it (#73).
+					if (!isPluginId(played->instrument))
+						return std::nullopt;
+					const auto reported = project.pluginParameters.find(played->id);
+					if (reported == project.pluginParameters.end())
+						return std::nullopt;
+					for (const PluginParameter& each : reported->second)
+						if (each.id == lane.target.parameter && each.automatable && !each.hidden && !each.readOnly)
+							return processors::ParameterInfo{each.id, each.name, each.minimum, each.maximum,
+								each.defaultValue, {}, each.stepped, each.stepCount, {}};
+					return std::nullopt;
+				}
+			}
 			if (lane.target.type == AutomationTargetType::MidiEffect)
 				info = processors::findMidiEffect(
 					midiEffectSlot(project.channels.at(project.trackById.at(lane.track).channel), lane.target.number)
@@ -1514,6 +1545,7 @@ namespace gnubase::engine
 						changed.instrumentActive = true;
 					changed.instrumentParameters.clear();
 					changed.instrumentSideChain.clear();
+					changed.instrumentState.reset();
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
@@ -4503,6 +4535,8 @@ namespace gnubase::engine
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
 			{"plugin.set", "Change plugin"},
+			{"plugin.compare", "Switch plugin A/B settings"},
+			{"plugin.finishCompare", "Switch plugin A/B settings"},
 			{"plugin.finishPresetLoad", "Load plugin preset"},
 			{"media.add", "Add media file"},
 			{"media.convert", "Convert media file"},
@@ -7920,7 +7954,8 @@ namespace gnubase::engine
 			{{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}, {"module", {{"type", "string"}}},
 				{"minimum", numberSchema}, {"maximum", numberSchema}, {"default", numberSchema},
 				{"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema}, {"automatable", booleanSchema},
-				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema}},
+				{"hidden", booleanSchema}, {"readOnly", booleanSchema}, {"value", numberSchema},
+				{"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}}},
@@ -7933,7 +7968,9 @@ namespace gnubase::engine
 				"it when a plugin gets ready or asks for a rescan; it is not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
-				"changes do, and doesn't send them back to the plugin. A slot that is gone is skipped.",
+				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "
+				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
+				"is gone is skipped. A hosted instrument's slot has its channel's id (#73).",
 				objectSchema({{"slots", arraySchema(slotParameters)}}, {"slots"}), {{"type", "object"}}, false},
 			"Plugin parameters",
 			[](Project& project, CommandContext& context)
@@ -7944,14 +7981,30 @@ namespace gnubase::engine
 					return a.id == b.id && a.name == b.name && a.module == b.module && a.minimum == b.minimum &&
 						a.maximum == b.maximum && a.defaultValue == b.defaultValue && a.stepCount == b.stepCount &&
 						a.stepped == b.stepped && a.automatable == b.automatable && a.hidden == b.hidden &&
-						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin;
+						a.readOnly == b.readOnly && a.value == b.value && a.fromPlugin == b.fromPlugin &&
+						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
+				const auto hostedInstrumentChannel = [&project](ObjectId id) -> const Channel*
+				{
+					const auto found = project.channels.find(id);
+					if (found == project.channels.end() || found->second.instrument.empty() ||
+						processors::findBuiltin(found->second.instrument) != nullptr ||
+						!isPluginId(found->second.instrument))
+						return nullptr;
+					const auto track = project.trackById.find(found->second.track);
+					return track != project.trackById.end() && hostsInstrument(track->second.type) ? &found->second
+																								   : nullptr;
+				};
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
-					if (project.slots.count(id) == 0)
+					const bool instrumentSlot = project.slots.count(id) == 0;
+					const Channel* hosted = instrumentSlot ? hostedInstrumentChannel(id) : nullptr;
+					if (instrumentSlot && hosted == nullptr)
 						continue; // the slot went before the posted list ran
+					const std::map<uint32_t, double>& setValues =
+						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
 					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
 					for (const Json& each : slot.at("parameters"))
@@ -7969,8 +8022,9 @@ namespace gnubase::engine
 						parameter.hidden = each.at("hidden").get<bool>();
 						parameter.readOnly = each.at("readOnly").get<bool>();
 						parameter.value = each.at("value").get<double>();
+						parameter.interpolates = each.value("interpolated", false);
 						// A value the host set for the slot is the one to play and send, not the plugin's state value.
-						parameter.fromPlugin = project.slots.at(id).parameters.count(parameter.id) == 0;
+						parameter.fromPlugin = setValues.count(parameter.id) == 0;
 						const std::string name = "plugin parameter " + std::to_string(parameter.id);
 						require(std::isfinite(parameter.minimum) && std::isfinite(parameter.maximum) &&
 								std::isfinite(parameter.defaultValue) && std::isfinite(parameter.value),

@@ -374,7 +374,9 @@ and hidden sections), a panel window without `#panel-content` left empty until a
 the window's Dock button makes the panel again in its zone, and the zone toggles, keys, splitters, tabs, tab menu and
 Dock button working there; and the complete layout, with zone sizes, tab orders, hidden and active tabs, strips and a
 panel's window, back exactly after a restart. `tests/tracklist_tests.cpp` drags the track list's divider, a resizable
-element's splitter. On a test window with sections, the setup pane shows and hides sections in every channel and stays
+element's splitter, and `tests/docking_tests.cpp` drags that of a resizable element in a flex column, which sizes
+its height (`tests/data/ui/resizable-column.rml`): its default from `size`, its minimum and the least the rest of the
+column keeps, a double click that leaves it alone, and `ui.layout` and `Docking::setSize`. On a test window with sections, the setup pane shows and hides sections in every channel and stays
 open, reorders them by drag and drop between the channel's other elements, and shows and hides a strip and a zone;
 `ui.layout` from the engine reorders and hides them too, ignores names that aren't sections, is refused in the wrong
 shape and resets to the defaults; and the order and visibility come back after a restart. A channel added or rebuilt

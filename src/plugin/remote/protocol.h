@@ -267,9 +267,10 @@ namespace gnubase::plugin::remote
 		std::vector<double> values; // per parameter, in the order of params
 		uint32_t latency = 0;
 		uint32_t tail = 0;
-		bool hardRealtime = false;          // Render::hasHardRealtimeRequirement
-		bool audioPortsActivatable = false; // AudioPortsActivation::audioPortsActivatableWhileProcessing
-		bool hasVoices = false;             // Voices::voiceInfo, only while active
+		bool hardRealtime = false;             // Render::hasHardRealtimeRequirement
+		bool audioPortsActivatable = false;    // AudioPortsActivation::audioPortsActivatableWhileProcessing
+		bool paramChangesInterpolated = false; // Params::paramChangesInterpolated
+		bool hasVoices = false;                // Voices::voiceInfo, only while active
 		VoiceInfo voices;
 		bool lowLatency = false; // LowLatency::lowLatency
 	};

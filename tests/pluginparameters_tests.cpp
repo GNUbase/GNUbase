@@ -5,11 +5,16 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "platform/rt/mpmcqueue.h"
 #include "plugin/remote/proxy.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -190,6 +195,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -375,6 +381,7 @@ namespace
 				return false;
 			return true;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -550,6 +557,7 @@ namespace
 		{
 			return false;
 		}
+		bool paramChangesInterpolated() const override { return false; }
 		void flushParams(
 			const gnubase::plugin::EventList& /*in*/, gnubase::plugin::EventList& /*out*/) noexcept override
 		{
@@ -1540,6 +1548,148 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 	REQUIRE(stepped != nullptr);
 	CHECK(stepped->at("group") == "GNUbase Test Gain");
 	CHECK(stepped->at("module") == "");
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:synth")
+				return nullptr;
+			return gnubase::testformat::createTestPlugin(plugin, host);
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	const auto instrumentParameter = [&](const std::string& name)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}}).at("parameters");
+		for (const Json& each : listed)
+			if (each.at("name") == name && each.at("target").at("type") == "instrument")
+				return each;
+		return Json();
+	};
+	REQUIRE(until([&] { return !instrumentParameter("Volume").is_null(); }));
+
+	const Json volume = instrumentParameter("Volume");
+	const Json& target = volume.at("target");
+	CHECK(target == Json{{"type", "instrument"}, {"parameter", 1}});
+	CHECK(volume.at("minimum").get<double>() == -60.0);
+	CHECK(volume.at("maximum").get<double>() == 0.0);
+	CHECK(volume.at("default").get<double>() == -12.0);
+	CHECK(volume.at("value").get<double>() == -12.0);
+	CHECK(volume.at("text") == "-12.000 dB");
+
+	const Json set =
+		run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", -24.0}}).at("parameter");
+	CHECK(set.at("value").get<double>() == -24.0);
+	CHECK(set.at("text") == "-24.000 dB");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -24.0);
+
+	run(client, "history.undo");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -12.0);
+	run(client, "history.redo");
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			  .at("parameter")
+			  .at("value")
+			  .get<double>() == -24.0);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "instrument-parameters.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !instrumentParameter("Volume").is_null(); }));
+	const Json loaded = instrumentParameter("Volume");
+	CHECK(loaded.at("target") == target);
+	CHECK(loaded.at("value").get<double>() == -24.0);
+	const Json project = run(client, "project.get");
+	bool kept = false;
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == channel)
+			kept = each.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}});
+	CHECK(kept);
+}
+#endif
+
+TEST_CASE("a hosted instrument's parameter rescan takes the plugin's fresh values", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::atomic<RescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:rescan")
+				return nullptr;
+			auto rescan = std::make_unique<RescanPlugin>(host);
+			made->store(rescan.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(rescan.release());
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:rescan";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.rescan";
+	descriptor.name = "GNUbase Test rescan";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:rescan", "", "GNUbase"}, descriptor);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:rescan"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Reported").is_null(); }));
+	RescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+	const Json reported = parameterOf(client, channel, "Reported");
+	CHECK(reported.at("target") == Json{{"type", "instrument"}, {"parameter", RescanPlugin::g_reported}});
+	CHECK(reported.at("value").get<double>() == 0.0);
+
+	const size_t steps = historySteps(client);
+	plugin->changeValuesAndRescan(0.25, 0.2);
+	REQUIRE(until(
+		[&]
+		{
+			const Json fresh = parameterOf(client, channel, "Reported");
+			const Json kept = parameterOf(client, channel, "Static");
+			return !fresh.is_null() && !kept.is_null() && std::abs(fresh.at("value").get<double>() - 0.25) < 1e-9 &&
+				std::abs(kept.at("value").get<double>() - 0.2) < 1e-9;
+		}));
+	CHECK(historySteps(client) == steps);
 }
 
 TEST_CASE("a plugin's parameter rescans update the document in process", "[integration]")

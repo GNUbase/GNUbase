@@ -3,8 +3,9 @@ command names, schemas and data independent of the language in which the UI pres
 lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
 bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the start screen, the
-transport controls and time display, the Windows dialog and the project window's File, Edit, Media, Project, Audio and
-MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI follows in later slices of #52.
+transport controls and time display, the Windows dialog, the preferences and key commands dialogs, the channel
+settings window's title and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar
+and layout menus are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -118,6 +119,15 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   `ui::ControllerLanes`, `ui::KeyEditor`, `ui::MidiEditor` and `ui::InPlaceEditors` take the table in their
   constructors. `tests/localizeddialogs_ui_tests.cpp` audits the four documents and both sets of preset rows in pseudo
   mode.
+- **Rule editor and input transformers.** The rule editor, the project input transformer, a track's input transformer
+  and the project rule editor take their titles, labels, buttons and drop-down choices from the table (`ruleEditor.*`
+  and `common.*`), including the bracketed filter lines, filter and action tables, note-event types, scales, project
+  media types, container types, properties, operations, switches and time domains. The counted events-found message is a
+  plural entry, and validation messages name the filter or action line and parameter through named arguments. Preset
+  names are user data (`data-i18n-user`), as are the empty preset and bracket choices, which have no text, and an engine
+  error; what the dialog writes itself is translated. `tests/ruleeditor_ui_tests.cpp` opens the rule editor, both input
+  transformers and the project rule editor in pseudo mode, auditing their titles, labels, tables, messages and a saved
+  preset.
 - **Recording and click dialogs.** Lock Record, Max. Record Time, the Click Pattern Editor and Metronome Setup take
   their titles, labels, buttons, tooltips, options, descriptions and Lua and C++ messages from the table
   (`lockRecord.*`, `maxRecordTime.*`, `clickPattern.*`, `metronomeSetup.*` and `common.*`). The Lock Record question and
@@ -155,6 +165,19 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   quantize section and the strip grips and Dock at Top and Bottom items that `ui::Docking` writes still use English and
   migrate in later slices. The Track Versions pop-up menu at a track's name and the track list's context menu still use
   English too.
+- **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
+choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
+preset list from the table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data,
+marked option by option or in a `data-i18n-user` span, so fixed entries such as No Preset stay audited. The key
+commands dialog takes its labels, filter options, preset list, macro names and commands, messages and Remove and
+Defaults questions from the table (`keyCommands.*`, `common.*`); command names, descriptions, key names, macro names
+and engine errors stay as supplied, marked `data-i18n-user`, and messages with user data around them keep their user
+values in `data-i18n-user` spans. The color picker's H, S, V, R, G and B labels come from the table too
+(`colorPicker.*`), so the picker in preferences and other dialogs follows the language. The channel settings window's
+document title is `channelSettings.title`; its strip content is the mixer's and still uses English.
+`tests/localizeddialogs_ui_tests.cpp` audits every preferences page, its tool modifiers question and messages, the key
+commands dialog with selected commands, assigned keys, Press Key, Remove and Defaults questions and macros in pseudo
+mode, and checks the channel settings window's title.
 - **Markers window, Statistics and small dialogs.** The Markers window takes its toolbar labels, tooltips, menu items,
   column headers and marker types from the table (`markers.*`), and its marker track drop-down marks track names as
   user data. Statistics takes its title, Close button and all table labels, units, channel names and note names from
@@ -173,6 +196,17 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   window, the transport panel and the time display give their documents a translated title
   (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
   rows of the project window and the script console and the titles of the transport panel and the time display.
+- **Editor dialogs.** The crossfade editor, the arranger editor, the Drum Map Setup and the MIDI SysEx Editor take
+  their titles, labels, buttons, tooltips and options from the table (`crossfadeEditor.*`, `arrangerEditor.*`,
+  `drumMaps.*`, `sysexEditor.*` and `common.*`). The crossfade editor's Lua-built fields, curve type tooltips,
+  validation messages and preset list translate their fixed text while preset names stay user data; the arranger
+  editor keeps chain names and event names as `data-i18n-user` in its lists and selects and translates its flatten
+  and context menus; the Drum Map Setup keeps map names, pitch labels, instrument and port output names and engine
+  errors as user data and translates its invalid-value message; the MIDI SysEx Editor marks its message and byte
+  values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
+  arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
+  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup and rule editor still use English, and
+  the Event Colors setup waits for the color picker labels in #2667.
 - **Editor windows and dialogs.** The tempo track editor, the Tempo Detection and Grid Settings dialogs, the Fade
   editor, Detect Silence and the sample editor's Shared Copies dialog take their labels, tooltips, options and messages
   from the table (`tempoEditor.*`, `tempoDetection.*`, `gridSettings.*`, `fadeEditor.*`, `detectSilence.*`, `analysis.*`
@@ -198,20 +232,24 @@ MIDI menus, menu bar, toolbar and layout menus are migrated. The rest of the UI 
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
   project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern and metronome setup dialog and window in pseudo mode as a user
-  would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down
-  options with the same checks (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved
-  preset, a recent path, queue details and progress at several stages; the render tests cover Render Tracks and Render
-  Selection; the mixer test covers the VCA fader list, the VCA Fader Automation question, the snapshot warning and the
-  latency overview's rows and title with the channel's name; the recording and click test covers both Lock Record
-  questions, the remaining time, the click pattern heading, stored message, count error and user data in its list, and
-  every Metronome Setup tab with an output bus, instrument track, unavailable port, saved pattern and validation
-  message. The start screen test opens it with a template, a recent project, a user location and the Project Location
-  fields, and opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus,
-  the setup pane and the time display window; the project window test audits the menu bar, the migrated toolbar
-  sections, the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
-  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
-  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
-  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
-  Windows dialog is audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and
-  console behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.
+  preset, lock record, Max. Record Time, click pattern, metronome setup, preferences and key commands dialog and
+  window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its document
+  title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The export test
+  covers the format options, a saved preset, a recent path, queue details and progress at several stages; the render
+  tests cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader Automation
+  question, the snapshot warning and the latency overview's rows and title with the channel's name; the recording and
+  click test covers both Lock Record questions, the remaining time, the click pattern heading, stored message, count
+  error and user data in its list, and every Metronome Setup tab with an output bus, instrument track, unavailable
+  port, saved pattern and validation message. The preferences test covers every page with a saved preset, the tool
+  modifiers question, a validation message and the preset name message; the key commands test covers a selected
+  command's keys and description, a conflicting key assignment message, Press Key, the Remove and Defaults questions,
+  and macros with their name conflict message; the channel settings test checks the window's document title. The start
+  screen test opens it with a template, a recent project, a user location and the Project Location fields, and opens
+  each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup pane
+  and the time display window; the project window test audits the menu bar, the migrated toolbar sections, the status
+  line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and the File, Edit,
+  Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through the id of the
+  item that holds each submenu, checking the count, with a user macro, the example scripts and two track versions so
+  that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the Windows
+  dialog is audited with the script console open. Existing font tests remain in `tests/fonts_tests.cpp`, and console
+  behavior in `tests/scripts_ui_tests.cpp` and `tests/lua/ui/scripts.lua`.

@@ -14,6 +14,7 @@
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 #include "ui/themes.h"
 #include "ui/widgets.h"
 
@@ -396,6 +397,60 @@ TEST_CASE("splitters size the zones down to their minimum, and a double click hi
 	CHECK(!shown(app, "splitter[for=lower]"));
 	app.ui().key(std::nullopt, "Mod+Alt+E");
 	CHECK(boxOf(app, "#lower-zone", "height") == 280);
+}
+
+TEST_CASE("a splitter sizes the height of a resizable element in a flex column", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	app.appUi().docking().attach("test", app.show("resizable-column.rml"));
+	app.shell().step(std::chrono::milliseconds(0));
+	ui::Docking& docking = app.appUi().docking();
+	const auto height = [&app](const std::string& selector) { return boxOf(app, selector, "height"); };
+	const auto saved = [&app]
+	{
+		return savedLayout(app)
+			.value("windows", Json::object())
+			.value("test", Json::object())
+			.value("sizes", Json::object());
+	};
+	// Its size attribute is its height, not its width, since its parent is a column; the rest of the column follows.
+	const int room = height("#main-zone") - boxOf(app, "splitter[for=notes]", "height");
+	CHECK(height("#notes") == 100);
+	CHECK(height("#rest") == room - 100);
+	CHECK(boxOf(app, "#notes", "width") == boxOf(app, "#main-zone", "width"));
+
+	// Dragging the splitter sizes it, and ui.layout keeps the height.
+	const ui::Target splitter = middle(app, "splitter[for=notes]");
+	app.ui().drag(std::nullopt, splitter, moved(splitter, 0, 50));
+	CHECK(height("#notes") == 150);
+	CHECK(height("#rest") == room - 150);
+	waitUntilSaved(app);
+	CHECK(saved().at("notes") == 150.0);
+
+	// Not below its minimum, nor so far that the rest of the column goes below its own.
+	const ui::Target up = middle(app, "splitter[for=notes]");
+	app.ui().drag(std::nullopt, up, moved(up, 0, -1000));
+	CHECK(height("#notes") == 40);
+	const ui::Target down = middle(app, "splitter[for=notes]");
+	app.ui().drag(std::nullopt, down, moved(down, 0, 2000));
+	CHECK(height("#notes") == room - 60);
+	CHECK(height("#rest") == 60);
+
+	// A double click leaves it alone, as it leaves the track list.
+	app.ui().click(std::nullopt, middle(app, "splitter[for=notes]"), ui::MouseButton::Left, 2, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown(app, "#notes"));
+	CHECK(height("#notes") == room - 60);
+
+	// ui.layout and Docking::setSize size its height too.
+	app.call(
+		"settings.set", {{"key", "ui.layout"}, {"value", {{"windows", {{"test", {{"sizes", {{"notes", 120}}}}}}}}}});
+	REQUIRE(app.waitUntil([&] { return height("#notes") == 120; }));
+	docking.setSize("test", "notes", 200);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(height("#notes") == 200);
+	CHECK(height("#rest") == room - 200);
 }
 
 TEST_CASE(
@@ -1968,7 +2023,8 @@ TEST_CASE("a menu that opens in a floating strip's window of one row gets the ro
 	FakeStrips f(Json::object(), true); // the strip's own menu#status-menu
 	REQUIRE(f.laidOut);
 	// Menus that open and close, with their look, in the documents loaded from now on.
-	ui::registerWidgets(f.ui.rmlui);
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::registerWidgets(f.ui.rmlui, strings);
 	const ui::Themes themes(std::filesystem::path(GNUBASE_RESOURCES_DIR));
 	f.docking.setStripPlace("test", "statusBar", "floating");
 	REQUIRE(f.waitUntil([&f] { return f.docking.stripWindow("statusBar") != nullptr; }));
