@@ -366,7 +366,9 @@ namespace gnubase::ui
 			selectNodes(envelope, nodes, index);
 		}
 		else if (!shift && !click && !nodes.empty())
+		{
 			selectNodes(envelope, {}, -1);
+		}
 	}
 
 	void SamplerPanel::beginRectangle(Rml::Element& plot)
@@ -426,9 +428,13 @@ namespace gnubase::ui
 			selectNodes(envelope, {next}, next);
 		}
 		else if (key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK)
+		{
 			menuAction(envelope, "delete");
+		}
 		else
+		{
 			return false;
+		}
 		return true;
 	}
 
@@ -467,7 +473,7 @@ namespace gnubase::ui
 	// fixed start stay in front. Returns the indices of the new nodes, none (and the view as it was) if there is no
 	// room or time for them.
 	std::vector<int> SamplerPanel::insertNodes(
-		EnvelopeView& view, int envelope, std::vector<EnvelopeNode> added, Insert how) const
+		EnvelopeView& view, int envelope, std::vector<EnvelopeNode> added, Insert how)
 	{
 		const auto kept = static_cast<size_t>(envelope == g_amp ? g_ampFixedNodes : 1);
 		if (added.empty() || view.nodes.size() < kept)
@@ -602,9 +608,9 @@ namespace gnubase::ui
 				showMessage("The envelope has no room for the nodes");
 				return;
 			}
-			description = action == "paste" ? "Paste envelope nodes"
-				: action == "replace"       ? "Replace envelope nodes"
-											: "Duplicate envelope nodes";
+			description = "Duplicate envelope nodes";
+			if (action != "duplicate")
+				description = action == "paste" ? "Paste envelope nodes" : "Replace envelope nodes";
 		}
 		else if (action == "invert")
 		{
@@ -677,7 +683,9 @@ namespace gnubase::ui
 			description = "Delete envelope nodes";
 		}
 		else
+		{
 			return;
+		}
 		m_nodeSelection.at(static_cast<size_t>(envelope)) = std::set<int>(selected.begin(), selected.end());
 		m_nodeFocus.at(static_cast<size_t>(envelope)) = selected.empty() ? -1 : selected.front();
 		sendEnvelope(envelope, view, --m_gesture, description);

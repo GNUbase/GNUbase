@@ -155,14 +155,14 @@ namespace gnubase::ui
 		void pickNode(const Rml::Event& event, Rml::Element* target);
 		void menuAction(int envelope, const std::string& action);
 		bool moveNodes(EnvelopeView& view, int envelope, double time, double level) const;
-		enum class Insert
+		enum class Insert : uint8_t
 		{
 			Plain,   // among the nodes
 			Shift,   // the nodes from its start on move later (Fixed Mode off)
 			Replace, // the nodes it covers go (Fixed Mode on)
 		};
-		std::vector<int> insertNodes(
-			EnvelopeView& view, int envelope, std::vector<EnvelopeNode> added, Insert how) const;
+		static std::vector<int> insertNodes(
+			EnvelopeView& view, int envelope, std::vector<EnvelopeNode> added, Insert how);
 		void pressNode(const Rml::Event& event, Rml::Element* target, bool click);
 		void selectNodes(int envelope, std::set<int> nodes, int focus);
 		void beginRectangle(Rml::Element& plot);
