@@ -1090,7 +1090,7 @@ namespace
 		const clap_plugin_gui_t g_gui = {guiIsApiSupported, [](const clap_plugin_t*, const char**, bool*)
 			{ return false; }, guiCreate, guiDestroy, guiSetScale, guiGetSize, guiCanResize, guiGetResizeHints,
 			guiAdjustSize, guiSetSize, guiSetParent, guiSetTransient, guiSuggestTitle, guiShow, guiHide};
-		void trackInfoChanged(const clap_plugin_t*)
+		void trackInfoChanged(const clap_plugin_t* /*plugin*/)
 		{
 			const bool main = isMain();
 			const std::scoped_lock lock(g_record.mutex);
