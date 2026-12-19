@@ -402,4 +402,29 @@ namespace gnubase::engine
 		}
 		return false;
 	}
+
+	bool samplerChange(const ProjectChange& change)
+	{
+		if (change.channels.empty() || change.settingsBefore || change.timeFormatBefore || change.stepPositionBefore ||
+			!change.tracks.empty() || !change.slots.empty() || !change.poolFolders.empty() ||
+			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
+			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
+			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			return false;
+		for (const ObjectChange<Channel>& each : change.channels)
+		{
+			if (!each.before || !each.after || each.before->instrument != "sampler")
+				return false;
+			// What the sampler panel sets: the sample, the settings, A or B. The fader, the routing and the rest are
+			// the mixer's.
+			Channel after = *each.after;
+			after.sample = each.before->sample;
+			after.instrumentParameters = each.before->instrumentParameters;
+			after.settingsB = each.before->settingsB;
+			after.otherParameters = each.before->otherParameters;
+			if (!(after == *each.before))
+				return false;
+		}
+		return true;
+	}
 }

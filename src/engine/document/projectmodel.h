@@ -495,7 +495,14 @@ namespace gnubase::engine
 		// known is that change if the caller computed it already, else record does.
 		void record(std::string action, const Project& before, std::optional<ProjectChange> known,
 			CommandContext& context, std::string merge = {});
-		Json undoOrRedo(CommandContext& context, Direction direction, bool mixerOnly = false);
+		// only: the history of a mixer or a sampler panel, which move only their own steps (Only::None: any).
+		enum class Only : uint8_t
+		{
+			None,
+			Mixer,
+			Sampler,
+		};
+		Json undoOrRedo(CommandContext& context, Direction direction, Only only = Only::None);
 		Json transaction(Project& project, CommandContext& context);
 		Json join(CommandContext& context);
 		// Emits history.changed; for a step that a command made or joined (step), with the names of the events the

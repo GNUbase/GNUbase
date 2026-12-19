@@ -1051,6 +1051,112 @@ TEST_CASE("Switch between A/B Settings in the sampler panel's toolbar plays and 
 	REQUIRE(f.app.waitUntil([&] { return shown(2000.0) && !f.elements("#sampler-ab[checked]").empty(); }));
 }
 
+TEST_CASE("the sampler panel's Undo and Redo move only its own settings steps", "[ui]")
+{
+	// Reference manual pp. 712, 730.
+	Fixture f;
+	f.open();
+	const auto shown = [&](double cutoff)
+	{
+		const Json control = f.elements(f.control("Cutoff"));
+		return control.size() == 1 &&
+			std::abs(std::stod(control.at(0).at("attributes").value("value", "0")) - cutoff) < 1e-3;
+	};
+	const auto enabled = [&](const char* button) { return f.elements(std::string(button) + "[disabled]").empty(); };
+	REQUIRE(!enabled("#sampler-undo")); // the track's creation is no sampler step
+	CHECK(!enabled("#sampler-redo"));
+
+	f.set("Cutoff", 1000.0);
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0) && enabled("#sampler-undo"); }));
+	f.set("Cutoff", 2000.0);
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0); }));
+	f.click("#sampler-undo");
+	REQUIRE(f.app.waitUntil([&] { return shown(1000.0) && enabled("#sampler-redo"); }));
+	f.click("#sampler-redo");
+	REQUIRE(f.app.waitUntil([&] { return shown(2000.0) && !enabled("#sampler-redo"); }));
+
+	// A step of another kind on top: the panel's Undo is off until it is undone.
+	f.app.call("track.set", {{"track", f.samplerChannel().at("track")}, {"name", "Keys"}});
+	REQUIRE(f.app.waitUntil([&] { return !enabled("#sampler-undo"); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return enabled("#sampler-undo"); }));
+}
+
+TEST_CASE("the sampler panel's envelope editors add, move, and remove nodes and set the sustain node", "[ui]")
+{
+	// Reference manual pp. 722-727 (#1122): a click adds a node, a drag moves it, a Shift-click makes it the sustain
+	// node and an Alt-click takes it away, each one undo step through sampler.envelope.
+	Fixture f;
+	f.app.setDpRatio(1.0F);
+	f.open();
+	CHECK(f.has("#sampler-envelope-pitch", "off"));
+	f.click("#sampler-envelope-toggle-pitch");
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-envelope-pitch", "off"); }));
+	// The default envelope has two nodes: the start at level 0 and the second at level 1, both at 0 s.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".sampler-node-dot").size() == 2; }));
+	CHECK(f.has(".sampler-node:nth-child(2)", "sustain"));
+	const Json graph = f.box("#sampler-envelope-plot-pitch");
+	const double x = graph.at("x").get<double>();
+	const double width = graph.at("width").get<double>();
+	const double y = graph.at("y").get<double>();
+	const double height = graph.at("height").get<double>();
+	REQUIRE(width > 0.0);
+	REQUIRE(height > 0.0);
+	const auto node = [&](int index)
+	{ return f.elements(".sampler-node-dot[node=\"" + std::to_string(index) + "\"]"); };
+	const auto attribute = [&](int index, const char* name)
+	{
+		const Json found = node(index);
+		return found.size() == 1 ? std::stod(found[0].at("attributes").value(name, "-1")) : -1.0;
+	};
+	const size_t steps = f.app.call("history.get").at("steps").size();
+
+	// A click at the middle of the graph, a quarter below its top, adds a node there (the span is one second).
+	f.app.ui().click(std::nullopt,
+		{"", 0, ui::Point{static_cast<int>(x + (width * 0.5)), static_cast<int>(y + (height * 0.25))}},
+		ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 3.0; }));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 time"), WithinAbs(0.5, 0.03));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 level"), WithinAbs(0.75, 0.03));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	REQUIRE(f.app.waitUntil([&] { return node(2).size() == 1; }));
+
+	// A drag moves it, in one undo step: to three quarters of the way and a quarter up from the bottom.
+	f.app.ui().drag(std::nullopt, of(".sampler-node-dot[node=\"2\"]"),
+		{"", 0, ui::Point{static_cast<int>(x + (width * 0.75)), static_cast<int>(y + (height * 0.75))}});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node 2 time") > 0.6; }));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 time"), WithinAbs(0.75, 0.03));
+	CHECK_THAT(f.parameter("Pitch envelope node 2 level"), WithinAbs(0.25, 0.05));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 2);
+	REQUIRE(f.app.waitUntil([&] { return std::abs(attribute(2, "time") - 0.75) < 0.03; }));
+
+	// A Shift-click makes it the sustain node.
+	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope sustain node") == 2.0; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-node:nth-child(3)", "sustain"); }));
+
+	// An Alt-click takes it away.
+	CHECK(f.parameter("Pitch envelope node count") == 3.0);
+	f.app.ui().click(std::nullopt, of(".sampler-node-dot[node=\"2\"]"), ui::MouseButton::Left, 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Pitch envelope node count") == 2.0; }));
+	CHECK(f.parameter("Pitch envelope sustain node") == 1.0);
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements(".sampler-node-dot").size() == 3 && f.has(".sampler-node:nth-child(3)", "off"); }));
+
+	// The amp envelope's attack, sustain and release nodes are Attack, Decay, Sustain and Release.
+	f.click("#sampler-envelope-toggle-amp");
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-envelope-amp", "off"); }));
+	const Json amp = f.box("#sampler-envelope-plot-amp");
+	// Its sustain node (which lies on the attack node here, the later one on top) drags the Decay and the Sustain.
+	f.app.ui().drag(std::nullopt, of("#sampler-envelope-plot-amp .sampler-node-dot[node=\"2\"]"),
+		{"", 0,
+			ui::Point{static_cast<int>(amp.at("x").get<double>() + (amp.at("width").get<double>() * 0.2)),
+				static_cast<int>(amp.at("y").get<double>() + (amp.at("height").get<double>() * 0.5))}});
+	REQUIRE(f.app.waitUntil([&] { return f.parameter("Decay") > 100.0; }));
+	CHECK_THAT(f.parameter("Decay"), WithinAbs(200.0, 15.0));
+	CHECK_THAT(f.parameter("Sustain"), WithinAbs(50.0, 5.0));
+}
+
 TEST_CASE("the add track dialog's Input Routing offers the visible MIDI input ports by the names they show as", "[ui]")
 {
 	// Reference manual pp. 144, 348 (#2182): after Not Connected, as the inspector lists them.

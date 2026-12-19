@@ -3963,3 +3963,115 @@ TEST_CASE("cancelling a background export does not wait for a sampler read", "[i
 	CHECK(fs::directory_iterator(out.path()) == fs::directory_iterator());
 	CHECK(held.reads().empty());
 }
+
+TEST_CASE("sampler.undo and sampler.redo act only on steps that changed a sampler's settings", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const Json created = run(client, "sampler.create");
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	const auto channel = created.at("channel").at("id").get<ObjectId>();
+	const auto setParameter = [&](uint32_t id, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}, {"value", value}});
+	};
+	const auto flags = [&]
+	{
+		std::vector<bool> result;
+		const Json history = run(client, "history.get");
+		for (const Json& step : history.at("steps"))
+			result.push_back(step.at("sampler").get<bool>());
+		return result;
+	};
+	const int64_t first = run(client, "history.get").at("position").get<int64_t>(); // the session's own steps
+	setParameter(Sampler::Volume, -12.0);                                           // a sampler setting
+	run(client, "track.set", {{"track", track}, {"name", "Keys"}});                 // not
+	run(client, "channel.set", {{"channel", channel}, {"volume", -3.0}}); // the track's fader, not the sampler's
+	run(client, "sampler.switchSettings", {{"track", track}});            // A/B Settings are the sampler's
+	const std::vector<bool> shown = flags();
+	CHECK(std::vector<bool>(shown.begin() + first, shown.end()) == std::vector<bool>{true, false, false, true});
+
+	// The last step is the sampler's: undo and redo take it back and forth, and the plain history agrees.
+	CHECK(run(client, "sampler.undo").at("position") == first + 3);
+	CHECK(run(client, "sampler.redo").at("position") == first + 4);
+	// The step before it isn't, so two steps are refused, and so is going on after one.
+	CHECK_THAT(reject(client, "sampler.undo", {{"steps", 2}}), ContainsSubstring("sampler"));
+	CHECK(run(client, "sampler.undo").at("position") == first + 3);
+	CHECK_THAT(reject(client, "sampler.undo", Json::object()), ContainsSubstring("sampler"));
+	CHECK(run(client, "history.get").at("position") == first + 3);
+	CHECK(run(client, "sampler.redo").at("position") == first + 4);
+	CHECK_THAT(reject(client, "sampler.redo", Json::object()), ContainsSubstring("nothing to redo"));
+
+	// Only the last 20 steps are the sampler's own history (p. 730): older ones are left to the project's.
+	for (int i = 0; i < 20; ++i)
+		setParameter(Sampler::Volume, -20.0 + i);
+	CHECK(run(client, "sampler.undo", {{"steps", 20}}).at("position") == first + 4);
+	CHECK_THAT(reject(client, "sampler.undo", Json::object()), ContainsSubstring("20"));
+	CHECK(run(client, "sampler.redo", {{"steps", 20}}).at("position") == first + 24);
+}
+
+TEST_CASE("sampler.envelope sets an envelope's nodes as the instrument's parameters, in one undo step", "[integration]")
+{
+	// Reference manual pp. 722-727.
+	Session session;
+	Client& client = session.client;
+	const auto track = run(client, "sampler.create").at("track").at("id").get<ObjectId>();
+	const auto edit = [&](const char* envelope, const Json& nodes, const Json& more = Json::object())
+	{
+		Json parameters = {{"track", track}, {"envelope", envelope}, {"nodes", nodes}};
+		parameters.update(more);
+		return run(client, "sampler.envelope", parameters).at("channel");
+	};
+	const auto node = [](double time, double level) { return Json{{"time", time}, {"level", level}}; };
+	const auto channelOf = [&](const Json& project)
+	{
+		for (const Json& each : project.at("channels"))
+			if (each.at("instrument") == "sampler")
+				return each;
+		return Json();
+	};
+	const auto pitch = processors::PitchEnvelope;
+	const auto amp = processors::AmpEnvelope;
+
+	Json channel = edit("pitch", {node(0, 0), node(0.25, 1), node(0.5, 0.5)}, {{"sustain", 1}});
+	CHECK(instrumentParameter(channel, processors::envelopeNodeCount(pitch)) == 3.0);
+	CHECK(instrumentParameter(channel, processors::envelopeSustainNode(pitch)) == 1.0);
+	CHECK(instrumentParameter(channel, processors::envelopeNodeTime(pitch, 1)) == 0.25);
+	CHECK(instrumentParameter(channel, processors::envelopeNodeLevel(pitch, 2)) == 0.5);
+	// Fewer nodes take the ones that went away out, and the sustain node stays within them.
+	channel = edit("pitch", {node(0, 0), node(1, 1)});
+	CHECK(instrumentParameter(channel, processors::envelopeNodeCount(pitch)) == 2.0);
+	CHECK(instrumentParameter(channel, processors::envelopeSustainNode(pitch)) == 1.0);
+	CHECK(instrumentParameter(channel, processors::envelopeNodeTime(pitch, 2)) == -1.0);
+	run(client, "history.undo");
+	CHECK(instrumentParameter(channelOf(run(client, "project.get")), processors::envelopeNodeCount(pitch)) == 3.0);
+
+	// The amp envelope's first four nodes are Attack, Decay, Sustain and Release.
+	channel = edit("amp", {node(0, 0), node(0.1, 1), node(0.3, 0.5), node(0.8, 0), node(1.0, 0.25)}, {{"sustain", 2}});
+	CHECK_THAT(instrumentParameter(channel, Sampler::Attack), WithinAbs(100.0, 1e-6));
+	CHECK_THAT(instrumentParameter(channel, Sampler::Decay), WithinAbs(200.0, 1e-6));
+	CHECK_THAT(instrumentParameter(channel, Sampler::Sustain), WithinAbs(50.0, 1e-6));
+	CHECK_THAT(instrumentParameter(channel, Sampler::Release), WithinAbs(500.0, 1e-6));
+	CHECK(instrumentParameter(channel, processors::envelopeNodeCount(amp)) == 5.0);
+	CHECK(instrumentParameter(channel, processors::envelopeNodeTime(amp, 4)) == 1.0);
+	CHECK(instrumentParameter(channel, processors::envelopeNodeTime(amp, 1)) == -1.0);
+
+	// What it refuses leaves everything as it was.
+	const Json before = run(client, "project.get");
+	const auto refused = [&](const char* envelope, const Json& nodes, const Json& more = Json::object())
+	{
+		Json parameters = {{"track", track}, {"envelope", envelope}, {"nodes", nodes}};
+		parameters.update(more);
+		return reject(client, "sampler.envelope", parameters);
+	};
+	CHECK_THAT(refused("amp", {node(0, 0), node(0.1, 1), node(0.3, 0.5)}), ContainsSubstring("nodes"));
+	CHECK_THAT(refused("amp", {node(0, 0), node(0.1, 0.5), node(0.3, 0.5), node(0.8, 0)}), ContainsSubstring("amp"));
+	CHECK_THAT(refused("pitch", {node(0.5, 0), node(0.1, 1)}), ContainsSubstring("decrease"));
+	CHECK_THAT(refused("pitch", {node(0, 0), node(0.1, 1.5)}), ContainsSubstring("level"));
+	CHECK_THAT(refused("pitch", {node(0, 0), node(101, 1)}), ContainsSubstring("time"));
+	CHECK_THAT(refused("pitch", {node(0, 0), node(1, 1)}, {{"sustain", 2}}), ContainsSubstring("sustain"));
+	CHECK_THAT(refused("filter", Json::array()), ContainsSubstring("nodes"));
+	CHECK_THAT(refused("amp", {node(0, 0), node(11, 1), node(12, 0.5), node(13, 0)}), ContainsSubstring("10 seconds"));
+	CHECK(run(client, "project.get") == before);
+}

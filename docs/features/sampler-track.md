@@ -17,9 +17,11 @@ sampler is a GNUbase processor and runs inside the engine (architecture rule 3).
 | `sampler.normalize` | Sets the Sample gain so that the highest peak between start and end (of the trimmed sample) reaches `level` dBFS (default 0); refused for a silent sample or a missing file | pp. 715, 735 |
 | `sampler.trim` | Trim Sample: the sampler plays only the part from `start` to `end` of its sample (shares of it as Start and End are, counted from its end with Reverse; default Start and End); with `full`, Revert to Full Sample plays the whole file again. Start, End and the loop's ends stay where they are in the file, within the new sample, and the fades and the loop crossfade keep their lengths, in A and B. The part is the parameters Trim start and Trim end, shares of the file, which a new sample resets; refused in Slice playback mode | p. 715 |
 | `sampler.slicePhrase` | Drag MIDI Phrase to Project: in Slice playback mode, a MIDI part on `target` (a MIDI or instrument track, default the sampler track) from `position` (ticks, default the cursor) with a note per slice as the Slice mode cuts them, at full velocity, on its key from the root key up, as long as the slice plays at the sample's own rate at the project's tempo there, so it plays the sample from Start to End as it is; slices above key 127 or shorter than a tick get no note | pp. 720, 735-736 |
+| `sampler.envelope` | Sets the nodes of the pitch, filter or amp envelope: `envelope`, `nodes` (up to 512 with a `time` in seconds, 0 to 100 and not decreasing, and a `level`, 0 to 1) and the `sustain` node's index (default: kept). The amp envelope needs four nodes at least, whose first four are its attack, sustain and release nodes: the first at time 0 and level 0, the second at level 1, the fourth at level 0, and their times and the third's level set Attack, Decay, Release and Sustain (p. 726), a stage of at most 10 s. The nodes are the instrument's parameters, so they are part of the A/B settings | pp. 722-727 |
 | `sampler.slices` | Sets how the sampler slices its sample (p. 720): the Slice mode `equal`, `grid`, `manual`, `transient` or `transientGrid`, the equal mode's `slices`, the sample's `tempo` in BPM and `grid` note value that grid mode cuts by, and the `markers` of the manual mode, shares of the sample from 0 to 1, counted from its end with Reverse as Start and End are; the positions between the markers make the slices, up to 128. In the transient modes the markers are found where the sample's transients are, with the `threshold` (dBFS), `minLength` (ms) and, for `transientGrid`, `gridCatch` (percent of the grid note value) the transient modes' parameters hold; `detect` finds them again, e.g. after Start, End or Reverse changed, and `markers` given with them are the user's edit. The slice playback and `sampler.slicePhrase` follow them | pp. 714, 720 |
 | `sampler.warp` | Warp (p. 718): plays the sample time-stretched; with `sync` the stretch follows the project tempo, `tempo` being the sample's own tempo in BPM (10 to 300), instead of `speed`, a percentage of the sample's own rate (12.5 to 400). The stretch ratio is the sample's tempo over the project's with `sync`, else the inverse of `speed`, clamped to the stretcher's range of 0.1 to 10. `mode` is the warp mode, `music`, `solo`, `spectral` (the default), `spectralHd` or `spectralVocal`, and `formant` shifts the formants by -24 to 24 semitones in every mode but `music` | pp. 718-719 |
 | `sampler.zeroCrossings` | A query for Snap to Zero Crossing: moves `positions`, shares of the sample as Start and End are (counted from its end with Reverse), each to the nearest frame within 50 ms where the sum of its channels changes sign, the frame of the two there that is nearer to zero; a position without one near stays | p. 713 |
+| `sampler.undo`, `sampler.redo` | The sampler panel's own edit history (p. 730): undoes or redoes the last step, or `steps` of them, if they all changed only a sampler track's sample or settings (its channel's `sample`, parameters, `settingsB` and the pool's files and clips a load adds, the step's `sampler` in `history.get`) and are among the last 20 steps of the history; refuses otherwise, e.g. at a step of the mixer, an event or another track's name, so that the panel never undoes what it doesn't show. Returns the history's `position` | p. 730 |
 
 Each but the query is one undo step and emits `channel.changed`, but `sampler.slicePhrase` `midiPart.added` and
 `note.added` instead; `sampler.create` also `track.added`, and with a file `media.added`, `clip.added`, `clip.changed`
@@ -181,9 +183,8 @@ How it plays:
   holding up those who ask for other files. `sampler.normalize` still reads a file that no sampler holds on the
   command thread, or waits there for the loader's read of it.
 
-Not yet: Key F (p. 719), the envelope editors in the panel (the nodes are parameters, but the panel shows no node
-editor yet), Hot Swap Preview Sample that restores the sample before (it loads the file selected in the Media Rack,
-which GNUbase hasn't yet), the sampler panel's own undo history, loading a MIDI part dragged onto the panel (rendered
+Not yet: Key F (p. 719), the envelope editors' selecting, copying and shaping of nodes (pp. 726-727), Hot Swap Preview Sample that restores the sample before (it loads the file selected in the Media Rack,
+which GNUbase hasn't yet), loading a MIDI part dragged onto the panel (rendered
 through its instrument, p. 711), and transferring the sample to another instrument, which needs a plugin wrapper
 extension for samples. The toolbar's Write Automation (with the write modes, #122) and preset section are open too
 (#1122), and so are the warp modes' remaining differences (p. 718): the Spectral modes stretch down to 0% (Speed stops
@@ -206,7 +207,10 @@ Sampler, that Project > Show Sampler (`window.sampler`) shows; like every panel 
 ([docking.md](docking.md)). It shows the first selected track while that is a sampler track, else only a hint (the
 root `.sampler-panel` has the class `.empty`):
 
-- **Toolbar** (pp. 712-716): Read Automation (`#sampler-read`, p. 712), on while every automation lane of the track
+- **Toolbar** (pp. 712-716): Undo and Redo (`#sampler-undo`, `#sampler-redo`, p. 712) for the panel's own history
+  (p. 730), which run `sampler.undo` and `sampler.redo` and are enabled while the step next to the history's position
+  is one of the sampler's among the last 20 (the edit history panel lists them all, [edit-history.md](edit-history.md)),
+  Read Automation (`#sampler-read`, p. 712), on while every automation lane of the track
   reads and disabled without lanes, which turns them all on or off in one undo step as the track list's button does
   ([track-list.md](track-list.md)), Switch between A/B Settings (`#sampler-ab`, p. 713), checked and labeled B while the
   B settings play, which runs `sampler.switchSettings`, the event received indicator (`#sampler-received`), Snap to Zero
@@ -278,7 +282,20 @@ root `.sampler-panel` has the class `.empty`):
 - **Sections** (`.sampler-section`): Playback, Pitch, Filter, Amp, LFO and Keyboard, a control per parameter of
   `processor.list`'s sampler (`[parameter]`, `#sampler-parameter-<id>`): a toggle for those that are on or off, a
   drop-down list for those with options, a value field for the others, each gesture one undo step (`parameter.set`
-  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls yet; their editors come later.
+  through `EngineBinding::sendStep`). The envelopes' node parameters have no controls of their own: the envelope editors below show them.
+- **Envelope editors** (`ui::SamplerPanel`, `src/ui/samplerenvelopes.cpp`, pp. 722-727): the toolbar's toggles P, F and A
+  (`#sampler-envelope-toggle-pitch`, `-filter`, `-amp`) show the pitch, filter and amp envelope as a graph below the
+  display (`#sampler-envelope-pitch` with its plot `#sampler-envelope-plot-pitch`, likewise for the others): a node is a
+  dot on a stem (`.sampler-node`, its dot `.sampler-node-dot` with the attributes `node`, `time` in seconds and `level`)
+  at its time, across the seconds the graph shows (the last node's time and a quarter more, at least one second, as
+  they were when a drag began), and its level, up. A click in the graph adds a node there, a drag moves a node in time
+  between its neighbours and in level, the nodes after it going on later when it passes them (Fixed Mode off, p. 726),
+  an Alt-click takes a node away and a Shift-click makes it the sustain node (`.sustain`). The first node and the amp
+  envelope's first four, its attack, sustain and release nodes, stay, and move only as far as Attack, Decay, Sustain and
+  Release go: the first stays, the second and the fourth keep their levels, a stage lasts at most 10 s and the nodes
+  after the one moved keep their stages' lengths. Each gesture is one undo step and one `sampler.envelope`
+  (`EngineBinding::sendStep`). What it leaves out, as the manual has them: the other tools, nodes selected in groups,
+  the shapes, Fixed Mode, the node's time and level entered as numbers, copy and paste, and lines between the nodes.
 - **Keyboard** (`.sampler-key`, attribute `key`): the root key `.root`, keys outside the key range `.outside`; a click
   sets the root key. Above it the root key handle and the key range's handles (`.sampler-handle`, attribute `handle`:
   root, low, high; p. 730) sit on their keys, in a row each, so that none lies over another however narrow the keys
@@ -399,3 +416,11 @@ the warp loader stretching once per mode and formant, the transient slice modes 
 Reverse, the phrase following them, the user's own markers replacing them, its checks, and `sampler.warp`'s mode and
 formant, saved and refused; `tests/sampler_ui_tests.cpp` checks that Formant is disabled without Warp and in Music, and
 that a change of a setting in a transient mode finds the markers again in one undo step.
+
+The panel's own undo history (#1122, pp. 712, 730): `tests/sampler_tests.cpp` marks the steps of a sampler's settings, its
+A/B switch, and refuses the mixer's, the name's and the 20-step limit; `tests/sampler_ui_tests.cpp` has Undo and Redo
+enabled and disabled as the history says and moving a setting back and forth.
+
+The envelope editors (#1122): `tests/sampler_tests.cpp` has `sampler.envelope` set, shrink and undo an envelope's nodes,
+set the amp envelope's Attack, Decay, Sustain and Release and what it refuses; `tests/sampler_ui_tests.cpp` adds,
+moves, sets the sustain node of and removes nodes with the mouse, and drags the amp envelope's sustain node.
