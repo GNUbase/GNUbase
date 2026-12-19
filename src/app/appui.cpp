@@ -4346,7 +4346,7 @@ namespace gnubase::app
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.connectionOutputs",
-			[](const engine::Json& project)
+			[this](const engine::Json& project)
 			{
 				engine::Json choices = engine::Json::object();
 				for (const auto& track : project.at("tracks"))
@@ -4356,7 +4356,12 @@ namespace gnubase::app
 						engine::Json options = engine::Json::array();
 						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
 							if (!ui::routesTo(project, std::stoull(value), channel))
-								options.push_back({{"value", value}, {"text", text}});
+							{
+								const bool fixed = value == "0";
+								options.push_back({{"value", value},
+									{"text", fixed ? m_strings.text("audioConnections.noBus") : text},
+									{"userData", !fixed}});
+							}
 						choices[std::to_string(channel)] = std::move(options);
 					}
 				return choices;
