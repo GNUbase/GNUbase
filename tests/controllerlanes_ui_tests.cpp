@@ -1098,8 +1098,7 @@ TEST_CASE(
 				found.push_back(each.at("number").get<int>());
 		return found;
 	};
-	// Just below the top row of pixels, which the note display above takes.
-	f.click(f.at(0, 8.5, 0.99));
+	f.click(f.at(0, 8.5, 1.0));
 	REQUIRE(f.app.waitUntil([&] { return programs().size() == 1; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 1; }));
 	f.click(f.at(0, 12.5, 0.5));
