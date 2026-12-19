@@ -304,6 +304,11 @@ External devices (#1867) and Control Room (#191) are outside the first release a
 
 ## Checks
 
+- `tests/graph_tests.cpp` installs real fader tap writers and send processors when checking send delay-line identity
+  across a rebuild. It checks the audible send before the swap, both stereo channels, pre/post sends and blocks of 4,
+  16 and 64 frames, including a block shorter than the compensation delay. The original two-path and three-path sums
+  remain unchanged.
+
 - `tests/routing_tests.cpp`: native persistence, clipboard settings, legacy load, new-track link defaults, linked-edit
   refusal and undo; independent mono and stereo balance/combined send panning with pre/post taps and post-fader inserts,
   linked pan bypass and independent sends under bypass; linked pan automation at block sizes 64 and 127.

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/automation.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cmath>
@@ -732,21 +734,23 @@ TEST_CASE("a graph compiled before the one it replaces has played carries over t
 
 TEST_CASE("a send keeps its delay line when another send of its channel gains a destination", "[unit]")
 {
-	// T1's send 2 and T2's send 2 go to a reverb channel R, and T2 is delayed. R compensates T1's send by delaying
-	// it; when T1's send 1 gains a destination, sends are added before send 2, which must keep its identity.
+	// T1 reaches R directly and through send 2. A silent delayed T2 makes R compensate both T1 paths; when
+	// T1's send 1 gains a destination, it is added before send 2, which must keep its delay-line identity.
 	constexpr uint32_t latency = 5;
-	constexpr uint32_t frames = 16;
-	const auto input = [](uint32_t frame) { return static_cast<float>(frame + 1); };
-	const auto snapshot = [](bool firstSend)
+	const uint32_t frames = GENERATE(4U, 16U, 64U);
+	const bool preFader = GENERATE(false, true);
+	CAPTURE(frames, preFader);
+	const auto input = [](uint32_t frame, int c) { return static_cast<float>(frame + 1) * static_cast<float>(c + 1); };
+	const auto snapshot = [preFader](bool firstSend)
 	{
 		RenderSnapshot snapshot;
 		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}},
 			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}}};
 		RenderChannel t1;
 		t1.id = 10;
-		t1.input = 0;                                    // from the input bus
-		t1.output = {RenderTarget::Kind::Channel, 2};    // into R
-		t1.sends = {{2, 2, 1.0f, false, -1, 1.0, true}}; // send 2 to R
+		t1.input = 0;                                       // from the input bus
+		t1.output = {RenderTarget::Kind::Channel, 2};       // into R
+		t1.sends = {{2, 2, 1.0f, preFader, -1, 1.0, true}}; // send 2 to R
 		RenderChannel delayed;
 		delayed.id = 11;
 		delayed.output = {RenderTarget::Kind::Channel, 2};
@@ -759,39 +763,65 @@ TEST_CASE("a send keeps its delay line when another send of its channel gains a 
 		r.output = {RenderTarget::Kind::Bus, 1};
 		snapshot.channels = {t1, delayed, r};
 		if (firstSend)
-			snapshot.channels[0].sends.insert(
-				snapshot.channels[0].sends.begin(), {1, 2, 1.0f, false, -1, 1.0, true}); // send 1 to R, before send 2
+			snapshot.channels[0].sends.insert(snapshot.channels[0].sends.begin(),
+				{1, 2, 1.0f, preFader, -1, 1.0, true}); // send 1 to R, before send 2
 		return snapshot;
 	};
-	const auto compile = [latency](const RenderSnapshot& snapshot)
+	const auto state = std::make_shared<ChannelState>();
+	const auto compile = [latency, preFader, state](const RenderSnapshot& snapshot)
 	{
 		GraphDesc graph = describe(snapshot);
+		// Both send positions use a fader tap, not an audio edge from the channel's dry output. Install the
+		// writer and actual send processors as the audio engine does, with unity gains to isolate delay carryover.
+		const auto fader = std::make_shared<ChannelStrip>(state, nullptr);
+		const auto tap = preFader ? std::make_shared<PreFaderTap>(2) : fader->tapPostFader(2);
+		if (preFader)
+			fader->tapPreFader(tap, false);
 		for (NodeDesc& node : graph.nodes)
 			if (node.kind == NodeKind::PluginSlot)
 				node.processor = std::make_shared<Delayed>(latency);
+			else if (node.kind == NodeKind::Channel && node.object == 10)
+				node.processor = fader;
+			else if (node.kind == NodeKind::Send && node.object == 10)
+				node.processor = std::make_shared<SendStrip>(
+					state, static_cast<int>(node.identity), 0, 1.0f, tap, false, nullptr, true);
 		return graph;
 	};
 	const auto play = [&](const CompiledGraph& compiled, uint32_t block)
 	{
 		for (uint32_t i = 0; i < frames; ++i)
-			compiled.audio(0)[0][i] = input((block * frames) + i);
+			for (int c = 0; c < 2; ++c)
+				compiled.audio(0)[c][i] = input((block * frames) + i, c);
 		compiled.process(frames);
 	};
 
 	const CompiledGraph before(compile(snapshot(false)), g_sampleRate, g_maxFrames);
+	const int oldReverb = before.find(12);
+	REQUIRE(oldReverb >= 0);
 	for (uint32_t block = 0; block < 4; ++block)
+	{
 		play(before, block);
+		for (int c = 0; c < 2; ++c)
+			for (uint32_t i = 0; i < frames; ++i)
+				if ((block * frames) + i >= latency)
+					CHECK(before.audio(oldReverb)[c][i] == 2.0f * input((block * frames) + i - latency, c));
+	}
 
 	// The graph is rebuilt with send 1 given a destination. Its own line starts from silence, but send 2's line
 	// carries on, so the first frames still hold the delayed audio it played before.
 	const CompiledGraph after(compile(snapshot(true)), g_sampleRate, g_maxFrames, &before);
-	play(after, 4);
 	const int r = after.find(12);
 	REQUIRE(r >= 0);
-	for (uint32_t i = 0; i < latency; ++i)
-		CHECK(after.audio(r)[0][i] == 2.0f * input((4 * frames) + i - latency));
-	for (uint32_t i = latency; i < frames; ++i)
-		CHECK(after.audio(r)[0][i] == 3.0f * input((4 * frames) + i - latency));
+	for (uint32_t block = 4; block < 8; ++block)
+	{
+		play(after, block);
+		for (int c = 0; c < 2; ++c)
+			for (uint32_t i = 0; i < frames; ++i)
+			{
+				const float paths = ((block - 4) * frames) + i < latency ? 2.0f : 3.0f;
+				CHECK(after.audio(r)[c][i] == paths * input((block * frames) + i - latency, c));
+			}
+	}
 }
 
 TEST_CASE("a delay line whose compensation drops to zero fades out into the input", "[unit]")
