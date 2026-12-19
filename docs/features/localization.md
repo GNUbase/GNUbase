@@ -187,6 +187,17 @@ mode, and checks the channel settings window's title.
   window, the transport panel and the time display give their documents a translated title
   (`data-i18n-document-title`), so the rows show them translated; `tests/localizeddialogs_ui_tests.cpp` checks the
   rows of the project window and the script console and the titles of the transport panel and the time display.
+- **Editor dialogs.** The crossfade editor, the arranger editor, the Drum Map Setup and the MIDI SysEx Editor take
+  their titles, labels, buttons, tooltips and options from the table (`crossfadeEditor.*`, `arrangerEditor.*`,
+  `drumMaps.*`, `sysexEditor.*` and `common.*`). The crossfade editor's Lua-built fields, curve type tooltips,
+  validation messages and preset list translate their fixed text while preset names stay user data; the arranger
+  editor keeps chain names and event names as `data-i18n-user` in its lists and selects and translates its flatten
+  and context menus; the Drum Map Setup keeps map names, pitch labels, instrument and port output names and engine
+  errors as user data and translates its invalid-value message; the MIDI SysEx Editor marks its message and byte
+  values as user data. `tests/localizeddialogs_ui_tests.cpp` audits the crossfade editor's fields and options, the
+  arranger editor's toolbar, lists, context menu and flatten options, the Drum Map Setup with an instrument output
+  option and the MIDI SysEx Editor in pseudo mode. The articulation map setup and rule editor still use English, and
+  the Event Colors setup waits for the color picker labels in #2667.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
